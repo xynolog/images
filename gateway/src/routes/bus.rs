@@ -28,7 +28,9 @@ const OPERATION: &str = "POST /bus/emit";
 
 fn bus(fields: Value) -> Value {
     let mut fields = fields;
-    fields["component"] = json!("bus");
+    if let Value::Object(object) = &mut fields {
+        object.insert("component".to_owned(), json!("bus"));
+    }
     fields
 }
 

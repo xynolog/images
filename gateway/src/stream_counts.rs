@@ -37,7 +37,13 @@ pub struct StreamCounts {
 impl StreamCounts {
     /// Open the table and project the leases it already holds.
     pub async fn open(plane: &dyn SignalPlane) -> Result<Arc<StreamCounts>, String> {
-        let lease = Duration::from_secs(2 * limits::limits().heartbeat_seconds);
+        let heartbeat = limits::limits().heartbeat_seconds;
+        let lease = heartbeat
+            .checked_mul(2)
+            .map(Duration::from_secs)
+            .ok_or_else(|| {
+                format!("two heartbeats of {heartbeat}s are more seconds than a lease counts")
+            })?;
         let table = plane.table(TABLE.to_owned(), lease).await?;
         let counts = Arc::new(StreamCounts {
             table: table.clone(),
@@ -97,7 +103,10 @@ impl StreamCounts {
 
 fn parse(value: &str) -> Option<(String, u64)> {
     let lease: Value = serde_json::from_str(value).ok()?;
-    Some((lease["did"].as_str()?.to_owned(), lease["at"].as_u64()?))
+    Some((
+        lease.get("did")?.as_str()?.to_owned(),
+        lease.get("at")?.as_u64()?,
+    ))
 }
 
 enum Write {

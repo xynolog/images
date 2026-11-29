@@ -105,6 +105,10 @@ pub struct IngestReceipt {
 
 /// The wall-clock time, in milliseconds since the epoch, that shared tables'
 /// entries are stamped with: every replica reads its own clock.
+#[allow(
+    clippy::expect_used,
+    reason = "kept: a host clock that reads before 1970 has no time to stamp an entry with, and a made-up one would be a stamp every replica trusts"
+)]
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

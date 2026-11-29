@@ -303,7 +303,13 @@ impl SharedTable for MemoryTable {
                 })
                 .collect();
             let id = state.next_watcher;
-            state.next_watcher += 1;
+            #[allow(
+                clippy::arithmetic_side_effects,
+                reason = "one id per watch: a u64 of them outlasts a billion watches a second for 584 years"
+            )]
+            {
+                state.next_watcher += 1;
+            }
             state.watchers.push((id, on_entry.clone()));
             (present, id)
         };

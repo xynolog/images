@@ -119,12 +119,12 @@ impl EmitKeys {
         };
         let emit = carry_out(request);
         let settled = tokio::spawn(async move {
-            let outcome = emit.await;
+            let outcome = emit.await.and_then(|accepted| {
+                serde_json::to_value(accepted)
+                    .map_err(|e| ApiError::internal("writing an emit's acceptance", e))
+            });
             let (status, body) = match &outcome {
-                Ok(accepted) => (
-                    StatusCode::ACCEPTED,
-                    serde_json::to_value(accepted).expect("a BusEmitAccepted serializes"),
-                ),
+                Ok(accepted) => (StatusCode::ACCEPTED, accepted.clone()),
                 Err(refusal) => (refusal.status(), refusal.body().clone()),
             };
             held.settle(&digest, status, body).await;
@@ -137,12 +137,12 @@ impl EmitKeys {
         }
     }
 
-    fn in_hand(&self, digest: &str) -> String {
+    fn in_hand(&self, digest: &str) -> Result<String, ApiError> {
         serde_json::to_string(&Entry::InHand {
             digest: digest.to_owned(),
-            lease_until: now_ms() + self.lease.as_millis() as u64,
+            lease_until: now_ms().saturating_add(self.lease.as_millis() as u64),
         })
-        .expect("an entry serializes")
+        .map_err(|e| ApiError::internal("recording an emit's key", e))
     }
 
     /// The key is this attempt's, under the `InHand` entry it wrote.
@@ -157,7 +157,7 @@ impl EmitKeys {
 
     async fn take(&self, id: &str, digest: &str) -> Result<Taken, ApiError> {
         loop {
-            let in_hand = self.in_hand(digest);
+            let in_hand = self.in_hand(digest)?;
             let created = self
                 .table
                 .create(id.to_owned(), in_hand.clone())
@@ -201,11 +201,11 @@ impl EmitKeys {
                 Entry::InHand { lease_until, .. } => {
                     let now = now_ms();
                     if now < lease_until {
-                        tokio::time::sleep(WAIT_POLL.min(Duration::from_millis(lease_until - now)))
-                            .await;
+                        let left = Duration::from_millis(lease_until.saturating_sub(now));
+                        tokio::time::sleep(WAIT_POLL.min(left)).await;
                         continue;
                     }
-                    let in_hand = self.in_hand(digest);
+                    let in_hand = self.in_hand(digest)?;
                     let taken_over = self
                         .table
                         .replace(id.to_owned(), stored, in_hand.clone())
@@ -239,13 +239,16 @@ impl Held {
                 digest: digest.to_owned(),
                 status: status.as_u16(),
                 body,
-            })
-            .expect("an entry serializes");
-            match self
-                .table
-                .replace(self.id.clone(), self.in_hand.clone(), done)
-                .await
-            {
+            });
+            let replaced = match done {
+                Ok(done) => {
+                    self.table
+                        .replace(self.id.clone(), self.in_hand.clone(), done)
+                        .await
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            match replaced {
                 Ok(true) => {}
                 Ok(false) => logging::warn(
                     "[bus KEY-LEASE-LOST] an emit outran its lease and its key is another attempt's now; its outcome is not held",
@@ -301,7 +304,7 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// The table's key for `principal`'s `key`.
 fn table_key(principal: &str, key: &str) -> String {
-    sha256(&serde_json::to_vec(&[principal, key]).expect("two strings serialize"))
+    sha256(json!([principal, key]).to_string().as_bytes())
 }
 
 /// What an emit's body is, whatever order its fields came in: SHA-256 of the
@@ -309,7 +312,7 @@ fn table_key(principal: &str, key: &str) -> String {
 /// serialized afresh is the same emit. The gateway builds serde_json with
 /// `preserve_order`, so a parsed body keeps the order it came in.
 fn digest(request: &Value) -> String {
-    sha256(&serde_json::to_vec(&sorted(request)).expect("a JSON value serializes"))
+    sha256(sorted(request).to_string().as_bytes())
 }
 
 fn sorted(value: &Value) -> Value {

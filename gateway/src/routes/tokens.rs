@@ -17,6 +17,9 @@ pub async fn media(
     body: Body,
 ) -> Result<Response, ApiError> {
     let request: MediaTokenRequest = typed_body(body, "POST /api/tokens/media").await?;
-    let token = app.keys.media_token(request.resource_id.as_str());
+    let token = app
+        .keys
+        .media_token(request.resource_id.as_str())
+        .map_err(|e| ApiError::internal("minting a media token", e))?;
     Ok(json_response(StatusCode::OK, &MediaTokenResponse { token }))
 }

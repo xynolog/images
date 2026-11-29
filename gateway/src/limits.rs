@@ -115,6 +115,10 @@ struct Gateway {
 static GATEWAY: OnceLock<Gateway> = OnceLock::new();
 
 /// Read once from the embedded spec, which was checked when the gateway was built.
+#[allow(
+    clippy::panic,
+    reason = "the spec is compiled into the binary, and boot reads the limits before the gateway listens: a spec they cannot be read from stops it at boot, never while it serves"
+)]
 fn gateway() -> &'static Gateway {
     GATEWAY.get_or_init(|| {
         let document = &spec().document;
@@ -142,18 +146,29 @@ impl JsonBody {
     fn of_each(document: &Value) -> Result<HashMap<String, JsonBody>, String> {
         let mut out = HashMap::new();
         for (method, path) in Spec::operations_of(document) {
-            let op = &document["paths"][&path][method.to_lowercase()];
-            let json = &op["requestBody"]["content"]["application/json"];
-            if json.is_null() {
+            let Some(op) = document
+                .get("paths")
+                .and_then(|paths| paths.get(&path))
+                .and_then(|item| item.get(method.to_lowercase()))
+            else {
                 continue;
-            }
+            };
+            let Some(json) = op
+                .get("requestBody")
+                .and_then(|body| body.get("content"))
+                .and_then(|content| content.get("application/json"))
+            else {
+                continue;
+            };
             let operation = format!("{method} {path}");
-            let schema = json["schema"]["$ref"]
-                .as_str()
+            let schema = json
+                .pointer("/schema/$ref")
+                .and_then(Value::as_str)
                 .and_then(|r| r.strip_prefix("#/components/schemas/"))
                 .ok_or_else(|| format!("{operation}'s JSON body is not a component schema"))?;
-            let max_bytes = op["x-xynolog-limits"]["maxBodyBytes"]
-                .as_u64()
+            let max_bytes = op
+                .pointer("/x-xynolog-limits/maxBodyBytes")
+                .and_then(Value::as_u64)
                 .ok_or_else(|| format!("{operation} states no x-xynolog-limits.maxBodyBytes"))?;
             out.insert(
                 operation,
@@ -169,10 +184,12 @@ impl JsonBody {
 
 impl<C> PrincipalLimit<C> {
     fn parse(limit: &Value, coefficient: impl Fn(&Value) -> Option<C>) -> Result<Self, String> {
-        let baseline = coefficient(&limit["baseline"])
+        let baseline = limit
+            .get("baseline")
+            .and_then(&coefficient)
             .ok_or_else(|| format!("a principal limit's baseline is malformed: {limit}"))?;
         let mut roles = HashMap::new();
-        if let Some(named) = limit["roles"].as_object() {
+        if let Some(named) = limit.get("roles").and_then(Value::as_object) {
             for (role, value) in named {
                 let parsed = if value == "unlimited" {
                     None
@@ -190,9 +207,21 @@ impl<C> PrincipalLimit<C> {
 
 impl Limits {
     fn of(document: &Value) -> Result<Limits, String> {
+        // A path carries `/`, so it is looked up by name, not by JSON Pointer.
+        let operation = |path: &str, method: &str| {
+            document
+                .get("paths")
+                .and_then(|paths| paths.get(path))
+                .and_then(|item| item.get(method))
+        };
+        let operation_limit = |path: &str, method: &str, key: &str| {
+            operation(path, method)
+                .and_then(|op| op.get("x-xynolog-limits"))
+                .and_then(|limits| limits.get(key))
+        };
         let limit = |path: &str, method: &str, key: &str| -> Result<u64, String> {
-            document["paths"][path][method]["x-xynolog-limits"][key]
-                .as_u64()
+            operation_limit(path, method, key)
+                .and_then(Value::as_u64)
                 .ok_or_else(|| {
                     format!(
                         "{} {path} states no x-xynolog-limits.{key}",
@@ -201,37 +230,45 @@ impl Limits {
                 })
         };
         let principal = |path: &str, method: &str, key: &str| -> Result<&Value, String> {
-            let limit = &document["paths"][path][method]["x-xynolog-limits"][key];
-            if limit["baseline"].is_null() {
-                return Err(format!(
-                    "{} {path} states no x-xynolog-limits.{key} baseline",
-                    method.to_uppercase()
-                ));
-            }
-            Ok(limit)
+            operation_limit(path, method, key)
+                .filter(|limit| limit.get("baseline").is_some_and(|b| !b.is_null()))
+                .ok_or_else(|| {
+                    format!(
+                        "{} {path} states no x-xynolog-limits.{key} baseline",
+                        method.to_uppercase()
+                    )
+                })
         };
         let max_items = |property: &str| -> Result<usize, String> {
-            document["components"]["schemas"]["BusSubscribeRequest"]["properties"][property]["maxItems"]
-                .as_u64()
+            document
+                .pointer("/components/schemas/BusSubscribeRequest/properties")
+                .and_then(|properties| properties.get(property))
+                .and_then(|schema| schema.get("maxItems"))
+                .and_then(Value::as_u64)
                 .map(|n| n as usize)
                 .ok_or_else(|| format!("BusSubscribeRequest.{property} states no maxItems"))
         };
         let document_limit = |key: &str| -> Result<u64, String> {
-            document["x-xynolog-limits"][key]
-                .as_u64()
+            document
+                .get("x-xynolog-limits")
+                .and_then(|limits| limits.get(key))
+                .and_then(Value::as_u64)
                 .ok_or_else(|| format!("the document states no x-xynolog-limits.{key}"))
         };
         let key_length = |path: &str| -> Result<RangeInclusive<usize>, String> {
-            let schema = document["paths"][path]["post"]["parameters"]
-                .as_array()
+            let schema = operation(path, "post")
+                .and_then(|op| op.get("parameters"))
+                .and_then(Value::as_array)
                 .and_then(|parameters| {
-                    parameters
-                        .iter()
-                        .find(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
+                    parameters.iter().find(|p| {
+                        p.get("in").is_some_and(|v| v == "header")
+                            && p.get("name").is_some_and(|v| v == "Idempotency-Key")
+                    })
                 })
-                .map(|parameter| &parameter["schema"])
+                .and_then(|parameter| parameter.get("schema"))
                 .ok_or_else(|| format!("POST {path} declares no Idempotency-Key header"))?;
-            match (schema["minLength"].as_u64(), schema["maxLength"].as_u64()) {
+            let length = |bound: &str| schema.get(bound).and_then(Value::as_u64);
+            match (length("minLength"), length("maxLength")) {
                 (Some(min), Some(max)) => Ok(min as usize..=max as usize),
                 _ => Err(format!(
                     "POST {path}'s Idempotency-Key states no minLength and maxLength"
@@ -239,8 +276,10 @@ impl Limits {
             }
         };
         let key_set = |key: &str| -> Result<u64, String> {
-            document["components"]["securitySchemes"]["bearerAuth"]["x-xynolog-limits"][key]
-                .as_u64()
+            document
+                .pointer("/components/securitySchemes/bearerAuth/x-xynolog-limits")
+                .and_then(|limits| limits.get(key))
+                .and_then(Value::as_u64)
                 .ok_or_else(|| format!("the bearerAuth scheme states no x-xynolog-limits.{key}"))
         };
         Ok(Limits {
@@ -267,8 +306,8 @@ impl Limits {
                 principal("/bus/emit", "post", "emitsPerPrincipal")?,
                 |v| {
                     Some(EmitRate {
-                        per_second: v["perSecond"].as_u64()?,
-                        burst: v["burst"].as_u64()?,
+                        per_second: v.get("perSecond")?.as_u64()?,
+                        burst: v.get("burst")?.as_u64()?,
                     })
                 },
             )?,
