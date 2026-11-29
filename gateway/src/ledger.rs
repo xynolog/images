@@ -46,7 +46,9 @@ const CLAIM_MAX_GLOBAL: usize = 4096;
 
 fn bus(fields: Value) -> Value {
     let mut fields = fields;
-    fields["component"] = json!("bus");
+    if let Value::Object(object) = &mut fields {
+        object.insert("component".to_owned(), json!("bus"));
+    }
     fields
 }
 
@@ -69,7 +71,13 @@ impl<V> Ordered<V> {
         self.remove(&key);
         self.order.insert(self.next, key.clone());
         self.entries.insert(key, (self.next, value));
-        self.next += 1;
+        #[allow(
+            clippy::arithmetic_side_effects,
+            reason = "one position per insert: a u64 of them outlasts a billion inserts a second for 584 years"
+        )]
+        {
+            self.next += 1;
+        }
     }
     fn remove(&mut self, key: &str) -> Option<V> {
         let (at, value) = self.entries.remove(key)?;
@@ -181,8 +189,13 @@ impl Ledger {
     /// table contained.
     pub async fn open(plane: &dyn SignalPlane) -> Result<Arc<Ledger>, String> {
         let limits = limits::limits();
-        let claim_ms = limits.claim_seconds * 1000;
-        let retention_ms = limits.reply_retention_seconds * 1000;
+        let millis = |seconds: u64, key: &str| {
+            seconds.checked_mul(1000).ok_or_else(|| {
+                format!("x-xynolog-limits.{key} is more milliseconds than the ledger counts")
+            })
+        };
+        let claim_ms = millis(limits.claim_seconds, "claimSeconds")?;
+        let retention_ms = millis(limits.reply_retention_seconds, "replyRetentionSeconds")?;
         let claims = plane
             .table(CLAIMS.to_owned(), Duration::from_millis(claim_ms))
             .await?;
@@ -301,10 +314,17 @@ impl Ledger {
             },
         );
         if !answered {
-            *state
+            let pending = state
                 .per_client
                 .entry(stored.client_id.clone())
-                .or_insert(0) += 1;
+                .or_insert(0);
+            #[allow(
+                clippy::arithmetic_side_effects,
+                reason = "a client's count is of the unanswered claims the projection holds, which `evict_at_cap` keeps to CLAIM_MAX_GLOBAL"
+            )]
+            {
+                *pending += 1;
+            }
         }
     }
 
@@ -370,7 +390,7 @@ impl Ledger {
                     .claims
                     .values()
                     .filter(|c| c.client_id == client_id && !c.answered)
-                    .map(|c| c.claimed_at + self.claim_ms)
+                    .map(|c| c.claimed_at.saturating_add(self.claim_ms))
                     .min()
                     .unwrap_or(now);
                 return Ok(ClaimOutcome::AtCapacity {
@@ -383,7 +403,7 @@ impl Ledger {
                 claimed_at: now_ms() as f64,
             }
         };
-        let value = serde_json::to_string(&stored).expect("a claim serializes");
+        let value = serde_json::to_string(&stored).map_err(|e| e.to_string())?;
         if !self.claims.create(cid.to_owned(), value).await? {
             return Ok(ClaimOutcome::Conflict);
         }
@@ -425,12 +445,20 @@ impl Ledger {
                 );
             }
         });
-        let stored = serde_json::to_string(&StoredReply {
+        let stored = match serde_json::to_string(&StoredReply {
             channel: channel.to_owned(),
             payload: payload.clone(),
             retained_at: now_ms() as f64,
-        })
-        .expect("a reply serializes");
+        }) {
+            Ok(stored) => stored,
+            Err(error) => {
+                logging::warn(
+                    "[bus REPLY-RETAIN-FAILED] reply could not be retained for recovery",
+                    bus(json!({ "correlationId": cid, "error": error.to_string() })),
+                );
+                return;
+            }
+        };
         let replies = self.replies.clone();
         tokio::spawn(async move {
             if let Err(error) = replies.create(cid.clone(), stored).await {

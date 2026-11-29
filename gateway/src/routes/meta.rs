@@ -1,11 +1,11 @@
 //! What the gateway says about itself, the knowledge base, and its caller.
 
 use crate::app::App;
-use crate::http::{Authenticated, json_response};
+use crate::http::{ApiError, Authenticated, json_response};
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::Response;
-use serde_json::json;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use xynolog::types::{
     HealthResponse, ProtectedResourceMetadata, ProtectedResourceMetadataBearerMethodsSupportedItem,
@@ -30,8 +30,17 @@ pub async fn health() -> Response {
 /// version and the URL this gateway is reached at.
 pub async fn openapi(State(app): State<Arc<App>>) -> Response {
     let mut document = spec().document.clone();
-    document["info"]["version"] = json!(version());
-    document["servers"] = json!([{ "url": app.config.public_url, "description": "API Server" }]);
+    let Some(fields) = document.as_object_mut() else {
+        return ApiError::internal("serving the spec", "the spec is not an object").into_response();
+    };
+    let Some(info) = fields.get_mut("info").and_then(Value::as_object_mut) else {
+        return ApiError::internal("serving the spec", "the spec states no info").into_response();
+    };
+    info.insert("version".to_owned(), json!(version()));
+    fields.insert(
+        "servers".to_owned(),
+        json!([{ "url": app.config.public_url, "description": "API Server" }]),
+    );
     json_response(StatusCode::OK, &document)
 }
 

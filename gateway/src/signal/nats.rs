@@ -100,25 +100,33 @@ impl NatsPlane {
     }
 }
 
-/// A frame's subject and bytes on the broker.
+/// A frame's subject and bytes on the broker, or why the broker cannot carry it.
 fn message(
     channel: &str,
     payload: Value,
     scope: Option<&str>,
     meta: Option<Meta>,
-) -> (String, Bytes) {
+) -> Result<(String, Bytes), String> {
     let subject = match scope {
         Some(scope) => scoped_subject(scope, channel),
         None => channel_subject(channel),
-    }
-    .unwrap_or_else(|e| panic!("{e}"));
+    }?;
     let wire = Wire {
         id: publish_id(),
         meta,
         payload,
     };
-    let bytes = serde_json::to_vec(&wire).expect("a frame serializes");
-    (subject, Bytes::from(bytes))
+    let bytes = serde_json::to_vec(&wire).map_err(|e| e.to_string())?;
+    Ok((subject, Bytes::from(bytes)))
+}
+
+/// A frame the broker cannot carry: refused as the plane's 503, and logged with why.
+fn uncarried(error: String) -> Unavailable {
+    logging::error(
+        "[signal FRAME-UNCARRIED] a frame the broker cannot carry was refused",
+        json!({ "component": "signal", "error": error }),
+    );
+    Unavailable
 }
 
 fn decode(payload: &[u8]) -> Option<Wire> {
@@ -148,7 +156,8 @@ impl SignalPlane for NatsPlane {
             if !self.available() {
                 return Err(Unavailable);
             }
-            let (subject, bytes) = message(&channel, payload, scope.as_deref(), meta);
+            let (subject, bytes) =
+                message(&channel, payload, scope.as_deref(), meta).map_err(uncarried)?;
             self.client
                 .publish(subject, bytes)
                 .await
@@ -170,7 +179,8 @@ impl SignalPlane for NatsPlane {
             if !self.available() {
                 return Err(Unavailable);
             }
-            let (subject, bytes) = message(&channel, payload, scope.as_deref(), meta);
+            let (subject, bytes) =
+                message(&channel, payload, scope.as_deref(), meta).map_err(uncarried)?;
             // The broker answers a publish nobody subscribes to with a
             // no-responders status on its reply subject. It handles this
             // connection's writes in order, so once `flush` returns (on its own

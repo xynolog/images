@@ -122,9 +122,16 @@ pub async fn edge(request: Request, next: Next) -> Response {
 
 // ── Errors ───────────────────────────────────────────────────────────────
 
-/// A JSON body.
+/// A JSON body: a 500 when `body` cannot be written as JSON.
 pub fn json_response(status: StatusCode, body: &impl Serialize) -> Response {
-    let text = serde_json::to_string(body).expect("a response body serializes");
+    match serde_json::to_string(body) {
+        Ok(text) => json_text(status, text),
+        Err(error) => ApiError::internal("writing a response body", error).into_response(),
+    }
+}
+
+/// `text`, already JSON, as the body of `status`.
+fn json_text(status: StatusCode, text: String) -> Response {
     let mut response = (status, text).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -144,12 +151,23 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> ApiError {
-        let body = ErrorResponse {
-            error: message.into(),
-            code: None,
-            hint: None,
-            details: None,
-        };
+        ApiError::stating(
+            status,
+            ErrorResponse {
+                error: message.into(),
+                code: None,
+                hint: None,
+                details: None,
+            },
+        )
+    }
+
+    /// `body`, as the answer `status` carries.
+    #[allow(
+        clippy::expect_used,
+        reason = "an ErrorResponse is strings and a JSON value, which serde_json always writes"
+    )]
+    fn stating(status: StatusCode, body: ErrorResponse) -> ApiError {
         ApiError {
             status,
             body: serde_json::to_value(body).expect("an ErrorResponse serializes"),
@@ -165,7 +183,14 @@ impl ApiError {
         message: impl Into<String>,
         retry_after: std::time::Duration,
     ) -> ApiError {
-        let seconds = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
+        let seconds = retry_after
+            .as_secs()
+            .saturating_add(u64::from(retry_after.subsec_nanos() > 0));
+        crate::metrics::record_refused(code.as_str());
+        #[allow(
+            clippy::expect_used,
+            reason = "a LimitRefusal is strings, a code and a JSON value, which serde_json always writes"
+        )]
         let body = serde_json::to_value(LimitRefusal {
             error: message.into(),
             code,
@@ -173,11 +198,6 @@ impl ApiError {
             details: None,
         })
         .expect("a LimitRefusal serializes");
-        crate::metrics::record_refused(
-            body["code"]
-                .as_str()
-                .expect("a LimitRefusal names its code"),
-        );
         ApiError {
             status,
             body,
@@ -191,17 +211,15 @@ impl ApiError {
 
     /// 422 `unprocessable`: an `Idempotency-Key` used for two different requests.
     pub fn unprocessable(message: impl Into<String>) -> ApiError {
-        let body = ErrorResponse {
-            error: message.into(),
-            code: Some(TransportErrorCode::Unprocessable.as_str().to_owned()),
-            hint: None,
-            details: None,
-        };
-        ApiError {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            body: serde_json::to_value(body).expect("an ErrorResponse serializes"),
-            headers: Vec::new(),
-        }
+        ApiError::stating(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorResponse {
+                error: message.into(),
+                code: Some(TransportErrorCode::Unprocessable.as_str().to_owned()),
+                hint: None,
+                details: None,
+            },
+        )
     }
 
     pub fn status(&self) -> StatusCode {
@@ -244,7 +262,7 @@ impl From<Unavailable> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut response = json_response(self.status, &self.body);
+        let mut response = json_text(self.status, self.body.to_string());
         for (name, value) in self.headers {
             if let Ok(value) = HeaderValue::from_str(&value) {
                 response.headers_mut().insert(name, value);
@@ -288,7 +306,7 @@ pub async fn json_body(body: Body, operation: &str) -> Result<Value, ApiError> {
     let mut data = body.into_data_stream();
     while let Some(chunk) = data.next().await {
         let chunk = chunk.map_err(|_| ApiError::bad_request("The body is not JSON"))?;
-        if bytes.len() + chunk.len() > accepts.max_bytes {
+        if bytes.len().saturating_add(chunk.len()) > accepts.max_bytes {
             return Err(too_large());
         }
         bytes.extend_from_slice(&chunk);

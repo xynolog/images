@@ -17,13 +17,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MEDIA_TOKEN_SECONDS: u64 = 5 * 60;
 
 pub struct KeyRing {
-    keys: Vec<String>,
+    /// The first key: the one that signs.
+    signing: String,
+    /// The keys after it, which only verify.
+    older: Vec<String>,
     /// The domain of the knowledge base the gateway serves: the `iss` of every
     /// media token it mints, and of every one it accepts.
     domain: String,
 }
 
-/// JWT_SECRET, as a ring, or why it cannot be one. The message never carries a key.
+/// JWT_SECRET's keys, or why one cannot be a key; `KeyRing::new` refuses
+/// none. The message never carries a key.
 pub fn require_jwt_secret() -> Result<Vec<String>, String> {
     let raw = std::env::var("JWT_SECRET").ok().filter(|v| !v.is_empty()).ok_or_else(|| {
         "JWT_SECRET is not set. `xynolog start` generates one per knowledge base and injects it; set JWT_SECRET explicitly to override."
@@ -35,9 +39,6 @@ pub fn require_jwt_secret() -> Result<Vec<String>, String> {
         .filter(|k| !k.is_empty())
         .map(str::to_owned)
         .collect();
-    if ring.is_empty() {
-        return Err("JWT_SECRET is empty".to_owned());
-    }
     if ring.iter().any(|key| key.chars().count() < 32) {
         return Err("JWT_SECRET must be at least 32 characters long (each value, if a comma-separated ring)".to_owned());
     }
@@ -68,29 +69,37 @@ fn now() -> u64 {
 }
 
 impl KeyRing {
-    pub fn new(keys: Vec<String>, domain: String) -> KeyRing {
-        KeyRing { keys, domain }
+    /// The ring of `keys`, the first signing, or why there is none.
+    pub fn new(keys: Vec<String>, domain: String) -> Result<KeyRing, String> {
+        let mut keys = keys.into_iter();
+        let signing = keys
+            .next()
+            .ok_or_else(|| "JWT_SECRET is empty".to_owned())?;
+        Ok(KeyRing {
+            signing,
+            older: keys.collect(),
+            domain,
+        })
     }
 
-    fn sign(&self, claims: &impl Serialize) -> String {
+    fn sign(&self, claims: &impl Serialize) -> Result<String, jsonwebtoken::errors::Error> {
         encode(
             &Header::new(Algorithm::HS256),
             claims,
-            &EncodingKey::from_secret(self.keys[0].as_bytes()),
+            &EncodingKey::from_secret(self.signing.as_bytes()),
         )
-        .unwrap_or_else(|e| panic!("signing a token: {e}"))
     }
 
     /// A token naming one resource of this knowledge base, for five minutes,
     /// and nothing else.
-    pub fn media_token(&self, resource_id: &str) -> String {
+    pub fn media_token(&self, resource_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
         let iat = now();
         self.sign(&MediaToken {
             purpose: "media",
             iss: &self.domain,
             sub: resource_id,
             iat,
-            exp: iat + MEDIA_TOKEN_SECONDS,
+            exp: iat.saturating_add(MEDIA_TOKEN_SECONDS),
         })
     }
 
@@ -102,7 +111,7 @@ impl KeyRing {
         validation.validate_nbf = true;
         validation.validate_aud = false;
         validation.required_spec_claims = HashSet::new();
-        for key in &self.keys {
+        for key in std::iter::once(&self.signing).chain(&self.older) {
             match decode::<Value>(
                 token,
                 &DecodingKey::from_secret(key.as_bytes()),
@@ -126,13 +135,14 @@ impl KeyRing {
             Err(Refusal::Expired) => return Err("Media token expired".to_owned()),
             Err(_) => return Err("Invalid media token".to_owned()),
         };
-        if claims["purpose"] != "media" {
+        let claim = |name: &str| claims.get(name).and_then(Value::as_str);
+        if claim("purpose") != Some("media") {
             return Err("Invalid media token".to_owned());
         }
-        if claims["iss"] != self.domain {
+        if claim("iss") != Some(self.domain.as_str()) {
             return Err("Media token of another knowledge base".to_owned());
         }
-        if claims["sub"] != resource_id {
+        if claim("sub") != Some(resource_id) {
             return Err("Media token resource mismatch".to_owned());
         }
         Ok(())
@@ -153,19 +163,20 @@ mod tests {
             keys.iter().map(|key| (*key).to_owned()).collect(),
             domain.to_owned(),
         )
+        .unwrap()
     }
 
     #[test]
     fn a_media_token_opens_the_resource_it_names_and_no_other() {
         let keys = ring(&[NEW], DOMAIN);
-        let token = keys.media_token("r1");
+        let token = keys.media_token("r1").unwrap();
         assert_eq!(keys.verify_media(&token, "r1"), Ok(()));
         assert!(keys.verify_media(&token, "r2").is_err());
     }
 
     #[test]
     fn a_media_token_signed_by_a_key_still_on_the_ring_verifies() {
-        let token = ring(&[OLD], DOMAIN).media_token("r1");
+        let token = ring(&[OLD], DOMAIN).media_token("r1").unwrap();
         let rotated = ring(&[NEW, OLD], DOMAIN);
         assert_eq!(rotated.verify_media(&token, "r1"), Ok(()));
         assert!(ring(&[NEW], DOMAIN).verify_media(&token, "r1").is_err());
@@ -173,7 +184,7 @@ mod tests {
 
     #[test]
     fn a_media_token_opens_nothing_of_another_knowledge_base_on_the_same_ring() {
-        let token = ring(&[NEW], DOMAIN).media_token("r1");
+        let token = ring(&[NEW], DOMAIN).media_token("r1").unwrap();
         assert_eq!(
             ring(&[NEW], "example.org:another-kb").verify_media(&token, "r1"),
             Err("Media token of another knowledge base".to_owned())
@@ -184,12 +195,14 @@ mod tests {
     fn a_media_token_naming_no_knowledge_base_is_refused() {
         let keys = ring(&[NEW], DOMAIN);
         let iat = now();
-        let token = keys.sign(&serde_json::json!({
-            "purpose": "media",
-            "sub": "r1",
-            "iat": iat,
-            "exp": iat + MEDIA_TOKEN_SECONDS,
-        }));
+        let token = keys
+            .sign(&serde_json::json!({
+                "purpose": "media",
+                "sub": "r1",
+                "iat": iat,
+                "exp": iat + MEDIA_TOKEN_SECONDS,
+            }))
+            .unwrap();
         assert_eq!(
             keys.verify_media(&token, "r1"),
             Err("Media token of another knowledge base".to_owned())

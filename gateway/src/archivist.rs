@@ -55,7 +55,9 @@ fn unavailable() -> ApiError {
 
 fn client(fields: Value) -> Value {
     let mut fields = fields;
-    fields["component"] = json!("archivist-client");
+    if let Value::Object(object) = &mut fields {
+        object.insert("component".to_owned(), json!("archivist-client"));
+    }
     fields
 }
 
@@ -73,8 +75,11 @@ struct Waits {
 impl Waits {
     fn stated() -> Result<Waits, String> {
         let limit = |key: &str| {
-            spec().archivist["x-xynolog-limits"][key]
-                .as_u64()
+            spec()
+                .archivist
+                .get("x-xynolog-limits")
+                .and_then(|limits| limits.get(key))
+                .and_then(Value::as_u64)
                 .map(Duration::from_secs)
                 .ok_or_else(|| format!("The Archivist's document states no x-xynolog-limits.{key}"))
         };
@@ -88,7 +93,7 @@ impl Waits {
     /// read's first send, its retry included: the retry happens inside
     /// `send`. Past that, the read is unanswered.
     async fn answer(self, read: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
-        let begun_within = self.connect + self.read;
+        let begun_within = self.connect.saturating_add(self.read);
         match tokio::time::timeout(begun_within, read.send()).await {
             Ok(answered) => answered.map_err(|error| logging::chain(&error)),
             Err(_) => Err(format!(
@@ -187,17 +192,6 @@ pub fn undeclared_calls() -> Vec<String> {
         .filter(|(method, path)| !declared.iter().any(|(m, p)| m == method && p == path))
         .map(|(method, path)| format!("{method} {path}"))
         .collect()
-}
-
-fn path(template: &str, value: &str) -> String {
-    let start = template.find('{').expect("the template has a parameter");
-    let end = template[start..].find('}').expect("the parameter closes") + start;
-    format!(
-        "{}{}{}",
-        &template[..start],
-        encode_uri_component(value),
-        &template[end + 1..]
-    )
 }
 
 async fn in_client_span<T>(operation: &str, work: impl std::future::Future<Output = T>) -> T {
@@ -313,7 +307,10 @@ impl Archivist {
         };
         let answer = answer.ok();
         if status.is_success() {
-            let named = answer.as_ref().and_then(|a| a["resourceId"].as_str());
+            let named = answer
+                .as_ref()
+                .and_then(|a| a.get("resourceId"))
+                .and_then(Value::as_str);
             if let Some(id) = named.and_then(|id| ResourceId::new(id).ok()) {
                 return Ok(id);
             }
@@ -323,7 +320,10 @@ impl Archivist {
             );
             return Err(unavailable());
         }
-        let message = answer.as_ref().and_then(|a| a["error"].as_str());
+        let message = answer
+            .as_ref()
+            .and_then(|a| a.get("error"))
+            .and_then(Value::as_str);
         if let Some(message) = message {
             if status == StatusCode::BAD_REQUEST || status == StatusCode::INTERNAL_SERVER_ERROR {
                 return Err(ApiError::new(status, message));
@@ -345,9 +345,9 @@ impl Archivist {
         let request = self
             .reads
             .get(format!(
-                "{}{}",
+                "{}/resources/{}/jsonld",
                 self.base,
-                path("/resources/{id}/jsonld", resource_id)
+                encode_uri_component(resource_id)
             ))
             .header("authorization", authorization);
         let response = in_client_span("resources.describe", self.waits.answer(request))
@@ -387,9 +387,9 @@ impl Archivist {
         let request = self
             .reads
             .get(format!(
-                "{}{}",
+                "{}/resources/{}/annotations",
                 self.base,
-                path("/resources/{id}/annotations", resource_id)
+                encode_uri_component(resource_id)
             ))
             .header("authorization", authorization);
         let response = in_client_span("resources.annotations", self.waits.answer(request))
@@ -421,9 +421,9 @@ impl Archivist {
         let request = self
             .reads
             .get(format!(
-                "{}{}",
+                "{}/resources/{}/anchored-text",
                 self.base,
-                path("/resources/{id}/anchored-text", resource_id)
+                encode_uri_component(resource_id)
             ))
             .header("authorization", authorization);
         let response = in_client_span("resources.anchored_text", self.waits.answer(request))
@@ -453,9 +453,9 @@ impl Archivist {
         let request = self
             .reads
             .get(format!(
-                "{}{}",
+                "{}/resources/{}/content",
                 self.base,
-                path("/resources/{id}/content", resource_id)
+                encode_uri_component(resource_id)
             ))
             .header("authorization", authorization);
         let response = in_client_span("content.get", self.waits.answer(request))
@@ -472,7 +472,10 @@ impl Archivist {
             if let Ok(answer) = self.waits.json(response).await
                 && spec().validator("RepresentationNotFound").is_valid(&answer)
             {
-                let message = if answer["code"] == "representation" {
+                let message = if answer
+                    .get("code")
+                    .is_some_and(|code| code == "representation")
+                {
                     "Resource representation not found"
                 } else {
                     "Resource not found"
@@ -518,7 +521,8 @@ impl Archivist {
             let (answered, last) = self.events_from(resource_id, from).await?;
             let reached = answered
                 .last()
-                .and_then(|event| event["metadata"]["sequenceNumber"].as_u64());
+                .and_then(|event| event.pointer("/metadata/sequenceNumber"))
+                .and_then(Value::as_u64);
             events.extend(answered);
             match reached {
                 Some(sequence) if sequence < from => {
@@ -526,6 +530,10 @@ impl Archivist {
                         "Archivist replay answer from {from} ends at {sequence}, before it"
                     ));
                 }
+                #[allow(
+                    clippy::arithmetic_side_effects,
+                    reason = "sequence < last, so sequence + 1 <= last"
+                )]
                 Some(sequence) if sequence < last => from = sequence + 1,
                 _ => return Ok(events),
             }
@@ -541,9 +549,9 @@ impl Archivist {
             .await
             .map_err(|error| error.to_string())?;
         let url = format!(
-            "{}{}?fromSequence={from}",
+            "{}/events/{}?fromSequence={from}",
             self.base,
-            path("/events/{resourceId}", resource_id)
+            encode_uri_component(resource_id)
         );
         let response = in_client_span(
             "events.replay",
@@ -566,8 +574,9 @@ impl Archivist {
                 "Archivist replay answer is not an ArchivistEventsResponse: {problems}"
             ));
         }
-        let (Value::Array(events), Some(last)) =
-            (answer["events"].take(), answer["lastSequence"].as_u64())
+        let last = answer.get("lastSequence").and_then(Value::as_u64);
+        let (Some(Value::Array(events)), Some(last)) =
+            (answer.get_mut("events").map(Value::take), last)
         else {
             return Err("Archivist replay answer holds no events or no lastSequence".to_owned());
         };

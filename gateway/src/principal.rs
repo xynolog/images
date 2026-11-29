@@ -28,8 +28,14 @@ pub struct Principal {
 /// `subject_claim`. None for a token naming another issuer, or no holder.
 pub fn holder_of(token: &str, issuer: &str, subject_claim: &str) -> Option<(String, String)> {
     let claims: Value = jsonwebtoken::dangerous::insecure_decode_claims(token).ok()?;
-    let iss = claims["iss"].as_str().filter(|iss| *iss == issuer)?;
-    let holder = claims[subject_claim].as_str().filter(|h| !h.is_empty())?;
+    let iss = claims
+        .get("iss")
+        .and_then(Value::as_str)
+        .filter(|iss| *iss == issuer)?;
+    let holder = claims
+        .get(subject_claim)
+        .and_then(Value::as_str)
+        .filter(|h| !h.is_empty())?;
     Some((iss.to_owned(), holder.to_owned()))
 }
 

@@ -50,7 +50,9 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn bus(fields: Value) -> Value {
     let mut fields = fields;
-    fields["component"] = json!("bus");
+    if let Value::Object(object) = &mut fields {
+        object.insert("component".to_owned(), json!("bus"));
+    }
     fields
 }
 
@@ -207,7 +209,7 @@ impl futures::Stream for Outgoing {
         match outbox.queue.pop_front() {
             Some(chunk) => {
                 let taken = chunk.len().min(outbox.pending);
-                outbox.pending -= taken;
+                outbox.pending = outbox.pending.saturating_sub(taken);
                 connection
                     .app
                     .queued_bytes
@@ -229,18 +231,18 @@ impl Drop for Outgoing {
 }
 
 fn sequence_of(payload: &Value) -> Option<u64> {
-    payload["metadata"]["sequenceNumber"].as_u64()
+    payload
+        .pointer("/metadata/sequenceNumber")
+        .and_then(Value::as_u64)
 }
 
 /// A persisted id, `p-<scope>-<sequence>`.
 fn parse_persisted(raw: &str) -> Option<(String, u64)> {
-    let body = raw.strip_prefix("p-")?;
-    let dash = body.rfind('-')?;
-    if dash == 0 || dash == body.len() - 1 {
+    let (scope, sequence) = raw.strip_prefix("p-")?.rsplit_once('-')?;
+    if scope.is_empty() || sequence.is_empty() {
         return None;
     }
-    let sequence: u64 = body[dash + 1..].parse().ok()?;
-    Some((body[..dash].to_owned(), sequence))
+    Some((scope.to_owned(), sequence.parse().ok()?))
 }
 
 fn trace_of(meta: Option<&HashMap<String, String>>) -> Option<(String, Option<String>)> {
@@ -309,7 +311,7 @@ impl Connection {
             if self.torn_down() {
                 return;
             }
-            outbox.pending += message.len();
+            outbox.pending = outbox.pending.saturating_add(message.len());
             self.app
                 .queued_bytes
                 .fetch_add(message.len(), Ordering::SeqCst);
@@ -607,19 +609,23 @@ impl Connection {
                 Some((scope, _)) if scope != entry.scope => {
                     self.resume_gap("scope-mismatch", &entry.scope, last)
                 }
-                Some((_, sequence)) => {
-                    match self.app.archivist.replay(&entry.scope, sequence + 1).await {
+                Some((_, sequence)) => match sequence.checked_add(1) {
+                    // The last sequence a u64 holds names none after it to replay from.
+                    None => self.resume_gap("unparseable-last-event-id", &entry.scope, last),
+                    Some(from) => match self.app.archivist.replay(&entry.scope, from).await {
                         Ok(events) => {
                             if events
                                 .first()
                                 .and_then(sequence_of)
-                                .is_some_and(|first| first > sequence + 1)
+                                .is_some_and(|first| first > from)
                             {
                                 self.resume_gap("retention-exceeded", &entry.scope, last);
                             }
                             let mut delivery = locked(&self.delivery);
                             for event in events {
-                                let Some(kind) = event["type"].as_str().map(str::to_owned) else {
+                                let Some(kind) =
+                                    event.get("type").and_then(Value::as_str).map(str::to_owned)
+                                else {
                                     continue;
                                 };
                                 if entry.channels.contains(&kind) {
@@ -639,13 +645,13 @@ impl Connection {
                             logging::warn(
                                 "bus resume query failed",
                                 bus(
-                                    json!({ "scope": entry.scope, "fromSequence": sequence + 1, "error": error }),
+                                    json!({ "scope": entry.scope, "fromSequence": from, "error": error }),
                                 ),
                             );
                             self.resume_gap("query-error", &entry.scope, last);
                         }
-                    }
-                }
+                    },
+                },
             }
         }
 
