@@ -25,9 +25,9 @@ The spec is compiled into the binary. `make generate` (the SDK's generator,
 at the commit `upstream.lock.json` pins) bundles `protocol/specs/src` into
 [xynolog-core's generated directory](../../packages/rust/core/src/generated):
 the protocol's OpenAPI document, the Archivist's, and the component schemas as
-JSON Schema draft 7 (OpenAPI 3.0's `nullable` made a type), and the Rust types
-of the schemas [service-schemas.json](../../packages/rust/core/service-schemas.json)
-names, the configuration documents among them; `make check-generated` holds
+JSON Schema draft 7 (OpenAPI 3.0's `nullable` made a type). Every schema's
+Rust type, the configuration documents among them, is the SDK's
+(`xynolog::types`). `make check-generated` holds
 the committed files to what it writes. The binary embeds those three documents
 and the bus registry, and takes each channel's attributes from the SDK
 (`xynolog::channels::CHANNEL_ATTRIBUTES`). `xynolog_core::spec` reads them:

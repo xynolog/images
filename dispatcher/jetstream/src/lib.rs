@@ -32,10 +32,10 @@ use xynolog::job_storage::{JOBS_BUCKET, JOBS_CONSUMER, JOBS_STREAM, JOBS_SUBJECT
 use xynolog::types::{
     FailureClass, Job, JobCancelled, JobCancelledStatus, JobComplete, JobCompleteStatus, JobFailed,
     JobFailedStatus, JobFilter, JobId, JobMetadata, JobParams, JobPending, JobPendingStatus,
-    JobQueuedEvent, JobRunning, JobRunningStatus, JobStoredProgress, JobStoredResult, JobType,
+    JobQueuedEvent, JobRecord, JobRunning, JobRunningStatus, JobStoredProgress, JobStoredResult,
+    JobType,
 };
 use xynolog_core::nats::{self, Voice};
-use xynolog_core::types::JobRecord;
 use xynolog_dispatcher_handlers::admission::{announcement, now};
 use xynolog_dispatcher_handlers::checkpoint::{checkpointed, failed_with};
 use xynolog_dispatcher_handlers::queue::{
