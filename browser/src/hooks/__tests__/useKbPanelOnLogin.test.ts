@@ -11,13 +11,16 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { XynologBrowser, createHttpSessionFactory } from '@xynolog/sdk';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 import { WebBrowserStorage, createShellStateUnit, type ToolbarPanelType } from '@xynolog/react-ui';
 import { useKbPanelOnLogin } from '../useKbPanelOnLogin';
 
 function shellShowing(panel: ToolbarPanelType) {
   const browser = new XynologBrowser({
     storage: new WebBrowserStorage(),
-    sessionFactory: createHttpSessionFactory(),
+    sessionFactory: createHttpSessionFactory({ clientTiming: DEFAULT_CLIENT_TIMING, transportTiming: DEFAULT_TRANSPORT_TIMING }),
+    clientTiming: DEFAULT_CLIENT_TIMING,
+    transportTiming: DEFAULT_TRANSPORT_TIMING,
   });
   // A real unit on the real bus observes what the hook emits.
   const unit = createShellStateUnit(browser, { initialPanel: panel });

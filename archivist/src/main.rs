@@ -23,9 +23,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
-use xynolog::bus::{Bus, reply_channels_for};
+use xynolog::bus::reply_channels_for;
 use xynolog::channels::{Channel, FrameEntityTypeAdded};
 use xynolog::identity::{kb_did, kb_resource};
+use xynolog::timing::TransportTiming;
 use xynolog::transport::{GatewayOperations, Transport};
 use xynolog::types::ArchivistConfig;
 use xynolog_archivist_record::record::Record;
@@ -35,7 +36,7 @@ use xynolog_core::config::{self, Document};
 use xynolog_http_service::{IssuerVerifier, KeyTimings};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
-use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig, Timing};
+use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::{logging, telemetry};
 
 #[global_allocator]
@@ -122,17 +123,19 @@ async fn serve(
     let http = reqwest::Client::builder()
         .build()
         .map_err(|e| format!("cannot build the HTTP client: {e}"))?;
+    let timing = TransportTiming::default();
     let agent = AgentToken::sign_in(
         &document.gateway_url,
-        ServiceToken::new(Credential::Secret(credential), http.clone()),
+        ServiceToken::new(Credential::Secret(credential), http.clone(), &timing),
         http.clone(),
+        &timing,
         None,
     )
     .await
     .map_err(|e| format!("cannot sign in: {e}"))?;
     logging::info("Authenticated", json!({ "component": "archivist" }));
     // Nothing of the tree is touched before the gateway says it serves the knowledge base the tree is.
-    confirm_gateway(agent.gateway(), &http, &root, &domain).await?;
+    confirm_gateway(agent.gateway(), &http, &timing, &root, &domain).await?;
 
     let staging = staging_for(
         &root,
@@ -224,7 +227,7 @@ async fn serve(
         refresher: Some(agent.clone()),
         channels,
         http: http.clone(),
-        timing: Timing::default(),
+        timing: timing.clone(),
         random: None,
     });
     let mut ordered = Vec::new();
@@ -241,14 +244,14 @@ async fn serve(
             transport.frames(channel).map_err(|e| e.to_string())?,
         ));
     }
-    let bus = Bus::new(Arc::new(transport));
+    let transport: Arc<dyn Transport> = Arc::new(transport);
     for (channel, frames) in ordered {
-        bus::in_order(archivist.clone(), bus.clone(), channel, frames);
+        bus::in_order(archivist.clone(), transport.clone(), channel, frames);
     }
     for (channel, frames) in unordered {
-        bus::as_they_arrive(archivist.clone(), bus.clone(), channel, frames);
+        bus::as_they_arrive(archivist.clone(), transport.clone(), channel, frames);
     }
-    bus::publish_facts(archivist.clone(), bus.clone(), published);
+    bus::publish_facts(archivist.clone(), transport.clone(), published);
     observe_unpublished(archivist.clone());
     logging::info(
         "Bus pumps attached",
@@ -284,7 +287,11 @@ async fn serve(
 
 /// The knowledge base the gateway at `gateway` serves: the `resource` of its
 /// protected-resource metadata, the audience every token it admits carries.
-async fn served_at(gateway: &str, http: &reqwest::Client) -> Result<String, String> {
+async fn served_at(
+    gateway: &str,
+    http: &reqwest::Client,
+    timing: &TransportTiming,
+) -> Result<String, String> {
     // Its resource metadata is public: asked with no token, so the transport opens no stream.
     let asking = HttpTransport::new(HttpTransportConfig {
         base_url: gateway.to_owned(),
@@ -292,7 +299,7 @@ async fn served_at(gateway: &str, http: &reqwest::Client) -> Result<String, Stri
         refresher: None,
         channels: Vec::new(),
         http: http.clone(),
-        timing: Timing::default(),
+        timing: timing.clone(),
         random: None,
     });
     let metadata = asking.get_protected_resource_metadata().await;
@@ -310,10 +317,11 @@ async fn served_at(gateway: &str, http: &reqwest::Client) -> Result<String, Stri
 async fn confirm_gateway(
     gateway: &str,
     http: &reqwest::Client,
+    timing: &TransportTiming,
     root: &Path,
     domain: &str,
 ) -> Result<(), String> {
-    let served = served_at(gateway, http).await?;
+    let served = served_at(gateway, http, timing).await?;
     let tree = kb_resource(domain);
     if served != tree {
         return Err(format!(
@@ -362,6 +370,7 @@ mod tests {
     use axum::http::header;
     use axum::routing::get;
     use std::path::Path;
+    use xynolog::timing::TransportTiming;
     use xynolog::types::{
         ProtectedResourceMetadata, ProtectedResourceMetadataBearerMethodsSupportedItem,
     };
@@ -407,6 +416,7 @@ mod tests {
         let confirmed = confirm_gateway(
             &origin,
             &http(),
+            &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
         )
@@ -420,6 +430,7 @@ mod tests {
         let refused = confirm_gateway(
             &origin,
             &http(),
+            &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
         )
@@ -438,6 +449,7 @@ mod tests {
         let refused = confirm_gateway(
             &origin,
             &http(),
+            &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
         )

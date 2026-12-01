@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Final, Literal, final
 
 from xynolog.http import KeyCredential, ServiceToken
-from xynolog.timing import MAX_RECONNECT_MS, RECONNECT_MS
+from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig, WorkerKnowledgeBaseHealth, WorkerKnowledgeBaseHealthState
 from xynolog_inference.interface import InferenceClient
 from xynolog_service.config import Refused
@@ -54,11 +54,18 @@ class KnowledgeBase:
     """One knowledge base the service serves, supervised: its state, what it says of itself, and its work, life after life.
 
     `confirmed` is told each time the knowledge base is confirmed.
+    `client_timing` and `transport_timing` are how long its agent's requests
+    wait; the wait before it is started again begins at the transports'
+    `reconnect_ms`.
     """
 
-    def __init__(self, served: Served, *, confirmed: Callable[[], None]) -> None:
+    def __init__(
+        self, served: Served, *, confirmed: Callable[[], None], client_timing: ClientTiming, transport_timing: TransportTiming
+    ) -> None:
         self._served: Final = served
         self._confirmed: Final = confirmed
+        self._client_timing: Final = client_timing
+        self._transport_timing: Final = transport_timing
         self._state: WorkerKnowledgeBaseHealthState = "starting"
         self._agent: AgentWorker | None = None
         """The agent at work there, once it is confirmed and for as long as it works."""
@@ -80,21 +87,28 @@ class KnowledgeBase:
         classifies is raised.
         """
         entry = self._served.entry
-        wait_ms = RECONNECT_MS
+        reconnect_ms = self._transport_timing.reconnect_ms
+        wait_ms = reconnect_ms
         while True:
             LOG.info(
                 "Starting the agent",
                 extra={"domain": entry.domain, "baseUrl": entry.gateway_url, "engines": [engine_of(engine) for engine in entry.engines]},
             )
             # Each life signs in afresh: nothing of the last one's account is kept.
-            agent = AgentWorker(entry, self._served.clients, service=ServiceToken(self._served.credential))
+            agent = AgentWorker(
+                entry,
+                self._served.clients,
+                service=ServiceToken(self._served.credential, timing=self._transport_timing),
+                client_timing=self._client_timing,
+                transport_timing=self._transport_timing,
+            )
             try:
                 async with agent:
                     if not await agent.open(told_to_stop):
                         return
                     LOG.info("Knowledge base confirmed", extra={"domain": entry.domain, "did": agent.did})
                     self._agent, self._state = agent, "working"
-                    wait_ms = RECONNECT_MS
+                    wait_ms = reconnect_ms
                     self._confirmed()
                     await agent.work()
                 # Its work returns only when it was stopped.
@@ -121,11 +135,14 @@ class KnowledgeBase:
 
 @final
 class KnowledgeBases:
-    """Every knowledge base of the document, at work at once, in its order."""
+    """Every knowledge base of the document, at work at once, in its order, each with `client_timing` and `transport_timing`."""
 
-    def __init__(self, served: Sequence[Served]) -> None:
+    def __init__(self, served: Sequence[Served], *, client_timing: ClientTiming, transport_timing: TransportTiming) -> None:
         self._first_confirmed: Final = asyncio.Event()
-        self._each: Final = tuple(KnowledgeBase(one, confirmed=self._first_confirmed.set) for one in served)
+        self._each: Final = tuple(
+            KnowledgeBase(one, confirmed=self._first_confirmed.set, client_timing=client_timing, transport_timing=transport_timing)
+            for one in served
+        )
 
     @property
     def each(self) -> tuple[KnowledgeBase, ...]:

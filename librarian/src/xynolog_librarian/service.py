@@ -52,6 +52,7 @@ from xynolog.operations import (
     MATCH_RESOURCES_REQUESTED,
     MATCH_SEARCH_REQUESTED,
 )
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.transport import ContentTransport
 from xynolog.types import AnchoredTextAnswer, LibrarianConfig, LibrarianEngineConfig
 from xynolog_graph.factory import create_graph_reader
@@ -198,14 +199,19 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
     for told in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(told, told_to_stop.set)
 
-    account = ServiceToken(started.credential)
+    # The document sets no timing: the protocol's table bounds every request.
+    client_timing = ClientTiming()
+    transport_timing = TransportTiming()
+    account = ServiceToken(started.credential, timing=transport_timing)
 
-    async with AgentToken(config.gateway_url, service=account) as agent:
+    async with AgentToken(config.gateway_url, service=account, timing=transport_timing) as agent:
         LOG.info("Agent ready", extra={"did": agent.did})
         # Neither store is reached before the knowledge base says it is the one the document names.
         kb = kb_did(config.kb.domain)
-        async with HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS) as asking:
-            if not await confirmed(Bus(asking), config.kb.domain, told_to_stop):
+        async with HttpTransport(
+            config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS, timing=transport_timing
+        ) as asking:
+            if not await confirmed(Bus(asking, client_timing), config.kb.domain, told_to_stop):
                 LOG.info("Shutting down")
                 return
         LOG.info("Knowledge base confirmed", extra={"kb": kb})
@@ -216,10 +222,12 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
             LOG.info("Vector index ready", extra={"type": config.vectors.type})
             async with (
                 Archivist(SERVICE, host=config.archivist.host, port=config.archivist.port, account=account) as content,
-                HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS) as transport,
+                HttpTransport(
+                    config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS, timing=transport_timing
+                ) as transport,
                 Librarian(
-                    record=BusRecord(Bus(transport)),
-                    profiles=BusProfiles(Bus(transport)),
+                    record=BusRecord(Bus(transport, client_timing)),
+                    profiles=BusProfiles(Bus(transport, client_timing)),
                     graph=started.graph,
                     vectors=started.vectors,
                     embedding=started.embedding,
@@ -236,6 +244,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
                     settle_within=config.gather.settle_timeout_ms / 1000,
                     semantic_floor=config.search.semantic_floor,
                     transport=transport,
+                    timing=client_timing,
                 ),
             ):
                 LOG.info("Taking requests", extra={"channels": len(CHANNELS)})

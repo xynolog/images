@@ -354,7 +354,8 @@
               "xynolog-service": "unlimited",
               "xynolog-worker": "unlimited"
             }
-          }
+          },
+          "streamLeaseSeconds": 30
         }
       }
     },
@@ -1147,6 +1148,54 @@
           "@type"
         ]
       },
+      "AnchorRect": {
+        "type": "object",
+        "description": "Where a clicked annotation's element is on the viewer's screen: its rectangle in viewport pixels, as a DOM rectangle states it. A viewer's own geometry: it rides a viewer's local frames, and a frame another participant's screen receives carries none.",
+        "properties": {
+          "x": {
+            "type": "number",
+            "description": "The rectangle's horizontal origin."
+          },
+          "y": {
+            "type": "number",
+            "description": "The rectangle's vertical origin."
+          },
+          "width": {
+            "type": "number",
+            "description": "The rectangle's width."
+          },
+          "height": {
+            "type": "number",
+            "description": "The rectangle's height."
+          },
+          "top": {
+            "type": "number",
+            "description": "The rectangle's top edge."
+          },
+          "right": {
+            "type": "number",
+            "description": "The rectangle's right edge."
+          },
+          "bottom": {
+            "type": "number",
+            "description": "The rectangle's bottom edge."
+          },
+          "left": {
+            "type": "number",
+            "description": "The rectangle's left edge."
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "top",
+          "right",
+          "bottom",
+          "left"
+        ]
+      },
       "AnchoredText": {
         "type": "object",
         "description": "Text paired with the geometry that indexes it — the minimum needed to turn a range of the text, two offsets counted in Unicode code points, into a selection, or a rectangle into a quote. Whole-resource: a producer iterates page by page, but every consumer wants one map.",
@@ -1572,6 +1621,11 @@
           "annotationId"
         ]
       },
+      "Binary": {
+        "type": "string",
+        "format": "binary",
+        "description": "Bytes held whole: all of them at once, read as often as wanted."
+      },
       "BindBodyOperation": {
         "type": "object",
         "description": "One edit to a linking annotation's body list: add or remove a body item, or replace an existing one.",
@@ -1821,6 +1875,9 @@
         "properties": {
           "annotationId": {
             "$ref": "#/components/schemas/AnnotationId"
+          },
+          "anchorRect": {
+            "$ref": "#/components/schemas/AnchorRect"
           }
         },
         "required": [
@@ -1881,9 +1938,11 @@
       },
       "BrowseDirectoryResultResponse": {
         "type": "object",
+        "description": "A listing of a directory of the working tree, as the Archivist answers `browse:directory-requested` with it (contract/ARCHIVIST.md).",
         "properties": {
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "The directory path that was listed, relative to project root"
           },
           "entries": {
             "type": "array",
@@ -1895,7 +1954,8 @@
         "required": [
           "path",
           "entries"
-        ]
+        ],
+        "additionalProperties": false
       },
       "BrowseEnginesRequest": {
         "type": "object",
@@ -2002,26 +2062,6 @@
           "url"
         ]
       },
-      "BrowseFilesResponse": {
-        "type": "object",
-        "required": [
-          "path",
-          "entries"
-        ],
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "The directory path that was listed, relative to project root"
-          },
-          "entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DirectoryEntry"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "BrowseKbRequest": {
         "type": "object",
         "description": "Request for the knowledge base's description of itself",
@@ -2066,6 +2106,9 @@
           },
           "motivation": {
             "$ref": "#/components/schemas/Motivation"
+          },
+          "anchorRect": {
+            "$ref": "#/components/schemas/AnchorRect"
           }
         },
         "required": [
@@ -2233,11 +2276,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "default": 0,
             "description": "How many of the resources the filters admit are passed over before the page begins."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
+            "default": 50,
             "description": "The most resources a page has."
           }
         }
@@ -2768,14 +2813,12 @@
           },
           "port": {
             "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
             "description": "Local TCP port of the KB's API (the gateway port for a local stack; the allocated forward port for a codespace stack)"
           },
           "placement": {
-            "type": "string",
-            "enum": [
-              "local",
-              "codespace"
-            ],
+            "$ref": "#/components/schemas/KbPlacement",
             "description": "Where the stack actually runs. \"local\": containers on this machine. \"codespace\": a GitHub-hosted VM whose KB is port-forwarded here."
           },
           "repo": {
@@ -2843,17 +2886,7 @@
         "description": "An engine: an inference provider and a model, which software does a job or an actor's step with. An engine is not a principal: the principal that used one names it on each write it produced with it (`generator`). A person who does a job uses none.",
         "properties": {
           "provider": {
-            "type": "string",
-            "enum": [
-              "anthropic",
-              "google",
-              "llamacpp",
-              "ollama",
-              "openai",
-              "together",
-              "vllm"
-            ],
-            "description": "The inference provider: who serves the model. `anthropic`, `google`, `openai` and `together` are those companies' own APIs. `llamacpp`, `ollama` and `vllm` are servers a deployment runs or reaches, each named for the server's software."
+            "$ref": "#/components/schemas/InferenceProvider"
           },
           "model": {
             "type": "string",
@@ -3262,16 +3295,19 @@
         "properties": {
           "includeSourceContext": {
             "type": "boolean",
+            "default": true,
             "description": "Whether to include source context in the gathered result"
           },
           "includeTargetContext": {
             "type": "boolean",
+            "default": true,
             "description": "Whether to include target context in the gathered result"
           },
           "contextWindow": {
             "type": "integer",
             "minimum": 100,
             "maximum": 5000,
+            "default": 1000,
             "description": "How much of the text on each side of the annotation to include, counted in Unicode code points"
           }
         }
@@ -3801,14 +3837,7 @@
             "description": "Total number of annotations"
           },
           "motivation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Motivation"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "$ref": "#/components/schemas/Motivation",
             "description": "Motivation filter applied (if any)"
           }
         },
@@ -4172,6 +4201,19 @@
         },
         "required": [
           "response"
+        ]
+      },
+      "InferenceProvider": {
+        "type": "string",
+        "description": "The inference provider: who serves the model. `anthropic`, `google`, `openai` and `together` are those companies' own APIs. `llamacpp`, `ollama` and `vllm` are servers a deployment runs or reaches, each named for the server's software.",
+        "enum": [
+          "anthropic",
+          "google",
+          "llamacpp",
+          "ollama",
+          "openai",
+          "together",
+          "vllm"
         ]
       },
       "Job": {
@@ -5586,6 +5628,15 @@
         ],
         "additionalProperties": false
       },
+      "KbPlacement": {
+        "title": "KbPlacement",
+        "type": "string",
+        "description": "Where a knowledge base's stack runs: on this machine (local), or in a GitHub codespace whose knowledge base is forwarded here (codespace).",
+        "enum": [
+          "local",
+          "codespace"
+        ]
+      },
       "KbRead": {
         "type": "object",
         "description": "When a knowledge base last described itself, and what it said beyond its name. A client shows it as current only while a session to the knowledge base is live, and as of `at` otherwise.",
@@ -5819,7 +5870,7 @@
           "json",
           "simple"
         ],
-        "description": "How each log line is written to stdout: `json`, one JSON object per line carrying the active trace's `trace_id` and `span_id`; or `simple`, `<timestamp> [<LEVEL>] <message>` followed by any metadata as JSON."
+        "description": "How each log line is written to stdout (service-telemetry/log-lines.json): `json`, one JSON object per line; or `simple`, a line of words followed by any metadata as JSON."
       },
       "LogLevel": {
         "type": "string",
@@ -6378,12 +6429,14 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "default": 0,
             "description": "How many of the resources the search finds are passed over before the page begins."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
             "maximum": 200,
+            "default": 50,
             "description": "The most resources a page has."
           }
         },
@@ -6489,6 +6542,7 @@
           },
           "useSemanticScoring": {
             "type": "boolean",
+            "default": true,
             "description": "Enable semantic similarity scoring in addition to keyword matching"
           }
         },
@@ -7366,9 +7420,8 @@
             "description": "Human-readable resource name"
           },
           "file": {
-            "type": "string",
-            "format": "binary",
-            "description": "Binary content"
+            "$ref": "#/components/schemas/Binary",
+            "description": "The bytes, as the part carries them."
           },
           "format": {
             "type": "string",
@@ -8705,13 +8758,13 @@
           "refusalBurst": 100,
           "refusalHolders": 1024
         },
-        "description": "`Authorization: Bearer <JWT>` — the scheme name in any case (RFC 7235); a header naming another scheme, or none, carries no credential, and nor does a cookie.\n\n**The issuer's token.** People and agents alike sign in at the knowledge base's trusted issuer (`identity.issuer` in the gateway's configuration document), and the token it mints is their bearer here. Signed RS256 by a key the issuer publishes at the `jwks_uri` its `/.well-known/openid-configuration` names. The gateway fetches that key set when it holds none, when the one it holds is `x-xynolog-limits.keySetMaxAgeSeconds` old, and for a `kid` the set does not have once the set is `keyRefetchCooldownSeconds` old. A fetch is given `keyFetchDeadlineSeconds`, discovery included; one that fails is not tried again for `keyRefetchCooldownSeconds`, and requests that need the keys meanwhile share the one fetch or its failure. With no usable set, a token is refused. `iss` must equal the configured issuer exactly. `aud` must contain this knowledge base's resource identifier: its did:web resolved to an https URL, the value `/.well-known/oauth-protected-resource` publishes as `resource`. Expired, not-yet-valid or wrongly signed tokens are refused. The holder is named by the subject its issuer asserted, the value of the claim `identity.subjectClaim` selects, which must be a non-empty string, percent-encoded, under the knowledge base's `site.domain`: `did:web:<domain>:agents:<subject>` when the token's `kind` claim is `agent`, which the issuer stamps on every agent's account and no person's, and `did:web:<domain>:users:<subject>` otherwise. `email` is optional; when present, `email_verified: false` is refused. `name` and `picture` are displayed when present. Capabilities ride a flat `roles` array: `xynolog-service` marks a service's account, and `xynolog-worker` grants the right to claim jobs. A token whose claims do not make a `UserId` names no principal and is refused. Whatever route it reaches, the verified holder's DID is what `POST /bus/emit` stamps as `_userId`, and the token's `roles` what it stamps as `_roles`. How every name here is formed — the encoding exactly, with cases — is specs/src/principals/cases.json.\n\n**Refused requests.** A request whose credential is refused is counted against the holder its token names, read without verifying it: the claim the gateway names a holder by, `identity.subjectClaim`, of a token naming the trusted issuer as its `iss`. A request with no token, or with one that names another issuer or no holder, is counted in one count shared by every such request. Each holder may have `x-xynolog-limits.refusalBurst` requests refused at once, and `refusalsPerSecond` after, per gateway process; past that, a refused request is answered 429 with the `LimitRefusal` code `refusal-rate` and a `Retry-After` in place of its 401. A token that verifies is never counted and never limited, whatever its holder's count, so naming another's holder in a forged token cannot lock them out; and the roles a refused token claims are not read. The gateway counts at most `refusalHolders` holders, and drops the one it began counting first to count another."
+        "description": "`Authorization: Bearer <JWT>` — the scheme name in any case (RFC 7235); a header naming another scheme, or none, carries no credential, and nor does a cookie.\n\n**The issuer's token.** People and agents alike sign in at the knowledge base's trusted issuer (`identity.issuer` in the gateway's configuration document), and the token it mints is their bearer here. Signed RS256 by a key the issuer publishes at the `jwks_uri` its `/.well-known/openid-configuration` names. The gateway fetches that key set when it holds none, when the one it holds is `x-xynolog-limits.keySetMaxAgeSeconds` old, and for a `kid` the set does not have once the set is `keyRefetchCooldownSeconds` old. A fetch is given `keyFetchDeadlineSeconds`, discovery included; one that fails is not tried again for `keyRefetchCooldownSeconds`, and requests that need the keys meanwhile share the one fetch or its failure. With no usable set, a token is refused. `iss` must equal the configured issuer exactly. `aud` must contain this knowledge base's resource identifier: its did:web resolved to an https URL, the value `/.well-known/oauth-protected-resource` publishes as `resource`. Expired, not-yet-valid or wrongly signed tokens are refused. The holder is named by the subject its issuer asserted, the value of the claim `identity.subjectClaim` selects, which must be a non-empty string, percent-encoded, under the knowledge base's `site.domain`: `did:web:<domain>:agents:<subject>` when the token's `kind` claim is `agent`, which the issuer stamps on every agent's account and no person's, and `did:web:<domain>:users:<subject>` otherwise. `email` is optional; when present, `email_verified: false` is refused. `name` and `picture` are displayed when present. Capabilities ride a flat `roles` array: `xynolog-service` marks a service's account, and `xynolog-worker` grants the right to claim jobs. specs/src/principals/roles.json states the claims and the roles. A token whose claims do not make a `UserId` names no principal and is refused. Whatever route it reaches, the verified holder's DID is what `POST /bus/emit` stamps as `_userId`, and the token's `roles` what it stamps as `_roles`. How every name here is formed — the encoding exactly, with cases — is specs/src/principals/cases.json.\n\n**Refused requests.** A request whose credential is refused is counted against the holder its token names, read without verifying it: the claim the gateway names a holder by, `identity.subjectClaim`, of a token naming the trusted issuer as its `iss`. A request with no token, or with one that names another issuer or no holder, is counted in one count shared by every such request. Each holder may have `x-xynolog-limits.refusalBurst` requests refused at once, and `refusalsPerSecond` after, per gateway process; past that, a refused request is answered 429 with the `LimitRefusal` code `refusal-rate` and a `Retry-After` in place of its 401. A token that verifies is never counted and never limited, whatever its holder's count, so naming another's holder in a forged token cannot lock them out; and the roles a refused token claims are not read. The gateway counts at most `refusalHolders` holders, and drops the one it began counting first to count another."
       },
       "mediaToken": {
         "type": "apiKey",
         "in": "query",
         "name": "token",
-        "description": "A media token from `POST /api/tokens/media`: HS256 under the gateway's own key ring (`JWT_SECRET`), which signs nothing else, naming the knowledge base whose gateway minted it and one of its resources (`purpose: \"media\"`, `iss: <the domain the gateway's document names>`, `sub: <resourceId>`) and valid for five minutes. Accepted only by `GET /api/resources/{id}` of that knowledge base's gateway, and only for the resource it names: a gateway sharing the ring but serving another knowledge base refuses it — for `<img>`, PDF.js and download links, which cannot send a header."
+        "description": "A media token from `POST /api/tokens/media`, as gateway/media-token.json states it: signed by the gateway's own key ring (`JWT_SECRET`), which signs nothing else, naming the knowledge base whose gateway minted it and one of its resources. Accepted only by `GET /api/resources/{id}` of that knowledge base's gateway, and only for the resource it names: a gateway sharing the ring but serving another knowledge base refuses it — for `<img>`, PDF.js and download links, which cannot send a header."
       }
     }
   }

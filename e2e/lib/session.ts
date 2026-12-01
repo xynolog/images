@@ -33,6 +33,7 @@ import {
   completeAuthorization,
   httpKb,
 } from '@xynolog/sdk';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 
 /** Registered for every Browser origin at the issuer; nothing needs to answer here. */
 const CALLBACK = 'http://localhost:3000/en/auth/callback';
@@ -56,6 +57,7 @@ export async function sessionFor(opts: {
   const authorizationUrl = await beginAuthorization(
     { target: endpoint, redirectUri: CALLBACK },
     storage,
+    DEFAULT_TRANSPORT_TIMING,
   );
 
   const browser = await chromium.launch();
@@ -97,7 +99,11 @@ export async function sessionFor(opts: {
     await browser.close();
   }
 
-  const { pending, tokens } = await completeAuthorization(callbackUrl, storage);
+  const { pending, tokens } = await completeAuthorization(
+    callbackUrl,
+    storage,
+    DEFAULT_TRANSPORT_TIMING,
+  );
   const kept = new MemorySignIn({
     access: tokens.access,
     refresh: tokens.refresh,
@@ -116,5 +122,7 @@ export async function sessionFor(opts: {
       protocol: endpoint.protocol,
     }),
     kept,
+    clientTiming: DEFAULT_CLIENT_TIMING,
+    transportTiming: DEFAULT_TRANSPORT_TIMING,
   });
 }

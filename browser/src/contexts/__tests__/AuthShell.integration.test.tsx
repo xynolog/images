@@ -28,6 +28,7 @@ import { MemoryRouter } from 'react-router';
 import { XynologProvider, TranslationProvider, WebBrowserStorage } from '@xynolog/react-ui';
 import { englishTranslationManager } from '@xynolog/react-ui/test-utils';
 import { XynologBrowser, createHttpSessionFactory } from '@xynolog/sdk';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 import en from '@xynolog/react-ui/translations/en';
 
 // The shell is mounted under react-ui's own English, and the copy is read
@@ -93,7 +94,9 @@ function seedSession(access: string, refresh: string) {
 function renderShell(children: React.ReactNode) {
   const browser = new XynologBrowser({
     storage: new WebBrowserStorage(),
-    sessionFactory: createHttpSessionFactory(),
+    sessionFactory: createHttpSessionFactory({ clientTiming: DEFAULT_CLIENT_TIMING, transportTiming: DEFAULT_TRANSPORT_TIMING }),
+    clientTiming: DEFAULT_CLIENT_TIMING,
+    transportTiming: DEFAULT_TRANSPORT_TIMING,
   });
   return {
     browser,

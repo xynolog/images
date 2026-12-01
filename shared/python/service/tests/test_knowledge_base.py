@@ -10,6 +10,7 @@ from aio import pass_time, run, under_way
 from pydantic import JsonValue
 from xynolog.bus import Bus
 from xynolog.testing import FaultyTransport
+from xynolog.timing import ClientTiming
 
 from xynolog_service.config import Refused
 from xynolog_service.knowledge_base import CONFIRMING_CHANNELS, Unanswered, confirmed
@@ -32,7 +33,7 @@ class Archivist:
         self.asked = 0
         self.transport: Final = FaultyTransport(channels=CONFIRMING_CHANNELS, make_response=self._answer)
         self.transport.refuse_when(self._refuse)
-        self.bus: Final = Bus(self.transport)
+        self.bus: Final = Bus(self.transport, ClientTiming())
 
     def _refuse(self, operation: str, payload: Mapping[str, JsonValue]) -> Mapping[str, JsonValue] | None:
         assert operation == _OPERATION

@@ -38,14 +38,13 @@ answers, which would reach it while it could not.
 import asyncio
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
-from datetime import datetime
 from types import TracebackType
-from typing import Final, Self, final, overload
+from typing import Final, Self, final
 
 from pydantic import JsonValue
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PRINCIPAL_PROFILE
-from xynolog.claims import JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS, ClaimRefusal, Claims
+from xynolog.claims import JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS, Claims
 from xynolog.client import XynologClient
 from xynolog.errors import XynologError
 from xynolog.http import AgentToken, HttpTransport, ServiceToken
@@ -54,15 +53,17 @@ from xynolog.identity import kb_did
 from xynolog.model import written
 from xynolog.operations import BROWSE_RESOURCE_REQUESTED, JOB_LIMITS_REQUESTED
 from xynolog.retry import REFRESH, RetryFacts
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.transport import Transport
 from xynolog.types import (
     Agent,
     AgentSoftware,
+    ClaimOptions,
+    ClaimRefusal,
     JobFilter,
     PrincipalProfileCommand,
     WorkerEngineConfig,
     WorkerEngineHealth,
-    WorkerEngineHealthActiveJob,
     WorkerKnowledgeBaseConfig,
     WorkerKnowledgeBaseHealth,
 )
@@ -113,15 +114,6 @@ def _signing_in_failed(failure: XynologError) -> KnowledgeBaseRefused | Knowledg
     return KnowledgeBaseRefused(said)
 
 
-@overload
-def _instant(at: datetime) -> str: ...
-@overload
-def _instant(at: None) -> None: ...
-def _instant(at: datetime | None) -> str | None:
-    """A moment as the health endpoint says one: to the millisecond, in UTC."""
-    return None if at is None else at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
 def engine_of(entry: WorkerEngineConfig) -> dict[str, JsonValue]:
     """An engine as the log says one: its provider and model, and the jobs the agent does with it, as a claim states them."""
     return {"provider": entry.engine.provider, "model": entry.engine.model, "jobs": [written(accepted) for accepted in entry.jobs]}
@@ -165,8 +157,8 @@ async def watch_for_a_stall(claims: Claims) -> None:
     """
     async for stall in claims.stalled():
         raise KnowledgeBaseTrouble(
-            f"the job {stall.job_id} ({stall.job_type}), held since {_instant(stall.held_since)}, has shown no activity "
-            f"since {_instant(stall.last_activity_at)}: {stall.silent_for_ms} ms, past {stall.threshold_ms} ms"
+            f"the job {stall.job_id} ({stall.job_type}), held since {stall.held_since}, has shown no activity "
+            f"since {stall.last_activity_at}: {stall.silent_for_ms} ms, past {stall.threshold_ms} ms"
         )
 
 
@@ -187,20 +179,7 @@ class EngineAtWork:
 
     def health(self) -> WorkerEngineHealth:
         """What the engine says of itself to the health endpoint: which it is, the jobs it does, and what its claims say of themselves."""
-        said = self._claims.vitals()
-        active = said.active_job
-        return WorkerEngineHealth(
-            engine=self._entry.engine,
-            jobs=self._entry.jobs,
-            last_queued_event_at=_instant(said.last_queued_event_at),
-            last_claim_at=_instant(said.last_claim_at),
-            last_finished_at=_instant(said.last_finished_at),
-            last_activity_at=_instant(said.last_activity_at),
-            active_job=None
-            if active is None
-            else WorkerEngineHealthActiveJob(job_id=active.job_id, type=active.job_type, since=_instant(active.since)),
-            jobs_completed=said.jobs_completed,
-        )
+        return WorkerEngineHealth(engine=self._entry.engine, jobs=self._entry.jobs, **dict(self._claims.vitals()))
 
     async def work(self, client: XynologClient[Transport], agent: UserId) -> None:
         """Claim the engine's jobs and run each, one at a time, until it is stopped.
@@ -246,7 +225,9 @@ class AgentWorker:
 
     `knowledge_base` is its entry of the document, and `clients` the client of
     each of its engines' providers and models, in the entry's order. `service`
-    is the account the agent signs in as there.
+    is the account the agent signs in as there. `client_timing` and
+    `transport_timing` are how long its client's and its transports' requests
+    wait.
 
     Signing in opens no stream. `open` confirms the knowledge base, opens the
     agent's stream and says what the agent is called there: the stream, the
@@ -254,10 +235,20 @@ class AgentWorker:
     out, which ends each engine's claiming first and so fails a job still held.
     """
 
-    def __init__(self, knowledge_base: WorkerKnowledgeBaseConfig, clients: Sequence[InferenceClient], *, service: ServiceToken) -> None:
+    def __init__(
+        self,
+        knowledge_base: WorkerKnowledgeBaseConfig,
+        clients: Sequence[InferenceClient],
+        *,
+        service: ServiceToken,
+        client_timing: ClientTiming,
+        transport_timing: TransportTiming,
+    ) -> None:
         self._knowledge_base: Final = knowledge_base
         self._engines: Final = tuple(zip(knowledge_base.engines, clients, strict=True))
         self._service: Final = service
+        self._client_timing: Final = client_timing
+        self._transport_timing: Final = transport_timing
         self._held: Final = AsyncExitStack()
         self._token: AgentToken | None = None
         self._opened: tuple[XynologClient[HttpTransport], tuple[EngineAtWork, ...]] | None = None
@@ -265,7 +256,9 @@ class AgentWorker:
     async def __aenter__(self) -> Self:
         """Sign in. Raises `KnowledgeBaseRefused` or `KnowledgeBaseTrouble` where the issuer or the gateway did not have it so."""
         try:
-            self._token = await self._held.enter_async_context(AgentToken(self._knowledge_base.gateway_url, service=self._service))
+            self._token = await self._held.enter_async_context(
+                AgentToken(self._knowledge_base.gateway_url, service=self._service, timing=self._transport_timing)
+            )
         except XynologError as unsigned:
             raise _signing_in_failed(unsigned) from None
         return self
@@ -296,25 +289,27 @@ class AgentWorker:
         token = self._signed_in()
         knowledge_base = self._knowledge_base
         gateway, bearer, refresher = knowledge_base.gateway_url, token.token, token.refresh
-        async with HttpTransport(gateway, token=bearer, refresher=refresher, channels=CONFIRMING_CHANNELS) as asking:
+        async with HttpTransport(
+            gateway, token=bearer, refresher=refresher, channels=CONFIRMING_CHANNELS, timing=self._transport_timing
+        ) as asking:
             try:
-                if not await confirmed(Bus(asking), knowledge_base.domain, stopping):
+                if not await confirmed(Bus(asking, self._client_timing), knowledge_base.domain, stopping):
                     return False
             except Unanswered as unanswered:
                 raise KnowledgeBaseTrouble(str(unanswered)) from None
             except Refused as refused:
                 raise KnowledgeBaseRefused(str(refused)) from None
         transport = await self._held.enter_async_context(
-            HttpTransport(gateway, token=bearer, refresher=refresher, channels=WORKER_CHANNELS)
+            HttpTransport(gateway, token=bearer, refresher=refresher, channels=WORKER_CHANNELS, timing=self._transport_timing)
         )
-        client = await self._held.enter_async_context(XynologClient(transport, transport.content, transport))
+        client = await self._held.enter_async_context(XynologClient(transport, transport.content, transport, timing=self._client_timing))
         try:
             await client.wire.emit(PRINCIPAL_PROFILE, PrincipalProfileCommand(name=knowledge_base.identity.client_id))
         except XynologError as unsaid:
             raise KnowledgeBaseTrouble(f"what the agent is called could not be said there: {words_of(unsaid)}") from None
         engines: list[EngineAtWork] = []
         for entry, inference in self._engines:
-            claims = await self._held.enter_async_context(client.job.claim(entry.jobs))
+            claims = await self._held.enter_async_context(client.job.claim(ClaimOptions(accepts=entry.jobs)))
             engines.append(EngineAtWork(entry, inference, claims, domain=knowledge_base.domain))
         self._opened = (client, tuple(engines))
         return True

@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::{Channel, PrincipalProfile};
-use xynolog::transport::TraceCarrier;
+use xynolog::types::TraceCarrier;
 use xynolog::types::{BusEmitAccepted, BusEmitRequest, CommandErrorCode, LimitRefusalCode};
 use xynolog_core::spec::spec;
 use xynolog_observability::logging;
@@ -41,7 +41,7 @@ pub fn envelope(correlation_id: Option<&str>) -> Option<Meta> {
     if let Some(TraceCarrier {
         traceparent,
         tracestate,
-    }) = xynolog_telemetry::active_trace()
+    }) = xynolog::trace::active_trace()
     {
         meta.insert("traceparent".to_owned(), traceparent);
         if let Some(state) = tracestate {
@@ -93,7 +93,7 @@ pub async fn emit(
     let key = idempotency_key(&headers, &limits::limits().emit_key_length)?;
     let request = json_body(body, OPERATION).await?;
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let parent = xynolog_telemetry::continued(get("traceparent"), get("tracestate"));
+    let parent = xynolog::trace::continued(get("traceparent"), get("tracestate"));
     // The emit runs as a task of its own once its key is in hand: it owns what it reads.
     let (owner, emitter) = (app.clone(), principal.clone());
     Ok(app
