@@ -18,9 +18,9 @@ const MEDIA_TOKEN_SECONDS: u64 = 5 * 60;
 
 pub struct KeyRing {
     /// The first key: the one that signs.
-    signing: String,
-    /// The keys after it, which only verify.
-    older: Vec<String>,
+    signing: EncodingKey,
+    /// Every key, the signing one first: each verifies.
+    verifying: Vec<DecodingKey>,
     /// The domain of the knowledge base the gateway serves: the `iss` of every
     /// media token it mints, and of every one it accepts.
     domain: String,
@@ -71,23 +71,24 @@ fn now() -> u64 {
 impl KeyRing {
     /// The ring of `keys`, the first signing, or why there is none.
     pub fn new(keys: Vec<String>, domain: String) -> Result<KeyRing, String> {
-        let mut keys = keys.into_iter();
-        let signing = keys
-            .next()
+        let refused = |error: jsonwebtoken::errors::Error| {
+            format!("JWT_SECRET holds a key that cannot sign: {error}")
+        };
+        let first = keys
+            .first()
             .ok_or_else(|| "JWT_SECRET is empty".to_owned())?;
         Ok(KeyRing {
-            signing,
-            older: keys.collect(),
+            signing: EncodingKey::from_secret(first.as_bytes()).map_err(refused)?,
+            verifying: keys
+                .iter()
+                .map(|key| DecodingKey::from_secret(key.as_bytes()).map_err(refused))
+                .collect::<Result<_, _>>()?,
             domain,
         })
     }
 
     fn sign(&self, claims: &impl Serialize) -> Result<String, jsonwebtoken::errors::Error> {
-        encode(
-            &Header::new(Algorithm::HS256),
-            claims,
-            &EncodingKey::from_secret(self.signing.as_bytes()),
-        )
+        encode(&Header::new(Algorithm::HS256), claims, &self.signing)
     }
 
     /// A token naming one resource of this knowledge base, for five minutes,
@@ -111,12 +112,8 @@ impl KeyRing {
         validation.validate_nbf = true;
         validation.validate_aud = false;
         validation.required_spec_claims = HashSet::new();
-        for key in std::iter::once(&self.signing).chain(&self.older) {
-            match decode::<Value>(
-                token,
-                &DecodingKey::from_secret(key.as_bytes()),
-                &validation,
-            ) {
+        for key in &self.verifying {
+            match decode::<Value>(token, key, &validation) {
                 Ok(data) => return Ok(data.claims),
                 Err(error) => match error.kind() {
                     ErrorKind::InvalidSignature => continue,
