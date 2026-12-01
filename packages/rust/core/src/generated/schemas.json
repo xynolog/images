@@ -125,6 +125,54 @@
         "@type"
       ]
     },
+    "AnchorRect": {
+      "type": "object",
+      "description": "Where a clicked annotation's element is on the viewer's screen: its rectangle in viewport pixels, as a DOM rectangle states it. A viewer's own geometry: it rides a viewer's local frames, and a frame another participant's screen receives carries none.",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "The rectangle's horizontal origin."
+        },
+        "y": {
+          "type": "number",
+          "description": "The rectangle's vertical origin."
+        },
+        "width": {
+          "type": "number",
+          "description": "The rectangle's width."
+        },
+        "height": {
+          "type": "number",
+          "description": "The rectangle's height."
+        },
+        "top": {
+          "type": "number",
+          "description": "The rectangle's top edge."
+        },
+        "right": {
+          "type": "number",
+          "description": "The rectangle's right edge."
+        },
+        "bottom": {
+          "type": "number",
+          "description": "The rectangle's bottom edge."
+        },
+        "left": {
+          "type": "number",
+          "description": "The rectangle's left edge."
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
     "AnchoredText": {
       "type": "object",
       "description": "Text paired with the geometry that indexes it — the minimum needed to turn a range of the text, two offsets counted in Unicode code points, into a selection, or a rectangle into a quote. Whole-resource: a producer iterates page by page, but every consumer wants one map.",
@@ -740,9 +788,17 @@
         "actors": {
           "type": "array",
           "items": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "stower",
+              "browser",
+              "cloneTokenManager"
+            ]
           },
-          "description": "The record actors this process hosts."
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "description": "The record actors this process hosts: each of the enum's, once, in the order the enum lists them."
         }
       },
       "required": [
@@ -894,6 +950,11 @@
       "required": [
         "annotationId"
       ]
+    },
+    "Binary": {
+      "type": "string",
+      "format": "binary",
+      "description": "Bytes held whole: all of them at once, read as often as wanted."
     },
     "BindBodyOperation": {
       "type": "object",
@@ -1144,6 +1205,9 @@
       "properties": {
         "annotationId": {
           "$ref": "#/definitions/AnnotationId"
+        },
+        "anchorRect": {
+          "$ref": "#/definitions/AnchorRect"
         }
       },
       "required": [
@@ -1204,9 +1268,11 @@
     },
     "BrowseDirectoryResultResponse": {
       "type": "object",
+      "description": "A listing of a directory of the working tree, as the Archivist answers `browse:directory-requested` with it (contract/ARCHIVIST.md).",
       "properties": {
         "path": {
-          "type": "string"
+          "type": "string",
+          "description": "The directory path that was listed, relative to project root"
         },
         "entries": {
           "type": "array",
@@ -1218,7 +1284,8 @@
       "required": [
         "path",
         "entries"
-      ]
+      ],
+      "additionalProperties": false
     },
     "BrowseEnginesRequest": {
       "type": "object",
@@ -1325,26 +1392,6 @@
         "url"
       ]
     },
-    "BrowseFilesResponse": {
-      "type": "object",
-      "required": [
-        "path",
-        "entries"
-      ],
-      "properties": {
-        "path": {
-          "type": "string",
-          "description": "The directory path that was listed, relative to project root"
-        },
-        "entries": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/DirectoryEntry"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
     "BrowseKbRequest": {
       "type": "object",
       "description": "Request for the knowledge base's description of itself",
@@ -1389,6 +1436,9 @@
         },
         "motivation": {
           "$ref": "#/definitions/Motivation"
+        },
+        "anchorRect": {
+          "$ref": "#/definitions/AnchorRect"
         }
       },
       "required": [
@@ -1556,11 +1606,13 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
+          "default": 0,
           "description": "How many of the resources the filters admit are passed over before the page begins."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
+          "default": 50,
           "description": "The most resources a page has."
         }
       }
@@ -1933,6 +1985,20 @@
       ],
       "additionalProperties": false
     },
+    "ConnectionState": {
+      "title": "ConnectionState",
+      "type": "string",
+      "description": "Where a client's stream is: one of the states of client/connection-states.json, which says what each means and where it moves.",
+      "enum": [
+        "initial",
+        "connecting",
+        "open",
+        "reconnecting",
+        "degraded",
+        "unauthenticated",
+        "closed"
+      ]
+    },
     "ContentFormat": {
       "type": "string",
       "description": "Content format as a MIME type, optionally with parameters. The base type (everything before the first ';') MUST be a SupportedMediaType; parameters such as charset are preserved as metadata. Semantic validation happens in code at the create/yield boundary — there is deliberately no pattern here, the vocabulary lives in SupportedMediaType. Examples: text/plain, text/plain; charset=iso-8859-1, text/markdown; charset=windows-1252, image/png, application/pdf",
@@ -2091,14 +2157,12 @@
         },
         "port": {
           "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
           "description": "Local TCP port of the KB's API (the gateway port for a local stack; the allocated forward port for a codespace stack)"
         },
         "placement": {
-          "type": "string",
-          "enum": [
-            "local",
-            "codespace"
-          ],
+          "$ref": "#/definitions/KbPlacement",
           "description": "Where the stack actually runs. \"local\": containers on this machine. \"codespace\": a GitHub-hosted VM whose KB is port-forwarded here."
         },
         "repo": {
@@ -2325,17 +2389,7 @@
       "description": "An engine: an inference provider and a model, which software does a job or an actor's step with. An engine is not a principal: the principal that used one names it on each write it produced with it (`generator`). A person who does a job uses none.",
       "properties": {
         "provider": {
-          "type": "string",
-          "enum": [
-            "anthropic",
-            "google",
-            "llamacpp",
-            "ollama",
-            "openai",
-            "together",
-            "vllm"
-          ],
-          "description": "The inference provider: who serves the model. `anthropic`, `google`, `openai` and `together` are those companies' own APIs. `llamacpp`, `ollama` and `vllm` are servers a deployment runs or reaches, each named for the server's software."
+          "$ref": "#/definitions/InferenceProvider"
         },
         "model": {
           "type": "string",
@@ -2658,6 +2712,44 @@
       },
       "additionalProperties": false
     },
+    "FollowerFollowing": {
+      "type": "object",
+      "description": "How far a follower of the record has followed it, as every follower says it at its health port (WEAVER.md § Health, SMELTER.md § Health).",
+      "properties": {
+        "sweep": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "done",
+            "due"
+          ],
+          "description": "The latest sweep's phase: `pending` before its stream first opens, `running`, `done`, or `due` where the record could not be listed and the sweep is tried again."
+        },
+        "stopped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources' logs a failed taking has stopped until the next sweep."
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many events it refused as recorded since it started."
+        },
+        "streamDrops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many times its stream has dropped since it started."
+        }
+      },
+      "required": [
+        "sweep",
+        "stopped",
+        "refused",
+        "streamDrops"
+      ],
+      "additionalProperties": false
+    },
     "FragmentSelector": {
       "type": "object",
       "description": "W3C Web Annotation FragmentSelector for media fragment identifiers (RFC 3778 for PDFs)",
@@ -2858,16 +2950,19 @@
       "properties": {
         "includeSourceContext": {
           "type": "boolean",
+          "default": true,
           "description": "Whether to include source context in the gathered result"
         },
         "includeTargetContext": {
           "type": "boolean",
+          "default": true,
           "description": "Whether to include target context in the gathered result"
         },
         "contextWindow": {
           "type": "integer",
           "minimum": 100,
           "maximum": 5000,
+          "default": 1000,
           "description": "How much of the text on each side of the annotation to include, counted in Unicode code points"
         }
       }
@@ -3397,14 +3492,7 @@
           "description": "Total number of annotations"
         },
         "motivation": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/Motivation"
-            },
-            {
-              "type": "null"
-            }
-          ],
+          "$ref": "#/definitions/Motivation",
           "description": "Motivation filter applied (if any)"
         }
       },
@@ -3794,6 +3882,19 @@
       },
       "required": [
         "response"
+      ]
+    },
+    "InferenceProvider": {
+      "type": "string",
+      "description": "The inference provider: who serves the model. `anthropic`, `google`, `openai` and `together` are those companies' own APIs. `llamacpp`, `ollama` and `vllm` are servers a deployment runs or reaches, each named for the server's software.",
+      "enum": [
+        "anthropic",
+        "google",
+        "llamacpp",
+        "ollama",
+        "openai",
+        "together",
+        "vllm"
       ]
     },
     "JanusGraphConfig": {
@@ -5197,6 +5298,11 @@
         "domain"
       ]
     },
+    "KbDid": {
+      "type": "string",
+      "pattern": "^did:web:\\S+$",
+      "description": "A knowledge base's DID: `did:web:` and its domain. No API states one as such, so it is no component."
+    },
     "KbEndpoint": {
       "description": "How a knowledge base is reached: a gateway over HTTP, or a knowledge base the host process has loaded. Told apart by `kind`. Only what builds a transport, or signs in at an issuer, reads it.",
       "oneOf": [
@@ -5236,6 +5342,15 @@
         "domain"
       ],
       "additionalProperties": false
+    },
+    "KbPlacement": {
+      "title": "KbPlacement",
+      "type": "string",
+      "description": "Where a knowledge base's stack runs: on this machine (local), or in a GitHub codespace whose knowledge base is forwarded here (codespace).",
+      "enum": [
+        "local",
+        "codespace"
+      ]
     },
     "KbRead": {
       "type": "object",
@@ -5480,6 +5595,41 @@
       ],
       "additionalProperties": false
     },
+    "LibrarianHealth": {
+      "type": "object",
+      "description": "The Librarian's health answer (LIBRARIAN.md § Health). Its port opens last, after it has begun to take requests from the bus, so a Librarian whose health answers is answering.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok"
+          ]
+        },
+        "kb": {
+          "$ref": "#/definitions/KbDid",
+          "description": "The DID of the knowledge base it serves: the one its document names, which that knowledge base said it is before the Librarian reached its stores."
+        },
+        "actors": {
+          "type": "array",
+          "description": "The two actors it runs, `matcher` and `gatherer`.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "matcher",
+              "gatherer"
+            ]
+          },
+          "uniqueItems": true,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "status",
+        "kb",
+        "actors"
+      ],
+      "additionalProperties": false
+    },
     "LimitRefusal": {
       "description": "An ErrorResponse that names, in `code`, the limit the request met.",
       "allOf": [
@@ -5597,7 +5747,7 @@
         "json",
         "simple"
       ],
-      "description": "How each log line is written to stdout: `json`, one JSON object per line carrying the active trace's `trace_id` and `span_id`; or `simple`, `<timestamp> [<LEVEL>] <message>` followed by any metadata as JSON."
+      "description": "How each log line is written to stdout (service-telemetry/log-lines.json): `json`, one JSON object per line; or `simple`, a line of words followed by any metadata as JSON."
     },
     "LogLevel": {
       "type": "string",
@@ -6156,12 +6306,14 @@
         "offset": {
           "type": "integer",
           "minimum": 0,
+          "default": 0,
           "description": "How many of the resources the search finds are passed over before the page begins."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 200,
+          "default": 50,
           "description": "The most resources a page has."
         }
       },
@@ -6267,6 +6419,7 @@
         },
         "useSemanticScoring": {
           "type": "boolean",
+          "default": true,
           "description": "Enable semantic similarity scoring in addition to keyword matching"
         }
       },
@@ -7331,9 +7484,8 @@
           "description": "Human-readable resource name"
         },
         "file": {
-          "type": "string",
-          "format": "binary",
-          "description": "Binary content"
+          "$ref": "#/definitions/Binary",
+          "description": "The bytes, as the part carries them."
         },
         "format": {
           "type": "string",
@@ -7667,6 +7819,27 @@
         "outcome"
       ]
     },
+    "SmelterChunking": {
+      "type": "object",
+      "description": "The two numbers a text is cut by before it is embedded, both in tokens, a token being taken as four code points.",
+      "properties": {
+        "chunkSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The size of a chunk."
+        },
+        "overlap": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How much of a chunk the next one repeats."
+        }
+      },
+      "required": [
+        "chunkSize",
+        "overlap"
+      ],
+      "additionalProperties": false
+    },
     "SmelterConfig": {
       "type": "object",
       "description": "Everything a Smelter reads at boot: nothing in it is defaulted by the Smelter. Whoever starts a Smelter writes it, from the knowledge base's stack documents, and the Smelter reads it from the path its `--config` flag names. This schema is the contract, and a Smelter needs no launcher. Started without `--config`, or with a path that names no file, the Smelter refuses to start and says which. No secret is a value here: an embedding provider's key is named by the environment variable that holds it, and the Smelter's own service account is `XYNOLOG_OIDC_CLIENT_ID` and `XYNOLOG_OIDC_CLIENT_SECRET` in its environment. A document that does not validate is refused at boot, naming each failing field.",
@@ -7694,25 +7867,7 @@
           "$ref": "#/definitions/VectorsConfig"
         },
         "chunking": {
-          "type": "object",
-          "description": "The two numbers a text is cut by before it is embedded, both in tokens, a token being taken as four code points.",
-          "properties": {
-            "chunkSize": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "The size of a chunk."
-            },
-            "overlap": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "How much of a chunk the next one repeats."
-            }
-          },
-          "required": [
-            "chunkSize",
-            "overlap"
-          ],
-          "additionalProperties": false
+          "$ref": "#/definitions/SmelterChunking"
         },
         "pdfsAtOnce": {
           "type": "integer",
@@ -7748,6 +7903,204 @@
         "port",
         "logLevel",
         "logFormat"
+      ],
+      "additionalProperties": false
+    },
+    "SmelterHealth": {
+      "type": "object",
+      "description": "The Smelter's health answer (SMELTER.md § Health): seven members, each from what the Smelter holds, for it asks nothing of the gateway, its embedding provider or its vector database to answer. `status` is `ok` whenever it answers, and says what else is so in the members beside it.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok"
+          ]
+        },
+        "kb": {
+          "$ref": "#/definitions/KbDid",
+          "description": "The DID of the knowledge base it serves: the one its settings name, which that knowledge base said it is before the Smelter reached its index."
+        },
+        "stream": {
+          "$ref": "#/definitions/ConnectionState",
+          "description": "The state of its own stream of the record, one of client/connection-states.json's. Events are delivered to it while it is `open`."
+        },
+        "following": {
+          "$ref": "#/definitions/FollowerFollowing",
+          "description": "How far it has followed the record. Its sweep is also `due` where its start's reconcile failed."
+        },
+        "eventsProcessed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many events it has applied since it started: events of the kinds that do something, and not refused. Neither an event taken as nothing nor the work of a reconcile or a rebuild is counted."
+        },
+        "reconcile": {
+          "type": "object",
+          "description": "How far the latest reconcile has got: the pass's `summary` when it is done, or its `error` when it failed.",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "done",
+                "failed"
+              ]
+            },
+            "summary": {
+              "$ref": "#/definitions/SmelterReconcileSummary",
+              "description": "What the pass came to."
+            },
+            "error": {
+              "type": "string",
+              "description": "Why it failed."
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "additionalProperties": false
+        },
+        "index": {
+          "type": "object",
+          "description": "What the Smelter holds its index to, and what this start did for that.",
+          "properties": {
+            "stamp": {
+              "type": "object",
+              "description": "The model and the cut it makes an index by.",
+              "properties": {
+                "embedding": {
+                  "type": "object",
+                  "description": "The embedding provider's kind and model.",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                "chunking": {
+                  "$ref": "#/definitions/SmelterChunking"
+                }
+              },
+              "required": [
+                "embedding",
+                "chunking"
+              ],
+              "additionalProperties": false
+            },
+            "madeAnew": {
+              "type": "boolean",
+              "description": "Whether this start made the index again, as it does where the index stated another stamp, or none."
+            }
+          },
+          "required": [
+            "stamp",
+            "madeAnew"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "status",
+        "kb",
+        "stream",
+        "following",
+        "eventsProcessed",
+        "reconcile",
+        "index"
+      ],
+      "additionalProperties": false
+    },
+    "SmelterReconcileSummary": {
+      "type": "object",
+      "description": "What a Smelter's reconcile came to (SMELTER.md § Reconcile), as its health reports a pass that is done (SmelterHealth's `reconcile.summary`). The first four add up to how many resources it set out to index, less any whose indexing was no longer wanted when its turn came.",
+      "properties": {
+        "resourcesEmbedded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources it set out to index were indexed."
+        },
+        "resourcesSkipped": {
+          "type": "object",
+          "description": "How many were skipped, by the reason each was skipped for: a reason `smelt:settled` carries (SmeltSettled).",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "resourcesUnavailable": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many could not be read."
+        },
+        "resourcesFailed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many failed."
+        },
+        "resourcesRestamped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources it planned to rewrite the entity types of."
+        },
+        "resourcesReanchored": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources it planned to derive the anchored text of again."
+        },
+        "resourceVectorsDeleted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources it planned to take out of the index."
+        },
+        "annotationsEmbedded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many annotations it planned to index."
+        },
+        "annotationsRestamped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many annotations it planned to rewrite the entity types of."
+        },
+        "annotationVectorsDeleted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many annotations it planned to take out of the index."
+        },
+        "resourcesEligible": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources of the catalog have text."
+        },
+        "resourcesIndexed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many resources have points when it ends."
+        }
+      },
+      "required": [
+        "resourcesEmbedded",
+        "resourcesSkipped",
+        "resourcesUnavailable",
+        "resourcesFailed",
+        "resourcesRestamped",
+        "resourcesReanchored",
+        "resourceVectorsDeleted",
+        "annotationsEmbedded",
+        "annotationsRestamped",
+        "annotationVectorsDeleted",
+        "resourcesEligible",
+        "resourcesIndexed"
       ],
       "additionalProperties": false
     },
@@ -8410,6 +8763,117 @@
       ],
       "additionalProperties": false
     },
+    "WeaverHealth": {
+      "type": "object",
+      "description": "The Weaver's health answer (WEAVER.md § Health). `status` is `ok` whenever the Weaver answers: it says nothing of whether the Weaver can reach the gateway or the graph.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok"
+          ]
+        },
+        "kb": {
+          "$ref": "#/definitions/KbDid",
+          "description": "The DID of the knowledge base it serves: the one its settings name, which that knowledge base said it is before the Weaver connected to the graph database."
+        },
+        "following": {
+          "$ref": "#/definitions/FollowerFollowing"
+        },
+        "reconcile": {
+          "type": "object",
+          "description": "How far the reconcile its first sweep is followed by has got (WEAVER.md § Reconcile): the pass's `summary` when it is done, or its `error` when it failed.",
+          "properties": {
+            "phase": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "done",
+                "failed"
+              ]
+            },
+            "summary": {
+              "type": "object",
+              "description": "What the pass found and did.",
+              "properties": {
+                "resourcesChecked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many resources it checked."
+                },
+                "divergent": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many of them were divergent: the graph held them otherwise than the record."
+                },
+                "healed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many divergent resources it rebuilt."
+                },
+                "healFailures": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many it did not heal, because the rebuild stopped at an event it could not apply."
+                },
+                "orphaned": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "How many orphaned views it found: resources the catalog lists and the record holds no events for. Each is counted, and not healed."
+                }
+              },
+              "required": [
+                "resourcesChecked",
+                "divergent",
+                "healed",
+                "healFailures",
+                "orphaned"
+              ],
+              "additionalProperties": false
+            },
+            "error": {
+              "type": "string",
+              "description": "Why it failed."
+            }
+          },
+          "required": [
+            "phase"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "status",
+        "kb",
+        "following",
+        "reconcile"
+      ],
+      "additionalProperties": false
+    },
+    "WorkerActiveJob": {
+      "type": "object",
+      "description": "The job an engine holds: which it is, of what type, and since when.",
+      "properties": {
+        "jobId": {
+          "$ref": "#/definitions/JobId"
+        },
+        "type": {
+          "$ref": "#/definitions/JobType"
+        },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was handed the job."
+        }
+      },
+      "required": [
+        "jobId",
+        "type",
+        "since"
+      ],
+      "additionalProperties": false
+    },
     "WorkerConfig": {
       "type": "object",
       "description": "Everything a worker reads at boot: nothing in it is defaulted by the worker. The launcher writes it for the machine's worker, from the knowledge bases on that worker's list: each local knowledge base as its start places it, from its stack documents, and each added by `xynolog worker kb add`, offered the engines of the local one it was added from. The worker reads it from the path its `--config` flag names (its image passes `/etc/xynolog/worker.json`). Whoever starts a worker another way writes the same document: this schema is the contract, and a worker needs no launcher. Started without `--config`, or with a path that names no file, the worker refuses to start and says which. No secret is a value here: a provider's key is named by the environment variable that holds it, and the key the worker signs in with at every knowledge base is `XYNOLOG_OIDC_CLIENT_KEY` in its environment, an RSA private key; each knowledge base names the client that holds its public half there. A document that does not validate is refused at boot, naming each failing field.",
@@ -8530,30 +8994,15 @@
           "description": "When it was last active, or null."
         },
         "activeJob": {
-          "type": [
-            "object",
-            "null"
-          ],
           "description": "The job it holds, or null.",
-          "properties": {
-            "jobId": {
-              "$ref": "#/definitions/JobId"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkerActiveJob"
             },
-            "type": {
-              "$ref": "#/definitions/JobType"
-            },
-            "since": {
-              "type": "string",
-              "format": "date-time",
-              "description": "When it was handed the job."
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "jobId",
-            "type",
-            "since"
-          ],
-          "additionalProperties": false
+          ]
         },
         "jobsCompleted": {
           "type": "integer",

@@ -15,7 +15,7 @@ use xynolog::channels::{
     YieldCreate, YieldCreated, YieldUpdate, YieldUpdated,
 };
 use xynolog::media_types::{AnchoringModel, capabilities_of};
-use xynolog::roles::WORKER_ROLE;
+use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog_archivist_record::agents::{Attribution, attribution};
 use xynolog_archivist_record::{Object, ids, log};
 
@@ -31,7 +31,7 @@ fn holds_worker_role(command: &Object) -> bool {
     command
         .get("_roles")
         .and_then(Value::as_array)
-        .is_some_and(|roles| roles.iter().any(|role| role == WORKER_ROLE))
+        .is_some_and(|roles| roles.iter().any(|role| role == XYNOLOG_WORKER_ROLE))
 }
 
 fn required<'a>(channel: &str, command: &'a Object, key: &str) -> Result<&'a str, Refusal> {

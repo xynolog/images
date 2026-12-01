@@ -15,12 +15,12 @@ serves every knowledge base on its list at once, each apart from the others.
 | Command | `python -P -m xynolog_worker --config /etc/xynolog/worker.json` |
 | Code | Python, in this directory: [`src/xynolog_worker`](src/xynolog_worker) |
 | Specification | [protocol/contract/WORKER-SERVICE.md](https://github.com/xynolog/protocol/blob/main/contract/WORKER-SERVICE.md) |
-| Judged by | [protocol/conformance/worker-service](https://github.com/xynolog/protocol/blob/main/conformance/worker-service/README.md) |
+| Judged by | [protocol/conformance/ocaml/worker_service](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/worker_service/README.md) |
 | Published | to no package index: the image only |
 
 What the worker does is written rule by rule in
 [WORKER-SERVICE.md](https://github.com/xynolog/protocol/blob/main/contract/WORKER-SERVICE.md), and the
-[worker-service conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/worker-service/README.md) holds an
+[worker-service conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/worker_service/README.md) holds an
 implementation to each rule. This page is the image, and how it is run.
 
 ## What it does

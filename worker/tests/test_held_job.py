@@ -18,7 +18,7 @@ from typing import Final
 
 import pytest
 from aio import run, turns
-from holding import EVERY_JOB, SOURCE, TEXT, Parties, answering, claimed, job, worked
+from holding import EVERY_JOB, SOURCE, TEXT, Parties, answering, claimed, failed_at_its_claim, job, worked
 from pydantic import JsonValue
 from standing_in import GENERATOR
 from xynolog.errors import TransportError
@@ -26,7 +26,15 @@ from xynolog.identifiers import ResourceId
 from xynolog.testing import ContentCall, GetAnchoredText, GetBinary, PutBinary
 from xynolog.timing import GENERATED_TEXT_ASKS_COUNT
 from xynolog.transport import Frame
-from xynolog.types import AnchoredTextAbsent, AnchoredTextAnswer, ExtractedText, ExtractionDeclined, GenerationJobParams, JobProgress
+from xynolog.types import (
+    AnchoredTextAbsent,
+    AnchoredTextAnswer,
+    ClaimOptions,
+    ExtractedText,
+    ExtractionDeclined,
+    GenerationJobParams,
+    JobProgress,
+)
 from xynolog.watched import Watched
 from xynolog_inference.interface import ElementSchema, InferenceClient, InferenceLimits, InferenceResponse, StructuredResponse
 
@@ -255,7 +263,7 @@ def test_a_job_its_worker_s_stopping_failed_is_left_as_it_is_and_its_work_ends_w
         parties.queue.append(job("job-1", "mark", HIGHLIGHTING))
         model: InferenceClient = (silent := Silent())
         async with parties.client as client:
-            claims = client.job.claim(EVERY_JOB)
+            claims = client.job.claim(ClaimOptions(accepts=EVERY_JOB))
             held = await claimed(parties, claims)
             working = asyncio.ensure_future(run_job(held, client=client, inference=model, generator=GENERATOR, accepts=EVERY_JOB))
             await asyncio.wait_for(silent.asked.wait(), 5)
@@ -292,7 +300,7 @@ def test_a_cancellation_that_names_the_held_job_is_said_in_the_log_and_the_job_i
         parties.text_resource()
         parties.queue.append(job("job-1", "mark", HIGHLIGHTING))
         model: InferenceClient = (silent := Silent())
-        async with parties.client as client, client.job.claim(EVERY_JOB) as claims:
+        async with parties.client as client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
             held = await claimed(parties, claims)
             working = asyncio.ensure_future(run_job(held, client=client, inference=model, generator=GENERATOR, accepts=EVERY_JOB))
             await asyncio.wait_for(silent.asked.wait(), 5)
@@ -415,20 +423,20 @@ def test_a_location_whose_extension_is_the_format_s_in_any_case_says_nothing(
     assert len(parties.sent("job:complete")) == 1
 
 
-def test_params_that_are_no_generation_s_fail_the_job_with_no_class_before_anything_is_made(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_params_that_are_no_generation_s_fail_the_job_as_deterministic_at_its_claim(monkeypatch: pytest.MonkeyPatch) -> None:
     parties = Parties()
     asked = making(monkeypatch, markdown())
     # No title, and nowhere to store it: the first fault every SDK finds is said.
-    run(worked(parties, job("job-y", "yield", {"context": CONTEXT}), answering("unused")))
+    run(failed_at_its_claim(parties, job("job-y", "yield", {"context": CONTEXT})))
 
     assert asked == []
-    assert parties.sequence() == ["job:start", "job:fail"]
+    assert parties.sequence() == ["job:fail"]
     (failure,) = parties.sent("job:fail")
     error = failure["error"]
     assert isinstance(error, str)
-    assert error == "generation job job-y: params do not satisfy GenerationJobParams (it has no `title`)"
-    assert "failureClass" not in failure
-    assert failure["willRetry"] is True
+    assert error == "the params of a `yield` job are not `GenerationJobParams`'s: it has no `title`"
+    assert failure["failureClass"] == "deterministic"
+    assert failure["willRetry"] is False
     assert parties.content.calls == []
 
 
@@ -436,7 +444,7 @@ def test_a_job_that_says_nowhere_to_store_what_it_makes_fails_and_writes_nothing
     # Where the artifact is stored is the job's to say. There is no other place it is written: no location is made from its title.
     parties = Parties()
     asked = making(monkeypatch, markdown())
-    run(worked(parties, generation(""), answering("unused")))
+    run(failed_at_its_claim(parties, generation("")))
     assert asked == []
     (failure,) = parties.sent("job:fail")
     error = failure["error"]

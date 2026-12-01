@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use xynolog::media_types::{base_media_type, capabilities_of};
-use xynolog::roles::{SERVICE_ROLE, has_role};
+use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
 use xynolog_archivist_record::{Object, ids};
 use xynolog_http_service::{IssuerVerifier, bearer_token};
 use xynolog_observability::logging;
@@ -130,7 +130,7 @@ async fn refusal(surface: &Surface, headers: &HeaderMap) -> Option<Response> {
             .verifier
             .verify(token)
             .await
-            .is_ok_and(|claims| has_role(&claims, SERVICE_ROLE)),
+            .is_ok_and(|claims| has_role(&claims, XYNOLOG_SERVICE_ROLE)),
         None => false,
     };
     if admitted {

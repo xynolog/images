@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { CheckIcon, PlusIcon, ArrowRightStartOnRectangleIcon, XMarkIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { defaultProtocol, isValidHostname, type KbRead, type KbReadVerdict, type KnowledgeBase, type KbSessionStatus } from '@xynolog/sdk';
 import { usePathname } from '@/i18n/routing';
-import type { DiscoveredKB } from '@xynolog/core';
+import { DEFAULT_TRANSPORT_TIMING, type DiscoveredKB } from '@xynolog/core';
 import {
   useXynolog,
   useObservable,
@@ -221,7 +221,7 @@ export function KnowledgeBasePanel() {
   // endpoint is ADOPTED render-only (one row, managed badge, registry
   // untouched — fully reversible); removal is projection-only (discovered rows
   // vanish, adopted rows lose the badge).
-  const { kbs: discoveredKbs } = useKBDiscovery();
+  const { kbs: discoveredKbs } = useKBDiscovery({ timing: DEFAULT_TRANSPORT_TIMING });
   // The join: **look up by address, verify by did.** The launcher publishes at
   // most one entry per address, so the address is what is unique within a
   // document and it SELECTS; the did then confirms the copy we reached is the

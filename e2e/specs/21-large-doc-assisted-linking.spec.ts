@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { resourceId as ridBrand } from '@xynolog/sdk';
 import { signInSession } from '../fixtures/sdk-session';
 import { buildLargeDocument } from '../fixtures/large-document';
+import { byteSourceOf } from '@xynolog/core';
 
 /**
  * The system-level guard against entity extraction truncating a large document.
@@ -116,7 +117,7 @@ test.describe('large-document delegated linking', () => {
             await client.yield.resource({
               name: `Large Doc Linking ${content.length}B`,
               storageUri: 'file://e2e/large-doc-linking.txt',
-              file: Buffer.from(content, 'utf-8'),
+              file: byteSourceOf(Buffer.from(content, 'utf-8')),
               format: 'text/plain',
               language: 'en',
             })
@@ -219,7 +220,7 @@ test.describe('large-document delegated linking', () => {
             await client.yield.resource({
               name: `Chunk Forcing Doc ${content.length}B`,
               storageUri: 'file://e2e/chunk-forcing-doc.txt',
-              file: Buffer.from(content, 'utf-8'),
+              file: byteSourceOf(Buffer.from(content, 'utf-8')),
               format: 'text/plain',
               language: 'en',
             })
@@ -349,7 +350,7 @@ test.describe('large-document delegated linking', () => {
             await client.yield.resource({
               name: `Clip Boundary Doc ${content.length}B`,
               storageUri: 'file://e2e/clip-boundary-doc.txt',
-              file: Buffer.from(content, 'utf-8'),
+              file: byteSourceOf(Buffer.from(content, 'utf-8')),
               format: 'text/plain',
               language: 'en',
             })

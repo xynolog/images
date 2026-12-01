@@ -10,8 +10,8 @@ surroundings, never the model's. A proposal the text does not hold is
 counted, because a job reports it.
 
 `protocol/specs/src/worker/parser-cases.json` holds the reading. Each element schema
-is the one the worker service's suite holds a detection to, its properties in
-the suite's order: a provider that holds a reply to a schema writes an
+is the one `protocol/specs/src/worker/answer-formats.json` states, its properties in
+the table's order: a provider that holds a reply to a schema writes an
 element's members in that order. `prefix` and `suffix` are not required of
 an element. Required, a model writes an empty one where it would have left
 the member out.

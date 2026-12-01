@@ -11,6 +11,7 @@ job that stalls, and the claiming itself over the SDK's doubles
 import asyncio
 import logging
 import re
+from collections.abc import Sequence
 from typing import Final
 
 import pytest
@@ -23,7 +24,9 @@ from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
 from xynolog.model import written
 from xynolog.operations import OPERATIONS
-from xynolog.types import WorkerEngineConfig, WorkerKnowledgeBaseConfig
+from xynolog.timing import ClientTiming, TransportTiming
+from xynolog.types import ClaimOptions, WorkerEngineConfig, WorkerKnowledgeBaseConfig
+from xynolog_inference.interface import InferenceClient
 from xynolog_service.knowledge_base import CONFIRMING_CHANNELS
 
 from xynolog_worker import agent
@@ -69,7 +72,7 @@ def test_each_job_claimed_is_run_and_the_next_is_claimed_when_it_is_settled() ->
         parties = Parties()
         parties.text_resource()
         parties.queue.extend([job("job-1", "mark", {"motivation": "highlighting"}), job("job-2", "mark", {"motivation": "highlighting"})])
-        async with parties.client as client, client.job.claim(EVERY_JOB) as claims:
+        async with parties.client as client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
             working = asyncio.ensure_future(
                 run_what_is_claimed(client, claims, inference=answering("[]"), generator=GENERATOR, accepts=EVERY_JOB, domain=DOMAIN)
             )
@@ -93,7 +96,7 @@ def test_a_claim_refused_as_unauthorized_refuses_the_knowledge_base_and_leaves_t
     async def scenario() -> None:
         parties = Parties()
         parties.claim_refused = {"code": "unauthorized", "message": "This agent is not a worker"}
-        async with parties.client as client, client.job.claim(EVERY_JOB) as claims:
+        async with parties.client as client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
             with pytest.raises(KnowledgeBaseRefused) as refused:
                 await run_what_is_claimed(client, claims, inference=answering("[]"), generator=GENERATOR, accepts=EVERY_JOB, domain=DOMAIN)
             assert str(refused.value) == "a claim there was refused as unauthorized: this worker's grant there is gone"
@@ -114,7 +117,7 @@ def test_a_claim_refused_for_any_other_reason_is_said_in_the_log_and_the_engine_
         parties = Parties()
         parties.text_resource()
         parties.claim_refused = {"code": "peer-unavailable", "message": "The queue cannot be reached"}
-        async with parties.client as client, client.job.claim(EVERY_JOB) as claims:
+        async with parties.client as client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
             working = asyncio.ensure_future(
                 run_what_is_claimed(client, claims, inference=answering("[]"), generator=GENERATOR, accepts=EVERY_JOB, domain=DOMAIN)
             )
@@ -160,7 +163,7 @@ def test_a_held_job_that_stalls_is_trouble_that_says_which_job_and_how_long_it_w
         parties = Parties()
         parties.queue.append(job("job-1", "mark", {"motivation": "highlighting"}))
         async with parties.client as client:
-            claims = client.job.claim(EVERY_JOB, held_job_stall_ms=900_000, held_job_stall_check_ms=60_000)
+            claims = client.job.claim(ClaimOptions(accepts=EVERY_JOB, held_job_stall_ms=900_000, held_job_stall_check_ms=60_000))
             watching = asyncio.ensure_future(watch_for_a_stall(claims))
             # The job is held, and nothing is done for it.
             held = await anext(claims)
@@ -187,7 +190,7 @@ def test_an_engine_that_holds_nothing_is_never_stalled() -> None:
     async def scenario() -> None:
         parties = Parties()
         async with parties.client as client:
-            claims = client.job.claim(EVERY_JOB, held_job_stall_ms=900_000, held_job_stall_check_ms=60_000)
+            claims = client.job.claim(ClaimOptions(accepts=EVERY_JOB, held_job_stall_ms=900_000, held_job_stall_check_ms=60_000))
             watching = asyncio.ensure_future(watch_for_a_stall(claims))
             reading = asyncio.ensure_future(anext(claims))
             await turns()
@@ -212,7 +215,10 @@ def test_what_an_engine_makes_names_the_agent_by_its_did_and_the_engine_and_no_n
         parties.queue.append(job("job-1", "mark", {"motivation": "highlighting"}))
         async with parties.client as client:
             engine = EngineAtWork(
-                highlighting, answering('[{"exact": "the first program"}]'), client.job.claim(highlighting.jobs), domain=DOMAIN
+                highlighting,
+                answering('[{"exact": "the first program"}]'),
+                client.job.claim(ClaimOptions(accepts=highlighting.jobs)),
+                domain=DOMAIN,
             )
             working = asyncio.ensure_future(engine.work(client, AGENT))
             for _ in range(20):
@@ -242,7 +248,7 @@ def test_engines_on_one_stream_each_claim_with_their_own_filters_and_one_whose_c
     async def scenario() -> None:
         parties = Parties()
         async with parties.client as client:
-            claims = [client.job.claim(each.jobs) for each in (highlighting, commenting)]
+            claims = [client.job.claim(ClaimOptions(accepts=each.jobs)) for each in (highlighting, commenting)]
             engines = [
                 EngineAtWork(each, answering("[]"), claimed, domain=DOMAIN)
                 for each, claimed in zip((highlighting, commenting), claims, strict=True)
@@ -266,8 +272,15 @@ def test_engines_on_one_stream_each_claim_with_their_own_filters_and_one_whose_c
 
 
 GATEWAY: Final = "http://gateway.test"
-SERVICE: Final = ServiceToken(SecretCredential(issuer="http://issuer.test", client_id="xynolog-worker", client_secret="unused"))
+SERVICE: Final = ServiceToken(
+    SecretCredential(issuer="http://issuer.test", client_id="xynolog-worker", client_secret="unused"), timing=TransportTiming()
+)
 CLIENT_ID: Final = "xynolog-worker-of-test-local"
+
+
+def signed_in_at(knowledge_base: WorkerKnowledgeBaseConfig, clients: Sequence[InferenceClient]) -> AgentWorker:
+    """The agent at `knowledge_base`, signing in as `SERVICE`, with the protocol's timing."""
+    return AgentWorker(knowledge_base, clients, service=SERVICE, client_timing=ClientTiming(), transport_timing=TransportTiming())
 
 
 def knowledge_base(*engines: WorkerEngineConfig) -> WorkerKnowledgeBaseConfig:
@@ -298,7 +311,7 @@ def test_the_agent_signs_in_once_confirms_the_knowledge_base_says_what_it_is_cal
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(highlighting, commenting), [answering("[]"), answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(highlighting, commenting), [answering("[]"), answering("[]")])
         async with worker:
             opened = await worker.open(asyncio.Event())
             assert opened
@@ -345,7 +358,7 @@ def test_a_knowledge_base_that_answers_another_domain_or_a_failure_is_refused_an
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         async with worker:
             with pytest.raises(KnowledgeBaseRefused, match=rf"^{re.escape(said)}$"):
                 await worker.open(asyncio.Event())
@@ -366,7 +379,7 @@ def test_a_knowledge_base_nobody_answers_for_yet_is_asked_again_until_it_answers
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         async with worker:
             opening = asyncio.ensure_future(worker.open(asyncio.Event()))
             await turns()
@@ -386,7 +399,7 @@ def test_a_knowledge_base_nobody_answers_for_however_long_it_is_asked_again_is_t
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         async with worker:
             opening = asyncio.ensure_future(worker.open(asyncio.Event()))
             # Seventeen askings, the waits between them doubling from a second to half a minute: about five and a half minutes.
@@ -406,7 +419,7 @@ def test_a_knowledge_base_that_does_not_say_which_it_is_within_the_request_s_dea
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         async with worker:
             opening = asyncio.ensure_future(worker.open(asyncio.Event()))
             await pass_time(29, step=1)
@@ -429,7 +442,7 @@ def test_an_agent_told_to_stop_while_it_asks_which_knowledge_base_it_is_opens_no
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         stopping = asyncio.Event()
         async with worker:
             opening = asyncio.ensure_future(worker.open(stopping))
@@ -464,7 +477,7 @@ def test_a_sign_in_the_refresh_rule_would_not_try_again_is_a_refusal_and_any_oth
     stand_in(monkeypatch, there)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         with pytest.raises(KnowledgeBaseRefused if refused else KnowledgeBaseTrouble) as ended:
             async with worker:
                 pytest.fail("signed in where the sign-in failed")
@@ -482,7 +495,7 @@ def test_a_claim_refused_as_unauthorized_ends_the_agent_s_work_there_as_a_refusa
     stand_in(monkeypatch, KnowledgeBaseStoodIn(GATEWAY, DOMAIN, AGENT, each_life=unauthorized))
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         async with worker:
             await worker.open(asyncio.Event())
             with pytest.raises(KnowledgeBaseRefused):
@@ -510,7 +523,7 @@ def test_a_stall_ends_every_engine_s_work_there_each_failing_the_job_it_holds_fi
     monkeypatch.setattr(agent, "run_job", run_job)
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(highlighting, commenting), [answering("[]"), answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(highlighting, commenting), [answering("[]"), answering("[]")])
         async with worker:
             await worker.open(asyncio.Event())
             working = asyncio.ensure_future(worker.work())
@@ -531,7 +544,7 @@ def test_an_agent_says_nothing_of_itself_before_it_is_signed_in_and_its_stream_i
     stand_in(monkeypatch, KnowledgeBaseStoodIn(GATEWAY, DOMAIN, AGENT, each_life=nothing_to_script))
 
     async def scenario() -> None:
-        worker = AgentWorker(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")], service=SERVICE)
+        worker = signed_in_at(knowledge_base(entry("ollama", "gemma2:27b", "highlighting")), [answering("[]")])
         with pytest.raises(RuntimeError, match="not signed in"):
             await worker.open(asyncio.Event())
         async with worker:

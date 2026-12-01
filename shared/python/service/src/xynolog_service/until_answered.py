@@ -9,11 +9,11 @@ any other failure is not.
 from typing import Final
 
 from xynolog.errors import BusRequestError, XynologError
-from xynolog.retry import RetryPolicy
+from xynolog.types import RetryBudget
 
 __all__ = ["UNTIL_THE_ARCHIVIST_ANSWERS", "nobody_answers"]
 
-UNTIL_THE_ARCHIVIST_ANSWERS: Final = RetryPolicy(attempts=17, initial_delay_ms=1_000, max_delay_ms=30_000)
+UNTIL_THE_ARCHIVIST_ANSWERS: Final = RetryBudget(attempts=17, initial_delay_ms=1_000, max_delay_ms=30_000)
 """How long a request is asked again while the Archivist is not there to answer: about five and a half minutes in all."""
 
 

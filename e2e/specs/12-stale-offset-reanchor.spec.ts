@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures/auth';
 import { signInSession } from '../fixtures/sdk-session';
+import { byteSourceOf } from '@xynolog/core';
 
 /**
  * Render-time verbatim re-anchoring.
@@ -47,7 +48,7 @@ test.beforeAll(async () => {
     const { resourceId: rid } = await client.yield.resource({
       name: 'Stale-offset re-anchor fixture',
       storageUri,
-      file: Buffer.from(CONTENT, 'utf-8'),
+      file: byteSourceOf(Buffer.from(CONTENT, 'utf-8')),
       format: 'text/plain',
       language: 'en',
     });

@@ -12,9 +12,8 @@ holds the rule.
 """
 
 import asyncio
-from typing import Final
 
-from xynolog.retry import RetryFacts, RetryRule
+from xynolog.retry import JOB, RetryFacts
 from xynolog.types import FailureClass
 from xynolog_inference.interface import ProviderWithheldError, StructuredReadError, StructuredUnsupportedError
 
@@ -28,20 +27,6 @@ class DeterministicJobError(Exception):
     reply cut off despite the budget worked out for it, a media type with
     nothing to read.
     """
-
-
-def _job(facts: RetryFacts) -> bool:
-    return facts.status is not None and (facts.status in (408, 429) or facts.status >= 500)
-
-
-JOB: Final = RetryRule("job", _job)
-"""A job's retry budget, where not retrying discards paid work: the `job` rule of `protocol/specs/src/retry/cases.json`.
-
-A status from 500 up is retried here where a boot pass refuses it, because
-the alternative is throwing a long attempt away over one fault, and a retried
-job takes its units up where their cursors stand. 408 is a timeout said
-outright, and 429 the server saying not now.
-"""
 
 
 def words_of(failure: BaseException) -> str:

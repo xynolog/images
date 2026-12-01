@@ -32,10 +32,10 @@ use xynolog::job_storage::{JOBS_BUCKET, JOBS_CONSUMER, JOBS_STREAM, JOBS_SUBJECT
 use xynolog::types::{
     FailureClass, Job, JobCancelled, JobCancelledStatus, JobComplete, JobCompleteStatus, JobFailed,
     JobFailedStatus, JobFilter, JobId, JobMetadata, JobParams, JobPending, JobPendingStatus,
-    JobQueuedEvent, JobRunning, JobRunningStatus, JobStoredProgress, JobStoredResult, JobType,
+    JobQueuedEvent, JobRecord, JobRunning, JobRunningStatus, JobStoredProgress, JobStoredResult,
+    JobType,
 };
 use xynolog_core::nats::{self, Voice};
-use xynolog_core::types::JobRecord;
 use xynolog_dispatcher_handlers::admission::{announcement, now};
 use xynolog_dispatcher_handlers::checkpoint::{checkpointed, failed_with};
 use xynolog_dispatcher_handlers::queue::{
@@ -93,11 +93,11 @@ fn subject(job_type: JobType) -> String {
 
 fn metadata_of(job: &Job) -> &JobMetadata {
     match job {
-        Job::Pending(j) => &j.metadata,
-        Job::Running(j) => &j.metadata,
-        Job::Complete(j) => &j.metadata,
-        Job::Failed(j) => &j.metadata,
-        Job::Cancelled(j) => &j.metadata,
+        Job::JobPending(j) => &j.metadata,
+        Job::JobRunning(j) => &j.metadata,
+        Job::JobComplete(j) => &j.metadata,
+        Job::JobFailed(j) => &j.metadata,
+        Job::JobCancelled(j) => &j.metadata,
     }
 }
 
@@ -126,7 +126,10 @@ fn taken_by(accepts: &[JobFilter], announced: &JobQueuedEvent) -> bool {
 }
 
 fn is_terminal(job: &Job) -> bool {
-    matches!(job, Job::Complete(_) | Job::Failed(_) | Job::Cancelled(_))
+    matches!(
+        job,
+        Job::JobComplete(_) | Job::JobFailed(_) | Job::JobCancelled(_)
+    )
 }
 
 /// What a transition does with the record it read.
@@ -429,7 +432,7 @@ impl Inner {
             return;
         };
         match &record.job {
-            Job::Pending(job) => {
+            Job::JobPending(job) => {
                 let Some(announced) = announced(&job.metadata, &job.params) else {
                     return;
                 };
@@ -440,7 +443,7 @@ impl Inner {
                 self.held().insert(id, held);
                 let _ = self.announce.send(announced);
             }
-            Job::Running(job) => {
+            Job::JobRunning(job) => {
                 let Some(announced) = announced(&job.metadata, &job.params) else {
                     return;
                 };
@@ -499,7 +502,7 @@ impl Inner {
             .collect();
         for (id, announced) in held {
             if let Some(record) = self.scan(&id).await?
-                && matches!(record.job, Job::Pending(_))
+                && matches!(record.job, Job::JobPending(_))
             {
                 let _ = self.announce.send(announced);
             }
@@ -517,7 +520,7 @@ impl Inner {
             let Some(record) = self.scan(&id).await? else {
                 continue;
             };
-            if !matches!(record.job, Job::Running(_)) {
+            if !matches!(record.job, Job::JobRunning(_)) {
                 continue;
             }
             let Some(age) = age_of(&record.last_progress_at) else {
@@ -560,9 +563,9 @@ impl Inner {
                 continue;
             };
             let completed_at = match &record.job {
-                Job::Complete(j) => &j.completed_at,
-                Job::Failed(j) => &j.completed_at,
-                Job::Cancelled(j) => &j.completed_at,
+                Job::JobComplete(j) => &j.completed_at,
+                Job::JobFailed(j) => &j.completed_at,
+                Job::JobCancelled(j) => &j.completed_at,
                 _ => continue,
             };
             if age_of(completed_at).is_some_and(|age| age <= retention) {
@@ -590,7 +593,7 @@ impl Inner {
 
     async fn try_claim(&self, id: &str) -> Result<Option<JobRunning>, QueueError> {
         self.cas(id, None, |record| match &record.job {
-            Job::Pending(job) => {
+            Job::JobPending(job) => {
                 let running = JobRunning {
                     status: JobRunningStatus::Running,
                     metadata: job.metadata.clone(),
@@ -598,7 +601,7 @@ impl Inner {
                     started_at: now(),
                     progress: JobStoredProgress::Empty(Default::default()),
                 };
-                Transition::Write(Box::new(Job::Running(running.clone())), Some(running))
+                Transition::Write(Box::new(Job::JobRunning(running.clone())), Some(running))
             }
             _ => Transition::Keep(None),
         })
@@ -614,7 +617,7 @@ impl Inner {
     ) -> Result<Option<FailOutcome>, QueueError> {
         let outcome = self
             .cas(id, None, |record| {
-                let Job::Running(job) = &record.job else {
+                let Job::JobRunning(job) = &record.job else {
                     return Transition::Keep(None);
                 };
                 let metadata = failed_with(
@@ -632,7 +635,7 @@ impl Inner {
                         params: job.params.clone(),
                     };
                     return Transition::Write(
-                        Box::new(Job::Pending(retried)),
+                        Box::new(Job::JobPending(retried)),
                         Some(FailOutcome::Retried),
                     );
                 }
@@ -645,7 +648,7 @@ impl Inner {
                     error: error.clone(),
                     failure_class,
                 };
-                Transition::Write(Box::new(Job::Failed(failed)), Some(FailOutcome::Failed))
+                Transition::Write(Box::new(Job::JobFailed(failed)), Some(FailOutcome::Failed))
             })
             .await?;
         match outcome {
@@ -700,7 +703,7 @@ impl JobQueue for JetStreamQueue {
         let job_type = job.metadata.r#type;
         self.inner
             .kv
-            .create(&id, Inner::encode(Job::Pending(job)))
+            .create(&id, Inner::encode(Job::JobPending(job)))
             .await
             .map_err(|e| failed("admitting a job", e))?;
         self.inner.publish(job_type, id.as_str()).await
@@ -731,7 +734,7 @@ impl JobQueue for JetStreamQueue {
             let Some(record) = self.inner.scan(&id).await? else {
                 continue;
             };
-            let Job::Pending(job) = &record.job else {
+            let Job::JobPending(job) = &record.job else {
                 continue;
             };
             if !announced(&job.metadata, &job.params)
@@ -750,8 +753,8 @@ impl JobQueue for JetStreamQueue {
         let moved = self
             .inner
             .cas(id.as_str(), false, |record| match &record.job {
-                Job::Running(job) => Transition::Write(
-                    Box::new(Job::Complete(JobComplete {
+                Job::JobRunning(job) => Transition::Write(
+                    Box::new(Job::JobComplete(JobComplete {
                         status: JobCompleteStatus::Complete,
                         metadata: job.metadata.clone(),
                         params: job.params.clone(),
@@ -785,14 +788,14 @@ impl JobQueue for JetStreamQueue {
     async fn checkpoint_units(&self, id: &JobId, checkpoint: Checkpoint) -> Result<(), QueueError> {
         self.inner
             .cas(id.as_str(), (), |record| match &record.job {
-                Job::Running(job) => {
+                Job::JobRunning(job) => {
                     let metadata = checkpointed(
                         &job.metadata,
                         &checkpoint.completed_units,
                         checkpoint.unit_cursors.as_ref(),
                     );
                     Transition::Write(
-                        Box::new(Job::Running(JobRunning {
+                        Box::new(Job::JobRunning(JobRunning {
                             metadata,
                             ..job.clone()
                         })),
@@ -834,8 +837,8 @@ impl JobQueue for JetStreamQueue {
         }
         self.inner
             .cas(id.as_str(), (), |record| match &record.job {
-                Job::Running(job) => Transition::Write(
-                    Box::new(Job::Running(JobRunning {
+                Job::JobRunning(job) => Transition::Write(
+                    Box::new(Job::JobRunning(JobRunning {
                         progress: progress.clone(),
                         ..job.clone()
                     })),
@@ -851,8 +854,8 @@ impl JobQueue for JetStreamQueue {
             .inner
             .cas(id.as_str(), false, |record| {
                 let (metadata, params, started_at) = match &record.job {
-                    Job::Pending(job) => (job.metadata.clone(), job.params.clone(), None),
-                    Job::Running(job) => (
+                    Job::JobPending(job) => (job.metadata.clone(), job.params.clone(), None),
+                    Job::JobRunning(job) => (
                         job.metadata.clone(),
                         job.params.clone(),
                         Some(job.started_at.clone()),
@@ -860,7 +863,7 @@ impl JobQueue for JetStreamQueue {
                     _ => return Transition::Keep(false),
                 };
                 Transition::Write(
-                    Box::new(Job::Cancelled(JobCancelled {
+                    Box::new(Job::JobCancelled(JobCancelled {
                         status: JobCancelledStatus::Cancelled,
                         metadata,
                         params,
@@ -884,11 +887,11 @@ impl JobQueue for JetStreamQueue {
                 continue;
             };
             match record.job {
-                Job::Pending(_) => stats.pending += 1,
-                Job::Running(_) => stats.running += 1,
-                Job::Complete(_) => stats.complete += 1,
-                Job::Failed(_) => stats.failed += 1,
-                Job::Cancelled(_) => stats.cancelled += 1,
+                Job::JobPending(_) => stats.pending += 1,
+                Job::JobRunning(_) => stats.running += 1,
+                Job::JobComplete(_) => stats.complete += 1,
+                Job::JobFailed(_) => stats.failed += 1,
+                Job::JobCancelled(_) => stats.cancelled += 1,
             }
         }
         Ok(stats)
@@ -969,7 +972,7 @@ mod tests {
 
         let record = decode("job-1", &serde_json::to_vec(&stored).expect("JSON"))
             .expect("the record decodes");
-        let Job::Pending(job) = &record.job else {
+        let Job::JobPending(job) = &record.job else {
             panic!("a pending job decoded as another state");
         };
         assert_eq!(job.params.resource_id, "r1");

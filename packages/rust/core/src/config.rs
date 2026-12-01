@@ -4,8 +4,6 @@
 //! not validate stops the service before it serves, naming each failing field
 //! by its JSON pointer. A secret is never a value in it: a field names the
 //! environment variable that holds one.
-//!
-//! The documents' types are generated from their schemas (`crate::types`).
 
 use crate::spec::spec;
 use jsonschema::error::ValidationErrorKind;

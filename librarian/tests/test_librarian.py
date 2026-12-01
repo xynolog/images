@@ -40,8 +40,9 @@ from rig import (
 from spec import JsonObject, objects, thing
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.testing import FaultyTransport
+from xynolog.timing import ClientTiming
 from xynolog.transport import Frame
-from xynolog.types import Annotation, EngineProvider, ResourceView
+from xynolog.types import Annotation, InferenceProvider, ResourceView
 from xynolog_graph.interface import ResourceListing
 from xynolog_inference.interface import ElementSchema, InferenceClient, InferenceLimits, InferenceResponse, StructuredResponse
 from xynolog_service.content import Content
@@ -131,7 +132,7 @@ class Model(InferenceClient):
 
     @property
     @override
-    def provider(self) -> EngineProvider:
+    def provider(self) -> InferenceProvider:
         return "ollama"
 
     @property
@@ -211,6 +212,7 @@ class World:
             settle_within=SETTLE,
             semantic_floor=FLOOR,
             transport=self.transport,
+            timing=ClientTiming(),
         )
 
     async def __aenter__(self) -> Self:

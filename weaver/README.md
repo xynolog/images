@@ -16,13 +16,13 @@ other services (`xynolog start`).
 | Command | `python -P -m xynolog_weaver --config /etc/xynolog/weaver.json` |
 | Code | Python, in this directory: [`src/xynolog_weaver`](src/xynolog_weaver) |
 | Specification | [protocol/contract/WEAVER.md](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md) |
-| Judged by | [protocol/conformance/weaver](https://github.com/xynolog/protocol/blob/main/conformance/weaver/README.md) |
+| Judged by | [protocol/conformance/ocaml/weaver](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/weaver/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
 
 [WEAVER.md](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md) states what a Weaver does, rule by rule; the
-[weaver conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/weaver/README.md) holds a Weaver to each rule,
+[weaver conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/weaver/README.md) holds a Weaver to each rule,
 as a process behind a real gateway, a real Archivist and a real Neo4j.
 
 It follows the record as every follower of it does
