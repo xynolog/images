@@ -11,6 +11,7 @@ from xynolog.bus import Bus, reply_channels_for
 from xynolog.errors import BusRequestError
 from xynolog.operations import BROWSE_RESOURCES_REQUESTED
 from xynolog.testing import FaultyTransport
+from xynolog.timing import ClientTiming
 
 from xynolog_service import catalog
 
@@ -34,7 +35,7 @@ class Archivist:
         self.asked: Final[list[Mapping[str, JsonValue]]] = []
         self.transport: Final = FaultyTransport(channels=reply_channels_for(BROWSE_RESOURCES_REQUESTED), make_response=self._answer)
         self.transport.refuse_when(self._refuse)
-        self.bus: Final = Bus(self.transport)
+        self.bus: Final = Bus(self.transport, ClientTiming())
 
     def _refuse(self, operation: str, payload: Mapping[str, JsonValue]) -> Mapping[str, JsonValue] | None:
         assert operation == _OPERATION
@@ -79,7 +80,7 @@ def test_a_page_of_nothing_ends_the_read_whatever_total_the_archivist_states() -
             return {"resources": [], "total": 7, "offset": 0, "limit": 200}
 
         transport = FaultyTransport(channels=reply_channels_for(BROWSE_RESOURCES_REQUESTED), make_response=nothing_of_seven)
-        assert await catalog.resources(Bus(transport), asyncio.Event(), archived=None) == []
+        assert await catalog.resources(Bus(transport, ClientTiming()), asyncio.Event(), archived=None) == []
         assert len(transport.request_log) == 1
         await transport.close()
 

@@ -49,10 +49,10 @@ from typing import Final, Self, final, override
 from pydantic import JsonValue, ValidationError
 from xynolog import telemetry
 from xynolog.bus import Bus, decoded
-from xynolog.channel import Channel, Response
+from xynolog.channel import Channel
 from xynolog.channels import SMELT_SETTLED, WEAVE_APPLIED
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import WireModel
+from xynolog.model import Response, WireModel
 from xynolog.operations import (
     GATHER_LIMITS_REQUESTED,
     GATHER_REFERENCED_BY_REQUESTED,
@@ -63,10 +63,12 @@ from xynolog.operations import (
     MATCH_RESOURCES_REQUESTED,
     MATCH_SEARCH_REQUESTED,
 )
-from xynolog.transport import Frame, FrameRefusal, FrameSink, Transport
+from xynolog.timing import ClientTiming
+from xynolog.transport import Frame, FrameSink, Transport
 from xynolog.types import (
     CommandError,
     ContextualSummaryResponse,
+    FrameRefusal,
     GatherAnnotationComplete,
     GatherAnnotationRequest,
     GatherFailed,
@@ -184,7 +186,7 @@ class Librarian:
 
     The transport's stream names the eight request channels, the two
     signals and the replies of what `record` and `profiles` ask before it is
-    entered.
+    entered. `timing` is how long a request it makes on the bus waits.
     """
 
     def __init__(
@@ -206,6 +208,7 @@ class Librarian:
         settle_within: float,
         semantic_floor: float,
         transport: Transport,
+        timing: ClientTiming,
     ) -> None:
         self._record: Final = record
         self._profiles: Final = profiles
@@ -223,7 +226,7 @@ class Librarian:
         self._settle_within: Final = settle_within
         self._semantic_floor: Final = semantic_floor
         self._transport: Final = transport
-        self._bus: Final = Bus(transport)
+        self._bus: Final = Bus(transport, timing)
         self._lanes: Final = Lanes()
         self._answering: Final[list[asyncio.Task[None]]] = []
         """What answers the two limits requests, each for as long as the Librarian is held."""

@@ -50,7 +50,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from xynolog.errors import XynologError
 from xynolog.identifiers import ResourceId
 from xynolog.model import written
-from xynolog.required import Fault, as_read, read_as
+from xynolog.required import as_read, read_as
 from xynolog.types import (
     AnchoredTextDeclinedEntry,
     AnchoredTextEntries,
@@ -58,6 +58,7 @@ from xynolog.types import (
     AnchoredTextExtractedEntry,
     ExtractedText,
     ExtractionOutcome,
+    Fault,
     PdfTextItem,
 )
 from xynolog_service.archivist import ARCHIVIST_TIMEOUT, Authorizes

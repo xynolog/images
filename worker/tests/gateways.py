@@ -26,6 +26,7 @@ from xynolog.errors import XynologError
 from xynolog.http import ServiceToken
 from xynolog.identifiers import UserId
 from xynolog.testing import FaultyTransport, InMemoryContent
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.watched import Variable, Watched
 from xynolog_service.knowledge_base import CONFIRMING_CHANNELS
 
@@ -112,7 +113,7 @@ def stand_in(monkeypatch: pytest.MonkeyPatch, *knowledge_bases: KnowledgeBaseSto
 
     @final
     class SignedIn:
-        def __init__(self, gateway: str, *, service: ServiceToken) -> None:
+        def __init__(self, gateway: str, *, service: ServiceToken, timing: TransportTiming) -> None:
             self._at: Final = at[gateway]
             self.token: Final[Watched[str | None]] = Variable[str | None]("issued")
 
@@ -134,7 +135,7 @@ def stand_in(monkeypatch: pytest.MonkeyPatch, *knowledge_bases: KnowledgeBaseSto
 
     @final
     class Stream:
-        def __init__(self, gateway: str, *, token: object, refresher: object, channels: Sequence[str]) -> None:
+        def __init__(self, gateway: str, *, token: object, refresher: object, channels: Sequence[str], timing: TransportTiming) -> None:
             self._at: Final = at[gateway]
             self._channels: Final = channels
             self._transport: FaultyTransport | None = None
@@ -153,7 +154,7 @@ def stand_in(monkeypatch: pytest.MonkeyPatch, *knowledge_bases: KnowledgeBaseSto
             await self._transport.close()
             self._at.streams.append(("closed", self._channels))
 
-    def client(transport: _Opened, content: object, operations: object) -> XynologClient[FaultyTransport]:
+    def client(transport: _Opened, content: object, operations: object, *, timing: ClientTiming) -> XynologClient[FaultyTransport]:
         return transport.client
 
     monkeypatch.setattr(agent, "AgentToken", SignedIn)

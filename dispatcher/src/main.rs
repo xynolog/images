@@ -22,9 +22,9 @@ use xynolog::channels::{
 };
 use xynolog::errors::relayed_failure_code;
 use xynolog::identity::kb_did;
-use xynolog::timing::BUS_REQUEST_TIMEOUT;
-use xynolog::transport::{Envelope, Transport};
-use xynolog::types::{BrowseEntityTypesRequest, BrowseTagSchemasRequest, BusFrame, TagSchema};
+use xynolog::timing::{ClientTiming, TransportTiming};
+use xynolog::transport::Transport;
+use xynolog::types::{BrowseEntityTypesRequest, BrowseTagSchemasRequest, Envelope, TagSchema};
 use xynolog::types::{
     DispatcherConfig, DispatcherHealth, DispatcherHealthQueue, DispatcherHealthStatus,
 };
@@ -35,7 +35,7 @@ use xynolog_dispatcher_handlers::queue::{JobQueue, Stats};
 use xynolog_dispatcher_jetstream::{JetStreamQueue, Settings};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
-use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig, Timing};
+use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::{logging, telemetry};
 
 #[global_allocator]
@@ -113,8 +113,9 @@ async fn serve(
     let http = reqwest::Client::builder()
         .build()
         .map_err(|e| format!("cannot build the HTTP client: {e}"))?;
-    let service = ServiceToken::new(Credential::Secret(credential), http.clone());
-    let agent = AgentToken::sign_in(&document.gateway_url, service, http.clone(), None)
+    let timing = TransportTiming::default();
+    let service = ServiceToken::new(Credential::Secret(credential), http.clone(), &timing);
+    let agent = AgentToken::sign_in(&document.gateway_url, service, http.clone(), &timing, None)
         .await
         .map_err(|e| format!("cannot sign in: {e}"))?;
     logging::info("Authenticated", json!({ "component": "dispatcher" }));
@@ -151,28 +152,29 @@ async fn serve(
         refresher: Some(agent.clone()),
         channels,
         http,
-        timing: Timing::default(),
-
+        timing,
         random: None,
     });
     let mut commands = Vec::new();
     for command in COMMANDS {
         commands.push(transport.frames(command).map_err(|e| e.to_string())?);
     }
-    let bus = Bus::new(Arc::new(transport));
+    let transport: Arc<dyn Transport> = Arc::new(transport);
     let handlers = Arc::new(Handlers::new(
         queue.clone(),
-        Arc::new(BusReads { bus: bus.clone() }),
+        Arc::new(BusReads {
+            bus: Bus::new(transport.clone(), ClientTiming::default()),
+        }),
     ));
 
-    let announcer = bus.clone();
+    let announcer = transport.clone();
     tokio::spawn(async move {
         while let Some(event) = announcements.recv().await {
             let sent = match payload_of(&event) {
                 Ok(payload) => {
                     let job_id = payload.get("jobId").cloned();
                     announcer
-                        .emit_on(JobQueued::NAME, payload, Envelope::default())
+                        .emit(JobQueued::NAME, payload, Envelope::default())
                         .await
                         .map_err(|error| (job_id, error))
                 }
@@ -188,7 +190,7 @@ async fn serve(
     });
 
     let mut frames = futures::stream::select_all(commands);
-    let answerer = bus.clone();
+    let answerer = transport.clone();
     tokio::spawn(async move {
         while let Some(delivered) = frames.next().await {
             let frame = match delivered {
@@ -209,19 +211,13 @@ async fn serve(
                 }
             };
             let handlers = handlers.clone();
-            let bus = answerer.clone();
+            let transport = answerer.clone();
             // In the trace the frame arrived in, so the replies are too.
             tokio::spawn(async move {
                 let trace = frame.trace.clone();
-                xynolog_telemetry::continuing(trace.as_ref(), async {
-                    let command = BusFrame {
-                        channel: frame.channel,
-                        correlation_id: frame.correlation_id,
-                        payload: frame.payload,
-                        scope: frame.scope,
-                    };
-                    for reply in handlers.handle(command).await {
-                        send(&bus, reply).await;
+                xynolog::trace::continuing(trace.as_ref(), async {
+                    for reply in handlers.handle(frame.bus_frame).await {
+                        send(transport.as_ref(), reply).await;
                     }
                 })
                 .await
@@ -248,13 +244,13 @@ async fn serve(
     Ok(())
 }
 
-async fn send(bus: &Bus, reply: Reply) {
+async fn send(transport: &dyn Transport, reply: Reply) {
     let envelope = Envelope {
         correlation_id: reply.correlation_id.clone(),
         scope: None,
     };
     let sent = match payload_of(&reply.payload) {
-        Ok(payload) => bus.emit_on(reply.channel, payload, envelope).await,
+        Ok(payload) => transport.emit(reply.channel, payload, envelope).await,
         Err(error) => Err(error),
     };
     if let Err(error) = sent {
@@ -284,11 +280,11 @@ impl BusReads {
         request: &R::Payload,
     ) -> Result<<R::Result as Channel>::Payload, Refusal> {
         self.bus
-            .request::<R>(request, BUS_REQUEST_TIMEOUT)
+            .request::<R>(request, None)
             .await
             .map_err(|error| Refusal {
                 message: error.to_string(),
-                code: relayed_failure_code(&error),
+                code: relayed_failure_code(&error.into()),
             })
     }
 }

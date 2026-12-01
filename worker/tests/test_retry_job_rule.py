@@ -1,7 +1,7 @@
 """The statuses a job's failure is retried for, held to the `job` rows of `protocol/specs/src/retry/cases.json`.
 
-The table states four rules. The SDK keeps three of them and names `job` as
-its worker's. This is that worker, and it keeps the one.
+The SDK keeps every rule the table states, `job` among them, and this worker
+classes a failure it was given a status for by that one (`xynolog_worker.failure_class`).
 """
 
 from typing import Final
@@ -9,9 +9,7 @@ from typing import Final
 import pytest
 from pydantic import BaseModel
 from spec import SPEC
-from xynolog.retry import RETRY_RULES, RetryFacts
-
-from xynolog_worker.failure_class import JOB
+from xynolog.retry import JOB, RETRY_RULES, RetryFacts
 
 
 class Row(BaseModel, frozen=True, extra="forbid", strict=True):
@@ -20,6 +18,7 @@ class Row(BaseModel, frozen=True, extra="forbid", strict=True):
     status: int | None = None
     method: str | None = None
     keyed: bool = False
+    code: str | None = None
     retries: bool
 
 
@@ -36,10 +35,10 @@ def test_the_runner_found_the_rule_s_rows() -> None:
     assert {row.retries for row in ROWS} == {True, False}
 
 
-def test_every_rule_of_the_table_is_kept_by_the_sdk_or_is_this_one() -> None:
-    # A rule the table gains, or one the SDK comes to keep too, fails here until this file says whose it is.
-    assert {row.rule for row in TABLE.rules} == set(RETRY_RULES) | {JOB.name}
-    assert JOB.name not in RETRY_RULES
+def test_every_rule_of_the_table_is_kept_by_the_sdk_the_job_rule_among_them() -> None:
+    # A rule the table gains fails here until the SDK keeps it.
+    assert {row.rule for row in TABLE.rules} == set(RETRY_RULES)
+    assert RETRY_RULES[JOB.name] is JOB
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda row: row.why)

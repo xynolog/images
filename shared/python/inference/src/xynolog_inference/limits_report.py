@@ -21,15 +21,16 @@ from collections.abc import Sequence
 from typing import Final
 
 from xynolog import telemetry
-from xynolog.bus import Bus, Delivered
+from xynolog.bus import Bus
 from xynolog.channel import Operation
 from xynolog.errors import XynologError
 from xynolog.model import stated
-from xynolog.transport import FrameRefusal
 from xynolog.types import (
     CommandError,
+    Delivered,
     Engine,
     EngineLimits,
+    FrameRefusal,
     InferenceLimits,
     InferenceLimitsRequest,
     InferenceLimitsResult,

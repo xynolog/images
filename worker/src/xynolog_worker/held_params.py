@@ -15,10 +15,11 @@ from typing import Final, final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from xynolog.model import written
-from xynolog.required import Fault, as_read
+from xynolog.required import as_read, said
 from xynolog.types import (
     AssessingJobParams,
     CommentingJobParams,
+    Fault,
     GenerationJobParams,
     HighlightingJobParams,
     JobParams,
@@ -60,7 +61,7 @@ def _held_as[D](declared: object, stated: JsonValue, decode: Callable[[JsonValue
     """`stated` read as a `declared` by the rules every SDK reads the schema by, and decoded. Raises `ValueError` naming its first fault."""
     read = as_read(declared, stated)
     if isinstance(read, Fault):
-        raise ValueError(str(read))
+        raise ValueError(said(read))
     return decode(read)
 
 

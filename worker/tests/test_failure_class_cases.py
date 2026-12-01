@@ -11,12 +11,12 @@ import pytest
 from pydantic import BaseModel, Field
 from spec import SPEC
 from xynolog.errors import TransportError
-from xynolog.retry import RetryFacts
+from xynolog.retry import JOB, RetryFacts
 from xynolog.types import FailureClass
 from xynolog_inference.interface import ProviderStatusError, ProviderWithheldError, StructuredReadError, StructuredUnsupportedError
 
 from xynolog_worker.detection.chunk_plan import UnderReportedPiece, YieldCollapseError
-from xynolog_worker.failure_class import JOB, DeterministicJobError, classify_failure, words_of
+from xynolog_worker.failure_class import DeterministicJobError, classify_failure, words_of
 from xynolog_worker.inference_call import InferenceTimeoutError
 
 

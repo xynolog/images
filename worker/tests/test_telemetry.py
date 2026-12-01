@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from standing_in import GENERATOR
 from telemetry_rows import TABLE, MetricRow, SpanRow, worker_metrics
 from xynolog.identity import kb_did
+from xynolog.types import ClaimOptions
 
 from xynolog_worker.agent import run_what_is_claimed
 from xynolog_worker.telemetry import record_anchor
@@ -93,7 +94,7 @@ def test_a_job_s_spans_and_its_count_name_the_knowledge_base_whose_claims_handed
         # A text with nothing to read: the job is declined, and completes, without the model being asked.
         parties.text_resource(" \n")
         parties.queue.append(job("job-there", "mark", {"motivation": "highlighting"}))
-        async with parties.client as client, client.job.claim(EVERY_JOB) as claims:
+        async with parties.client as client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
             working = asyncio.ensure_future(
                 run_what_is_claimed(client, claims, inference=answering("[]"), generator=GENERATOR, accepts=EVERY_JOB, domain=domain)
             )

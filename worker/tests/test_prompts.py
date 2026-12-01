@@ -1,10 +1,9 @@
 """What a detection says to its model, held to the prompts the worker service's suite holds a worker to.
 
-Each file of `protocol/conformance/worker-service/prompts` is the exact text of
-one prompt, less its one final line end. A prompt built here from what the
-suite's case asked with, around the piece of text the file carries, is that
-file's text. What no file states is held to a file's text with the one thing
-changed that the job changes.
+Each case of Protocol's `worker/prompt-cases.json` states the exact text of
+one prompt. A prompt built here from what the case asked with, around the
+piece of text the prompt carries, is that text. What no case states is held
+to a case's prompt with the one thing changed that the job changes.
 """
 
 from collections.abc import Callable
@@ -12,12 +11,10 @@ from dataclasses import dataclass
 from typing import Final, final
 
 import pytest
-from spec import ROOT
+from spec import prompt_cases, prompt_of
 from xynolog.types import TagCategory, TagSchema
 
 from xynolog_worker.detection.prompts import assessment_prompt, comment_prompt, count_prompt, highlight_prompt, mention_prompt, tag_prompt
-
-PROMPTS: Final = ROOT / "protocol/conformance/worker-service/prompts"
 
 # The schema the suite's tagging jobs are handed with.
 CLAIM: Final = TagCategory(name="Claim", description="What the text asserts", examples=["What is being asserted?"])
@@ -115,13 +112,6 @@ ASKED: Final[dict[str, Asked]] = {
 }
 
 
-def stated(name: str) -> str:
-    """A prompt of the suite: its file's text, less its one final line end."""
-    text = (PROMPTS / f"{name}.txt").read_text(encoding="utf-8")
-    assert text.endswith("\n"), f"{name}.txt does not end with the one line end the suite takes off"
-    return text[:-1]
-
-
 def piece_of(prompt: str, around: tuple[str, str]) -> str:
     """The piece of text `prompt` carries: what stands between the first of the one mark and the last of the other."""
     before, after = around
@@ -131,16 +121,16 @@ def piece_of(prompt: str, around: tuple[str, str]) -> str:
     return prompt[start : prompt.rindex(after)]
 
 
-def test_every_prompt_of_the_suite_that_a_mark_job_sends_is_built_here() -> None:
-    # A `yield` job's prompts are generation's. Every other file is one a detection sends, and a file added to the suite fails here.
-    of_a_mark_job = {path.stem for path in PROMPTS.glob("*.txt") if not path.stem.startswith("yield-")}
+def test_every_prompt_of_the_cases_that_a_mark_job_sends_is_built_here() -> None:
+    # A `yield` job's prompts are generation's. Every other case is one a detection sends, and a case added to the table fails here.
+    of_a_mark_job = {name for name, case in prompt_cases().items() if case["job"] == "mark"}
     assert of_a_mark_job == set(ASKED)
     assert len(of_a_mark_job) >= 39
 
 
 @pytest.mark.parametrize("name", sorted(ASKED))
 def test_a_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to(name: str) -> None:
-    prompt = stated(name)
+    prompt = prompt_of(name)
     asked = ASKED[name]
     assert asked.build(piece_of(prompt, asked.around)) == prompt
 
@@ -171,8 +161,8 @@ def test_a_prompt_carries_its_piece_as_it_was_given(build: Callable[[str], str],
 
 
 def test_an_assessment_with_no_instructions_states_a_density_and_the_languages_where_the_job_has_them() -> None:
-    # No file of the suite states these three of an assessing job that has no instructions. They stand where a commenting job's do.
-    prompt = stated("assessing-plain")
+    # No case states these three of an assessing job that has no instructions. They stand where a commenting job's do.
+    prompt = prompt_of("assessing-plain")
     default = "\n- Aim for 2-6 assessments per 2000 words (focus on key passages)\n"
     assert prompt.count(default) == 1
     asked = (
@@ -186,7 +176,7 @@ def test_an_assessment_with_no_instructions_states_a_density_and_the_languages_w
 
 
 def test_a_density_that_is_no_whole_number_is_said_with_its_fraction() -> None:
-    prompt = stated("highlighting-dense")
+    prompt = prompt_of("highlighting-dense")
     assert prompt.count("approximately 5 highlights") == 1
     assert highlight_prompt(piece_of(prompt, PASSAGES), instructions=None, density=2.5, source_language="de") == prompt.replace(
         "approximately 5 highlights", "approximately 2.5 highlights"
@@ -195,16 +185,16 @@ def test_a_density_that_is_no_whole_number_is_said_with_its_fraction() -> None:
 
 def test_text_to_be_written_in_english_is_asked_for_in_no_words() -> None:
     # English is what a model writes when it is told nothing.
-    prompt = stated("commenting-plain")
+    prompt = prompt_of("commenting-plain")
     piece = piece_of(prompt, PASSAGES)
     assert comment_prompt(piece, instructions=None, tone=None, density=None, language="en", source_language=None) == prompt
-    prompt = stated("assessing-plain")
+    prompt = prompt_of("assessing-plain")
     piece = piece_of(prompt, PASSAGES)
     assert assessment_prompt(piece, instructions=None, tone=None, density=None, language="en", source_language=None) == prompt
 
 
 def test_a_language_is_found_by_its_tag_in_whatever_case_and_one_the_registry_lacks_is_said_as_its_tag() -> None:
-    prompt = stated("highlighting-dense")
+    prompt = prompt_of("highlighting-dense")
     piece = piece_of(prompt, PASSAGES)
     assert prompt.count("Source text language: German.") == 1
     assert highlight_prompt(piece, instructions=None, density=5.0, source_language="DE") == prompt
@@ -215,19 +205,19 @@ def test_a_language_is_found_by_its_tag_in_whatever_case_and_one_the_registry_la
 
 
 def test_instructions_and_a_tone_of_no_characters_are_none() -> None:
-    piece = piece_of(stated("highlighting"), PASSAGES)
-    assert highlight_prompt(piece, instructions="", density=None, source_language=None) == stated("highlighting")
+    piece = piece_of(prompt_of("highlighting"), PASSAGES)
+    assert highlight_prompt(piece, instructions="", density=None, source_language=None) == prompt_of("highlighting")
     assert comment_prompt(piece, instructions="", tone="", density=None, language="", source_language="") == commenting(piece)
     assert assessment_prompt(piece, instructions="", tone="", density=None, language="", source_language="") == assessing(piece)
 
 
 def test_several_entity_types_are_asked_for_and_counted_together() -> None:
-    prompt = stated("linking-person")
+    prompt = prompt_of("linking-person")
     assert prompt.count("mentions of: Person.") == 1
     assert mention_prompt(
         piece_of(prompt, MENTIONS), ["Person", "Place"], include_descriptive_references=False, source_language=None
     ) == prompt.replace("mentions of: Person.", "mentions of: Person, Place.")
-    count = stated("linking-person-count")
+    count = prompt_of("linking-person-count")
     assert count.count("mention of: Person in") == 1
     assert count_prompt(piece_of(count, COUNT), ["Person", "Place"]) == count.replace(
         "mention of: Person in", "mention of: Person, Place in"
@@ -235,7 +225,7 @@ def test_several_entity_types_are_asked_for_and_counted_together() -> None:
 
 
 def test_a_category_with_no_examples_has_no_key_questions() -> None:
-    prompt = stated("tagging-claim")
+    prompt = prompt_of("tagging-claim")
     assert prompt.count("Key questions:\n- What is being asserted?\n") == 1
     bare = TagCategory(name=CLAIM.name, description=CLAIM.description, examples=[])
     assert tag_prompt(piece_of(prompt, PASSAGES), SCHEMA, bare, source_language=None) == prompt.replace(

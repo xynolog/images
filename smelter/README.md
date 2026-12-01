@@ -17,7 +17,7 @@ on the bus, in the index and in the anchored-text store. The launcher starts it 
 | Command | `python -P -m xynolog_smelter --config /etc/xynolog/smelter.json` |
 | Code | Python, in this directory: [`src/xynolog_smelter`](src/xynolog_smelter) |
 | Specification | [protocol/contract/SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) |
-| Judged by | [protocol/conformance/smelter](https://github.com/xynolog/protocol/blob/main/conformance/smelter/README.md) |
+| Judged by | [protocol/conformance/ocaml/smelter](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
@@ -244,7 +244,7 @@ checks what a built one promises.
 ## Related
 
 - [SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) — what a Smelter does, rule by rule
-- [smelter conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/smelter/README.md) — holds a Smelter to
+- [smelter conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) — holds a Smelter to
   each rule, as a process behind a real gateway, a real Archivist and a real Qdrant, with an
   embedding provider the suite plays
 - [`xynolog-vectors`](../shared/python/vectors/) — the vector stores and the embedding

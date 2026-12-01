@@ -40,6 +40,7 @@ from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, WEAVE_REBUILD
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
 from xynolog.identity import kb_did
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.types import WeaverConfig
 from xynolog_graph.factory import create_graph_database
 from xynolog_graph.interface import GraphDatabase
@@ -116,14 +117,19 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
         loop.add_signal_handler(told, told_to_stop.set)
 
     reconcile: _Pass = {"phase": "pending"}
-    account = ServiceToken(started.credential)
+    # The document sets no timing: the protocol's table bounds every request.
+    client_timing = ClientTiming()
+    transport_timing = TransportTiming()
+    account = ServiceToken(started.credential, timing=transport_timing)
 
-    async with AgentToken(config.gateway_url, service=account) as agent:
+    async with AgentToken(config.gateway_url, service=account, timing=transport_timing) as agent:
         LOG.info("Agent ready", extra={"did": agent.did})
         # The graph is not reached before the knowledge base says it is the one the document names.
         kb = kb_did(config.kb.domain)
-        async with HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS) as asking:
-            if not await confirmed(Bus(asking), config.kb.domain, told_to_stop):
+        async with HttpTransport(
+            config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS, timing=transport_timing
+        ) as asking:
+            if not await confirmed(Bus(asking, client_timing), config.kb.domain, told_to_stop):
                 LOG.info("Shutting down")
                 return
         LOG.info("Knowledge base confirmed", extra={"kb": kb})
@@ -132,9 +138,16 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
         try:
             async with (
                 Archivist(SERVICE, host=config.archivist.host, port=config.archivist.port, account=account) as archivist,
-                HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS) as transport,
+                HttpTransport(
+                    config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS, timing=transport_timing
+                ) as transport,
                 Weaver(
-                    started.graph, transport, record=archivist, annotations=archivist, cursors=Cursors(Path(config.cursors_path))
+                    started.graph,
+                    transport,
+                    timing=client_timing,
+                    record=archivist,
+                    annotations=archivist,
+                    cursors=Cursors(Path(config.cursors_path)),
                 ) as weaver,
             ):
                 LOG.info("Following the record")

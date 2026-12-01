@@ -15,7 +15,7 @@ use xynolog::channels::{
     Channel, JobAssign, JobCancel, JobCancelRequested, JobCheckpoint, JobClaim, JobComplete,
     JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request,
 };
-use xynolog::roles::WORKER_ROLE;
+use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::types::{
     BusFrame, CommandError, CommandErrorCode, Job, JobAssignCommand, JobCancelCommand,
     JobCancelRequest, JobCheckpointCommand, JobClaimCommand, JobClaimedResult, JobCompleteCommand,
@@ -188,7 +188,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         let worker = command
             ._roles
             .as_deref()
-            .is_some_and(|roles| roles.iter().any(|r| r == WORKER_ROLE));
+            .is_some_and(|roles| roles.iter().any(|r| r == XYNOLOG_WORKER_ROLE));
         if !worker {
             return refused(
                 "job:claim refused: the caller is not a worker for this knowledge base".to_owned(),
@@ -244,7 +244,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         // A completion is its verb's. One of another verb than the running
         // job's is not that job's completion, and the job stays running.
         match self.queue.get_job(&job_id).await {
-            Ok(Some(Job::Running(job))) if job.metadata.r#type.as_str() != completed_as => {
+            Ok(Some(Job::JobRunning(job))) if job.metadata.r#type.as_str() != completed_as => {
                 return logging::warn(
                     "job:complete of another verb than the job's",
                     fields(json!({
@@ -398,8 +398,8 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     /// running one is its worker's to stop, which is accepted and not stopped.
     async fn cancel_one(&self, id: &JobId) -> Result<bool, String> {
         let cancelled = match self.queue.get_job(id).await.map_err(|e| e.0)? {
-            Some(Job::Pending(_)) => self.queue.cancel_job(id).await.map_err(|e| e.0)?,
-            Some(Job::Running(_)) => {
+            Some(Job::JobPending(_)) => self.queue.cancel_job(id).await.map_err(|e| e.0)?,
+            Some(Job::JobRunning(_)) => {
                 logging::info(
                     "Cancel of running job delegated to its worker",
                     fields(json!({ "jobId": id.as_str() })),
@@ -486,7 +486,7 @@ fn concluded(command: JobCompleteCommand) -> (JobId, &'static str, JobStoredResu
 fn status_of(job: Job) -> JobStatusResponse {
     let (metadata, status, started_at, completed_at, error, failure_class, progress, result) =
         match job {
-            Job::Pending(j) => (
+            Job::JobPending(j) => (
                 j.metadata,
                 JobStatusResponseStatus::Pending,
                 None,
@@ -496,7 +496,7 @@ fn status_of(job: Job) -> JobStatusResponse {
                 None,
                 None,
             ),
-            Job::Running(j) => (
+            Job::JobRunning(j) => (
                 j.metadata,
                 JobStatusResponseStatus::Running,
                 Some(j.started_at),
@@ -506,7 +506,7 @@ fn status_of(job: Job) -> JobStatusResponse {
                 Some(j.progress),
                 None,
             ),
-            Job::Complete(j) => (
+            Job::JobComplete(j) => (
                 j.metadata,
                 JobStatusResponseStatus::Complete,
                 Some(j.started_at),
@@ -516,7 +516,7 @@ fn status_of(job: Job) -> JobStatusResponse {
                 None,
                 Some(j.result),
             ),
-            Job::Failed(j) => (
+            Job::JobFailed(j) => (
                 j.metadata,
                 JobStatusResponseStatus::Failed,
                 None,
@@ -526,7 +526,7 @@ fn status_of(job: Job) -> JobStatusResponse {
                 None,
                 None,
             ),
-            Job::Cancelled(j) => (
+            Job::JobCancelled(j) => (
                 j.metadata,
                 JobStatusResponseStatus::Cancelled,
                 None,

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc::UnboundedReceiver;
-use xynolog::bus::{Bus, operation};
+use xynolog::bus::operation;
 use xynolog::channels::{
     BindUpdateBody, BrowseAnnotationHistoryRequested, BrowseAnnotationRequested,
     BrowseDirectoryRequested, BrowseEnginesRequested, BrowseEntityTypesRequested,
@@ -22,8 +22,9 @@ use xynolog::channels::{
     YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate, YieldUpdate,
 };
 use xynolog::errors::TransportError;
-use xynolog::transport::{Envelope, Frame, Frames};
+use xynolog::transport::{Frame, Frames, Transport};
 use xynolog::types::CommandError;
+use xynolog::types::Envelope;
 use xynolog_archivist_record::{Object, ids};
 use xynolog_observability::logging;
 
@@ -220,23 +221,28 @@ fn unsent(channel: &str, request: &Object, replied: &str, why: &str) -> Option<R
     })
 }
 
-async fn send(bus: &Bus, reply: Reply, envelope: Envelope) -> Result<(), TransportError> {
+async fn send(
+    transport: &dyn Transport,
+    reply: Reply,
+    envelope: Envelope,
+) -> Result<(), TransportError> {
     let Value::Object(payload) = reply.payload else {
         return Ok(());
     };
-    bus.emit_on(reply.channel, payload, envelope)
+    transport
+        .emit(reply.channel, payload, envelope)
         .await
         .map(|_| ())
 }
 
-async fn answer(archivist: &Archivist, bus: &Bus, frame: Frame) {
+async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) {
     let trace = frame.trace.clone();
-    xynolog_telemetry::continuing(trace.as_ref(), async {
-        let Some(reply) = handle(archivist, &frame.channel, &frame.payload).await else {
+    xynolog::trace::continuing(trace.as_ref(), async {
+        let Some(reply) = handle(archivist, &frame.bus_frame.channel, &frame.bus_frame.payload).await else {
             return;
         };
         let envelope = Envelope {
-            correlation_id: frame.correlation_id.clone(),
+            correlation_id: frame.bus_frame.correlation_id.clone(),
             scope: None,
         };
         let channel = reply.channel;
@@ -246,21 +252,21 @@ async fn answer(archivist: &Archivist, bus: &Bus, frame: Frame) {
         let why = if bytes > largest {
             format!("it is {bytes} bytes, and a bus message may be {largest}")
         } else {
-            match send(bus, reply, envelope.clone()).await {
+            match send(transport, reply, envelope.clone()).await {
                 Ok(()) => return,
                 Err(error) => error.to_string(),
             }
         };
         logging::error(
             "A reply was not sent",
-            json!({ "component": "archivist", "channel": channel, "correlationId": frame.correlation_id, "error": why }),
+            json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": why }),
         );
-        if let Some(told) = unsent(&frame.channel, &frame.payload, channel, &why)
-            && let Err(error) = send(bus, told, envelope).await
+        if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, &why)
+            && let Err(error) = send(transport, told, envelope).await
         {
             logging::error(
                 "Nor was the failure that says so",
-                json!({ "component": "archivist", "channel": channel, "correlationId": frame.correlation_id, "error": error.to_string() }),
+                json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": error.to_string() }),
             );
         }
     })
@@ -284,10 +290,15 @@ async fn next(frames: &mut Frames, channel: &str) -> Option<Frame> {
 }
 
 /// Answer `channel`'s frames one at a time, in the order they arrive.
-pub fn in_order(archivist: Arc<Archivist>, bus: Bus, channel: &'static str, mut frames: Frames) {
+pub fn in_order(
+    archivist: Arc<Archivist>,
+    transport: Arc<dyn Transport>,
+    channel: &'static str,
+    mut frames: Frames,
+) {
     tokio::spawn(async move {
         while let Some(frame) = next(&mut frames, channel).await {
-            answer(&archivist, &bus, frame).await;
+            answer(&archivist, transport.as_ref(), frame).await;
         }
     });
 }
@@ -295,14 +306,14 @@ pub fn in_order(archivist: Arc<Archivist>, bus: Bus, channel: &'static str, mut 
 /// Answer `channel`'s frames as they arrive.
 pub fn as_they_arrive(
     archivist: Arc<Archivist>,
-    bus: Bus,
+    transport: Arc<dyn Transport>,
     channel: &'static str,
     mut frames: Frames,
 ) {
     tokio::spawn(async move {
         while let Some(frame) = next(&mut frames, channel).await {
-            let (archivist, bus) = (archivist.clone(), bus.clone());
-            tokio::spawn(async move { answer(&archivist, &bus, frame).await });
+            let (archivist, transport) = (archivist.clone(), transport.clone());
+            tokio::spawn(async move { answer(&archivist, transport.as_ref(), frame).await });
         }
     });
 }
@@ -311,7 +322,11 @@ pub fn as_they_arrive(
 /// no scope, and, for a resource's event, scoped to its resource. A publish
 /// that fails is logged, and the services that follow the facts catch up
 /// from the log.
-pub fn publish_facts(archivist: Arc<Archivist>, bus: Bus, mut facts: UnboundedReceiver<Object>) {
+pub fn publish_facts(
+    archivist: Arc<Archivist>,
+    transport: Arc<dyn Transport>,
+    mut facts: UnboundedReceiver<Object>,
+) {
     tokio::spawn(async move {
         while let Some(event) = facts.recv().await {
             let kind = event
@@ -326,10 +341,10 @@ pub fn publish_facts(archivist: Arc<Archivist>, bus: Bus, mut facts: UnboundedRe
             let scope = resource
                 .as_deref()
                 .and_then(|id| serde_json::from_value(json!(id)).ok());
-            let unscoped = bus.emit_on(&kind, event.clone(), Envelope::default());
+            let unscoped = transport.emit(&kind, event.clone(), Envelope::default());
             let outcomes = match scope {
                 Some(scope) => {
-                    let scoped = bus.emit_on(
+                    let scoped = transport.emit(
                         &kind,
                         event.clone(),
                         Envelope {

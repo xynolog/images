@@ -36,7 +36,7 @@ dependencies = [
 
 # The pinned SDK artifact supplies this package's public types.
 [tool.uv.sources]
-xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-1.2611.0.dev20261120131050+g548e4fb-py3-none-any.whl" }
+xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261201133350+g514c424-py3-none-any.whl" }
 
 # The checkers and the formatter are the SDK's, at the SDK's versions:
 # tests/test_census.py holds these pins, and the strictness below, to
@@ -47,7 +47,7 @@ dev = [
     "pyright==1.1.414",
     "pytest>=9.1,<10",
     "pytest-cov==7.1.0",
-    "ruff==0.17.4",
+    "ruff==0.17.6",
 ]
 
 # The version is the repository's, stated once, in version.json.
@@ -75,6 +75,10 @@ line-length = 140
 
 [tool.ruff.lint]
 select = ["ANN", "ASYNC", "B", "C4", "E", "F", "I", "PGH", "PT", "RUF", "SIM", "TID", "UP", "W"]
+
+[tool.ruff.lint.flake8-bugbear]
+# A frozen model, so a record's default of one is shared safely.
+extend-immutable-calls = ["xynolog.types.RetryBudget"]
 
 [tool.mypy]
 # requires-python's floor, which mypy does not read.

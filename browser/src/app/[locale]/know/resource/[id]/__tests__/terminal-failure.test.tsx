@@ -35,15 +35,15 @@ const harness = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { BehaviorSubject, Subject } = require('rxjs') as typeof import('rxjs');
   const attempts: Array<InstanceType<typeof Subject<unknown>>> = [];
-  const invalidateResourceDetail = () => {};
+  // Each read of the key is an attempt; invalidating the cache only marks it
+  // stale, and the loader reads the key afresh after.
   const client = {
     browse: {
       resource: () => {
         const s = new Subject<unknown>();
         attempts.push(s);
-        return s.asObservable();
+        return Object.assign(s.asObservable(), { invalidate: () => {} });
       },
-      invalidateResourceDetail,
     },
   };
   const session = {

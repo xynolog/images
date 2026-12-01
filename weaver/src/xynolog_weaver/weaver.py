@@ -21,13 +21,13 @@ from typing import Final, Self, final, override
 
 from pydantic import JsonValue, ValidationError
 from xynolog.bus import Bus, decoded
-from xynolog.channel import Empty
 from xynolog.channels import WEAVE_APPLIED, WEAVE_REBUILD, WEAVE_REBUILD_FAILED, WEAVE_REBUILD_OK
 from xynolog.errors import XynologError
 from xynolog.identifiers import ResourceId
-from xynolog.model import written
-from xynolog.transport import Frame, FrameRefusal, FrameSink, Transport
-from xynolog.types import CommandError, ResourceDescriptor, StoredEventResponse, WeaveApplied
+from xynolog.model import Empty, written
+from xynolog.timing import ClientTiming
+from xynolog.transport import Frame, FrameSink, Transport
+from xynolog.types import CommandError, FrameRefusal, ResourceDescriptor, StoredEventResponse, WeaveApplied
 from xynolog_graph.codec import intended_graph_annotation
 from xynolog_graph.interface import GraphDatabase
 from xynolog_service.archivist import AnnotationReads
@@ -89,16 +89,24 @@ class Weaver:
     """A Weaver over `graph`, reaching the knowledge base through `transport`, reading `record` and `annotations`, its cursors in `cursors`.
 
     The graph is connected and the transport's stream names what a Weaver
-    reads (`xynolog_weaver.service.CHANNELS`) before it is entered. None of
-    them is closed on the way out: they are whoever made them's to close.
+    reads (`xynolog_weaver.service.CHANNELS`) before it is entered. `timing`
+    is how long a request it makes on the bus waits. None of them is closed
+    on the way out: they are whoever made them's to close.
     """
 
     def __init__(
-        self, graph: GraphDatabase, transport: Transport, *, record: Record, annotations: AnnotationReads, cursors: Cursors
+        self,
+        graph: GraphDatabase,
+        transport: Transport,
+        *,
+        timing: ClientTiming,
+        record: Record,
+        annotations: AnnotationReads,
+        cursors: Cursors,
     ) -> None:
         self._graph: Final = graph
         self._transport: Final = transport
-        self._bus: Final = Bus(transport)
+        self._bus: Final = Bus(transport, timing)
         self._stopping: Final = asyncio.Event()
         self._history: Final = History(self._bus, annotations, self._stopping)
         self._signals: Final[asyncio.Queue[WeaveApplied]] = asyncio.Queue()
