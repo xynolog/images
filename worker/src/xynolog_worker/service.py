@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import final
 
 from xynolog.model import written
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.types import WorkerConfig, WorkerEngineConfig
 from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
 from xynolog_inference.interface import InferenceClient
@@ -143,7 +144,8 @@ async def _serve(started: _Started, exporting: Exporting | None) -> int:
     for told in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(told, told_to_stop.set)
 
-    knowledge_bases = KnowledgeBases(started.knowledge_bases)
+    # The document sets no timing: the protocol's table bounds every request.
+    knowledge_bases = KnowledgeBases(started.knowledge_bases, client_timing=ClientTiming(), transport_timing=TransportTiming())
     # The port is taken before anything is dialled, and answers nothing yet: a service that cannot listen on it has
     # signed in nowhere and opened no stream.
     try:

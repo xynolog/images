@@ -22,7 +22,7 @@ use xynolog_observability::logging;
 
 fn caller_trace(headers: &HeaderMap) -> opentelemetry::Context {
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    xynolog_telemetry::continued(get("traceparent"), get("tracestate"))
+    xynolog::trace::continued(get("traceparent"), get("tracestate"))
 }
 
 /// `POST /resources`: the multipart body goes to the Archivist untouched,

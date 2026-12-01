@@ -43,6 +43,7 @@ from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, SMELT_REBUILD_ANCHORS
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
 from xynolog.identity import kb_did
+from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.types import SmelterConfig
 from xynolog_service.archivist import Archivist
 from xynolog_service.config import Refused, config_path_of, service_account_of
@@ -141,17 +142,22 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
     for told in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(told, told_to_stop.set)
 
-    account = ServiceToken(started.credential)
+    # The document sets no timing: the protocol's table bounds every request.
+    client_timing = ClientTiming()
+    transport_timing = TransportTiming()
+    account = ServiceToken(started.credential, timing=transport_timing)
     reader, engine = PdfiumReader(), TesseractEngine()
     # The stamp is read from what is installed. A Smelter with no OCR engine to ask says so here, before it follows anything.
     anchored_stamp = await current_stamp(reader, engine)
 
-    async with AgentToken(config.gateway_url, service=account) as agent:
+    async with AgentToken(config.gateway_url, service=account, timing=transport_timing) as agent:
         LOG.info("Agent ready", extra={"did": agent.did})
         # Nothing kept for the knowledge base is touched before it says it is the one the document names.
         kb = kb_did(config.kb.domain)
-        async with HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS) as asking:
-            if not await confirmed(Bus(asking), config.kb.domain, told_to_stop):
+        async with HttpTransport(
+            config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CONFIRMING_CHANNELS, timing=transport_timing
+        ) as asking:
+            if not await confirmed(Bus(asking, client_timing), config.kb.domain, told_to_stop):
                 LOG.info("Shutting down")
                 return
         LOG.info("Knowledge base confirmed", extra={"kb": kb})
@@ -169,7 +175,9 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
                 AnchoredTextStore(
                     SERVICE, host=config.archivist.host, port=config.archivist.port, account=account, stamp=anchored_stamp
                 ) as anchored,
-                HttpTransport(config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS) as transport,
+                HttpTransport(
+                    config.gateway_url, token=agent.token, refresher=agent.refresh, channels=CHANNELS, timing=transport_timing
+                ) as transport,
                 Smelter(
                     index=started.index,
                     provider=started.provider,
@@ -180,6 +188,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
                     extractor=PdfExtractor(reader=reader, engine=engine),
                     anchored=anchored,
                     transport=transport,
+                    timing=client_timing,
                     chunking=Chunking(chunk_size=config.chunking.chunk_size, overlap=config.chunking.overlap),
                     pdfs_at_once=config.pdfs_at_once,
                 ) as smelter,

@@ -2,6 +2,7 @@ import { test, expect } from '../fixtures/auth';
 import { openResourceByName } from '../fixtures/discover';
 import { buildLargeDocument } from '../fixtures/large-document';
 import { signInSession } from '../fixtures/sdk-session';
+import { byteSourceOf } from '@xynolog/core';
 
 /**
  * The cancel control of a delegated job's progress display, end to end: the
@@ -42,7 +43,7 @@ test.describe('cancelling a delegated job', () => {
         await opened.session.client.yield.resource({
           name: RESOURCE_NAME,
           storageUri: `file://e2e/cancel-doc-${STAMP}.txt`,
-          file: Buffer.from(buildLargeDocument(400_000), 'utf-8'),
+          file: byteSourceOf(Buffer.from(buildLargeDocument(400_000), 'utf-8')),
           format: 'text/plain',
           language: 'en',
         });

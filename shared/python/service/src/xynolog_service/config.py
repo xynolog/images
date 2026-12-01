@@ -25,7 +25,8 @@ from typing import Final
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from xynolog.http import KeyCredential, NotAnRsaKey, SecretCredential, UnreadableKey, private_key_from_pem
 from xynolog.model import WireModel
-from xynolog.required import UNDECODED, Fault, as_read
+from xynolog.required import UNDECODED, as_read
+from xynolog.types import Fault
 
 __all__ = ["Refused", "config_path_of", "key_account_of", "read_config", "service_account_of", "set_in"]
 

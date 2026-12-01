@@ -57,7 +57,7 @@ RUN uv sync --project weaver --locked --no-dev --no-editable --all-extras \
       --no-install-package xynolog-graph \
       --no-install-package xynolog-service && \
     uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-1.2611.0.dev20261120131050+g548e4fb-py3-none-any.whl \
+      .local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261201133350+g514c424-py3-none-any.whl \
       .local/shared-python-packages/xynolog_graph-*.whl \
       .local/shared-python-packages/xynolog_service-*.whl
 

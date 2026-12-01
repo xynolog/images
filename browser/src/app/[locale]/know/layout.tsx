@@ -12,6 +12,7 @@ import {
   useTheme,
   useKBDiscovery,
 } from '@xynolog/react-ui';
+import { DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 import { ToolbarPanels } from '@/components/toolbar/ToolbarPanels';
 import { useKbPanelOnLogin } from '@/hooks/useKbPanelOnLogin';
 
@@ -29,7 +30,7 @@ export function DiscoverEmptyState() {
   const knowledgeBases = useObservable(xynolog.kbs$) ?? [];
   // Launcher discovery: with zero registered KBs, say what's running on this
   // machine instead of only linking docs.
-  const { kbs: discoveredKbs } = useKBDiscovery();
+  const { kbs: discoveredKbs } = useKBDiscovery({ timing: DEFAULT_TRANSPORT_TIMING });
   const activeKnowledgeBase = useObservable(xynolog.activeSession$)?.kb ?? null;
   const status = activeKnowledgeBase
     ? xynolog.getKbSessionStatus(activeKnowledgeBase.id)

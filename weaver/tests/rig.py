@@ -21,6 +21,7 @@ from spec import JsonObject
 from xynolog.identifiers import ResourceId
 from xynolog.model import written
 from xynolog.testing import FaultyTransport
+from xynolog.timing import ClientTiming
 from xynolog.transport import Frame
 from xynolog.types import GetAnnotationsResponse, StoredEventResponse
 from xynolog_graph.interface import ResourceQuery
@@ -88,20 +89,29 @@ def created(resource: str, **payload: JsonValue) -> JsonObject:
     return event("yield:created", resource, 1, {**stated, **payload})
 
 
-def added(resource: str, sequence: int, annotation: str, *body: JsonValue, **fields: JsonValue) -> JsonObject:
-    """A `mark:added` of a reference on a resource, with the body items given."""
+def _reference(resource: str, annotation: str, body: tuple[JsonValue, ...]) -> JsonObject:
+    """A reference on a resource, with the body items given, that names no creator."""
     stated: JsonObject = {
         "@context": "http://www.w3.org/ns/anno.jsonld",
         "type": "Annotation",
         "id": annotation,
         "motivation": "linking",
         "target": {"source": resource, "selector": {"type": "TextQuoteSelector", "exact": "some words"}},
-        "creator": ADA,
         "created": "2020-03-04T05:06:07.000Z",
     }
     if body:
         stated["body"] = [*body]
-    return event("mark:added", resource, sequence, {"annotation": {**stated, **fields}})
+    return stated
+
+
+def added(resource: str, sequence: int, annotation: str, *body: JsonValue, **fields: JsonValue) -> JsonObject:
+    """A `mark:added` of a reference on a resource, with the body items given."""
+    return event("mark:added", resource, sequence, {"annotation": {**_reference(resource, annotation, body), "creator": ADA, **fields}})
+
+
+def added_by_nobody(resource: str, sequence: int, annotation: str) -> JsonObject:
+    """A `mark:added` of a reference on a resource whose annotation names no creator."""
+    return event("mark:added", resource, sequence, {"annotation": _reference(resource, annotation, ())})
 
 
 @final
@@ -167,7 +177,12 @@ class Rig:
         self._home: Final = tempfile.TemporaryDirectory()
         self.kept: Final = Path(self._home.name) / "cursors.json" if kept is None else kept
         self.weaver: Final = Weaver(
-            self.graph, self.transport, record=self.archivist, annotations=ViewsAnnotations(self.views), cursors=Cursors(self.kept)
+            self.graph,
+            self.transport,
+            timing=ClientTiming(),
+            record=self.archivist,
+            annotations=ViewsAnnotations(self.views),
+            cursors=Cursors(self.kept),
         )
 
     async def __aenter__(self) -> Self:
