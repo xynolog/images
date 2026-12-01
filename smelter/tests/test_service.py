@@ -21,6 +21,7 @@ from xynolog.channels import PERSISTED_EVENT_TYPES
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
 from xynolog.testing import FaultyTransport
+from xynolog.timing import TransportTiming
 from xynolog.types import SmelterConfig, VectorsConfig
 from xynolog.watched import Variable, Watched
 from xynolog_service.config import Refused
@@ -293,7 +294,7 @@ def started_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, knowledge_base: 
 
     @final
     class SignedIn:
-        def __init__(self, gateway: str, *, service: ServiceToken) -> None:
+        def __init__(self, gateway: str, *, service: ServiceToken, timing: TransportTiming) -> None:
             self.did: Final = UserId("did:web:example.github.io:example-kb:agents:xynolog-smelter")
             self.token: Final[Watched[str | None]] = Variable[str | None]("issued")
 
@@ -309,7 +310,7 @@ def started_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, knowledge_base: 
 
     @final
     class Stream:
-        def __init__(self, gateway: str, *, token: object, refresher: object, channels: Sequence[str]) -> None:
+        def __init__(self, gateway: str, *, token: object, refresher: object, channels: Sequence[str], timing: TransportTiming) -> None:
             self._channels: Final = channels
             self._transport: Final = FaultyTransport(channels=channels, make_response=knowledge_base.answer)
             self._transport.refuse_when(knowledge_base.refuse)

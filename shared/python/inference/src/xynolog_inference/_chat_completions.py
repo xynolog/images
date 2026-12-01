@@ -45,7 +45,7 @@ from typing import Final, Literal, final
 from openai import APIStatusError, Omit, Timeout, omit
 from openai.types.shared_params import ResponseFormatJSONSchema
 from pydantic import JsonValue, TypeAdapter, ValidationError
-from xynolog.types import EngineProvider
+from xynolog.types import InferenceProvider
 
 from xynolog_inference._log import LOG
 from xynolog_inference._once import refused_discovery
@@ -109,7 +109,7 @@ class ChatCompletions:
     """
 
     def __init__(
-        self, *, provider: EngineProvider, model: str, base_url: str, api_key: str | None, own: Mapping[str, JsonValue], thinking: str
+        self, *, provider: InferenceProvider, model: str, base_url: str, api_key: str | None, own: Mapping[str, JsonValue], thinking: str
     ) -> None:
         if api_key is not None and not api_key.strip():
             raise ValueError(

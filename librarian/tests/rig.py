@@ -26,7 +26,7 @@ from xynolog.types import (
     AnchoredTextAbsent,
     AnchoredTextAnswer,
     Annotation,
-    EngineProvider,
+    InferenceProvider,
     Motivation,
     Profile,
     ResourceAnnotations,
@@ -457,7 +457,7 @@ class FakeInference(InferenceClient):
 
     @property
     @override
-    def provider(self) -> EngineProvider:
+    def provider(self) -> InferenceProvider:
         return self._mock.provider
 
     @property

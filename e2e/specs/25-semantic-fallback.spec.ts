@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { XynologClient, resourceId as ridBrand } from '@xynolog/sdk';
 import type { ResourceDescriptor } from '@xynolog/core';
 import { signInSession } from '../fixtures/sdk-session';
+import { byteSourceOf } from '@xynolog/core';
 
 /**
  * Live gate — semantic fallback: when a lexical search returns nothing, the
@@ -123,7 +124,7 @@ test.describe
         await client.yield.resource({
           name: RESOURCE_NAME,
           storageUri: `file://e2e/semantic-fallback-${STAMP}.txt`,
-          file: Buffer.from(BODY, 'utf-8'),
+          file: byteSourceOf(Buffer.from(BODY, 'utf-8')),
           format: 'text/plain',
           language: 'en',
         })

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { signInSession } from '../fixtures/sdk-session';
+import { byteSourceOf } from '@xynolog/core';
 
 /**
  * What refers to a resource is answered every time it is asked in the seconds
@@ -32,9 +33,11 @@ test.describe('what refers to a resource, just after an annotation', () => {
       const { resourceId } = await client.yield.resource({
         name: `Referenced-by Doc ${STAMP}`,
         storageUri: `file://e2e/referenced-by-${STAMP}.txt`,
-        file: Buffer.from(
-          'A resource whose view grows with each annotation recorded on it.',
-          'utf-8',
+        file: byteSourceOf(
+          Buffer.from(
+            'A resource whose view grows with each annotation recorded on it.',
+            'utf-8',
+          ),
         ),
         format: 'text/plain',
         language: 'en',

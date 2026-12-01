@@ -1,10 +1,9 @@
 """What a generation says to its model.
 
-Four prompts are stated outside the worker's source: the files
-`yield-*.txt` of `protocol/conformance/worker-service/prompts`, each the exact
-text of one prompt less its one final line end. A prompt built here from what
-the suite's case asked with, around the resource's text as the file carries
-it, is that file's text.
+Four prompts are stated outside the worker's source: the `yield` cases of
+Protocol's `worker/prompt-cases.json`, each the exact text of one prompt. A
+prompt built here from what the case asked with, around the resource's text
+as the prompt carries it, is that prompt.
 
 What those four do not reach is stated by nothing outside this worker: an
 annotation's comment, what a resource focus says beyond its content, the
@@ -18,7 +17,7 @@ from typing import Final
 
 import pytest
 from pydantic import JsonValue
-from spec import ROOT
+from spec import prompt_of
 from xynolog.timing import GENERATION_STALL_ASSUMED_TOKENS_COUNT
 from xynolog.types import GenerationJobParams, SupportedMediaType
 
@@ -31,12 +30,10 @@ from xynolog_worker.generation.resource_generation import (
 )
 from xynolog_worker.log import LOG
 
-PROMPTS: Final = ROOT / "protocol/conformance/worker-service/prompts"
-
 type Wire = dict[str, JsonValue]
 """Part of a job, as the wire carries it."""
 
-# What the suite's cases ask with (`yield.test.ts` and `anthropic.test.ts` there).
+# What the `yield` cases ask with.
 SOURCE: Final = "res-ws-yield-source"
 SOURCE_DESCRIPTOR: Final[Wire] = {
     "@context": "https://schema.org",
@@ -56,13 +53,6 @@ ASKED: Final[Wire] = {
 }
 # What stands just before and just after the resource's text in a prompt that carries it.
 CONTENT: Final = ("\n\nResource content:\n---\n", "\n---\n\nThe source resource and embedded context are in English.")
-
-
-def stated(name: str) -> str:
-    """A prompt of the suite: its file's text, less its one final line end."""
-    text = (PROMPTS / f"{name}.txt").read_text(encoding="utf-8")
-    assert text.endswith("\n"), f"{name}.txt does not end with the one line end the suite takes off"
-    return text[:-1]
 
 
 def job(asked: Wire, focus: Wire, shared: Wire) -> GenerationJobParams:
@@ -93,18 +83,18 @@ def about_a_resource(asked: Wire, focus: Wire, shared: Wire | None = None) -> Ge
         ("yield-21334", {"maxTokens": 21334}),
     ],
 )
-def test_a_job_focused_on_a_resource_is_asked_as_the_suite_s_file_says(name: str, length: Wire) -> None:
-    file = stated(name)
+def test_a_job_focused_on_a_resource_is_asked_as_its_case_says(name: str, length: Wire) -> None:
+    prompt = prompt_of(name)
     before, after = CONTENT
-    assert before in file, f"{name}.txt does not have {before!r}"
-    assert after in file, f"{name}.txt does not have {after!r}"
-    text = file[file.index(before) + len(before) : file.rindex(after)]
+    assert before in prompt, f"{name} does not have {before!r}"
+    assert after in prompt, f"{name} does not have {after!r}"
+    text = prompt[prompt.index(before) + len(before) : prompt.rindex(after)]
     params = job({**ASKED, **length}, {"kind": "resource", "resource": SOURCE_DESCRIPTOR, "content": {"main": text, "related": {}}}, {})
 
-    assert generation_prompt(params, "text/markdown", None) == file
+    assert generation_prompt(params, "text/markdown", None) == prompt
 
 
-def test_a_job_focused_on_an_annotation_is_asked_as_the_suite_s_file_says() -> None:
+def test_a_job_focused_on_an_annotation_is_asked_as_its_case_says() -> None:
     focus: Wire = {
         "kind": "annotation",
         "annotation": {
@@ -132,10 +122,10 @@ def test_a_job_focused_on_an_annotation_is_asked_as_the_suite_s_file_says() -> N
         {},
     )
 
-    assert generation_prompt(params, "text/plain", None) == stated("yield-annotation")
+    assert generation_prompt(params, "text/plain", None) == prompt_of("yield-annotation")
 
 
-# What no file of the suite states. Each prompt is written out whole.
+# What no case states. Each prompt is written out whole.
 
 LONG: Final = "\U0001f600" * (SEMANTIC_MATCH_CODE_POINTS + 10)
 

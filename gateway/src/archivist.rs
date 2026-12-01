@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::task::Poll;
 use std::time::Duration;
 use xynolog::identity::encode_uri_component;
+use xynolog::timing::TransportTiming;
 use xynolog::types::ResourceId;
 use xynolog_core::spec::{Spec, spec};
 use xynolog_http_transport::service_account::{Credential, ServiceToken};
@@ -225,7 +226,7 @@ impl Archivist {
             reads: built(reads_client(host, waits))?,
             uploads: built(reqwest::Client::builder().connect_timeout(waits.connect))?,
             waits,
-            token: ServiceToken::new(credential, http),
+            token: ServiceToken::new(credential, http, &TransportTiming::default()),
         })
     }
 

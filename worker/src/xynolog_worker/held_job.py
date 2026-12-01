@@ -31,7 +31,7 @@ from xynolog.media_types import capabilities_of
 from xynolog.model import written
 from xynolog.resources import primary_media_type
 from xynolog.timing import GENERATED_TEXT_ASKS_COUNT
-from xynolog.transport import PutBinaryRequest, Transport
+from xynolog.transport import Transport, byte_source_of
 from xynolog.types import (
     Agent,
     AnchoredText,
@@ -42,12 +42,16 @@ from xynolog.types import (
     ExtractedText,
     ExtractionDeclined,
     HighlightingJobParams,
+    JobCheckpoint,
     JobDeclined,
+    JobFailure,
     JobFilter,
     JobProgress,
     JobProgressCompleteGenerated,
+    JobReached,
     LinkingJobParams,
     MarkJobDone,
+    PutBinaryRequest,
     SpecificResource,
     UnitCursor,
     YieldJobDone,
@@ -192,9 +196,11 @@ async def _fail(job: HeldJob, failure: Exception, reports: _Reports, stood: _Sto
         await reports.taken()
         await job.fail(
             words_of(failure),
-            failure_class=failure_class,
-            completed_units=stood.completed_units or None,
-            unit_cursors=stood.unit_cursors or None,
+            JobFailure(
+                failure_class=failure_class,
+                completed_units=stood.completed_units or None,
+                unit_cursors=stood.unit_cursors or None,
+            ),
         )
     except XynologError as unsaid:
         # The failure itself could not be said. The job is released, and the dispatcher's sweep concludes it.
@@ -271,7 +277,7 @@ async def _mark(
     await reports.taken()
     if isinstance(ended, Cancelled):
         # Stopped for a cancellation: the job is said to be cancelled, with the units it did finish.
-        await job.cancel(ended.completed_units or None)
+        await job.cancel(JobReached(completed_units=ended.completed_units or None))
         return "cancelled"
     await job.complete(ended)
     return "completed"
@@ -295,13 +301,13 @@ async def _detect(
         await job.commit(job.resource_id, annotations)
         unit_cursors[checkpoint.unit] = checkpoint.cursor
         stood.unit_cursors = dict(unit_cursors)
-        await job.checkpoint(list(stood.completed_units), dict(unit_cursors))
+        await job.checkpoint(JobCheckpoint(completed_units=list(stood.completed_units), unit_cursors=dict(unit_cursors)))
 
     async def unit_complete(unit: str) -> None:
         """Say that an entity type is finished. Every piece of it is committed by now, and it keeps its cursor."""
         stood.completed_units.append(unit)
         stood.unit_cursors = dict(unit_cursors)
-        await job.checkpoint(list(stood.completed_units), dict(unit_cursors) or None)
+        await job.checkpoint(JobCheckpoint(completed_units=list(stood.completed_units), unit_cursors=dict(unit_cursors) or None))
 
     match description:
         case HighlightingJobParams():
@@ -372,12 +378,8 @@ async def _detect(
 async def _yield(
     job: HeldYieldJob, client: XynologClient[Transport], inference: InferenceClient, generator: Agent, reports: _Reports
 ) -> Outcome:
-    try:
-        params = held_generation(job.params)
-    except ValueError as refused:
-        # The params crossed the wire as JSON: a job that is no generation's fails here, and not partway through one.
-        raise RuntimeError(f"generation job {job.job_id}: params do not satisfy GenerationJobParams ({refused})") from None
-
+    # The claim fails a job whose params are no generation's, and never hands it out.
+    params = held_generation(job.params)
     made = await process_generation_job(inference, params, on_progress=reports.say, cancelled=job.cancelled)
     if isinstance(made, Cancelled):
         # Cancelled by the time its model had answered: nothing is uploaded and nothing committed.
@@ -399,14 +401,14 @@ async def _yield(
     created = await client.yield_.resource(
         PutBinaryRequest(
             name=made.title,
-            file=made.content,
+            file=byte_source_of(made.content),
             format=made.format,
             storage_uri=params.storage_uri,
             source_resource_id=job.resource_id,
             source_annotation_id=job.annotation_id,
             generation_prompt=params.prompt,
             language=params.language,
-            entity_types=params.entity_types or (),
+            entity_types=params.entity_types,
             generator=generator,
             job_id=job.job_id,
         )

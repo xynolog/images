@@ -23,6 +23,7 @@ import type { LinkComponentProps } from '@xynolog/react-ui';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { XynologProvider, ThemeProvider, WebBrowserStorage, createShellStateUnit } from '@xynolog/react-ui';
 import { XynologBrowser, createHttpSessionFactory } from '@xynolog/sdk';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -62,7 +63,9 @@ import KnowledgeLayout from '../layout';
 function renderSignedOut() {
   const browser = new XynologBrowser({
     storage: new WebBrowserStorage(),
-    sessionFactory: createHttpSessionFactory(),
+    sessionFactory: createHttpSessionFactory({ clientTiming: DEFAULT_CLIENT_TIMING, transportTiming: DEFAULT_TRANSPORT_TIMING }),
+    clientTiming: DEFAULT_CLIENT_TIMING,
+    transportTiming: DEFAULT_TRANSPORT_TIMING,
   });
   return render(
     <XynologProvider browser={browser}>

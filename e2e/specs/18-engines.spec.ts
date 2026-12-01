@@ -3,6 +3,7 @@ import {
   MARK_MOTIVATIONS,
   type EngineWithLimits,
   type JobFilter,
+  byteSourceOf,
 } from '@xynolog/core';
 import { signInSession } from '../fixtures/sdk-session';
 
@@ -138,11 +139,13 @@ test.describe('the engines (browse.engines)', () => {
           await client.yield.resource({
             name: 'Engine Attribution',
             storageUri: 'file://e2e/engine-attribution.txt',
-            file: Buffer.from(
-              'Photosynthesis converts sunlight into chemical energy. ' +
-                'The Calvin cycle fixes carbon dioxide into glucose. ' +
-                'Chlorophyll absorbs red and blue light most strongly.',
-              'utf-8',
+            file: byteSourceOf(
+              Buffer.from(
+                'Photosynthesis converts sunlight into chemical energy. ' +
+                  'The Calvin cycle fixes carbon dioxide into glucose. ' +
+                  'Chlorophyll absorbs red and blue light most strongly.',
+                'utf-8',
+              ),
             ),
             format: 'text/plain',
             language: 'en',

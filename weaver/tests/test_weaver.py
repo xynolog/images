@@ -4,7 +4,7 @@ What each event does to the graph is the table's to hold
 (`test_fold_cases.py`), how a follower of the record takes each log is the
 follower's table's (`shared/python/service/tests/test_follow_cases.py`), and
 what a Weaver process does behind a real gateway, a real Archivist and a real
-database is the conformance suite's (`protocol/conformance/weaver`). Here is what
+database is the conformance suite's (`protocol/conformance/ocaml/weaver`). Here is what
 none of them reaches: the Weaver's fold taken as a follower's take, a store
 that fails, a record that was rewound, a view the record cannot account for,
 and what is kept across a restart.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from aio import run
-from rig import Rig, added, archived, body_updated, created, event, link, removed, tag, tagged
+from rig import Rig, added, added_by_nobody, archived, body_updated, created, event, link, removed, tag, tagged
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.model import written
 from xynolog.transport import Frame
@@ -224,7 +224,7 @@ def test_an_event_the_graph_cannot_take_as_recorded_is_taken_as_nothing_and_coun
             await rig.happened(created("res-1"))
             # The record holds an annotation with no creator, which the views' fold refuses as the Weaver's does: it is
             # put in the record alone, and found there when the event after it shows the gap.
-            rig.record["res-1"].append(added("res-1", 2, "ann-nobodys", creator=None))
+            rig.record["res-1"].append(added_by_nobody("res-1", 2, "ann-nobodys"))
             await rig.happened(tagged("res-1", 3, "Place"))
             assert rig.applied() == {"res-1": 3}
             assert rig.weaver.follower.refused == 1
@@ -493,7 +493,7 @@ def test_a_rebuild_that_meets_an_event_the_graph_cannot_take_takes_it_as_nothing
     async def scenario() -> None:
         async with Rig() as rig:
             await rig.happened(created("res-1"))
-            rig.record["res-1"].append(added("res-1", 2, "ann-nobodys", creator=None))
+            rig.record["res-1"].append(added_by_nobody("res-1", 2, "ann-nobodys"))
 
             rig.transport.deliver(commanded("res-1", "c-1"))
             await rig.settled()
