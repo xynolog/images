@@ -32,10 +32,14 @@ components:
     cfg-if - MIT OR Apache-2.0
     chacha20 - MIT OR Apache-2.0
     chrono - MIT OR Apache-2.0
+    cmov - Apache-2.0 OR MIT
     const-oid - Apache-2.0 OR MIT
+    cpubits - MIT OR Apache-2.0
     cpufeatures - MIT OR Apache-2.0
     crypto-bigint - Apache-2.0 OR MIT
     crypto-common - MIT OR Apache-2.0
+    crypto-primes - Apache-2.0 OR MIT
+    ctutils - Apache-2.0 OR MIT
     curve25519-dalek - BSD-3-Clause
     data-encoding - MIT
     der - Apache-2.0 OR MIT
@@ -62,17 +66,16 @@ components:
     futures-sink - MIT OR Apache-2.0
     futures-task - MIT OR Apache-2.0
     futures-util - MIT OR Apache-2.0
-    generic-array - MIT
     getrandom - MIT OR Apache-2.0
     group - MIT OR Apache-2.0
     hashbrown - MIT OR Apache-2.0
-    hkdf - MIT OR Apache-2.0
     hmac - MIT OR Apache-2.0
     http - MIT OR Apache-2.0
     http-body - MIT
     http-body-util - MIT
     httparse - MIT OR Apache-2.0
     httpdate - MIT OR Apache-2.0
+    hybrid-array - MIT OR Apache-2.0
     hyper - MIT
     hyper-rustls - Apache-2.0 OR ISC OR MIT
     hyper-util - MIT
@@ -94,9 +97,7 @@ components:
     jsonschema-regex - MIT
     jsonschema-value - MIT
     jsonwebtoken - MIT
-    lazy_static - MIT OR Apache-2.0
     libc - MIT OR Apache-2.0
-    libm - MIT
     litemap - Unicode-3.0
     lock_api - MIT OR Apache-2.0
     log - MIT OR Apache-2.0
@@ -108,7 +109,6 @@ components:
     nuid - Apache-2.0
     num - MIT OR Apache-2.0
     num-bigint - MIT OR Apache-2.0
-    num-bigint-dig - MIT OR Apache-2.0
     num-cmp - MIT OR Apache-2.0
     num-complex - MIT OR Apache-2.0
     num-conv - MIT OR Apache-2.0
@@ -139,6 +139,7 @@ components:
     potential_utf - Unicode-3.0
     powerfmt - MIT OR Apache-2.0
     ppv-lite86 - MIT OR Apache-2.0
+    primefield - Apache-2.0 OR MIT
     primeorder - Apache-2.0 OR MIT
     prost - Apache-2.0
     rand - MIT OR Apache-2.0
@@ -173,7 +174,6 @@ components:
     slab - MIT
     smallvec - MIT OR Apache-2.0
     socket2 - MIT OR Apache-2.0
-    spin - MIT
     spki - Apache-2.0 OR MIT
     stable_deref_trait - MIT OR Apache-2.0
     strum - MIT
@@ -207,6 +207,7 @@ components:
     uuid-simd - MIT
     vsimd - MIT
     want - MIT
+    wnaf - Apache-2.0 OR MIT
     writeable - Unicode-3.0
     yoke - Unicode-3.0
     zerocopy - BSD-2-Clause OR Apache-2.0 OR MIT
