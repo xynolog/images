@@ -4,7 +4,7 @@ from functools import cache
 from pathlib import Path
 from typing import Never, NoReturn, final
 
-from xynolog.types import EngineProvider
+from xynolog.types import InferenceProvider
 
 from xynolog_inference.catalogue import Catalogue, CatalogueFacts, CatalogueProvider, catalogue_facts, read_catalogue
 from xynolog_inference.interface import InferenceClient
@@ -65,7 +65,7 @@ def _facts(path: Path | None, provider: CatalogueProvider, model: str) -> Catalo
 
 
 def create_inference_client(
-    *, provider: EngineProvider, model: str, base_url: str, api_key: str | None, catalogue: Path | None
+    *, provider: InferenceProvider, model: str, base_url: str, api_key: str | None, catalogue: Path | None
 ) -> InferenceClient:
     """A client of `provider`'s `model`, reached at `base_url`.
 

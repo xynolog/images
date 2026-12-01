@@ -34,7 +34,7 @@ from pydantic import JsonValue
 from xynolog.errors import SignInError
 from xynolog.http import KeyCredential
 from xynolog.model import written
-from xynolog.timing import MAX_RECONNECT_MS, RECONNECT_MS
+from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.transport import Frame
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig
 from xynolog_inference.interface import ElementSchema, InferenceClient, InferenceLimits, InferenceResponse, StructuredResponse
@@ -387,6 +387,15 @@ def a_and_b() -> list[Served]:
     ]
 
 
+TRANSPORT_TIMING: Final = TransportTiming()
+"""What the knowledge bases' transports wait: the wait before one in trouble is started again begins at its `reconnect_ms`."""
+
+
+def at_work(served: list[Served]) -> KnowledgeBases:
+    """Every knowledge base of `served`, with the protocol's timing."""
+    return KnowledgeBases(served, client_timing=ClientTiming(), transport_timing=TRANSPORT_TIMING)
+
+
 type Life = Callable[[Parties, int], None]
 
 
@@ -443,7 +452,7 @@ def test_each_knowledge_base_s_engines_claim_and_settle_on_its_own_stream_as_the
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -473,7 +482,7 @@ def test_each_knowledge_base_s_limits_are_answered_on_its_own_stream_with_its_ow
     stand_in(monkeypatch, a, b)
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(
+        knowledge_bases = at_work(
             [
                 served_at("a.example", A_GATEWAY, "worker-at-a", ("highlighting", OfModel("model-a1")), ("linking", OfModel("model-a2"))),
                 served_at("b.example", B_GATEWAY, "worker-at-b", ("highlighting", OfModel("model-b"))),
@@ -513,7 +522,7 @@ def test_health_says_each_knowledge_base_in_the_document_s_order_its_did_and_eng
     stand_in(monkeypatch, a, b)
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         confirmed = asyncio.ensure_future(knowledge_bases.confirmed())
@@ -524,11 +533,11 @@ def test_health_says_each_knowledge_base_in_the_document_s_order_its_did_and_eng
             "knowledgeBases": [{"domain": "a.example", "state": "starting"}, {"domain": "b.example", "state": "starting"}],
         }
         assert not confirmed.done()
-        await pass_time(RECONNECT_MS / 1000 + 1, step=1)
+        await pass_time(TRANSPORT_TIMING.reconnect_ms / 1000 + 1, step=1)
         await settled()
         assert confirmed.done()
         assert states(knowledge_bases) == [["a.example", "starting"], ["b.example", "working"]]
-        await pass_time(2 * RECONNECT_MS / 1000, step=1)
+        await pass_time(2 * TRANSPORT_TIMING.reconnect_ms / 1000, step=1)
         await settled()
         # Each engine says what a worker says of itself (WORKER-CONTRACT V1): it has been handed nothing.
         engine: dict[str, JsonValue] = {
@@ -570,7 +579,7 @@ def test_a_knowledge_base_that_refuses_the_worker_is_said_once_and_left_refused_
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -614,7 +623,7 @@ def test_a_knowledge_base_whose_archivist_is_not_there_yet_is_starting_while_it_
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -645,7 +654,7 @@ def test_a_knowledge_base_nobody_answers_for_however_long_it_is_asked_is_trouble
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await pass_time(400, step=5)
@@ -663,7 +672,7 @@ def test_a_knowledge_base_nobody_answers_for_however_long_it_is_asked_is_trouble
             "WARNING",
             "a.example",
             "The knowledge base did not answer which it is (browse:kb-requested): Nothing answers browse:kb-requested",
-            RECONNECT_MS,
+            TRANSPORT_TIMING.reconnect_ms,
         )
     ]
 
@@ -677,7 +686,7 @@ def test_told_to_stop_while_its_one_knowledge_base_is_asked_which_it_is_the_stat
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b()[:1])
+        knowledge_bases = at_work(a_and_b()[:1])
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -705,7 +714,7 @@ def test_a_claim_refused_as_unauthorized_refuses_that_knowledge_base_alone(
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -733,7 +742,7 @@ def test_one_knowledge_base_s_stream_ending_starts_that_one_again_alone_after_th
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -743,7 +752,7 @@ def test_one_knowledge_base_s_stream_ending_starts_that_one_again_alone_after_th
             await settled()
             assert states(knowledge_bases) == [["a.example", "starting"], ["b.example", "working"]]
             lives = len(a.lives)
-            await pass_time(RECONNECT_MS / 1000 - 1, step=1)
+            await pass_time(TRANSPORT_TIMING.reconnect_ms / 1000 - 1, step=1)
             assert len(a.lives) == lives
             await pass_time(2, step=1)
             await settled()
@@ -761,8 +770,8 @@ def test_one_knowledge_base_s_stream_ending_starts_that_one_again_alone_after_th
     assert a.sign_ins == 3
     ended = "the stream there ended: nothing more can be claimed"
     assert said_of(caplog, TROUBLE, "domain", "error", "waitMs") == [
-        ("WARNING", "a.example", ended, RECONNECT_MS),
-        ("WARNING", "a.example", ended, RECONNECT_MS),
+        ("WARNING", "a.example", ended, TRANSPORT_TIMING.reconnect_ms),
+        ("WARNING", "a.example", ended, TRANSPORT_TIMING.reconnect_ms),
     ]
     assert [domain for _, domain in said_of(caplog, CONFIRMED, "domain")] == ["a.example", "b.example", "a.example", "a.example"]
 
@@ -777,10 +786,10 @@ def test_each_further_start_of_a_knowledge_base_in_trouble_waits_twice_the_one_b
     stand_in(monkeypatch, a, b)
     caplog.set_level(logging.INFO, logger="xynolog_worker")
     waits = [5000, 10000, 20000, 40000, 60000, 60000]
-    assert (waits[0], waits[-1]) == (RECONNECT_MS, MAX_RECONNECT_MS)
+    assert (waits[0], waits[-1]) == (TRANSPORT_TIMING.reconnect_ms, MAX_RECONNECT_MS)
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await turns()
@@ -816,7 +825,7 @@ def test_a_held_job_that_stalls_starts_its_knowledge_base_again_failing_the_job_
     monkeypatch.setattr(agent, "run_job", run_job)
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(a_and_b())
+        knowledge_bases = at_work(a_and_b())
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -826,7 +835,7 @@ def test_a_held_job_that_stalls_starts_its_knowledge_base_again_failing_the_job_
         # The job was failed while its stream carried messages; then the knowledge base was started again.
         assert [failed["jobId"] for failed in first.sent("job:fail")] == ["job-a"]
         assert first.transport.state.value == "closed"
-        await pass_time(RECONNECT_MS / 1000, step=1)
+        await pass_time(TRANSPORT_TIMING.reconnect_ms / 1000, step=1)
         await settled()
         assert len(a.lives) == 2
         assert states(knowledge_bases) == [["a.example", "working"], ["b.example", "working"]]
@@ -836,7 +845,7 @@ def test_a_held_job_that_stalls_starts_its_knowledge_base_again_failing_the_job_
 
     run(scenario())
     ((level, domain, error, wait_ms),) = said_of(caplog, TROUBLE, "domain", "error", "waitMs")
-    assert (level, domain, wait_ms) == ("WARNING", "a.example", RECONNECT_MS)
+    assert (level, domain, wait_ms) == ("WARNING", "a.example", TRANSPORT_TIMING.reconnect_ms)
     assert isinstance(error, str)
     assert error.startswith("the job job-a (mark), held since ")
 
@@ -858,9 +867,7 @@ def test_told_to_stop_every_knowledge_base_fails_the_job_it_holds_first_claims_n
     monkeypatch.setattr(agent, "run_job", run_job)
 
     async def scenario() -> None:
-        knowledge_bases = KnowledgeBases(
-            [*a_and_b(), served_at("c.example", "http://c.test", "worker-at-c", ("highlighting", answering("[]")))]
-        )
+        knowledge_bases = at_work([*a_and_b(), served_at("c.example", "http://c.test", "worker-at-c", ("highlighting", answering("[]")))])
         stop = asyncio.Event()
         working = asyncio.ensure_future(knowledge_bases.work(stop))
         await settled()
@@ -884,7 +891,7 @@ def test_every_knowledge_base_refused_with_none_confirmed_first_is_a_refusal_to_
 
     async def scenario() -> None:
         with pytest.raises(Refused) as refused:
-            await asyncio.wait_for(KnowledgeBases(a_and_b()).work(asyncio.Event()), 5)
+            await asyncio.wait_for(at_work(a_and_b()).work(asyncio.Event()), 5)
         assert str(refused.value) == NO_KNOWLEDGE_BASE_ADMITS
 
     run(scenario())
@@ -903,7 +910,7 @@ def test_every_knowledge_base_refused_after_one_was_confirmed_is_status_1(
     caplog.set_level(logging.INFO, logger="xynolog_worker")
 
     async def scenario() -> None:
-        assert await asyncio.wait_for(KnowledgeBases(a_and_b()).work(asyncio.Event()), 5) == 1
+        assert await asyncio.wait_for(at_work(a_and_b()).work(asyncio.Event()), 5) == 1
 
     run(scenario())
     assert sorted(domain for _, domain in said_of(caplog, REFUSED, "domain")) == ["a.example", "b.example"]

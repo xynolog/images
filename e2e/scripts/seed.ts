@@ -36,7 +36,7 @@
  * protocol to drift out of sync.
  */
 
-import { getStorageUri } from '@xynolog/core';
+import { byteSourceOf, getStorageUri } from '@xynolog/core';
 import { sessionFor } from '../lib/session';
 
 interface SeedSpec {
@@ -640,7 +640,7 @@ export async function seedKb(
         const result = await client.yield.resource({
           name: spec.name,
           storageUri: spec.storageUri,
-          file: spec.bytes,
+          file: byteSourceOf(spec.bytes),
           format: spec.format,
           language: spec.language,
         });

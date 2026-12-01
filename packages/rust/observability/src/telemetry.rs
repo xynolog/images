@@ -49,7 +49,6 @@ pub fn initialize(service_name: &str, version: &str, kb: Option<&str>) -> Result
     if TELEMETRY.set(configured).is_err() {
         panic!("telemetry is initialized once");
     }
-    xynolog::bus_log::set_trace_id_provider(xynolog_telemetry::active_trace_id);
     install_fatal_hook();
     if let Some(t) = telemetry() {
         // The process's telemetry is what any library in it reports to.

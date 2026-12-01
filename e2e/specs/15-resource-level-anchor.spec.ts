@@ -3,6 +3,7 @@ import {
   getTargetSource,
   getTargetSelector,
   getBodySource,
+  byteSourceOf,
 } from '@xynolog/core';
 import { signInSession } from '../fixtures/sdk-session';
 
@@ -41,7 +42,9 @@ test.describe('resource-level anchor', () => {
         await client.yield.resource({
           name: 'Anchor Claim',
           storageUri: 'file://e2e/anchor-claim.txt',
-          file: Buffer.from('A claim that needs a supporting source.', 'utf-8'),
+          file: byteSourceOf(
+            Buffer.from('A claim that needs a supporting source.', 'utf-8'),
+          ),
           format: 'text/plain',
           language: 'en',
         })
@@ -50,7 +53,9 @@ test.describe('resource-level anchor', () => {
         await client.yield.resource({
           name: 'Anchor Source',
           storageUri: 'file://e2e/anchor-source.txt',
-          file: Buffer.from('The supporting source document.', 'utf-8'),
+          file: byteSourceOf(
+            Buffer.from('The supporting source document.', 'utf-8'),
+          ),
           format: 'text/plain',
           language: 'en',
         })

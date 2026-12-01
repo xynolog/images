@@ -28,8 +28,9 @@ from xynolog.identifiers import ResourceId
 from xynolog.model import written
 from xynolog.operations import LIMITS_OPERATIONS
 from xynolog.testing import FaultyTransport
-from xynolog.transport import Frame, TraceContext
-from xynolog.types import CommandError, InferenceLimitsRequest, InferenceLimitsResult
+from xynolog.timing import ClientTiming
+from xynolog.transport import Frame
+from xynolog.types import CommandError, InferenceLimitsRequest, InferenceLimitsResult, TraceCarrier
 
 from xynolog_inference.anthropic import AnthropicInferenceClient
 from xynolog_inference.interface import InferenceClient, InferenceLimits
@@ -208,7 +209,7 @@ LIMITS_REQUESTS: Final = tuple(operation.request.name for operation in LIMITS_OP
 """What the stream an answerer is on names here: every limits request, so a request it does not answer still reaches it."""
 
 
-def asked(operation: LimitsOperation, correlation_id: str | None, trace: TraceContext | None = None) -> Frame:
+def asked(operation: LimitsOperation, correlation_id: str | None, trace: TraceCarrier | None = None) -> Frame:
     """A request of `operation`, as a transport delivers one: with what the gateway stamped on it."""
     return Frame(
         channel=operation.request.name, payload={"_userId": "did:web:test.local:users:asker"}, correlation_id=correlation_id, trace=trace
@@ -230,7 +231,7 @@ async def turns() -> None:
 def test_a_request_is_answered_once_on_its_operations_result_channel_with_its_correlation_id(operation: LimitsOperation) -> None:
     async def scenario() -> None:
         transport = FaultyTransport(channels=LIMITS_REQUESTS)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), operation, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), operation, [MOCK]))
         await turns()
         # Nothing is said until something is asked.
         assert said(transport) == []
@@ -259,7 +260,7 @@ def test_only_the_operation_named_is_answered() -> None:
 
     async def scenario() -> None:
         transport = FaultyTransport(channels=LIMITS_REQUESTS)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, [MOCK]))
         await turns()
         transport.deliver(asked(gather, "another-services"))
         await turns()
@@ -278,7 +279,7 @@ def test_an_engine_that_cannot_be_learned_is_left_out_of_the_answer_and_the_requ
             ollama.show = saying({"error": "down"}, status=500)
             transport = FaultyTransport(channels=LIMITS_REQUESTS)
             clients: list[InferenceClient] = [OllamaInferenceClient(model="llama3", base_url=ollama.origin), MOCK]
-            answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, clients))
+            answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, clients))
             await turns()
             transport.deliver(asked(job, "request-1"))
             for _ in range(200):
@@ -300,7 +301,7 @@ def test_no_request_waits_for_the_report_of_another() -> None:
             ollama.show = HOLD
             transport = FaultyTransport(channels=LIMITS_REQUESTS)
             clients: list[InferenceClient] = [OllamaInferenceClient(model="llama3", base_url=ollama.origin), MOCK]
-            answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, clients))
+            answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, clients))
             await turns()
             transport.deliver(asked(job, "request-1"))
             transport.deliver(asked(job, "request-2"))
@@ -322,11 +323,11 @@ def test_no_request_waits_for_the_report_of_another() -> None:
 
 def test_an_answer_is_sent_in_the_trace_its_request_was_sent_under(monkeypatch: pytest.MonkeyPatch) -> None:
     _, job, _ = LIMITS_OPERATIONS
-    sent_under = TraceContext(traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+    sent_under = TraceCarrier(traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 
     async def scenario() -> None:
         transport = FaultyTransport(channels=LIMITS_REQUESTS)
-        traces: list[TraceContext | None] = []
+        traces: list[TraceCarrier | None] = []
         emit = transport.emit
 
         async def emit_and_note_the_trace(
@@ -336,7 +337,7 @@ def test_an_answer_is_sent_in_the_trace_its_request_was_sent_under(monkeypatch: 
             return await emit(channel, payload, scope=scope, correlation_id=correlation_id)
 
         monkeypatch.setattr(transport, "emit", emit_and_note_the_trace)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, [MOCK]))
         await turns()
         transport.deliver(asked(job, "traced", sent_under))
         transport.deliver(asked(job, "untraced"))
@@ -366,7 +367,7 @@ def test_an_answer_that_cannot_be_sent_is_said_on_the_failure_channel_and_in_the
             return await emit(channel, payload, scope=scope, correlation_id=correlation_id)
 
         monkeypatch.setattr(transport, "emit", refusing_the_result)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, [MOCK]))
         await turns()
         transport.deliver(asked(job, "request-1"))
         await turns()
@@ -399,7 +400,7 @@ def test_a_failure_that_cannot_be_sent_either_ends_nothing(monkeypatch: pytest.M
             raise TransportError.without_response("/bus/emit got no answer")
 
         monkeypatch.setattr(transport, "emit", refusing_everything)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, [MOCK]))
         await turns()
         transport.deliver(asked(job, "request-1"))
         await turns()
@@ -420,7 +421,7 @@ def test_answering_ends_when_the_buss_frames_end() -> None:
 
     async def scenario() -> None:
         transport = FaultyTransport(channels=LIMITS_REQUESTS)
-        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport), job, [MOCK]))
+        answering = asyncio.ensure_future(answer_limits_requests(Bus(transport, ClientTiming()), job, [MOCK]))
         await turns()
         await transport.close()
         await soon(answering)
@@ -436,7 +437,7 @@ def test_answering_that_is_cancelled_ends_the_reports_it_was_making() -> None:
             ollama.show = HOLD
             transport = FaultyTransport(channels=LIMITS_REQUESTS)
             answering = asyncio.ensure_future(
-                answer_limits_requests(Bus(transport), job, [OllamaInferenceClient(model="llama3", base_url=ollama.origin)])
+                answer_limits_requests(Bus(transport, ClientTiming()), job, [OllamaInferenceClient(model="llama3", base_url=ollama.origin)])
             )
             await turns()
             transport.deliver(asked(job, "request-1"))

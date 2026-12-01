@@ -17,7 +17,7 @@ launcher starts it with `xynolog start`.
 | Command | `python -P -m xynolog_librarian --config /etc/xynolog/librarian.json` |
 | Code | Python, in this directory: [`src/xynolog_librarian`](src/xynolog_librarian) |
 | Specification | [protocol/contract/LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md) |
-| Judged by | [protocol/conformance/librarian](https://github.com/xynolog/protocol/blob/main/conformance/librarian/README.md) |
+| Judged by | [protocol/conformance/ocaml/librarian](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
@@ -197,7 +197,7 @@ uv sync --locked
 uv run pytest
 ```
 
-The [librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/librarian/README.md) holds a
+The [librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) holds a
 Librarian to [LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md), as a process behind a real
 gateway and a real Archivist, reading a Neo4j a real Weaver writes and a Qdrant a real Smelter
 writes.

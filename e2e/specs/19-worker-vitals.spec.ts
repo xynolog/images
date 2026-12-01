@@ -6,6 +6,7 @@ import {
   said,
   type components,
   type JobFilter,
+  byteSourceOf,
 } from '@xynolog/core';
 import { GATEWAY_URL } from '../playwright.config';
 import { signInSession } from '../fixtures/sdk-session';
@@ -175,11 +176,13 @@ test.describe('worker vitals (/health)', () => {
           await client.yield.resource({
             name: 'Worker Vitals Lifecycle',
             storageUri: 'file://e2e/worker-vitals-lifecycle.txt',
-            file: Buffer.from(
-              'Mitochondria generate ATP through oxidative phosphorylation. ' +
-                'The electron transport chain pumps protons across the inner membrane. ' +
-                'ATP synthase converts the proton gradient into chemical energy.',
-              'utf-8',
+            file: byteSourceOf(
+              Buffer.from(
+                'Mitochondria generate ATP through oxidative phosphorylation. ' +
+                  'The electron transport chain pumps protons across the inner membrane. ' +
+                  'ATP synthase converts the proton gradient into chemical energy.',
+                'utf-8',
+              ),
             ),
             format: 'text/plain',
             language: 'en',

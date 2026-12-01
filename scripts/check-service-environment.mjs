@@ -8,13 +8,17 @@
  * 1. Reads, both directions. Every environment read in the service's source —
  *    its crate's, and every workspace or SDK crate's it links — is a row
  *    listing the service with `readBy: service`, and every such row is read —
- *    by literal name (`env::var`, `env::var_os`). A computed name is allowed
- *    only where DYNAMIC says why; `env::vars()` and
+ *    by literal name (`env::var`, `env::var_os`), or by the SDK's constant of
+ *    it (`service_environment::NAME`, whose value its generated file states).
+ *    A computed name is allowed only where DYNAMIC says why; `env::vars()` and
  *    `EnvFilter::from_default_env` never are.
  * 2. Provision. An `image` row is set by the service's Dockerfile or exported
  *    by the supervisor. A `launcher` row is the launcher's to pass, and the
  *    launcher is not in this repository.
  * 3. Exercise. The service's conformance suite names every row that lists it.
+ *
+ * The table covers every Xynolog service; a row names services from the
+ * Protocol's vocabulary of them, and only the Rust services' rows are held here.
  *
  * The SDK's crates are read from the directory scripts/prepare-rust-sdk-artifacts.py
  * stages them in, the one the Rust images build against:
@@ -28,13 +32,16 @@ import { withoutComments } from '../.github/scripts/checks/source-text.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TABLE = 'protocol/specs/src/service-environment/variables.json';
+const TABLE_SCHEMA = 'protocol/specs/src/service-environment/ServiceEnvironmentVariables.json';
+/** The schema a row's service is one of, and where in it: the Protocol's vocabulary of services. */
+const VOCABULARY = { file: 'protocol/specs/src/service-telemetry/ServiceTelemetryTelemetry.json', pointer: '/properties/spans/items/properties/services/items' };
 const SUPERVISOR = 'shared/supervise.sh';
 
 /** Each service the table covers: its crate, its image, and its suite. */
 const SERVICES = [
-  { name: 'gateway', crate: 'gateway', dockerfile: 'gateway/Dockerfile', cases: 'protocol/conformance/gateway' },
-  { name: 'dispatcher', crate: 'dispatcher', dockerfile: 'dispatcher/Dockerfile', cases: 'protocol/conformance/dispatcher' },
-  { name: 'archivist', crate: 'archivist', dockerfile: 'archivist/Dockerfile', cases: 'protocol/conformance/archivist' },
+  { name: 'gateway', crate: 'gateway', dockerfile: 'gateway/Dockerfile', cases: 'protocol/conformance/ocaml/gateway' },
+  { name: 'dispatcher', crate: 'dispatcher', dockerfile: 'dispatcher/Dockerfile', cases: 'protocol/conformance/ocaml/dispatcher' },
+  { name: 'archivist', crate: 'archivist', dockerfile: 'archivist/Dockerfile', cases: 'protocol/conformance/ocaml/archivist' },
 ];
 
 const READERS = new Set(['service', 'opentelemetry']);
@@ -54,7 +61,15 @@ if (process.argv.length !== 3) {
   process.exit(2);
 }
 const STAGED = join(resolve(process.argv[2]), 'crates');
-const serviceNames = new Set(SERVICES.map((s) => s.name));
+
+const schemaAt = (schema, pointer) => pointer.split('/').slice(1).reduce((at, key) => at?.[key], schema);
+const vocabularyRef = schemaAt(JSON.parse(read(TABLE_SCHEMA)), '/properties/variables/items/properties/services/items/$ref');
+if (vocabularyRef !== `https://xynolog.org/protocol/${posix.basename(VOCABULARY.file)}#${VOCABULARY.pointer}`) {
+  fail(`${TABLE_SCHEMA} takes a row's services from ${vocabularyRef}, and VOCABULARY names ${VOCABULARY.file}#${VOCABULARY.pointer}`);
+}
+const serviceNames = new Set(schemaAt(JSON.parse(read(VOCABULARY.file)), VOCABULARY.pointer)?.enum ?? []);
+if (serviceNames.size === 0) fail(`${VOCABULARY.file}#${VOCABULARY.pointer} names no service`);
+for (const service of SERVICES) if (!serviceNames.has(service.name)) fail(`SERVICES names ${service.name}, which ${VOCABULARY.file} does not`);
 
 // ── the table ───────────────────────────────────────────────────────────────
 const table = JSON.parse(read(TABLE));
@@ -87,7 +102,8 @@ function sourceFiles(dir) {
 }
 
 const NAMED = /\benv::var(?:_os)?\(\s*"([A-Z_][A-Z0-9_]*)"\s*\)/g;
-const COMPUTED = /\benv::var(?:_os)?\(\s*(?!")/g;
+const BY_CONSTANT = /\benv::var(?:_os)?\(\s*(?:crate|xynolog)::service_environment::([A-Z_][A-Z0-9_]*)\s*\)/g;
+const COMPUTED = /\benv::var(?:_os)?\(\s*(?!"|(?:crate|xynolog)::service_environment::[A-Z_][A-Z0-9_]*\s*\))/g;
 const WHOLE = /\benv::vars(?:_os)?\s*\(/g;
 const IMPLICIT = /\bfrom_default_env\b/g;
 
@@ -119,6 +135,14 @@ const SDK = new Map(
 );
 if (SDK.size === 0) fail(`${STAGED} holds no SDK crate`);
 const SDK_DIRS = new Set(SDK.values());
+
+/** The SDK's constant of each variable's name, by the constant: what its generated file says it holds. */
+const SDK_CONSTANTS_FILE = SDK.has('xynolog') ? join(SDK.get('xynolog'), 'src/generated/service_environment.rs') : undefined;
+if (!SDK_CONSTANTS_FILE) fail(`${STAGED} holds no xynolog crate`);
+const SDK_CONSTANTS = new Map(
+  SDK_CONSTANTS_FILE ? [...read(SDK_CONSTANTS_FILE).matchAll(/^pub const ([A-Z_][A-Z0-9_]*): &str = "([A-Z_][A-Z0-9_]*)";$/gm)].map(([, constant, name]) => [constant, name]) : [],
+);
+if (SDK_CONSTANTS_FILE && SDK_CONSTANTS.size === 0) fail(`${SDK_CONSTANTS_FILE} states no variable's name`);
 for (const name of SDK.keys()) if (WORKSPACE.has(name)) fail(`${name} is both a workspace crate and a staged SDK crate`);
 const CRATES = new Map([...WORKSPACE, ...SDK]);
 
@@ -165,6 +189,11 @@ for (const service of SERVICES) {
   for (const file of sources.flatMap(sourceFiles)) {
     const text = withoutComments(read(file));
     for (const m of text.matchAll(NAMED)) reads.set(m[1], [...(reads.get(m[1]) ?? []), file]);
+    for (const [, constant] of text.matchAll(BY_CONSTANT)) {
+      const name = SDK_CONSTANTS.get(constant);
+      if (name === undefined) fail(`${file} reads service_environment::${constant}, which ${SDK_CONSTANTS_FILE} does not state`);
+      else reads.set(name, [...(reads.get(name) ?? []), file]);
+    }
     if (COMPUTED.test(text) && !(file in DYNAMIC)) fail(`${file} reads the environment by a computed name; the ${service.name} reads only the variables ${TABLE} lists for it`);
     COMPUTED.lastIndex = 0;
     if (WHOLE.test(text)) fail(`${file} takes the whole environment; the ${service.name} reads only the variables ${TABLE} lists for it`);
@@ -194,7 +223,7 @@ for (const service of SERVICES) {
   }
 
   // ── 3. exercise ───────────────────────────────────────────────────────────
-  const casesText = readdirSync(join(ROOT, service.cases)).filter((f) => f.endsWith('.ts')).map((f) => read(join(service.cases, f))).join('\n');
+  const casesText = readdirSync(join(ROOT, service.cases)).filter((f) => f.endsWith('.ml')).map((f) => read(join(service.cases, f))).join('\n');
   for (const row of listed) {
     if (!new RegExp(`\\b${row.name}\\b`).test(casesText)) fail(`no case in ${service.cases} names ${row.name}`);
   }
