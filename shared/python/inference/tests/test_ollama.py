@@ -2,8 +2,8 @@
 
 A generation asks `/api/show` first (the model's limits), so every scenario
 has both calls. What the driver sends is held exactly: in P5 the Worker
-service's suite (`protocol/conformance/worker-service`) holds the Python worker
-to the same bodies.
+service's suite holds the Python worker to the same bodies, the requests
+Protocol's `worker/prompt-cases.json` states.
 """
 
 import asyncio
@@ -15,7 +15,7 @@ import httpx
 import pytest
 from aio import pass_time, run, settle, soon
 from provider import HANG_UP, HOLD, Answer, Ollama, generated, saying, shown, window
-from spec import WORKER_SERVICE_SUITE, JsonObject
+from spec import SPEC, JsonObject, objects, read, text, thing
 
 from xynolog_inference.interface import (
     InferenceLimits,
@@ -222,22 +222,23 @@ def test_a_structured_generation_sends_the_callers_schema_as_the_elements_of_an_
     run(scenario())
 
 
-def test_it_sends_what_the_worker_services_suite_holds_a_highlighting_job_to() -> None:
-    # The suite states the request of its highlighting case and the window its stand-in reports. Both are read
-    # from it, so a change there is seen here: what the Python driver sends for that prompt is what it pins.
-    case = (WORKER_SERVICE_SUITE / "highlighting.test.ts").read_text(encoding="utf-8")
-    pinned = re.search(r"^const REQUEST = \{ num_predict: (\d+), num_ctx: (\d+), temperature: (\d+) \};$", case, re.MULTILINE)
-    assert pinned is not None, "the suite no longer states its highlighting request as it did"
-    num_predict, num_ctx, temperature = (int(number) for number in pinned.groups())
-    reported = re.search(
-        r"^export const CONTEXT_LENGTH = (\d+);$", (WORKER_SERVICE_SUITE / "support.ts").read_text(encoding="utf-8"), re.MULTILINE
-    )
-    assert reported is not None, "the suite no longer states the window its stand-in reports as it did"
-    prompt = (WORKER_SERVICE_SUITE / "prompts/highlighting.txt").read_text(encoding="utf-8").removesuffix("\n")
-    assert (num_predict, num_ctx, temperature) == (5284, 5785, 0)
+def test_it_sends_what_protocols_highlighting_case_holds_a_request_of_an_ollama_to() -> None:
+    # The case states its prompt, and its request of an Ollama by the window that Ollama reports. Both are read from
+    # it, so a change there is seen here: what the Python driver sends for that prompt is what it pins.
+    cases = objects(read(SPEC / "worker/prompt-cases.json")["cases"], "the prompt cases")
+    (case,) = [case for case in cases if case["name"] == "highlighting"]
+    prompt = text(case["prompt"], "the highlighting case's prompt")
+    (request,) = [request for request in objects(case["requests"], "its requests") if request["provider"] == "ollama"]
+    options = thing(request["options"], "its request's options")
+    window, num_predict, num_ctx, temperature = request["contextLength"], options["num_predict"], options["num_ctx"], options["temperature"]
+    assert isinstance(window, int)
+    assert isinstance(num_predict, int)
+    assert isinstance(num_ctx, int)
+    assert isinstance(temperature, int)
+    assert (window, num_predict, num_ctx, temperature) == (8192, 5284, 5785, 0)
 
     async def scenario() -> None:
-        async with Ollama(int(reported.group(1))) as ollama:
+        async with Ollama(window) as ollama:
             ollama.script(EMPTY)
             await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_structured(
                 prompt, num_predict, temperature, ELEMENT

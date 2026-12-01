@@ -7,6 +7,7 @@ import {
   LineNumbersProvider,
   XynologProvider,
 } from '@xynolog/react-ui';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 import { KeyboardShortcutsProvider } from '@/contexts/KeyboardShortcutsContext';
 import { NavigationHandler } from '@/components/knowledge/NavigationHandler';
 import { useMergedTranslationManager } from '@/hooks/useMergedTranslationManager';
@@ -50,7 +51,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <TranslationProvider translationManager={translationManager}>
-      <XynologProvider>
+      <XynologProvider clientTiming={DEFAULT_CLIENT_TIMING} transportTiming={DEFAULT_TRANSPORT_TIMING}>
         <ToastProvider>
           <LiveRegionProvider>
             <KeyboardShortcutsProvider>

@@ -15,15 +15,25 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from typing import Final, final
 
+from aio import turns, under_way
 from pydantic import JsonValue
 from standing_in import GENERATOR
-from xynolog.claims import ClaimRefusal, Claims, HeldJob
+from xynolog.claims import Claims, HeldJob
 from xynolog.client import XynologClient
 from xynolog.identifiers import ResourceId, UserId
 from xynolog.identity import kb_did
 from xynolog.testing import FaultyTransport, create_test_client, refuse_unscripted_operation
-from xynolog.transport import Content, Frame
-from xynolog.types import JobFilter, MarkJobFilter, MarkJobFilterParams, YieldJobFilter
+from xynolog.timing import ClientTiming
+from xynolog.transport import Frame
+from xynolog.types import (
+    ClaimOptions,
+    ClaimRefusal,
+    JobFilter,
+    MarkJobFilter,
+    MarkJobFilterParams,
+    ResourceRepresentation,
+    YieldJobFilter,
+)
 from xynolog_inference.interface import InferenceClient, InferenceLimits
 from xynolog_inference.mock import MockInferenceClient
 
@@ -96,7 +106,7 @@ class Parties:
         """How many claims the dispatcher was sent."""
         self.transport: Final = FaultyTransport(make_response=self._answer, channels=WORKER_CHANNELS)
         self.transport.refuse_when(self._refusal)
-        made = create_test_client(transport=self.transport)
+        made = create_test_client(timing=ClientTiming(), transport=self.transport)
         self.client: Final = made.client
         self.content: Final = made.content
         """What the gateway reads back, as a test seeds it, and every read and upload the worker made of it."""
@@ -104,7 +114,7 @@ class Parties:
     def text_resource(self, text: str = TEXT, media_type: str = "text/markdown") -> None:
         """Give the record and the gateway a resource `SOURCE` of `text`."""
         self.describe(SOURCE, media_type)
-        self.content.seed(ResourceId(SOURCE), Content(data=text.encode("utf-8"), content_type=media_type))
+        self.content.seed(ResourceId(SOURCE), ResourceRepresentation(data=text.encode("utf-8"), content_type=media_type))
 
     def describe(self, resource_id: str, media_type: str) -> None:
         self.descriptors[resource_id] = {
@@ -174,10 +184,22 @@ async def worked(
     """Hand a job over by a real claim, and run it with `run_job` until it has settled it."""
     parties.queue.append(handed_over)
     client: XynologClient[FaultyTransport] = parties.client
-    async with client, client.job.claim(accepts) as claims:
+    async with client, client.job.claim(ClaimOptions(accepts=list(accepts))) as claims:
         held = await claimed(parties, claims)
         await run_job(held, client=client, inference=inference, generator=GENERATOR, accepts=accepts)
         # The claim the settle made is answered before the claiming is stopped.
         for _ in range(10):
             await asyncio.sleep(0)
+    await parties.transport.close()
+
+
+async def failed_at_its_claim(parties: Parties, handed_over: dict[str, JsonValue]) -> None:
+    """Hand a job over by a real claim, whose params are not its job type's: the claim fails it at once, and hands nothing out to run."""
+    parties.queue.append(handed_over)
+    client: XynologClient[FaultyTransport] = parties.client
+    async with client, client.job.claim(ClaimOptions(accepts=EVERY_JOB)) as claims:
+        # The first read begins the claiming.
+        handed = await under_way(anext(claims, None))
+        await turns()
+    assert await handed is None, "the claim handed out a job to run"
     await parties.transport.close()

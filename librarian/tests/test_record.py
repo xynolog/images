@@ -19,6 +19,7 @@ from xynolog.errors import BusRequestError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.model import written
 from xynolog.testing import DropReply, FaultAction, FaultyTransport, Refuse
+from xynolog.timing import ClientTiming
 
 from xynolog_librarian.reads import Described, ProfilesUnread
 from xynolog_librarian.record import READ, BusProfiles, BusRecord
@@ -58,7 +59,7 @@ def asked(transport: FaultyTransport) -> list[tuple[str, Mapping[str, JsonValue]
 def test_a_resource_is_its_descriptor_and_the_sequence_number_of_its_last_event() -> None:
     async def scenario() -> None:
         transport = wire()
-        assert await BusRecord(Bus(transport)).described(R1) == Described(resource=HELD, last_sequence=3)
+        assert await BusRecord(Bus(transport, ClientTiming())).described(R1) == Described(resource=HELD, last_sequence=3)
         assert asked(transport) == [("browse:resource-requested", {"resourceId": R1})]
         await transport.close()
 
@@ -71,7 +72,7 @@ def test_a_resource_the_record_does_not_hold_is_none() -> None:
 
     async def scenario() -> None:
         transport = wire(refuse)
-        assert await BusRecord(Bus(transport)).described(R1) is None
+        assert await BusRecord(Bus(transport, ClientTiming())).described(R1) is None
         await transport.close()
 
     run(scenario())
@@ -84,13 +85,13 @@ def test_a_resource_read_that_fails_otherwise_is_raised() -> None:
     async def scenario() -> None:
         refused = wire(refuse)
         with pytest.raises(BusRequestError) as failure:
-            await BusRecord(Bus(refused)).described(R1)
+            await BusRecord(Bus(refused, ClientTiming())).described(R1)
         assert failure.value.code == "bus.rejected"
         await refused.close()
 
         unanswered = wire(schedule=[DropReply()])
         with pytest.raises(BusRequestError) as timed_out:
-            await hurried(BusRecord(Bus(unanswered)).described(R1))
+            await hurried(BusRecord(Bus(unanswered, ClientTiming())).described(R1))
         assert timed_out.value.code == "bus.timeout"
         await unanswered.close()
 
@@ -100,7 +101,7 @@ def test_a_resource_read_that_fails_otherwise_is_raised() -> None:
 def test_an_annotation_is_the_one_the_archivist_holds_on_the_resource() -> None:
     async def scenario() -> None:
         transport = wire()
-        assert await BusRecord(Bus(transport)).annotation(R1, NOTE_ID) == NOTE
+        assert await BusRecord(Bus(transport, ClientTiming())).annotation(R1, NOTE_ID) == NOTE
         assert asked(transport) == [("browse:annotation-requested", {"resourceId": R1, "annotationId": NOTE_ID})]
         await transport.close()
 
@@ -114,7 +115,7 @@ def test_an_annotation_the_archivist_refuses_is_none() -> None:
 
     async def scenario() -> None:
         transport = wire(refuse)
-        assert await BusRecord(Bus(transport)).annotation(R1, NOTE_ID) is None
+        assert await BusRecord(Bus(transport, ClientTiming())).annotation(R1, NOTE_ID) is None
         await transport.close()
 
     run(scenario())
@@ -127,20 +128,20 @@ def test_an_annotation_read_the_archivist_does_not_answer_is_raised() -> None:
     async def scenario() -> None:
         unanswered = wire(schedule=[DropReply()])
         with pytest.raises(BusRequestError) as timed_out:
-            await hurried(BusRecord(Bus(unanswered)).annotation(R1, NOTE_ID))
+            await hurried(BusRecord(Bus(unanswered, ClientTiming())).annotation(R1, NOTE_ID))
         assert timed_out.value.code == "bus.timeout"
         await unanswered.close()
 
         absent = wire(refuse)
         with pytest.raises(BusRequestError) as unavailable:
-            await BusRecord(Bus(absent)).annotation(R1, NOTE_ID)
+            await BusRecord(Bus(absent, ClientTiming())).annotation(R1, NOTE_ID)
         assert unavailable.value.code == "bus.peer-unavailable"
         await absent.close()
 
         closed = wire()
         await closed.close()
         with pytest.raises(BusRequestError) as shut:
-            await BusRecord(Bus(closed)).annotation(R1, NOTE_ID)
+            await BusRecord(Bus(closed, ClientTiming())).annotation(R1, NOTE_ID)
         assert shut.value.code == "bus.closed"
 
     run(scenario())
@@ -149,7 +150,7 @@ def test_an_annotation_read_the_archivist_does_not_answer_is_raised() -> None:
 def test_the_profiles_are_asked_by_the_dids_given_and_each_that_has_one_is_answered() -> None:
     async def scenario() -> None:
         transport = wire()
-        assert await BusProfiles(Bus(transport)).of([ADA_ID, GRACE_ID]) == LOVELACE
+        assert await BusProfiles(Bus(transport, ClientTiming())).of([ADA_ID, GRACE_ID]) == LOVELACE
         assert asked(transport) == [("browse:profiles-requested", {"dids": [ADA_ID, GRACE_ID]})]
         await transport.close()
 
@@ -159,7 +160,7 @@ def test_the_profiles_are_asked_by_the_dids_given_and_each_that_has_one_is_answe
 def test_no_one_is_asked_after_for_no_dids_nor_for_a_text_that_is_no_did() -> None:
     async def scenario() -> None:
         transport = wire()
-        profiles = BusProfiles(Bus(transport))
+        profiles = BusProfiles(Bus(transport, ClientTiming()))
         assert await profiles.of([]) == {}
         assert await profiles.of(["constructor", "an id with spaces"]) == {}
         assert asked(transport) == []
@@ -174,7 +175,7 @@ def test_more_principals_than_one_request_may_ask_after_are_asked_after_in_parts
     async def scenario() -> None:
         transport = wire()
         many = [f"did:web:example.org:users:person-{n}" for n in range(501)]
-        assert await BusProfiles(Bus(transport)).of([*many, ADA_ID, ADA_ID]) == LOVELACE
+        assert await BusProfiles(Bus(transport, ClientTiming())).of([*many, ADA_ID, ADA_ID]) == LOVELACE
         assert asked(transport) == [
             ("browse:profiles-requested", {"dids": many[:500]}),
             ("browse:profiles-requested", {"dids": [many[500], ADA_ID]}),
@@ -191,7 +192,7 @@ def test_profiles_that_cannot_be_read_are_unread() -> None:
     async def scenario() -> None:
         transport = wire(refuse)
         with pytest.raises(ProfilesUnread) as unread:
-            await BusProfiles(Bus(transport)).of([ADA_ID])
+            await BusProfiles(Bus(transport, ClientTiming())).of([ADA_ID])
         assert isinstance(unread.value.__cause__, BusRequestError)
         await transport.close()
 

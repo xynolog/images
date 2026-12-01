@@ -62,7 +62,6 @@ from typing import Final, Literal, Self, assert_never, final, override
 from pydantic import JsonValue, ValidationError
 from xynolog.annotations import annotation_exact_text, entity_types
 from xynolog.bus import Bus, decoded
-from xynolog.channel import Empty
 from xynolog.channels import (
     MARK_ADDED,
     MARK_BODY_UPDATED,
@@ -75,13 +74,16 @@ from xynolog.channels import (
 from xynolog.errors import XynologError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.media_types import text_source_of, yields_geometry_of
+from xynolog.model import Empty
 from xynolog.resources import decode_representation, primary_representation, resource_entity_types
-from xynolog.transport import Frame, FrameRefusal, FrameSink, Transport
+from xynolog.timing import ClientTiming
+from xynolog.transport import Frame, FrameSink, Transport
 from xynolog.types import (
     Annotation,
     CommandError,
     ExtractionDeclined,
     ExtractionOutcome,
+    FrameRefusal,
     ResourceDescriptor,
     SmeltSettled,
     SmeltSettledReason,
@@ -292,8 +294,8 @@ class Smelter:
     `transport`.
 
     The index is connected and the transport's stream names what a Smelter
-    reads before it is entered. `pdfs_at_once` is how many PDFs it works on
-    at once. Nothing it was handed is closed on the way out: each is
+    reads before it is entered. `timing` is how long a request it makes on
+    the bus waits. `pdfs_at_once` is how many PDFs it works on at once. Nothing it was handed is closed on the way out: each is
     whoever made it's to close. The way out ends what it follows and what
     its lanes are doing, and writes its cursors. It does not end a reconcile
     it was asked for: whoever began one cancels it first.
@@ -311,6 +313,7 @@ class Smelter:
         extractor: PdfExtractor,
         anchored: AnchoredTexts,
         transport: Transport,
+        timing: ClientTiming,
         chunking: Chunking,
         pdfs_at_once: int,
     ) -> None:
@@ -321,7 +324,7 @@ class Smelter:
         self._anchored: Final = anchored
         self._transport: Final = transport
         self._chunking: Final = chunking
-        self._bus: Final = Bus(transport)
+        self._bus: Final = Bus(transport, timing)
         self._stopping: Final = asyncio.Event()
         self._record: Final = Record(self._bus, annotations, self._stopping)
         self._following: Final = follower.Follower(
@@ -463,7 +466,7 @@ class Smelter:
         await self._index.delete_annotation_vectors_for_resource(resource)
         LOG.info("Took out a resource's points, to take its record again from its first event", extra={"resourceId": resource})
 
-    def _refused(self, event: StoredEventResponse, unread: ValidationError) -> None:
+    def _refused(self, event: StoredEventResponse, unread: ValueError) -> None:
         """Say that a recorded event was refused: its payload is not its event's. It is taken as nothing."""
         LOG.error(
             "A recorded event was refused: its payload is not its event's",
@@ -504,7 +507,7 @@ class Smelter:
                 for added in together:
                     try:
                         annotations.append(MARK_ADDED.event(added).annotation)
-                    except ValidationError as unread:
+                    except ValueError as unread:
                         self._refused(added, unread)
                 # An annotation has a point only on a resource of the catalog, which an archived one is not: a start
                 # takes such a point out, so none is made here. One that quotes no text has no point whatever its
@@ -515,14 +518,14 @@ class Smelter:
             case "mark:body-updated":
                 try:
                     changed = MARK_BODY_UPDATED.event(event).annotation_id
-                except ValidationError as unread:
+                except ValueError as unread:
                     self._refused(event, unread)
                     return _Took(applied=0, refused=1)
                 await self._restamp_annotations(resource, [changed])
             case "mark:removed":
                 try:
                     removed = MARK_REMOVED.event(event).annotation_id
-                except ValidationError as unread:
+                except ValueError as unread:
                     self._refused(event, unread)
                     return _Took(applied=0, refused=1)
                 await self._unindex_annotation(removed)

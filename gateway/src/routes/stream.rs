@@ -35,7 +35,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::TRACE_FIELD;
-use xynolog::transport::TraceCarrier;
+use xynolog::types::TraceCarrier;
 use xynolog::types::{BusSubscribeRequest, LimitRefusalCode};
 use xynolog_core::spec::spec;
 use xynolog_http_service::ConnectionAbort;
@@ -369,7 +369,7 @@ impl Connection {
         };
         let parent = match &trace {
             Some((traceparent, tracestate)) => {
-                xynolog_telemetry::continued(Some(traceparent), tracestate.as_deref())
+                xynolog::trace::continued(Some(traceparent), tracestate.as_deref())
             }
             None => opentelemetry::Context::current(),
         };
@@ -381,7 +381,7 @@ impl Connection {
                     traceparent,
                     tracestate,
                 }),
-            ) = (&mut payload, xynolog_telemetry::active_trace())
+            ) = (&mut payload, xynolog::trace::active_trace())
             {
                 let mut carrier = Map::new();
                 carrier.insert("traceparent".to_owned(), json!(traceparent));

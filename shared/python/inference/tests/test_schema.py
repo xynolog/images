@@ -12,7 +12,8 @@ from typing import get_args
 
 import pytest
 from pydantic import JsonValue
-from spec import PACKAGE, WORKER_SERVICE_SUITE, JsonObject, objects, read, text, thing
+from spec import PACKAGE, SPEC, JsonObject, objects, read, text, thing
+from xynolog.types import Motivation
 
 from xynolog_inference._schema import WRAPPER, Dialect, array_schema
 from xynolog_inference.interface import StructuredReadError
@@ -37,18 +38,6 @@ ANY_SCALAR = "as written, a `const` and an `enum` of any scalar are sent as they
 REFUSED = {"name", "dialect", "schema", "refused"}
 READ = {"name", "dialect", "schema", "sent", "stopReason", "items"}
 UNREAD = {"name", "dialect", "schema", "sent", "stopReason", "failure"}
-
-# What the worker service's suite states a detection's answer is an array of, word for word.
-SPAN = """const span = (extra: Record<string, { type: 'string' }>, required: string[]) => ({
-  type: 'array',
-  items: {
-    type: 'object',
-    properties: { exact: { type: 'string' }, ...extra, prefix: { type: 'string' }, suffix: { type: 'string' } },
-    required,
-    additionalProperties: false,
-  },
-});
-"""
 
 
 def name(case: JsonObject) -> str:
@@ -83,28 +72,11 @@ def scrub(value: JsonValue) -> None:
         value.clear()
 
 
-def formats_of_the_suite() -> dict[str, JsonObject]:
-    """`FORMATS` of the worker service's suite, read from its source: what a detection of each kind asks to be answered in."""
-    suite = (WORKER_SERVICE_SUITE / "support.ts").read_text(encoding="utf-8")
-    assert SPAN in suite, "the suite no longer states what a detection's answer is an array of as it did"
-    stated = re.search(r"^export const FORMATS = \{\n(.*?)^\} as const;$", suite, re.DOTALL | re.MULTILINE)
-    assert stated is not None, "the suite no longer states its formats as it did"
-    formats: dict[str, JsonObject] = {}
-    for line in stated.group(1).splitlines():
-        entry = re.fullmatch(r"  (\w+): span\(\{(.*)\}, \[(.*)\]\),", line)
-        assert entry is not None, f"a format of the suite is not written as the others were: {line}"
-        kind, extra, required = entry.groups()
-        added = re.findall(r"(\w+): \{ type: 'string' \}", extra)
-        assert extra == (" " + ", ".join(f"{one}: {{ type: 'string' }}" for one in added) + " " if added else ""), line
-        names = re.findall(r"'(\w+)'", required)
-        assert required == ", ".join(f"'{one}'" for one in names), line
-        properties: JsonObject = {one: {"type": "string"} for one in ("exact", *added, "prefix", "suffix")}
-        asked: list[JsonValue] = [*names]
-        formats[kind] = {
-            "type": "array",
-            "items": {"type": "object", "properties": properties, "required": asked, "additionalProperties": False},
-        }
-    return formats
+def formats_of_protocol() -> dict[str, JsonObject]:
+    """What a detection of each motivation asks to be answered in: an array of the element `worker/answer-formats.json` states for it."""
+    motivations = get_args(get_args(Motivation.__value__)[0])
+    rows = objects(read(SPEC / "worker/answer-formats.json")["formats"], "the answer formats")
+    return {text(row["name"], "a format's name"): {"type": "array", "items": row["element"]} for row in rows if row["name"] in motivations}
 
 
 def test_the_table_is_made_of_cases_this_file_runs() -> None:
@@ -183,8 +155,8 @@ def test_a_provider_of_plain_enums_is_sent_what_is_sent_as_written_or_nothing() 
     assert refused == [ANY_SCALAR]
 
 
-def test_the_five_formats_of_the_table_are_the_ones_the_worker_services_suite_holds_a_detection_to() -> None:
-    formats = formats_of_the_suite()
+def test_the_five_formats_of_the_table_are_the_ones_protocol_asks_a_detection_to_answer_in() -> None:
+    formats = formats_of_protocol()
     assert sorted(formats) == ["assessing", "commenting", "highlighting", "linking", "tagging"]
     assert {text(case["format"], "a format") for case in CASES if "format" in case} == set(formats)
     for kind, asked in formats.items():

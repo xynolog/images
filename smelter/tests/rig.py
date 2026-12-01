@@ -23,6 +23,7 @@ from pydantic import JsonValue, TypeAdapter
 from spec import JsonObject
 from xynolog.identifiers import ResourceId
 from xynolog.testing import FaultyTransport
+from xynolog.timing import ClientTiming
 from xynolog.transport import Frame
 from xynolog.types import ExtractionOutcome, GetAnnotationsResponse, StoredEventResponse
 from xynolog_service.archivist import AnnotationReads, AnnotationsUnread
@@ -513,6 +514,7 @@ class Rig:
             extractor=PdfExtractor(reader=self.reader, engine=self.engine),
             anchored=self.store,
             transport=self.transport,
+            timing=ClientTiming(),
             chunking=chunking or Chunking(chunk_size=512, overlap=64),
             pdfs_at_once=pdfs_at_once,
         )
