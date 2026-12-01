@@ -266,3 +266,50 @@ fn matching(keys: &[Value], kid: Option<&str>) -> Vec<DecodingKey> {
         .filter_map(|k| DecodingKey::from_rsa_components(k["n"].as_str()?, k["e"].as_str()?).ok())
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// RFC 7515 Appendix A.2: the public half of the RSA key that signed
+    /// RFC7515_TOKEN.
+    const RFC7515_N: &str = "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ";
+
+    /// RFC 7515 Appendix A.2: an RS256 JWS, `{"iss":"joe",...}`.
+    const RFC7515_TOKEN: &str = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw";
+
+    /// A token's signature and claims alone: the RFC's token expired in 2011
+    /// and names no audience.
+    fn signature_only() -> Validation {
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.validate_exp = false;
+        validation.required_spec_claims = HashSet::new();
+        validation
+    }
+
+    fn rfc7515_key() -> DecodingKey {
+        let mut keys = matching(&[json!({"kty": "RSA", "n": RFC7515_N, "e": "AQAB"})], None);
+        assert_eq!(keys.len(), 1);
+        keys.remove(0)
+    }
+
+    #[test]
+    fn a_published_rsa_key_verifies_the_rs256_token_it_signed() {
+        let claims = decode::<Map<String, Value>>(RFC7515_TOKEN, &rfc7515_key(), &signature_only())
+            .unwrap()
+            .claims;
+        assert_eq!(claims["iss"], "joe");
+    }
+
+    #[test]
+    fn a_token_whose_claims_were_changed_fails_its_signature() {
+        let mut parts = RFC7515_TOKEN.split('.');
+        let (header, _, signature) = (parts.next().unwrap(), parts.next(), parts.next().unwrap());
+        // {"iss":"mallory"}
+        let forged = format!("{header}.eyJpc3MiOiJtYWxsb3J5In0.{signature}");
+        let error =
+            decode::<Map<String, Value>>(&forged, &rfc7515_key(), &signature_only()).unwrap_err();
+        assert_eq!(*error.kind(), ErrorKind::InvalidSignature);
+    }
+}
