@@ -10,11 +10,10 @@ surroundings, never the model's. A proposal the text does not hold is
 counted, because a job reports it.
 
 `protocol/specs/src/worker/parser-cases.json` holds the reading. Each element schema
-is the one `protocol/specs/src/worker/answer-formats.json` states, its properties in
-the table's order: a provider that holds a reply to a schema writes an
-element's members in that order. `prefix` and `suffix` are not required of
-an element. Required, a model writes an empty one where it would have left
-the member out.
+is the one `protocol/specs/src/worker/answer-formats.json` states
+(`element_of`). `prefix` and `suffix` are not required of an element.
+Required, a model writes an empty one where it would have left the member
+out.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -23,48 +22,23 @@ from typing import Final, final
 
 from pydantic import JsonValue
 from xynolog.annotations import QuotedText, ReconciledSpan, TextSpan, reconcile
-from xynolog_inference.interface import ElementSchema
 from xynolog_service.white_space import trimmed
 
 from xynolog_worker.detection.anchor_audit import note_anchor
+from xynolog_worker.detection.answer_formats import element_of
 from xynolog_worker.log import LOG
 from xynolog_worker.telemetry import DetectionLabel
 
-HIGHLIGHT_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"exact": {"type": "string"}, "prefix": {"type": "string"}, "suffix": {"type": "string"}},
-    "required": ["exact"],
-    "additionalProperties": False,
-}
+HIGHLIGHT_ELEMENT_SCHEMA: Final = element_of("highlighting")
 """One element of a highlighting reply: a passage."""
 
-COMMENT_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"exact": {"type": "string"}, "comment": {"type": "string"}, "prefix": {"type": "string"}, "suffix": {"type": "string"}},
-    "required": ["exact", "comment"],
-    "additionalProperties": False,
-}
+COMMENT_ELEMENT_SCHEMA: Final = element_of("commenting")
 """One element of a commenting reply: a passage, and what the model says of it."""
 
-ASSESSMENT_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {
-        "exact": {"type": "string"},
-        "assessment": {"type": "string"},
-        "prefix": {"type": "string"},
-        "suffix": {"type": "string"},
-    },
-    "required": ["exact", "assessment"],
-    "additionalProperties": False,
-}
+ASSESSMENT_ELEMENT_SCHEMA: Final = element_of("assessing")
 """One element of an assessing reply: a passage, and the model's judgement of it."""
 
-TAG_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"exact": {"type": "string"}, "prefix": {"type": "string"}, "suffix": {"type": "string"}},
-    "required": ["exact"],
-    "additionalProperties": False,
-}
+TAG_ELEMENT_SCHEMA: Final = element_of("tagging")
 """One element of a tagging reply: a passage. Its category is the one the call was for, and the model writes none."""
 
 
