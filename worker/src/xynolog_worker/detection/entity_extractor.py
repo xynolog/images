@@ -23,7 +23,7 @@ from pydantic import JsonValue
 from xynolog.annotations import QuotedText
 from xynolog.types import UnitCursor
 from xynolog.watched import Watched
-from xynolog_inference.interface import ElementSchema, InferenceClient, StructuredResponse
+from xynolog_inference.interface import InferenceClient, StructuredResponse
 
 from xynolog_worker.chunking import estimate_tokens
 from xynolog_worker.detection.annotation_detection import OnActivity, OnChunkResults
@@ -40,23 +40,14 @@ from xynolog_worker.detection.chunk_plan import (
     derive_detection_budget,
     run_adaptive_chunks,
 )
+from xynolog_worker.detection.answer_formats import element_of
 from xynolog_worker.detection.chunk_size import CallOutcome
 from xynolog_worker.detection.parsers import quoted_of
 from xynolog_worker.detection.prompts import asked_for, count_prompt, mention_prompt
 from xynolog_worker.inference_call import bounded_generate_structured
 from xynolog_worker.log import LOG
 
-ENTITY_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {
-        "exact": {"type": "string"},
-        "entityType": {"type": "string"},
-        "prefix": {"type": "string"},
-        "suffix": {"type": "string"},
-    },
-    "required": ["exact", "entityType"],
-    "additionalProperties": False,
-}
+ENTITY_ELEMENT_SCHEMA: Final = element_of("linking")
 """One element of a linking reply: a mention, and the entity type it is of.
 
 `prefix` and `suffix` are not required of it. Required, a model writes an
@@ -77,12 +68,7 @@ class Mention:
     entity_type: str
 
 
-COUNT_ELEMENT_SCHEMA: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"count": {"type": "integer"}},
-    "required": ["count"],
-    "additionalProperties": False,
-}
+COUNT_ELEMENT_SCHEMA: Final = element_of("count")
 """The one element of a count's reply: how many mentions the piece holds.
 
 Asked for as structure, as the extraction is, so that a model cannot answer
