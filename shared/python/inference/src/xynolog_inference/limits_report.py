@@ -20,8 +20,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import Final
 
-from xynolog import telemetry
-from xynolog.bus import Bus
+from xynolog.bus import Bus, Heard
 from xynolog.channel import Operation
 from xynolog.errors import XynologError
 from xynolog.model import stated
@@ -30,7 +29,6 @@ from xynolog.types import (
     Delivered,
     Engine,
     EngineLimits,
-    FrameRefusal,
     InferenceLimits,
     InferenceLimitsRequest,
     InferenceLimitsResult,
@@ -92,24 +90,17 @@ async def _answer(
     bus: Bus,
     operation: Operation[InferenceLimitsRequest, InferenceLimitsResult, CommandError],
     clients: Sequence[InferenceClient],
-    request: Delivered[InferenceLimitsRequest],
+    request: Heard[InferenceLimitsRequest],
 ) -> None:
-    """Answer one request: a report on the operation's result channel, or, where that could not be sent, why on its failure channel."""
-    with telemetry.continuing(request.trace):
-        try:
-            limits = await report_limits(clients)
-            await bus.emit(
-                operation.result,
-                InferenceLimitsResult(response=InferenceLimitsResultResponse(limits=limits)),
-                correlation_id=request.correlation_id,
-            )
-        except Exception as failed:
-            LOG.error("Limits report failed", extra={"operation": operation.request.name, "error": str(failed)})
-            try:
-                await bus.emit(operation.failure, CommandError(message=str(failed)), correlation_id=request.correlation_id)
-            except XynologError:
-                # A failure that cannot be sent either is told where every emit that could not be sent is: by the transport.
-                return
+    """Answer one request with a report, as `Bus.answer` answers one; an answer that cannot be sent is said in the log."""
+
+    async def report(_: Delivered[InferenceLimitsRequest]) -> InferenceLimitsResult:
+        return InferenceLimitsResult(response=InferenceLimitsResultResponse(limits=await report_limits(clients)))
+
+    try:
+        await bus.answer(operation, request, report)
+    except XynologError as failed:
+        LOG.error("Limits report could not be sent", extra={"operation": operation.request.name, "error": str(failed)})
 
 
 async def answer_limits_requests(
@@ -117,8 +108,9 @@ async def answer_limits_requests(
 ) -> None:
     """Answer every request of `operation` that `bus` delivers with the limits of `clients`, for as long as this is awaited.
 
-    Each request is answered once, on the operation's result channel, with
-    the request's correlation id, in the trace it was sent under. Each is
+    Each request is answered once, as `Bus.answer` answers one: on the
+    operation's result channel, with the request's correlation id, in the
+    trace it was sent under. Each is
     answered as its own report is made, so a provider that is slow to one
     request holds up no other. The bus's stream must name the operation's
     request channel.
@@ -128,9 +120,4 @@ async def answer_limits_requests(
     """
     async with bus.frames(operation.request) as requests, asyncio.TaskGroup() as answering:
         async for request in requests:
-            match request:
-                case Delivered():
-                    answering.create_task(_answer(bus, operation, clients, request))
-                case FrameRefusal():
-                    # A request that is not the operation's asks for nothing this can answer.
-                    pass
+            answering.create_task(_answer(bus, operation, clients, request))

@@ -350,9 +350,7 @@ def test_an_answer_is_sent_in_the_trace_its_request_was_sent_under(monkeypatch: 
     run(scenario())
 
 
-def test_an_answer_that_cannot_be_sent_is_said_on_the_failure_channel_and_in_the_log(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_an_answer_that_cannot_be_sent_is_said_in_the_log(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     _, job, _ = LIMITS_OPERATIONS
 
     async def scenario() -> None:
@@ -371,18 +369,18 @@ def test_an_answer_that_cannot_be_sent_is_said_on_the_failure_channel_and_in_the
         await turns()
         transport.deliver(asked(job, "request-1"))
         await turns()
-        assert said(transport) == [(job.failure.name, "request-1", {"message": "/bus/emit 503: not now"})]
+        assert said(transport) == []
         # It goes on answering.
         monkeypatch.setattr(transport, "emit", emit)
         transport.deliver(asked(job, "request-2"))
         await turns()
-        assert said(transport)[-1] == (job.result.name, "request-2", {"response": {"limits": [MOCK_ENGINE]}})
+        assert said(transport) == [(job.result.name, "request-2", {"response": {"limits": [MOCK_ENGINE]}})]
         answering.cancel()
         await asyncio.gather(answering, return_exceptions=True)
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
-    (failed,) = [record for record in caplog.records if record.getMessage() == "Limits report failed"]
+    (failed,) = [record for record in caplog.records if record.getMessage() == "Limits report could not be sent"]
     assert failed.levelname == "ERROR"
     assert (vars(failed)["operation"], vars(failed)["error"]) == (job.request.name, "/bus/emit 503: not now")
 
