@@ -1,4 +1,6 @@
-"""What a detection asks to be answered in: an element `protocol/specs/src/worker/answer-formats.json` states, and every one it states is asked for."""
+"""What a detection asks to be answered in: an element
+`protocol/specs/src/worker/answer-formats.json` states, and every one it states
+is asked for."""
 
 from typing import Final
 

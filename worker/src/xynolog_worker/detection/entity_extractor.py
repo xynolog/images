@@ -27,6 +27,7 @@ from xynolog_inference.interface import InferenceClient, StructuredResponse
 
 from xynolog_worker.chunking import estimate_tokens
 from xynolog_worker.detection.annotation_detection import OnActivity, OnChunkResults
+from xynolog_worker.detection.answer_formats import element_of
 from xynolog_worker.detection.chunk_plan import (
     DETECTION_TEMPERATURE,
     YIELD_COLLAPSE_BAND,
@@ -40,7 +41,6 @@ from xynolog_worker.detection.chunk_plan import (
     derive_detection_budget,
     run_adaptive_chunks,
 )
-from xynolog_worker.detection.answer_formats import element_of
 from xynolog_worker.detection.chunk_size import CallOutcome
 from xynolog_worker.detection.parsers import quoted_of
 from xynolog_worker.detection.prompts import asked_for, count_prompt, mention_prompt
