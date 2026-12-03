@@ -301,21 +301,9 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     }
 
     async fn report_progress(&self, command: JobReportProgressCommand) {
-        let progress = match command.progress {
-            Some(progress) => progress,
-            None => match serde_json::from_value::<JobProgress>(
-                json!({ "percentage": command.percentage }),
-            ) {
-                Ok(progress) => progress,
-                Err(error) => {
-                    logging::error(
-                        "A bare percentage that is not a progress report",
-                        fields(json!({ "jobId": command.job_id, "error": error.to_string() })),
-                    );
-                    return;
-                }
-            },
-        };
+        let progress = command
+            .progress
+            .unwrap_or_else(|| JobProgress::new(command.percentage));
         if let Err(error) = self
             .queue
             .record_progress(&command.job_id, JobStoredProgress::JobProgress(progress))

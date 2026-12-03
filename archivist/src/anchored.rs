@@ -267,3 +267,79 @@ pub fn state_stamp(archivist: &Archivist, stamp: &str) -> Result<(), Refusal> {
         anchored_text::state_stamp(dir, stamp)
     })?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    const STAMP: &str = "reader-1+engine-1";
+
+    fn stored(entry: Value) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "archivist-anchored-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        anchored_text::state_stamp(&dir, STAMP).expect("stated");
+        let Value::Object(entry) = entry else {
+            unreachable!("an entry is an object")
+        };
+        anchored_text::store(&dir, "ab12", &entry).expect("stored");
+        dir
+    }
+
+    async fn answered(entry: Value) -> Option<Value> {
+        let dir = stored(entry);
+        read_entry(&dir, "ab12")
+            .await
+            .map(|answer| serde_json::to_value(answer).expect("an answer serializes"))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_extracted_entry_is_answered_as_its_text_with_one_item_per_word() {
+        let answer = answered(json!({
+            "v": 3, "stamp": STAMP, "text": "Hello world",
+            "lines": [{ "p": 1, "y": 700.5, "h": 12, "words": [[72, 30.25, 0, 5], [104, 33, 6, 11]] }],
+            "method": "ocr", "pdfClass": "C",
+            "ocrConfidence": { "mean": 0.92, "lowConfidenceWords": 1, "totalWords": 2 },
+            "unreadPages": [2],
+        }))
+        .await;
+        assert_eq!(
+            answer,
+            Some(json!({
+                "text": "Hello world",
+                "items": [
+                    { "start": 0, "end": 5, "page": 1, "x": 72, "y": 700.5, "width": 30.25, "height": 12 },
+                    { "start": 6, "end": 11, "page": 1, "x": 104, "y": 700.5, "width": 33, "height": 12 },
+                ],
+                "kind": "extracted", "method": "ocr", "pdfClass": "C",
+                "ocrConfidence": { "mean": 0.92, "lowConfidenceWords": 1, "totalWords": 2 },
+                "unreadPages": [2],
+            }))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_declined_entry_is_answered_as_its_decline() {
+        let answer = answered(json!({ "v": 3, "stamp": STAMP, "declined": "encrypted" })).await;
+        assert_eq!(
+            answer,
+            Some(json!({ "kind": "declined", "declined": "encrypted" }))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_entry_whose_offset_is_no_whole_number_is_a_miss() {
+        let answer = answered(json!({
+            "v": 3, "stamp": STAMP, "text": "Hello",
+            "lines": [{ "p": 1, "y": 700, "h": 12, "words": [[72, 30, 0.5, 5]] }],
+            "method": "pdf-text-layer",
+        }))
+        .await;
+        assert_eq!(answer, None);
+    }
+}

@@ -274,7 +274,9 @@ async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) 
         };
         let channel = reply.channel;
         let largest = archivist.largest_bus_message;
-        let bytes = reply.payload.to_string().len();
+        let bytes = xynolog::json_number::to_string(&reply.payload)
+            .expect("a JSON value holds only finite numbers")
+            .len();
         // The gateway refuses a frame larger than this, so it is not sent.
         let why = if bytes > largest {
             format!("it is {bytes} bytes, and a bus message may be {largest}")
