@@ -4,6 +4,7 @@
 
 use crate::anchored::SmeltProgress;
 use crate::content::Content;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated};
 use xynolog::types::ArchivistConfig;
-use xynolog::types::CommandErrorCode;
+use xynolog::types::{CommandErrorCode, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::{Object, SYSTEM};
@@ -67,6 +68,19 @@ impl From<xynolog_archivist_record::RecordError> for Refusal {
     fn from(error: xynolog_archivist_record::RecordError) -> Refusal {
         Refusal::from(error.to_string())
     }
+}
+
+impl From<InvalidIdentifier> for Refusal {
+    fn from(error: InvalidIdentifier) -> Refusal {
+        Refusal::from(error.to_string())
+    }
+}
+
+/// `value`, `what` the record holds, read as the type a reply carries it as.
+/// One the type does not admit is refused, never patched.
+pub fn read_as<T: DeserializeOwned>(value: Value, what: &str) -> Result<T, Refusal> {
+    serde_json::from_value(value)
+        .map_err(|error| Refusal::from(format!("{what} is not what a reply carries: {error}")))
 }
 
 pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

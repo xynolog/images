@@ -27,6 +27,7 @@ xynolog-http-service.workspace = true
 xynolog-http-transport.workspace = true
 xynolog-observability.workspace = true
 xynolog-telemetry.workspace = true
+serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 tikv-jemallocator.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util"] }
