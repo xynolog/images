@@ -2,7 +2,7 @@
 
 `scripts/build-session.sh` powers the Makefile's image build targets. It detects Docker, Podman, or Apple Container and builds selected image directories. `scripts/clean.sh` removes the local tags created by that build. Both, and CI's image grouping, take the images and each one's SDK language from the Makefile's groups through `scripts/image-groups.sh`. CI builds only the images a change affects: `scripts/changed-images.py` reads each image's inputs from its Dockerfile's copies, its language's shared code and what every build reads, and groups the affected ones.
 
-`scripts/checkout-protocol.sh <bundle>` checks Protocol out at `protocol/`, which git ignores, at the commit the SDK bundle records it was built from: images pins no Protocol of its own. `scripts/stage-sdk-artifacts.sh`, `scripts/generated.sh` and `scripts/test-rust.sh` run it, so every build and check reads that Protocol.
+Images pins no Protocol of its own. `scripts/stage-sdk-artifacts.sh`, `scripts/generated.sh` and `scripts/test-rust.sh` run `build-tools/checkout-protocol.sh <bundle> protocol`, which checks Protocol out at `protocol/`, which git ignores, at the commit the SDK bundle records it was built from, so every build and check reads that Protocol.
 
 `scripts/generated.sh` powers `make generate` and `make check-generated`: it runs the generator the SDK bundle carries, at the commit `upstream.lock.json` pins, against this checkout, and the check fails on a committed generated file that differs from what it writes.
 

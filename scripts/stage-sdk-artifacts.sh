@@ -11,7 +11,7 @@ cd "$ROOT"
 
 # Verified against the SDK commit upstream.lock.json names, and the Protocol that SDK pins.
 bundle="$(bash build-tools/prepare-sdk-artifacts.sh "$@")"
-bash scripts/checkout-protocol.sh "$bundle"
+bash build-tools/checkout-protocol.sh "$bundle" protocol
 
 bundle_id="$(basename "$bundle")"
 bundle_dir=".local/sdk-artifacts/$bundle_id"

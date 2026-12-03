@@ -198,7 +198,7 @@ jobs:
         run: cargo deny --locked check bans sources
 
       - name: Check Protocol out at the commit the SDK bundle was built from
-        run: bash scripts/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts"
+        run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" protocol
 
       - name: Each Rust service reads exactly the environment protocol's table lists
         run: node scripts/check-service-environment.mjs /sdk/cargo-local

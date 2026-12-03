@@ -9,7 +9,7 @@ An image is affected when a changed path is one of its inputs:
 - its language's shared root, the Makefile group it belongs to naming the
   language;
 - what scripts/build-session.sh stages into .local/ for it, and the Protocol
-  scripts/checkout-protocol.sh checks out at protocol/, by where each is built
+  build-tools/checkout-protocol.sh checks out at protocol/, by where each is built
   from;
 - what every build reads: the Makefile, scripts/, build-tools/, upstream.lock.json,
   .dockerignore and this workflow.
