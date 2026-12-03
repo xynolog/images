@@ -281,7 +281,7 @@ xynolog.mark.annotation({                    // Promise<{ annotationId }>
 });
 xynolog.mark.delete(rId, aId);               // Promise<void>
 const context = await xynolog.gather.resource(resourceId);                      // Promise<GatheredContext>
-xynolog.yield.delegate({ title: 'Summary', storageUri: 'file://summary.md', context });  // DelegationObservable<YieldJobCompletion>
+xynolog.yield.delegate({ title: 'Summary', storageUri: 'file://summary.md', context });  // DelegationObservable<YieldJobCompleteCommand>
 xynolog.frame.addEntityType('Person');       // Promise<void>
 ```
 
