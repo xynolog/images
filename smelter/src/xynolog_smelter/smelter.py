@@ -57,24 +57,32 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from types import TracebackType
-from typing import Final, Literal, Self, assert_never, final, override
+from typing import Final, Self, assert_never, final, override
 
-from pydantic import JsonValue, ValidationError
+from pydantic import ValidationError
 from xynolog.annotations import annotation_exact_text, entity_types
 from xynolog.bus import Bus, decoded
 from xynolog.channels import (
     MARK_ADDED,
+    MARK_ARCHIVED,
     MARK_BODY_UPDATED,
+    MARK_ENTITY_TAG_ADDED,
+    MARK_ENTITY_TAG_REMOVED,
     MARK_REMOVED,
+    MARK_UNARCHIVED,
     SMELT_REBUILD_ANCHORS,
     SMELT_REBUILD_ANCHORS_FAILED,
     SMELT_REBUILD_ANCHORS_OK,
     SMELT_SETTLED,
+    YIELD_CLONED,
+    YIELD_CREATED,
+    YIELD_REPRESENTATION_ADDED,
+    YIELD_UPDATED,
 )
 from xynolog.errors import XynologError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.media_types import text_source_of, yields_geometry_of
-from xynolog.model import Empty
+from xynolog.model import Empty, written
 from xynolog.required import said
 from xynolog.resources import decode_representation, primary_representation, resource_entity_types
 from xynolog.timing import ClientTiming
@@ -85,8 +93,11 @@ from xynolog.types import (
     ExtractionDeclined,
     ExtractionOutcome,
     Fault,
+    FollowerFollowing,
     FrameRefusal,
     ResourceDescriptor,
+    SmelterHealthReconcile,
+    SmelterHealthReconcilePhase,
     SmeltSettled,
     SmeltSettledReason,
     StoredEventResponse,
@@ -140,20 +151,15 @@ _EMBED: Final = "embed"
 class ReconcileState:
     """How far the reconcile of this start has got, and what it came to."""
 
-    phase: Literal["pending", "running", "done", "failed"]
+    phase: SmelterHealthReconcilePhase
     summary: ReconcileSummary | None = None
     """What it came to, once it is done."""
     error: str | None = None
     """What it failed with, where it failed."""
 
-    def said(self) -> dict[str, JsonValue]:
+    def said(self) -> SmelterHealthReconcile:
         """This, as the health endpoint reports it."""
-        said: dict[str, JsonValue] = {"phase": self.phase}
-        if self.summary is not None:
-            said["summary"] = self.summary.said()
-        if self.error is not None:
-            said["error"] = self.error
-        return said
+        return SmelterHealthReconcile(phase=self.phase, summary=None if self.summary is None else self.summary.said(), error=self.error)
 
 
 @final
@@ -380,7 +386,7 @@ class Smelter:
         return self._events_processed
 
     @property
-    def following(self) -> dict[str, JsonValue]:
+    def following(self) -> FollowerFollowing:
         """How it follows the record, as its health answers it (`xynolog_service.follower`)."""
         return self._following.said()
 
@@ -491,20 +497,20 @@ class Smelter:
         """
         event = together[0]
         match event.type:
-            case "yield:created" | "yield:cloned" | "yield:updated" | "yield:representation-added":
+            case YIELD_CREATED.name | YIELD_CLONED.name | YIELD_UPDATED.name | YIELD_REPRESENTATION_ADDED.name:
                 await self._index_resource(resource)
-            case "mark:archived":
+            case MARK_ARCHIVED.name:
                 await self._index.delete_resource_vectors(resource)
                 # The annotations on an archived resource are not to be found either, and a start takes their
                 # points out: taken out here, what is followed and what a start plans come to the same.
                 await self._index.delete_annotation_vectors_for_resource(resource)
                 LOG.info("Deleted vectors for archived resource", extra={"resourceId": resource})
-            case "mark:unarchived":
+            case MARK_UNARCHIVED.name:
                 # What the archiving took out, made again from what the record holds now. The resource comes
                 # first: an annotation's point reads the mark of text read from pixels off the resource's points.
                 await self._index_resource(resource)
                 await self._index_annotations(resource, await self._record.annotations(resource))
-            case "mark:added":
+            case MARK_ADDED.name:
                 annotations: list[Annotation] = []
                 for added in together:
                     try:
@@ -517,21 +523,21 @@ class Smelter:
                 if any(quotes_text(annotation) for annotation in annotations) and not await self._record.archived(resource):
                     await self._index_annotations(resource, annotations)
                 return _Took(applied=len(annotations), refused=len(together) - len(annotations))
-            case "mark:body-updated":
+            case MARK_BODY_UPDATED.name:
                 try:
                     changed = MARK_BODY_UPDATED.event(event).annotation_id
                 except ValueError as unread:
                     self._refused(event, unread)
                     return _Took(applied=0, refused=1)
                 await self._restamp_annotations(resource, [changed])
-            case "mark:removed":
+            case MARK_REMOVED.name:
                 try:
                     removed = MARK_REMOVED.event(event).annotation_id
                 except ValueError as unread:
                     self._refused(event, unread)
                     return _Took(applied=0, refused=1)
                 await self._unindex_annotation(removed)
-            case "mark:entity-tag-added" | "mark:entity-tag-removed":
+            case MARK_ENTITY_TAG_ADDED.name | MARK_ENTITY_TAG_REMOVED.name:
                 await self._restamp(resource)
             case _:
                 # The record holds more kinds of event than an index is made of.
@@ -813,7 +819,7 @@ class Smelter:
             finally:
                 self._moved = None
             self._reconcile = ReconcileState(phase="done", summary=summary)
-            LOG.info("Reconcile complete", extra=summary.said())
+            LOG.info("Reconcile complete", extra=written(summary.said()))
             return summary
 
     async def _reconciled(self) -> ReconcileSummary:

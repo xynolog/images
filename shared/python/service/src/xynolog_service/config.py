@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from xynolog import service_environment
 from xynolog.http import KeyCredential, NotAnRsaKey, SecretCredential, UnreadableKey, private_key_from_pem
 from xynolog.model import WireModel
 from xynolog.required import UNDECODED, as_read
@@ -107,8 +108,8 @@ def service_account_of(service: str, issuer: str, environment: Mapping[str, str]
     """The service's own account at `issuer`, which its document names, proven by its client secret."""
     return SecretCredential(
         issuer=issuer,
-        client_id=_held(service, environment, "XYNOLOG_OIDC_CLIENT_ID"),
-        client_secret=_held(service, environment, "XYNOLOG_OIDC_CLIENT_SECRET"),
+        client_id=_held(service, environment, service_environment.XYNOLOG_OIDC_CLIENT_ID),
+        client_secret=_held(service, environment, service_environment.XYNOLOG_OIDC_CLIENT_SECRET),
     )
 
 
@@ -119,7 +120,7 @@ def key_account_of(service: str, issuer: str, client_id: str, environment: Mappi
     and unencrypted. Which client holds its public half at an issuer is the
     document's to say. A refusal names the variable and never what it holds.
     """
-    pem = _held(service, environment, "XYNOLOG_OIDC_CLIENT_KEY")
+    pem = _held(service, environment, service_environment.XYNOLOG_OIDC_CLIENT_KEY)
     try:
         key = private_key_from_pem(pem)
     except UnreadableKey:

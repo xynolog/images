@@ -28,9 +28,10 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import Gauge, InMemoryMetricReader, Metric, NumberDataPoint
 from opentelemetry.util.types import AttributeValue
 from spec import ROOT
-from telemetry_rows import MetricRow, metrics_named, resource_keys
+from telemetry_rows import metrics_named, resource_keys
 from xynolog.identifiers import UserId
 from xynolog.identity import kb_did
+from xynolog.types import ServiceTelemetryTelemetryMetricsItem
 
 from xynolog_service.observability import (
     Exporting,
@@ -98,7 +99,7 @@ def numbers(reader: InMemoryMetricReader, name: str) -> list[float]:
     return [point.value for metric in reported(reader, name) for point in points(metric)]
 
 
-def held_to(row: MetricRow, metric: Metric) -> None:
+def held_to(row: ServiceTelemetryTelemetryMetricsItem, metric: Metric) -> None:
     """Hold what a gauge carries to its row of the table: its kind, and the keys and values of every point."""
     assert row.instrument == "gauge"
     listed = {attribute.key: attribute.values for attribute in row.attributes}

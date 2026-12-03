@@ -23,6 +23,8 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter
 from spec import PROJECT, ROOT, SDK
+from xynolog import channels, service_environment
+from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
 
 from xynolog_weaver.config import SERVICE
 from xynolog_weaver.recorded import FOLDED
@@ -240,7 +242,9 @@ def test_the_signal_has_one_emitter() -> None:
 
 
 def test_the_fold_has_a_rule_for_each_event_it_applies_and_for_no_other() -> None:
-    cases = re.findall(r'^        case "([a-z]+:[a-z-]+)":', (SRC / "fold.py").read_text(encoding="utf-8"), re.MULTILINE)
+    # Each case names its channel by the SDK's constant for it.
+    stated = re.findall(r"^        case ([A-Z_]+)\.name:", (SRC / "fold.py").read_text(encoding="utf-8"), re.MULTILINE)
+    cases = [getattr(channels, constant).name for constant in stated]
     assert sorted(cases) == sorted(FOLDED)
 
 
@@ -251,36 +255,17 @@ def test_reconcile_holds_an_annotation_to_what_the_codec_says_and_to_no_list_of_
     assert "written(annotation) != written(intended_graph_annotation(recorded))" in source
 
 
-def test_the_variables_it_reads_by_name_are_the_ones_the_protocol_lists() -> None:
-    page = (ROOT / "protocol/contract/WEAVER.md").read_text(encoding="utf-8")
-    section = re.search(r"^## Environment\n(.*?)^## ", page, re.DOTALL | re.MULTILINE)
-    assert section is not None, "protocol/contract/WEAVER.md no longer has an Environment section"
-    listed_there = {
-        name
-        for row in section.group(1).splitlines()
-        if row.startswith("| ") and not row.startswith("| Variable")
-        for name in re.findall(r"`([A-Z][A-Z0-9_]+)`", row.split("|")[1])
-    }
+def test_the_variables_it_reads_by_name_are_the_rows_the_protocol_lists_for_it() -> None:
     # Every variable the service's code names: its own, and the shared package's it is built on.
     sources = sorted([*SRC.rglob("*.py"), *(SHARED / "src").rglob("*.py")])
     assert any(path.is_relative_to(SHARED) for path in sources), "shared/python/service has no source"
-    # A module's `__all__` names what it exports, in quotes too: a constant's name there is no variable read.
-    texts = [re.sub(r"^__all__ = \[.*?\]$", "", path.read_text(encoding="utf-8"), flags=re.DOTALL | re.MULTILINE) for path in sources]
-    read_here = {name for text in texts for name in re.findall(r'"([A-Z][A-Z0-9]*_[A-Z0-9_]+)"', text)}
+    texts = [path.read_text(encoding="utf-8") for path in sources]
+    read_here = {name for text in texts for name in re.findall(r"\bservice_environment\.([A-Z][A-Z0-9_]+)\b", text)}
+    # A variable is named by the SDK's constant for it, and by no string of the code's own.
+    rows = SERVICE_ENVIRONMENT_VARIABLES.variables
+    assert {name for text in texts for name in re.findall(r'"([A-Z][A-Z0-9]*_[A-Z0-9_]+)"', text)} & {row.name for row in rows} == set()
     # The shared package reads the worker's key too: this service proves itself with its secret, and reads no key.
-    assert "XYNOLOG_OIDC_CLIENT_KEY" in read_here
-    read_here -= {"XYNOLOG_OIDC_CLIENT_KEY"}
-    assert read_here == listed_there
-    # Its service account, and what says where its telemetry goes and under what name.
-    assert read_here == {
-        "XYNOLOG_OIDC_CLIENT_ID",
-        "XYNOLOG_OIDC_CLIENT_SECRET",
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_SERVICE_NAME",
-        "OTEL_SDK_DISABLED",
-        "OTEL_CONSOLE_EXPORTER",
-        "OTEL_METRICS_EXPORTER",
-        "OTEL_METRIC_EXPORT_INTERVAL",
-        "SUPERVISE_EVENTS",
-        "SUPERVISE_NAME",
-    }
+    assert service_environment.XYNOLOG_OIDC_CLIENT_KEY in read_here
+    read_here -= {service_environment.XYNOLOG_OIDC_CLIENT_KEY}
+    # The rows that list it as read by its own code. What every SDK reads in every process it runs in (`sdk`) is the SDK's.
+    assert read_here == {row.name for row in rows if SERVICE in row.services and row.read_by == "service" and not row.sdk}

@@ -48,6 +48,7 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 from rig import Held, Rig, World, drawn
 from spec import JsonObject, text, thing
+from xynolog.model import written
 from xynolog_vectors.memory import MemoryVectorStore
 
 from xynolog_smelter.reconcile import ReconcileSummary
@@ -487,7 +488,7 @@ async def nothing_is_left_to_mend(rig: Rig, said: Folded) -> None:
     """A reconcile of an index that holds what it should reports that, asks the provider for nothing and changes nothing."""
     before, asked = await rig.held(), len(rig.provider.asked)
     again = await rig.smelter.reconcile()
-    assert again.said() == said.at_rest()
+    assert written(again.said()) == said.at_rest()
     assert len(rig.provider.asked) == asked
     assert await rig.held() == before
 

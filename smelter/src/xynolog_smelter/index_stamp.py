@@ -14,8 +14,8 @@ numbers a text is cut by. It does not state where the model is served, which
 changes no vector.
 """
 
-from pydantic import JsonValue
-from xynolog.types import SmelterConfig
+from xynolog.model import written
+from xynolog.types import SmelterConfig, SmelterHealthIndexStamp, SmelterHealthIndexStampEmbedding
 from xynolog_vectors.store import IndexStamp, VectorStore
 
 from xynolog_smelter.log import LOG
@@ -25,9 +25,8 @@ __all__ = ["hold_to", "stamp_of"]
 
 def stamp_of(config: SmelterConfig) -> IndexStamp:
     """The stamp of an index made as this document says: which provider's which model embeds, and how a text is cut."""
-    embedding: dict[str, JsonValue] = {"type": config.embedding.type, "model": config.embedding.model}
-    chunking: dict[str, JsonValue] = {"chunkSize": config.chunking.chunk_size, "overlap": config.chunking.overlap}
-    return {"embedding": embedding, "chunking": chunking}
+    embedding = SmelterHealthIndexStampEmbedding(type=config.embedding.type, model=config.embedding.model)
+    return written(SmelterHealthIndexStamp(embedding=embedding, chunking=config.chunking))
 
 
 async def hold_to(index: VectorStore, stamp: IndexStamp) -> bool:

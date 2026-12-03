@@ -35,13 +35,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
 
-from pydantic import JsonValue
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, WEAVE_REBUILD
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
 from xynolog.identity import kb_did
+from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
-from xynolog.types import WeaverConfig
+from xynolog.types import KbDid, WeaverConfig, WeaverHealth, WeaverHealthReconcile, WeaverHealthReconcileSummary
 from xynolog_graph.factory import create_graph_database
 from xynolog_graph.interface import GraphDatabase
 from xynolog_service.archivist import Archivist
@@ -82,22 +82,25 @@ def boot(arguments: Sequence[str], environment: Mapping[str, str]) -> _Started:
     return _Started(config=config, credential=credential, graph=graph)
 
 
-type _Pass = dict[str, JsonValue]
-"""One pass, as the health endpoint reports its latest run: its `phase`, and its `summary` or its `error`."""
+@final
+@dataclass(slots=True)
+class _Pass:
+    """One pass, as the health endpoint reports its latest run: its `phase`, and its `summary` or its `error`."""
+
+    now: WeaverHealthReconcile
 
 
-async def _run_pass(name: str, run: Callable[[], Awaitable[dict[str, JsonValue]]], state: _Pass) -> None:
+async def _run_pass(name: str, run: Callable[[], Awaitable[WeaverHealthReconcileSummary]], state: _Pass) -> None:
     """Run one pass, and say in `state` how it went: of this run alone. It raises nothing but its being cancelled."""
-    state.clear()
-    state["phase"] = "running"
+    state.now = WeaverHealthReconcile(phase="running")
     try:
         summary = await run()
     except Exception as failure:
-        state["phase"], state["error"] = "failed", words_of(failure)
+        state.now = WeaverHealthReconcile(phase="failed", error=words_of(failure))
         # The one alarm that a pass failed: the health endpoint carries the failed phase and answers `ok` all the same.
         LOG.error("Pass failed: continuing with a graph that may be behind", extra={"pass": name, "error": words_of(failure)})
     else:
-        state["phase"], state["summary"] = "done", summary
+        state.now = WeaverHealthReconcile(phase="done", summary=summary)
 
 
 async def _listening(port: int, health: Health) -> asyncio.Server:
@@ -116,7 +119,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
     for told in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(told, told_to_stop.set)
 
-    reconcile: _Pass = {"phase": "pending"}
+    reconcile = _Pass(WeaverHealthReconcile(phase="pending"))
     # The document sets no timing: the protocol's table bounds every request.
     client_timing = ClientTiming()
     transport_timing = TransportTiming()
@@ -153,7 +156,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
                 LOG.info("Following the record")
                 health = await _listening(
                     config.port,
-                    lambda: {"status": "ok", "kb": kb, "following": weaver.follower.said(), "reconcile": reconcile},
+                    lambda: written(WeaverHealth(status="ok", kb=KbDid(kb), following=weaver.follower.said(), reconcile=reconcile.now)),
                 )
                 try:
                     await health.start_serving()
@@ -187,7 +190,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
             await started.graph.disconnect()
 
 
-async def _said(passing: Awaitable[Reconciled]) -> dict[str, JsonValue]:
+async def _said(passing: Awaitable[Reconciled]) -> WeaverHealthReconcileSummary:
     """What a pass did, as the health endpoint reports it."""
     return (await passing).said()
 

@@ -19,7 +19,7 @@ from functools import partial
 from types import TracebackType
 from typing import Final, Self, final, override
 
-from pydantic import JsonValue, ValidationError
+from pydantic import ValidationError
 from xynolog.bus import Bus, decoded
 from xynolog.channels import WEAVE_APPLIED, WEAVE_REBUILD, WEAVE_REBUILD_FAILED, WEAVE_REBUILD_OK
 from xynolog.errors import XynologError
@@ -28,7 +28,15 @@ from xynolog.model import Empty, written
 from xynolog.required import said
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame, FrameSink, Transport
-from xynolog.types import CommandError, Fault, FrameRefusal, ResourceDescriptor, StoredEventResponse, WeaveApplied
+from xynolog.types import (
+    CommandError,
+    Fault,
+    FrameRefusal,
+    ResourceDescriptor,
+    StoredEventResponse,
+    WeaveApplied,
+    WeaverHealthReconcileSummary,
+)
 from xynolog_graph.codec import intended_graph_annotation
 from xynolog_graph.interface import GraphDatabase
 from xynolog_service.archivist import AnnotationReads
@@ -59,15 +67,15 @@ class Reconciled:
     orphaned: int
     """The resources the catalog lists and the record holds no events for."""
 
-    def said(self) -> dict[str, JsonValue]:
+    def said(self) -> WeaverHealthReconcileSummary:
         """This, as the health endpoint reports it."""
-        return {
-            "resourcesChecked": self.resources_checked,
-            "divergent": self.divergent,
-            "healed": self.healed,
-            "healFailures": self.heal_failures,
-            "orphaned": self.orphaned,
-        }
+        return WeaverHealthReconcileSummary(
+            resources_checked=self.resources_checked,
+            divergent=self.divergent,
+            healed=self.healed,
+            heal_failures=self.heal_failures,
+            orphaned=self.orphaned,
+        )
 
 
 @final
@@ -256,9 +264,9 @@ class Weaver:
             resources_checked=len(resources), divergent=divergent, healed=healed, heal_failures=heal_failures, orphaned=orphaned
         )
         if divergent:
-            LOG.warning("Reconcile found divergence", extra=reconciled.said())
+            LOG.warning("Reconcile found divergence", extra=written(reconciled.said()))
         else:
-            LOG.info("Reconcile complete: the graph holds what the record says", extra=reconciled.said())
+            LOG.info("Reconcile complete: the graph holds what the record says", extra=written(reconciled.said()))
         return reconciled
 
     async def _divergence_of(self, resource: ResourceDescriptor) -> str | None:

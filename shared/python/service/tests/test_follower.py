@@ -18,7 +18,7 @@ from typing import Final, final, override
 from aio import pass_time, run, turns
 from pydantic import JsonValue
 from xynolog.transport import ConnectionState
-from xynolog.types import StoredEventResponse
+from xynolog.types import FollowerFollowing, StoredEventResponse
 from xynolog.watched import Variable
 
 from xynolog_service.follower import SYSTEM, Cursors, Follower, FromTheFirst, OwnStart, Record, RecordUnread, Unfinished, log_of
@@ -121,7 +121,7 @@ def test_the_stream_s_first_opening_starts_it_and_each_opening_after_a_drop_swee
         await turns()
         await follower.settled()
         assert projection.taken == {"res-1": [1, 2]}
-        assert follower.said() == {"sweep": "done", "stopped": 0, "refused": 0, "streamDrops": 1}
+        assert follower.said() == FollowerFollowing(sweep="done", stopped=0, refused=0, stream_drops=1)
 
         states.set("closed")
         await turns()
@@ -138,14 +138,14 @@ def test_a_sweep_the_record_does_not_answer_is_tried_again(tmp_path: Path) -> No
         follower = following(record, projection, tmp_path / "cursors.json")
         follower.start()
         await turns()
-        assert follower.said()["sweep"] == "due"
+        assert follower.said().sweep == "due"
         assert projection.taken == {}
 
         record.unanswered = False
         await pass_time(2.0, step=0.5)
         await follower.settled()
         assert projection.taken == {"res-1": [1, 2]}
-        assert follower.said()["sweep"] == "done"
+        assert follower.said().sweep == "done"
         await follower.aclose()
 
     run(scenario())
@@ -225,14 +225,14 @@ def test_an_own_start_that_fails_is_started_again_by_the_next_sweep(tmp_path: Pa
         follower = following(record, projection, tmp_path / "cursors.json", own=OwnStart(start))
         follower.start()
         await turns()
-        assert follower.said()["sweep"] == "due"
+        assert follower.said().sweep == "due"
 
         await pass_time(2.0, step=0.5)
         await follower.settled()
         assert started == [frozenset({"res-1"}), frozenset({"res-1"})]
         # Started its own way each time, and followed from the log's last event as it was: nothing of it was taken.
         assert projection.taken == {}
-        assert follower.said()["sweep"] == "done"
+        assert follower.said().sweep == "done"
         await follower.aclose()
         assert Cursors(tmp_path / "cursors.json").held() == {"res-1": 2}
 

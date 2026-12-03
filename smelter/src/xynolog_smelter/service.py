@@ -42,9 +42,11 @@ from pydantic import JsonValue
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, SMELT_REBUILD_ANCHORS
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
+from xynolog.identifiers import UserId
 from xynolog.identity import kb_did
+from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
-from xynolog.types import SmelterConfig
+from xynolog.types import KbDid, SmelterConfig, SmelterHealth, SmelterHealthIndex, SmelterHealthIndexStamp
 from xynolog_service.archivist import Archivist
 from xynolog_service.config import Refused, config_path_of, service_account_of
 from xynolog_service.connect import connected
@@ -115,23 +117,24 @@ async def _reached(index: VectorStore, stamp: IndexStamp) -> bool:
     return await hold_to(index, stamp)
 
 
-def _health_of(smelter: Smelter, transport: HttpTransport, *, kb: str, stamp: IndexStamp, made_anew: bool) -> dict[str, JsonValue]:
+def _health_of(smelter: Smelter, transport: HttpTransport, *, kb: UserId, stamp: IndexStamp, made_anew: bool) -> dict[str, JsonValue]:
     """What the health endpoint answers (`protocol/contract/SMELTER.md` § Health).
 
     It answers for this Smelter alone, from what the Smelter holds: nothing
     is asked of the gateway, of the embedding provider or of the index's
     store to answer it. Whether each of those is up is its own to say.
     """
-    index: dict[str, JsonValue] = {"stamp": dict(stamp), "madeAnew": made_anew}
-    return {
-        "status": "ok",
-        "kb": kb,
-        "stream": transport.state.value,
-        "following": smelter.following,
-        "eventsProcessed": smelter.events_processed,
-        "reconcile": smelter.reconcile_state.said(),
-        "index": index,
-    }
+    return written(
+        SmelterHealth(
+            status="ok",
+            kb=KbDid(kb),
+            stream=transport.state.value,
+            following=smelter.following,
+            events_processed=smelter.events_processed,
+            reconcile=smelter.reconcile_state.said(),
+            index=SmelterHealthIndex(stamp=SmelterHealthIndexStamp.model_validate(stamp), made_anew=made_anew),
+        )
+    )
 
 
 async def _serve(started: _Started, exporting: Exporting | None) -> None:

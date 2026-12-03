@@ -34,12 +34,11 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import final
 
-from pydantic import JsonValue
 from xynolog.annotations import annotation_exact_text, entity_types
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.media_types import text_source_of, yields_geometry_of
 from xynolog.resources import primary_representation, resource_entity_types
-from xynolog.types import Annotation, ResourceDescriptor, SmeltSettledReason
+from xynolog.types import Annotation, ResourceDescriptor, SmelterReconcileSummary, SmeltSettledReason
 from xynolog_service.white_space import trimmed
 from xynolog_vectors.store import Declined, ResourceStamp
 
@@ -269,22 +268,20 @@ class ReconcileSummary:
     resources_indexed: int
     """How many resources have points when it ends."""
 
-    def said(self) -> dict[str, JsonValue]:
+    def said(self) -> SmelterReconcileSummary:
         """This, as the health endpoint reports it."""
-        skipped: dict[str, JsonValue] = {}
-        for reason, count in self.resources_skipped.items():
-            skipped[reason] = count
-        return {
-            "resourcesEmbedded": self.resources_embedded,
-            "resourcesSkipped": skipped,
-            "resourcesUnavailable": self.resources_unavailable,
-            "resourcesFailed": self.resources_failed,
-            "resourcesRestamped": self.resources_restamped,
-            "resourcesReanchored": self.resources_reanchored,
-            "resourceVectorsDeleted": self.resource_vectors_deleted,
-            "annotationsEmbedded": self.annotations_embedded,
-            "annotationsRestamped": self.annotations_restamped,
-            "annotationVectorsDeleted": self.annotation_vectors_deleted,
-            "resourcesEligible": self.resources_eligible,
-            "resourcesIndexed": self.resources_indexed,
-        }
+        skipped: dict[str, int] = dict(self.resources_skipped.items())
+        return SmelterReconcileSummary(
+            resources_embedded=self.resources_embedded,
+            resources_skipped=skipped,
+            resources_unavailable=self.resources_unavailable,
+            resources_failed=self.resources_failed,
+            resources_restamped=self.resources_restamped,
+            resources_reanchored=self.resources_reanchored,
+            resource_vectors_deleted=self.resource_vectors_deleted,
+            annotations_embedded=self.annotations_embedded,
+            annotations_restamped=self.annotations_restamped,
+            annotation_vectors_deleted=self.annotation_vectors_deleted,
+            resources_eligible=self.resources_eligible,
+            resources_indexed=self.resources_indexed,
+        )

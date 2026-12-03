@@ -14,9 +14,10 @@ from holding import EVERY_JOB, KB, Parties, answering, job
 from opentelemetry.sdk.metrics.export import Histogram, HistogramDataPoint, InMemoryMetricReader, NumberDataPoint, Sum
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from standing_in import GENERATOR
-from telemetry_rows import TABLE, MetricRow, SpanRow, worker_metrics
+from telemetry_rows import worker_metrics
 from xynolog.identity import kb_did
-from xynolog.types import ClaimOptions
+from xynolog.service_tables import SERVICE_TELEMETRY_TELEMETRY
+from xynolog.types import ClaimOptions, ServiceTelemetryTelemetryMetricsItem, ServiceTelemetryTelemetrySpansItem
 
 from xynolog_worker.agent import run_what_is_claimed
 from xynolog_worker.telemetry import record_anchor
@@ -53,7 +54,10 @@ def test_an_anchor_is_counted_once_by_what_was_anchored_and_how_under_the_keys_t
 
 def test_every_row_the_worker_alone_exports_names_the_knowledge_base_on_every_signal() -> None:
     # The rows it shares are others' too: what the process says of itself, and what a driver records of a generation.
-    rows: list[SpanRow | MetricRow] = [*TABLE.spans, *TABLE.metrics]
+    rows: list[ServiceTelemetryTelemetrySpansItem | ServiceTelemetryTelemetryMetricsItem] = [
+        *SERVICE_TELEMETRY_TELEMETRY.spans,
+        *SERVICE_TELEMETRY_TELEMETRY.metrics,
+    ]
     own = [row for row in rows if row.services == ["worker"]]
     assert own
     for row in own:

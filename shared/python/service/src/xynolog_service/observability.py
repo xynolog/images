@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Final, final
 
 from opentelemetry import metrics, trace
 from opentelemetry.metrics import CallbackOptions, Meter, Observation
+from xynolog import service_environment
 from xynolog.identifiers import UserId
 
 from xynolog_service.config import set_in
@@ -230,7 +231,7 @@ class Exporting:
 
 def interval_ms(environment: Mapping[str, str]) -> int:
     """The milliseconds between metric exports: what the environment states, where that is a whole number above nought."""
-    stated = (set_in(environment, "OTEL_METRIC_EXPORT_INTERVAL") or "").strip()
+    stated = (set_in(environment, service_environment.OTEL_METRIC_EXPORT_INTERVAL) or "").strip()
     if stated.isascii() and stated.isdigit() and int(stated) > 0:
         return int(stated)
     return _METRIC_EXPORT_INTERVAL_MS
@@ -258,7 +259,7 @@ def report_the_process(meter: Meter, lag: Lag, environment: Mapping[str, str]) -
         description="Process memory by kind: reserved for data, the control group's limit, and resident.",
     )
     # Under a supervisor alone. Unsupervised, the gauge does not exist: one that read nought would say a healthy supervised service.
-    events, name = set_in(environment, "SUPERVISE_EVENTS"), set_in(environment, "SUPERVISE_NAME")
+    events, name = set_in(environment, service_environment.SUPERVISE_EVENTS), set_in(environment, service_environment.SUPERVISE_NAME)
     if events is not None and name is not None:
         meter.create_observable_gauge(
             "xynolog.process.restarts",
@@ -280,7 +281,10 @@ def resource_of(service: str, environment: Mapping[str, str], *, kb: UserId | No
     from opentelemetry.sdk.resources import Resource
 
     distribution = f"xynolog-{service}"
-    named = {"service.name": set_in(environment, "OTEL_SERVICE_NAME") or distribution, "service.version": version(distribution)}
+    named = {
+        "service.name": set_in(environment, service_environment.OTEL_SERVICE_NAME) or distribution,
+        "service.version": version(distribution),
+    }
     return Resource(named if kb is None else {**named, "xynolog.kb": kb})
 
 
@@ -292,10 +296,10 @@ def install(service: str, environment: Mapping[str, str], *, kb: UserId | None) 
     service's word for itself, and of `kb`, the DID of the knowledge base it
     serves, which a service that names none states as `None`.
     """
-    if environment.get("OTEL_SDK_DISABLED") == "true":
+    if environment.get(service_environment.OTEL_SDK_DISABLED) == "true":
         return None
-    endpoint = set_in(environment, "OTEL_EXPORTER_OTLP_ENDPOINT")
-    if endpoint is None and environment.get("OTEL_CONSOLE_EXPORTER") != "true":
+    endpoint = set_in(environment, service_environment.OTEL_EXPORTER_OTLP_ENDPOINT)
+    if endpoint is None and environment.get(service_environment.OTEL_CONSOLE_EXPORTER) != "true":
         return None
 
     from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
@@ -316,7 +320,7 @@ def install(service: str, environment: Mapping[str, str], *, kb: UserId | None) 
 
     # Spans follow the endpoint. Metrics are also written to the output when the environment asks for that alone.
     measures: MetricExporter = ConsoleMetricExporter(out=sys.stdout)
-    if endpoint is not None and environment.get("OTEL_METRICS_EXPORTER") != "console":
+    if endpoint is not None and environment.get(service_environment.OTEL_METRICS_EXPORTER) != "console":
         measures = OTLPMetricExporter(endpoint=f"{endpoint.removesuffix('/')}/v1/metrics")
     every_ms = interval_ms(environment)
     meters = MeterProvider(
