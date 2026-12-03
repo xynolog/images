@@ -461,7 +461,9 @@ def test_a_request_that_is_not_its_channels_is_logged_and_failed_where_it_states
 
             (search,) = world.answered("match:resources-failed")
             assert search.correlation_id == "c-3"
-            assert dict(search.payload) == {"message": "The request on match:resources-requested is not what that channel carries: search"}
+            assert dict(search.payload) == {
+                "message": "The request on match:resources-requested is not what that channel carries: it has no `search`"
+            }
 
             (reference,) = world.answered("match:search-failed")
             assert reference.correlation_id == "c-4"

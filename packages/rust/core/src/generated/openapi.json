@@ -2028,7 +2028,8 @@
             "$ref": "#/components/schemas/UserId"
           },
           "limit": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -2201,10 +2202,12 @@
         "description": "Emitted when resources are reordered in the browse panel",
         "properties": {
           "oldIndex": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "newIndex": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -2237,6 +2240,7 @@
               "lastSequence": {
                 "type": "integer",
                 "minimum": 1,
+                "maximum": 9007199254740991,
                 "description": "The sequence number of the resource's last event. A graph read that follows a write waits for the graph projection to reach it."
               }
             },
@@ -2276,12 +2280,14 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "default": 0,
             "description": "How many of the resources the filters admit are passed over before the page begins."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "default": 50,
             "description": "The most resources a page has."
           }
@@ -2338,6 +2344,7 @@
           "subscribers": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Observers on the target subject when the event was dispatched. ABSENT means the gateway could not count: under a broker signal plane (the KnowledgeBase document's `spec.messaging.signal.type: nats`) the event is published to a fabric whose observers the gateway cannot see. The one zero a broker plane states is a registry operation's request with a `correlationId` that reached nobody, which the broker itself reports (no responders). Never defaulted: a zero here is the claim that nobody was listening, and a gateway that did not observe that never makes it."
           }
         }
@@ -2853,6 +2860,7 @@
         "properties": {
           "version": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "enum": [
               1
             ],
@@ -3030,6 +3038,7 @@
         "properties": {
           "sequenceNumber": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Monotonic position in the event log (ordering authority)"
           }
         },
@@ -3068,7 +3077,8 @@
               "unreadPages": {
                 "type": "array",
                 "items": {
-                  "type": "integer"
+                  "type": "integer",
+                  "maximum": 9007199254740991
                 },
                 "description": "1-indexed pages this extraction could not read — present only for partially covered documents (class C)."
               }
@@ -3176,6 +3186,7 @@
           },
           "size": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "File size in bytes"
           },
           "mtime": {
@@ -3200,6 +3211,7 @@
           },
           "annotationCount": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Number of annotations on this resource (only when tracked is true)"
           },
           "creator": {
@@ -3665,7 +3677,8 @@
                 "type": "object",
                 "description": "Global frequency counts for entity types (for IDF-like weighting). A KB-wide statistic, not a neighborhood property — kept here rather than on the graph.",
                 "additionalProperties": {
-                  "type": "integer"
+                  "type": "integer",
+                  "maximum": 9007199254740991
                 }
               }
             }
@@ -3739,7 +3752,9 @@
             "description": "Sampling temperature forwarded to the model."
           },
           "maxTokens": {
-            "type": "number",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "Output token budget forwarded to the model. Length never determines structure."
           },
           "outputMediaType": {
@@ -3774,7 +3789,9 @@
             }
           },
           "total": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "annotationId": {
             "$ref": "#/components/schemas/AnnotationId"
@@ -3833,7 +3850,9 @@
             }
           },
           "total": {
-            "type": "number",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Total number of annotations"
           },
           "motivation": {
@@ -3870,7 +3889,9 @@
             }
           },
           "total": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "resourceId": {
             "$ref": "#/components/schemas/ResourceId"
@@ -4158,11 +4179,15 @@
         "description": "A provider's actual ceilings for a model, discovered from the provider itself (Anthropic Models API; Ollama /api/show) — never hand-maintained constants. Semantics differ by provider shape: Anthropic reports maximum input tokens in contextTokens with a separate output ceiling in maxOutputTokens; Ollama reports the shared input+output window and mirrors it into both fields (there is no separate output ceiling), so maxOutputTokens === contextTokens signals a shared window.",
         "properties": {
           "contextTokens": {
-            "type": "number",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "The context window in tokens. Anthropic: maximum input tokens (output has its own ceiling). Ollama: the shared input+output window."
           },
           "maxOutputTokens": {
-            "type": "number",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "Maximum output tokens per generation. Equal to contextTokens when the provider has a single shared window."
           },
           "acceptsTemperature": {
@@ -4552,6 +4577,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "annotationId": {
@@ -4559,10 +4585,12 @@
             "description": "Annotation this job was attached to, when applicable"
           },
           "totalSteps": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "foundCount": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "For detection: total entities found"
           },
           "resultResourceId": {
@@ -4676,6 +4704,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "annotationId": {
@@ -4770,6 +4799,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "annotationId": {
@@ -4840,11 +4870,13 @@
           },
           "retryCount": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "maxRetries": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "How many transient failures the queue retries: 0 for generation, whose re-run produces different content; 1 for every other type."
           },
           "completedUnits": {
@@ -4953,22 +4985,27 @@
           },
           "processed": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Items completed so far, zero-based — the item in `current` is the one after these. Paired with `total`."
           },
           "total": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Items this run will process in all."
           },
           "entitiesFound": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Entities found so far (a linking job)"
           },
           "entitiesExpected": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Cumulative mentions the count-verifier priced across the pieces accepted so far — the denominator for a real progress bar (found of ~expected). Approximate by nature (the count saturates on very large pieces) and monotonically growing within a run. ABSENT when the provider does not verify detection yield, or before any piece has been priced: no claim, never zero."
           },
           "entitiesEmitted": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Annotations emitted so far (a linking job)"
           },
           "completedItems": {
@@ -4983,10 +5020,12 @@
                 },
                 "foundCount": {
                   "type": "integer",
+                  "maximum": 9007199254740991,
                   "description": "Annotations found for it."
                 },
                 "persistedCount": {
                   "type": "integer",
+                  "maximum": 9007199254740991,
                   "description": "Annotations actually persisted for it — post-dedupe and post-durability-acknowledgement, so it counts what the event log holds, not what the model proposed. Beside foundCount this is the per-unit yield the sizing work is judged by. Present on flows whose units persist as they complete (a linking job); the tagging flow reports the same fact as byCategory on its result, because its annotations are built after the per-category loop."
                 },
                 "underReported": {
@@ -4995,14 +5034,17 @@
                   "properties": {
                     "pieces": {
                       "type": "integer",
+                      "maximum": 9007199254740991,
                       "description": "Floor-accepted pieces in this unit."
                     },
                     "found": {
                       "type": "integer",
+                      "maximum": 9007199254740991,
                       "description": "Annotations extraction did find on those pieces — every span write-time-verified."
                     },
                     "counted": {
                       "type": "integer",
+                      "maximum": 9007199254740991,
                       "description": "Mentions the count calls reported across those pieces (approximate by nature)."
                     }
                   },
@@ -5093,6 +5135,7 @@
           },
           "count": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "How many annotations were created"
           },
           "motivation": {
@@ -5138,6 +5181,7 @@
           },
           "count": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "How many annotations are being created"
           }
         },
@@ -5173,6 +5217,7 @@
           },
           "count": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "How many annotations are being created"
           }
         },
@@ -5336,6 +5381,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "annotationId": {
@@ -5426,6 +5472,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           }
         },
@@ -5450,7 +5497,8 @@
             "description": "Annotation this job is attached to, when applicable"
           },
           "totalSteps": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -5827,13 +5875,19 @@
             }
           },
           "total": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "offset": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "limit": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -5952,6 +6006,7 @@
             "properties": {
               "persisted": {
                 "type": "integer",
+                "maximum": 9007199254740991,
                 "description": "Annotations the command named that are durable in the event log. Equals the batch size on success, on a first commit and on a retry alike — the commit appends only what the resource does not already hold, so a wholly-redundant retry has still succeeded and says so. Not an append tally: a caller must never have to read a 0 as 'all good'."
               },
               "annotationIds": {
@@ -6091,6 +6146,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "result": {
@@ -6149,32 +6205,38 @@
           "found": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "What the model proposed, before anything was checked against the text."
           },
           "persisted": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "What the log holds: the annotations committed, after the ones that could not be anchored were dropped and repeats were collapsed."
           },
           "errors": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "How many of the proposed could not be anchored in the text. Absent means none."
           },
           "byCategory": {
             "type": "object",
             "additionalProperties": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 9007199254740991
             },
             "description": "The annotations persisted per category. A tagging job's; absent from every other."
           },
           "underReportedPieces": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Total floor-accepted under-reported pieces across the job's units. Absent means none — the per-unit evidence rides the terminal progress frame's completedItems; this keeps the result self-describing without the progress stream."
           },
           "uncheckedPieces": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "Pieces whose yield was to be checked against a count and was not: the count failed, was cut off, or answered no count. What they found was kept unchecked. Absent means none: every piece that was to be checked was. A job whose provider checks no yield has none."
           }
         },
@@ -6429,6 +6491,7 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "default": 0,
             "description": "How many of the resources the search finds are passed over before the page begins."
           },
@@ -6457,16 +6520,19 @@
           "total": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "How many resources the search found in all, and not only on this page."
           },
           "offset": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "How many of the resources the search found were passed over before this page, as the request stated."
           },
           "limit": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "The limit the search was made with."
           },
           "matchKind": {
@@ -6643,10 +6709,12 @@
           },
           "lowConfidenceWords": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Words the engine was unsure of."
           },
           "totalWords": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -6722,15 +6790,18 @@
           "start": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Offset into AnchoredText.text, in Unicode code points from its start, inclusive."
           },
           "end": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Offset into AnchoredText.text, in Unicode code points from its start, exclusive."
           },
           "page": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "1-indexed page number."
           },
           "x": {
@@ -6900,7 +6971,8 @@
           "byteSize": {
             "description": "Size of the payload in bytes.",
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "checksum": {
             "description": "The SHA-256 of the bytes, as 64 lower-case hexadecimal digits with nothing before them. Whatever compares the checksums of two representations compares this text.",
@@ -6917,11 +6989,13 @@
           "width": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Pixels (images/video)."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Pixels (images/video)."
           },
           "duration": {
@@ -7003,6 +7077,7 @@
           "version": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "How many of the resource's events the view has applied."
           },
           "updatedAt": {
@@ -7041,7 +7116,8 @@
             "type": "string"
           },
           "contentByteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "storageUri": {
             "type": "string",
@@ -7090,7 +7166,8 @@
             "description": "SHA-256 of content"
           },
           "contentByteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "entityTypes": {
             "type": "array",
@@ -7404,7 +7481,8 @@
             "description": "SHA-256 of new content"
           },
           "contentByteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -7492,6 +7570,7 @@
           "lastSequence": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "The sequence number of the last event applied. A graph read that follows a write waits for the graph projection to reach it."
           }
         },
@@ -7667,7 +7746,8 @@
         "description": "Emitted when the hover delay setting changes",
         "properties": {
           "hoverDelayMs": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -7861,6 +7941,7 @@
           },
           "version": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Event schema version"
           },
           "payload": {
@@ -8105,11 +8186,13 @@
           "start": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Offset into the resource's decoded text, exactly as decoded, in Unicode code points from its start: where the selected text starts."
           },
           "end": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Offset into the resource's decoded text, exactly as decoded, in Unicode code points from its start: just past where the selected text ends."
           }
         },
@@ -8181,26 +8264,31 @@
           "next": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Unicode code points of the text consumed once the last COMMITTED chunk completed — the resume position, and the length of the text for a unit whose last chunk it was. Deliberately the chunk's `next`, never its `at`: the checkpoint must not lead the log, so it records where a chunk that is already durable ended, not where the in-flight one began. Recording `at` would make a resume re-run the chunk it already paid for."
           },
           "size": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 9007199254740991,
             "description": "The token size that last committed chunk was cut at — the calibration the attempt paid for over the chunks before it. A resume seeds from this and then takes ONE adaptive step, as if the last outcome were a failure, which it was: the job died. Seeding alone would re-cut the failing piece identically; opening at the default would discard the calibration."
           },
           "found": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Items detection has returned for this unit through the last committed chunk — the numerator a resumed attempt continues from rather than restarting at zero. Counts what the model reported, before dedupe."
           },
           "emitted": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Annotations actually committed for this unit through the last committed chunk, after dedupe. With `found` and `errors` it is what the job's terminal result reports, so a resumed unit seeds all three and its record describes the whole document rather than one attempt's share."
           },
           "errors": {
             "type": "integer",
             "minimum": 0,
+            "maximum": 9007199254740991,
             "description": "Items detection returned for this unit through the last committed chunk that could not be anchored in the text. Carried with the other two tallies so that a resumed job reports the whole document's, and not only its last attempt's."
           }
         },
@@ -8288,6 +8376,7 @@
           },
           "sequenceNumber": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "The resource-stream sequence of the last applied event."
           }
         },
@@ -8332,7 +8421,8 @@
             "type": "string"
           },
           "byteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "format": {
             "$ref": "#/components/schemas/ContentFormat"
@@ -8381,7 +8471,8 @@
             "type": "string"
           },
           "byteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "format": {
             "$ref": "#/components/schemas/ContentFormat"
@@ -8477,7 +8568,8 @@
             "type": "string"
           },
           "byteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           },
           "format": {
             "$ref": "#/components/schemas/ContentFormat"
@@ -8556,6 +8648,7 @@
           },
           "attempt": {
             "type": "integer",
+            "maximum": 9007199254740991,
             "description": "Which attempt produced this event, 1-based (a first run is 1). ALWAYS present: the queue re-runs a failed job silently, so an operator reading progress or a terminal record has no other way to tell a re-run from a first run — and provider spend, already counted in xynolog_inference_tokens_total, cannot be attributed to a repeated document without it. Stated rather than inferred from absence, because 'attempt 1' is a fact the emitter always knows."
           },
           "annotationId": {
@@ -8709,7 +8802,8 @@
             "type": "string"
           },
           "byteSize": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 9007199254740991
           }
         },
         "required": [

@@ -75,6 +75,7 @@ from xynolog.errors import XynologError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.media_types import text_source_of, yields_geometry_of
 from xynolog.model import Empty
+from xynolog.required import said
 from xynolog.resources import decode_representation, primary_representation, resource_entity_types
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame, FrameSink, Transport
@@ -83,6 +84,7 @@ from xynolog.types import (
     CommandError,
     ExtractionDeclined,
     ExtractionOutcome,
+    Fault,
     FrameRefusal,
     ResourceDescriptor,
     SmeltSettled,
@@ -1025,10 +1027,9 @@ class Smelter:
         failed, and says how many of how many: the ones that could be done
         are done.
         """
-        try:
-            rebuild = decoded(SMELT_REBUILD_ANCHORS, commanded.payload)
-        except ValidationError as unread:
-            LOG.error("A smelt:rebuild-anchors that is no rebuild command was passed by", extra={"error": words_of(unread)})
+        rebuild = decoded(SMELT_REBUILD_ANCHORS, commanded.payload)
+        if isinstance(rebuild, Fault):
+            LOG.error("A smelt:rebuild-anchors that is no rebuild command was passed by", extra={"error": said(rebuild)})
             return
         try:
             if rebuild.resource_id is not None:

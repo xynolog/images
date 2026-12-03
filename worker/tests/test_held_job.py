@@ -229,6 +229,25 @@ def test_a_resource_whose_description_states_no_representation_has_no_text_to_re
     assert parties.content.calls == []
 
 
+def test_a_tagging_job_handed_over_without_the_schema_the_dispatcher_resolves_fails_for_good_and_asks_no_model() -> None:
+    parties = Parties()
+    parties.text_resource()
+    # A `schemaId` alone is the request, and names a schema this worker cannot read.
+    tagging: dict[str, JsonValue] = {"motivation": "tagging", "schemaId": "irac", "categories": ["Issue"]}
+    model = answering("[]")
+    run(worked(parties, job("job-1", "mark", tagging), model))
+
+    assert parties.sequence() == ["job:start", "browse:resource-requested", "job:fail"]
+    (failure,) = parties.sent("job:fail")
+    assert (failure["error"], failure["failureClass"], failure["willRetry"]) == (
+        "No processor for job: mark (tagging)",
+        "deterministic",
+        False,
+    )
+    assert parties.commits == []
+    assert model.calls == []
+
+
 class Silent:
     """A model that is asked and never answers, until its test lets it."""
 
@@ -421,6 +440,21 @@ def test_a_location_whose_extension_is_the_format_s_in_any_case_says_nothing(
     run(worked(parties, generation("file://generated/OUT.MD"), answering("unused")))
     assert logged(caplog, "Storage URI extension") == []
     assert len(parties.sent("job:complete")) == 1
+
+
+def test_a_length_that_is_no_whole_number_fails_the_job_as_deterministic_at_its_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    parties = Parties()
+    asked = making(monkeypatch, markdown())
+    stated: dict[str, JsonValue] = {"title": "Engines", "storageUri": "file://generated/engines.md", "context": CONTEXT, "maxTokens": 300.5}
+    run(failed_at_its_claim(parties, job("job-y", "yield", stated)))
+
+    assert asked == []
+    (failure,) = parties.sent("job:fail")
+    assert (failure["error"], failure["failureClass"], failure["willRetry"]) == (
+        "the params of a `yield` job are not `GenerationJobParams`'s: its `maxTokens` is malformed",
+        "deterministic",
+        False,
+    )
 
 
 def test_params_that_are_no_generation_s_fail_the_job_as_deterministic_at_its_claim(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -25,9 +25,10 @@ from xynolog.channels import WEAVE_APPLIED, WEAVE_REBUILD, WEAVE_REBUILD_FAILED,
 from xynolog.errors import XynologError
 from xynolog.identifiers import ResourceId
 from xynolog.model import Empty, written
+from xynolog.required import said
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame, FrameSink, Transport
-from xynolog.types import CommandError, FrameRefusal, ResourceDescriptor, StoredEventResponse, WeaveApplied
+from xynolog.types import CommandError, Fault, FrameRefusal, ResourceDescriptor, StoredEventResponse, WeaveApplied
 from xynolog_graph.codec import intended_graph_annotation
 from xynolog_graph.interface import GraphDatabase
 from xynolog_service.archivist import AnnotationReads
@@ -322,10 +323,9 @@ class Weaver:
                 self._commanded.task_done()
 
     async def _answer_rebuild(self, commanded: Frame) -> None:
-        try:
-            rebuild = decoded(WEAVE_REBUILD, commanded.payload)
-        except ValidationError as unread:
-            LOG.error("A weave:rebuild that is no rebuild command was passed by", extra={"error": words_of(unread)})
+        rebuild = decoded(WEAVE_REBUILD, commanded.payload)
+        if isinstance(rebuild, Fault):
+            LOG.error("A weave:rebuild that is no rebuild command was passed by", extra={"error": said(rebuild)})
             return
         try:
             rebuilt = await (self.rebuild_all() if rebuild.resource_id is None else self.rebuild_resource(rebuild.resource_id))

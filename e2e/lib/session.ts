@@ -32,6 +32,7 @@ import {
   beginAuthorization,
   completeAuthorization,
   httpKb,
+  storedSessionOf,
 } from '@xynolog/sdk';
 import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING } from '@xynolog/core';
 
@@ -104,15 +105,9 @@ export async function sessionFor(opts: {
     storage,
     DEFAULT_TRANSPORT_TIMING,
   );
-  const kept = new MemorySignIn({
-    access: tokens.access,
-    refresh: tokens.refresh,
-    clientId: BROWSER_CLIENT_ID,
-    tokenEndpoint: pending.issuer.token,
-    ...(pending.issuer.revocation
-      ? { revocationEndpoint: pending.issuer.revocation }
-      : {}),
-  });
+  const kept = new MemorySignIn(
+    storedSessionOf(BROWSER_CLIENT_ID, pending.issuer, tokens),
+  );
   return XynologSession.fromKept({
     kb: httpKb({
       id: opts.id ?? 'e2e',

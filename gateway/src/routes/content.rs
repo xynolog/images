@@ -17,7 +17,7 @@ use opentelemetry::trace::SpanKind;
 use serde_json::json;
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
-use xynolog::types::{CreateResourceResponse, ResourceId};
+use xynolog::types::{CreateResourceResponse, ResourceId, ServiceTelemetryLogLinesBusOpsItem};
 use xynolog_observability::logging;
 
 fn caller_trace(headers: &HeaderMap) -> opentelemetry::Context {
@@ -83,13 +83,22 @@ async fn bytes_of(
     headers: &HeaderMap,
     cache_control: &'static str,
 ) -> Result<Response, ApiError> {
-    bus_log("GET", "content", &json!({ "resourceId": id }), None, None);
     let (body, media_type) = xynolog_telemetry::in_span(
         "content.get.server".to_owned(),
         SpanKind::Server,
         vec![KeyValue::new("resource.id", id.to_string())],
         caller_trace(headers),
-        app.archivist.content(id),
+        async {
+            bus_log(
+                ServiceTelemetryLogLinesBusOpsItem::GET,
+                "content",
+                &json!({ "resourceId": id }),
+                None,
+                None,
+                xynolog::trace::active_trace().as_ref(),
+            );
+            app.archivist.content(id).await
+        },
     )
     .await?;
     let mut response = Response::new(body);

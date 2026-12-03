@@ -19,7 +19,10 @@ use std::sync::Arc;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::{Channel, PrincipalProfile};
 use xynolog::types::TraceCarrier;
-use xynolog::types::{BusEmitAccepted, BusEmitRequest, CommandErrorCode, LimitRefusalCode};
+use xynolog::types::{
+    BusEmitAccepted, BusEmitRequest, CommandErrorCode, LimitRefusalCode,
+    ServiceTelemetryLogLinesBusOpsItem,
+};
 use xynolog_core::spec::spec;
 use xynolog_observability::logging;
 use xynolog_observability::telemetry;
@@ -200,7 +203,14 @@ async fn carry_out(
     let dispatched = xynolog_telemetry::in_span(format!("bus.dispatch:{channel}"), SpanKind::Server, attributes, parent, async {
         let payload = Value::Object(payload);
         let echo = payload.clone();
-        bus_log("EMIT", &channel, &payload, scope.as_deref(), correlation_id.as_deref());
+        bus_log(
+            ServiceTelemetryLogLinesBusOpsItem::EMIT,
+            &channel,
+            &payload,
+            scope.as_deref(),
+            correlation_id.as_deref(),
+            xynolog::trace::active_trace().as_ref(),
+        );
         // A request the gateway answers for when nobody hears it asks the plane to observe that.
         let answered_if_unheard = operation.is_some() && correlation_id.is_some();
         let meta = envelope(correlation_id.as_deref());
