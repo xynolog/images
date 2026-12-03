@@ -12,7 +12,6 @@ opentelemetry_sdk = { workspace = true, features = ["trace", "metrics"] }
 opentelemetry-otlp = { workspace = true, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics"] }
 opentelemetry-stdout = { workspace = true, features = ["trace", "metrics"] }
 xynolog.workspace = true
-xynolog-telemetry.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 tikv-jemalloc-ctl = { workspace = true, features = ["stats"] }
 tokio = { workspace = true, features = ["rt", "time", "macros"] }

@@ -41,7 +41,7 @@ dependencies = [
 # types the tree's spec generates. Each is named, because a source another
 # package states for the SDK is read only where that package is the project.
 [tool.uv.sources]
-xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203032023+gca4e1e3-py3-none-any.whl" }
+xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203051034+g43cd28e-py3-none-any.whl" }
 xynolog-service = { path = "../shared/python/service", editable = true }
 xynolog-vectors = { path = "../shared/python/vectors", editable = true }
 

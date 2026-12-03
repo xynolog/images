@@ -199,7 +199,7 @@ async fn carry_out(
         }
     }
 
-    let attributes = xynolog_telemetry::on_the_bus(&channel, scope.as_deref());
+    let attributes = xynolog::telemetry::on_the_bus(&channel, scope.as_deref());
     let dispatched = xynolog_telemetry::in_span(format!("bus.dispatch:{channel}"), SpanKind::Server, attributes, parent, async {
         let payload = Value::Object(payload);
         let echo = payload.clone();

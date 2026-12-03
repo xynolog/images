@@ -183,7 +183,7 @@ pub fn shutdown(within: Duration) {
 pub fn record_bus_emit(channel: &str, scope: Option<&str>) {
     let Some(t) = telemetry() else { return };
     t.emits
-        .add(1, &xynolog_telemetry::on_the_bus(channel, scope));
+        .add(1, &xynolog::telemetry::on_the_bus(channel, scope));
 }
 
 /// The meter a service makes its own instruments on, when it exports.
