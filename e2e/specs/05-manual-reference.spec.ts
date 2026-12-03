@@ -175,11 +175,7 @@ test.describe('manual reference', () => {
 
     // Protocol-level proof: the create chain round-tripped. This is the
     // same guarantee test 04 asserts for highlights.
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // UI-level growth: the references list grew. Exact DOM-count is not
     // asserted — one logical reference may render as several nodes with
@@ -226,11 +222,7 @@ test.describe('manual reference', () => {
     // The whole point. With `body: []` this never arrives: `/bus/emit`
     // answers 400 ("must NOT have fewer than 1 items") and the fire-and-forget
     // submit swallows it, so the only visible symptom is nothing happening.
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     await expect
       .poll(async () => referenceEntries.count(), { timeout: 30_000 })

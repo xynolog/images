@@ -130,11 +130,7 @@ test.describe('manual highlight', () => {
     // with matching cid. This is the chain that a scope bug (emit routed
     // to a dead subject) or an optimistic ack (mark:create-ok fired before
     // persistence) breaks.
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // UI-level confirmation: the highlight is rendered somewhere in
     // the DOM. A single logical highlight produces several matching

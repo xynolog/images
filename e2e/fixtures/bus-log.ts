@@ -1,20 +1,20 @@
 import type { ConsoleMessage, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
+import { BUS_OPERATIONS, busLogTagOf } from '@xynolog/core';
+import type {
+  BusLogTag,
+  BusOperationKey,
+  EventName,
+  ServiceTelemetryLogLinesBusOpsItem,
+} from '@xynolog/core';
 
 /**
  * Bus-log capture for e2e tests.
  *
  * Enables the cross-wire logging (`busLog()` in `@xynolog/core`) by
  * flipping `globalThis.__XYNOLOG_BUS_LOG__` at page init, then listens
- * for `console.debug` lines matching the `[bus OP]` format and
- * collects them into structured entries.
- *
- * Five ops are captured (matches the `BusOp` union in core):
- *   - `EMIT` / `RECV` — bus events (channel = `<channel>`)
- *   - `SSE`           — server SSE write (only seen if the test surfaces
- *                       gateway stderr; usually not visible from a
- *                       browser-only fixture)
- *   - `PUT` / `GET`   — content uploads / downloads (channel = `'content'`)
+ * for `console.debug` lines and keeps each one `busLogTagOf` reads as a
+ * bus-log line, with the op, channel, scope, cid and trace it states.
  *
  * Tests use this for **protocol-level** assertions, not UI outcomes.
  * "Selecting text created a highlight" (UI) is weaker than
@@ -22,27 +22,14 @@ import { expect } from '@playwright/test';
  * with matching correlationId" (protocol).
  *
  * When an OTel SDK is initialized in the page (Tier 2), each entry
- * also carries a `trace` field — the active span's W3C trace-id, first
- * 8 hex. The fixture captures it but does not require it; tests can
- * use it to correlate with span trees in the APM UI.
+ * also carries a `trace` field. The fixture captures it but does not
+ * require it; tests can use it to correlate with span trees in the APM UI.
  */
 
-export type BusOp = 'EMIT' | 'RECV' | 'SSE' | 'PUT' | 'GET';
-
-export interface BusLogEntry {
-  op: BusOp;
-  channel: string;
-  scope: string | undefined;
-  /** correlationId — first 8 hex of `payload.correlationId` if present. */
-  cid: string | undefined;
-  /** W3C trace-id — first 8 hex of the active span, when an OTel SDK is active. */
-  trace: string | undefined;
+export interface BusLogEntry extends BusLogTag {
   raw: string;
   at: number;
 }
-
-const LINE_RE =
-  /^\[bus (EMIT|RECV|SSE|PUT|GET)\] (\S+)(?: scope=(\S+))?(?: cid=(\S+))?(?: trace=(\S+))?/;
 
 export class BusLogCapture {
   readonly entries: BusLogEntry[] = [];
@@ -50,46 +37,41 @@ export class BusLogCapture {
   ingest(msg: ConsoleMessage): void {
     if (msg.type() !== 'debug') return;
     const text = msg.text();
-    const m = LINE_RE.exec(text);
-    if (!m) return;
-    this.entries.push({
-      op: m[1] as BusOp,
-      channel: m[2] as string,
-      scope: m[3],
-      cid: m[4],
-      trace: m[5],
-      raw: text,
-      at: Date.now(),
-    });
+    const tag = busLogTagOf(text);
+    if (tag === undefined) return;
+    this.entries.push({ ...tag, raw: text, at: Date.now() });
   }
 
   // ── Op-specific filters ───────────────────────────────────────────────
 
-  emits(channel: string): BusLogEntry[] {
+  emits(channel: EventName): BusLogEntry[] {
     return this.byOp('EMIT', channel);
   }
 
-  receives(channel: string): BusLogEntry[] {
+  receives(channel: EventName): BusLogEntry[] {
     return this.byOp('RECV', channel);
   }
 
   /** Server-side SSE writes (visible only when the gateway's stderr is captured). */
-  sses(channel: string): BusLogEntry[] {
+  sses(channel: EventName): BusLogEntry[] {
     return this.byOp('SSE', channel);
   }
 
-  /** Content uploads. Channel is always `'content'`. */
+  /** Content uploads: a PUT is only ever one. */
   contentPuts(): BusLogEntry[] {
-    return this.byOp('PUT', 'content');
+    return this.byOp('PUT');
   }
 
-  /** Content downloads. Channel is always `'content'`. */
+  /** Content downloads: a GET is only ever one. */
   contentGets(): BusLogEntry[] {
-    return this.byOp('GET', 'content');
+    return this.byOp('GET');
   }
 
   /** Generic op + optional channel filter. */
-  byOp(op: BusOp, channel?: string): BusLogEntry[] {
+  byOp(
+    op: ServiceTelemetryLogLinesBusOpsItem,
+    channel?: EventName,
+  ): BusLogEntry[] {
     return this.entries.filter(
       (e) => e.op === op && (channel === undefined || e.channel === channel),
     );
@@ -99,7 +81,7 @@ export class BusLogCapture {
 
   /** Poll until a RECV for `channel` (optionally matching `cid`) appears, or time out. */
   async waitForRecv(
-    channel: string,
+    channel: EventName,
     opts: { cid?: string; timeout?: number } = {},
   ): Promise<BusLogEntry> {
     return this.waitForOp('RECV', channel, opts);
@@ -107,26 +89,16 @@ export class BusLogCapture {
 
   /** Poll until an EMIT for `channel` appears. */
   async waitForEmit(
-    channel: string,
+    channel: EventName,
     opts: { cid?: string; timeout?: number } = {},
   ): Promise<BusLogEntry> {
     return this.waitForOp('EMIT', channel, opts);
   }
 
-  /** Poll until a PUT on `'content'` appears. */
-  async waitForPut(opts: { timeout?: number } = {}): Promise<BusLogEntry> {
-    return this.waitForOp('PUT', 'content', opts);
-  }
-
-  /** Poll until a GET on `'content'` appears. */
-  async waitForGet(opts: { timeout?: number } = {}): Promise<BusLogEntry> {
-    return this.waitForOp('GET', 'content', opts);
-  }
-
   /** Generic poller for any op + channel + optional cid match. */
   async waitForOp(
-    op: BusOp,
-    channel: string,
+    op: ServiceTelemetryLogLinesBusOpsItem,
+    channel: EventName,
     opts: { cid?: string; timeout?: number } = {},
   ): Promise<BusLogEntry> {
     const timeout = opts.timeout ?? 10_000;
@@ -149,14 +121,15 @@ export class BusLogCapture {
   }
 
   /**
-   * Assert that the given request/response pair completed with matching
-   * correlationIds. Returns the completed pair for further inspection.
+   * Assert that the operation `requestChannel` was emitted and its result
+   * (BUS_OPERATIONS) received with the same correlationId. Returns the
+   * completed pair for further inspection.
    */
   async expectRequestResponse(
-    requestChannel: string,
-    responseChannel: string,
+    requestChannel: BusOperationKey,
     timeout = 20_000,
   ): Promise<{ request: BusLogEntry; response: BusLogEntry }> {
+    const responseChannel = BUS_OPERATIONS[requestChannel].result;
     const request = await this.waitForEmit(requestChannel, { timeout });
     expect(
       request.cid,
