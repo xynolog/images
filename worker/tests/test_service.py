@@ -919,7 +919,7 @@ def test_every_knowledge_base_refused_after_one_was_confirmed_is_status_1(
 def free_port() -> int:
     """A port nothing listens on now."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("", 0))
+        probe.bind(("127.0.0.1", 0))
         port: int = probe.getsockname()[1]
     return port
 

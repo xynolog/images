@@ -169,7 +169,7 @@ def test_a_connection_that_sends_no_request_is_answered_nothing_and_the_next_is_
 def test_a_port_something_else_listens_on_is_refused() -> None:
     async def scenario() -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
-            holder.bind(("0.0.0.0", 0))
+            holder.bind(("127.0.0.1", 0))
             holder.listen()
             taken: tuple[object, ...] = holder.getsockname()
             port = taken[1]

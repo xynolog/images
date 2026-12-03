@@ -126,7 +126,7 @@ function servedPaths(): string[] {
   const table = createRoutesFromElements(suspense.props.children.props.children);
   const underLocale = table.find((route) => route.path === '/:locale')?.children;
   if (!underLocale) throw new Error('App has no /:locale route with children');
-  return leaves(underLocale, '/en').map((path) => path.replace(':id', 'resource-1').replace('*', 'no-such-page'));
+  return leaves(underLocale, '/en').map((path) => path.replaceAll(':id', 'resource-1').replaceAll('*', 'no-such-page'));
 }
 
 function renderAt(path: string) {
