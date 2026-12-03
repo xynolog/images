@@ -7,6 +7,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
+use xynolog::service_texts::{
+    archivist_messages_refusals_annotation_not_found, archivist_messages_refusals_path_escapes,
+    archivist_messages_refusals_path_not_found, archivist_messages_refusals_resource_not_found,
+};
 use xynolog::types::{
     Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
     BrowseAnnotationResult, BrowseDirectoryFailed, BrowseDirectoryResult,
@@ -106,7 +110,7 @@ pub async fn resource(
     let view = tokio::task::block_in_place(|| archivist.record().view(resource_id))?;
     let Some(mut view) = view else {
         return Err(Refusal {
-            message: "Resource not found".to_owned(),
+            message: archivist_messages_refusals_resource_not_found(),
             code: Some(CommandErrorCode::NotFound),
         });
     };
@@ -230,7 +234,7 @@ fn annotation_in(view: &Object, annotation_id: &str) -> Result<Value, Refusal> {
     annotations_of(view)
         .into_iter()
         .find(|a| a.get("id").and_then(Value::as_str) == Some(annotation_id))
-        .ok_or_else(|| Refusal::from("Annotation not found"))
+        .ok_or_else(|| Refusal::from(archivist_messages_refusals_annotation_not_found()))
 }
 
 pub async fn annotation(
@@ -513,10 +517,10 @@ pub async fn directory(
             Component::CurDir => {}
             Component::ParentDir => {
                 if inside.pop().is_none() {
-                    return Err(refuse("path escapes project root"));
+                    return Err(refuse(&archivist_messages_refusals_path_escapes()));
                 }
             }
-            _ => return Err(refuse("path escapes project root")),
+            _ => return Err(refuse(&archivist_messages_refusals_path_escapes())),
         }
     }
     let relative: std::path::PathBuf = inside.iter().collect();
@@ -525,7 +529,7 @@ pub async fn directory(
     let entries = match entries {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(refuse("path not found"));
+            return Err(refuse(&archivist_messages_refusals_path_not_found()));
         }
         Err(error) => return Err(refuse(&error.to_string())),
     };

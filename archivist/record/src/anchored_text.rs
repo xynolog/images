@@ -12,6 +12,7 @@ use crate::{Object, RecordError, failed, write_whole};
 use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use xynolog::service_texts::archivist_layout_anchored_text_entry_path;
 
 /// The entry format the store keeps and takes.
 pub const VERSION: u64 = 3;
@@ -19,8 +20,10 @@ pub const VERSION: u64 = 3;
 const STAMP: &str = "STAMP";
 
 fn entry_path(dir: &Path, checksum: &str) -> PathBuf {
-    let (ab, cd) = shard_path(checksum);
-    dir.join(ab).join(cd).join(format!("{checksum}.json"))
+    dir.join(archivist_layout_anchored_text_entry_path(
+        &shard_path(checksum),
+        checksum,
+    ))
 }
 
 /// The bytes every entry of `stamp` begins with: its version, then its stamp.
@@ -94,11 +97,7 @@ pub fn keys(dir: &Path) -> Result<Vec<String>, RecordError> {
         for cd in subdirectories(&ab)? {
             for file in std::fs::read_dir(&cd).map_err(|e| failed("cannot read", &cd, e))? {
                 let path = file.map_err(|e| failed("cannot read", &cd, e))?.path();
-                let Some(checksum) = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .and_then(|name| name.strip_suffix(".json"))
-                else {
+                let Some(checksum) = path.file_stem().and_then(|stem| stem.to_str()) else {
                     continue;
                 };
                 if path != entry_path(dir, checksum) || !begins(&path, &head)? {

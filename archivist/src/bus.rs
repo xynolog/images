@@ -23,6 +23,9 @@ use xynolog::channels::{
     YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate, YieldUpdate,
 };
 use xynolog::errors::TransportError;
+use xynolog::service_texts::{
+    archivist_messages_unsent_not_sent, archivist_messages_unsent_too_large,
+};
 use xynolog::transport::{Frame, Frames, Transport};
 use xynolog::types::Envelope;
 use xynolog::types::{BindBodyUpdated, BrowseDirectoryFailed, CommandError, ResourceId};
@@ -219,16 +222,15 @@ pub fn largest_message(document: &Value) -> Result<usize, String> {
 }
 
 /// What a requester is told when the answer to its request, on `replied`,
-/// could not be sent, and `why`: on the operation's failure channel, so it
+/// could not be sent, `message`: on the operation's failure channel, so it
 /// fails at once rather than when it stops waiting. None for a reply that is
 /// not the operation's result: a failure that could not be sent is not
 /// answered again.
-fn unsent(channel: &str, request: &Object, replied: &str, why: &str) -> Option<Reply> {
+fn unsent(channel: &str, request: &Object, replied: &str, message: String) -> Option<Reply> {
     let operation = operation(channel)?;
     if replied != operation.result {
         return None;
     }
-    let message = format!("The answer could not be sent: {why}");
     let payload = match channel {
         BrowseDirectoryRequested::NAME => payload_of(&BrowseDirectoryFailed {
             code: None,
@@ -278,19 +280,19 @@ async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) 
             .expect("a JSON value holds only finite numbers")
             .len();
         // The gateway refuses a frame larger than this, so it is not sent.
-        let why = if bytes > largest {
-            format!("it is {bytes} bytes, and a bus message may be {largest}")
+        let message = if bytes > largest {
+            archivist_messages_unsent_too_large(&bytes.to_string(), &largest.to_string())
         } else {
             match send(transport, reply, envelope.clone()).await {
                 Ok(()) => return,
-                Err(error) => error.to_string(),
+                Err(error) => archivist_messages_unsent_not_sent(&error.to_string()),
             }
         };
         logging::error(
             "A reply was not sent",
-            json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": why }),
+            json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": message }),
         );
-        if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, &why)
+        if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, message)
             && let Err(error) = send(transport, told, envelope).await
         {
             logging::error(

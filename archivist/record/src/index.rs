@@ -7,8 +7,10 @@ use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use xynolog::channels::{Channel, YieldCloned, YieldCreated, YieldMoved};
+use xynolog::service_texts::archivist_layout_storage_uri_index_path;
 
 pub struct UriIndex {
+    state_dir: PathBuf,
     dir: PathBuf,
 }
 
@@ -19,15 +21,15 @@ fn hex(bytes: &[u8]) -> String {
 impl UriIndex {
     pub fn new(state_dir: &Path) -> UriIndex {
         UriIndex {
+            state_dir: state_dir.to_path_buf(),
             dir: state_dir.join("projections").join("storage-uri"),
         }
     }
 
     fn path(&self, uri: &str) -> PathBuf {
-        let (ab, cd) = shard_path(uri);
-        self.dir.join(ab).join(cd).join(format!(
-            "{}.json",
-            hex(digest(&SHA256, uri.as_bytes()).as_ref())
+        self.state_dir.join(archivist_layout_storage_uri_index_path(
+            &shard_path(uri),
+            &hex(digest(&SHA256, uri.as_bytes()).as_ref()),
         ))
     }
 

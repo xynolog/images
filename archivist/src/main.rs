@@ -26,6 +26,10 @@ use tokio::sync::watch;
 use xynolog::bus::reply_channels_for;
 use xynolog::channels::{Channel, FrameEntityTypeAdded};
 use xynolog::identity::{kb_did, kb_resource};
+use xynolog::service_texts::{
+    archivist_messages_boot_gateway_elsewhere, archivist_messages_boot_gateway_silent,
+    archivist_messages_boot_no_project_file, service_environment_boot_refusals_line,
+};
 use xynolog::timing::TransportTiming;
 use xynolog::transport::{GatewayOperations, Transport};
 use xynolog::types::ArchivistConfig;
@@ -72,7 +76,7 @@ fn main() {
     std::process::exit(match boot() {
         Ok(()) => 0,
         Err(refusal) => {
-            eprintln!("[fatal] {refusal}");
+            eprintln!("{}", service_environment_boot_refusals_line(&refusal));
             1
         }
     });
@@ -89,10 +93,10 @@ fn boot() -> Result<(), String> {
     let root = PathBuf::from(&document.root);
     let committed = kb::committed(&root)?;
     let Some(domain) = committed.domain.clone() else {
-        return Err("The knowledge base commits no .xynolog/config.yaml, so declares no site.domain: it is the identity this knowledge base acts under, and the audience it accepts tokens for".to_owned());
+        return Err(archivist_messages_boot_no_project_file());
     };
     telemetry::initialize(
-        "xynolog-archivist",
+        DOCUMENT.service,
         xynolog_core::spec::version(),
         Some(&kb_did(&domain)),
     )?;
@@ -263,6 +267,11 @@ async fn serve(
         verifier: IssuerVerifier::new(issuer, kb_resource(&domain), KEY_TIMINGS, http),
         limits: surface::Limits::of(&xynolog_core::spec::spec().archivist)?,
         uploads: surface::UploadLocks::default(),
+        unauthorized: surface::Unauthorized::of(
+            xynolog::service_tables::archivist_messages()
+                .map_err(|e| format!("archivist/messages.json cannot be read: {e}"))?
+                .unauthorized,
+        )?,
     });
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
@@ -304,11 +313,9 @@ async fn served_at(
     });
     let metadata = asking.get_protected_resource_metadata().await;
     asking.close().await;
-    metadata.map(|metadata| metadata.resource).map_err(|e| {
-        format!(
-            "The gateway at {gateway} did not say which knowledge base it serves (/.well-known/oauth-protected-resource): {e}"
-        )
-    })
+    metadata
+        .map(|metadata| metadata.resource)
+        .map_err(|e| archivist_messages_boot_gateway_silent(gateway, &e.to_string()))
 }
 
 /// Refuses a gateway that serves another knowledge base than the tree at
@@ -324,10 +331,12 @@ async fn confirm_gateway(
     let served = served_at(gateway, http, timing).await?;
     let tree = kb_resource(domain);
     if served != tree {
-        return Err(format!(
-            "The gateway at {gateway} serves {served}, and the tree at {} is {tree} ({})",
-            root.display(),
-            kb_did(domain)
+        return Err(archivist_messages_boot_gateway_elsewhere(
+            gateway,
+            &served,
+            &root.display().to_string(),
+            &tree,
+            &kb_did(domain),
         ));
     }
     logging::info(
@@ -370,6 +379,9 @@ mod tests {
     use axum::http::header;
     use axum::routing::get;
     use std::path::Path;
+    use xynolog::service_texts::{
+        archivist_messages_boot_gateway_elsewhere, archivist_messages_boot_gateway_silent,
+    };
     use xynolog::timing::TransportTiming;
     use xynolog::types::{
         ProtectedResourceMetadata, ProtectedResourceMetadataBearerMethodsSupportedItem,
@@ -437,8 +449,12 @@ mod tests {
         .await;
         assert_eq!(
             refused,
-            Err(format!(
-                "The gateway at {origin} serves https://example.github.io/other-kb, and the tree at /kb is https://example.github.io/my-kb (did:web:example.github.io:my-kb)"
+            Err(archivist_messages_boot_gateway_elsewhere(
+                &origin,
+                "https://example.github.io/other-kb",
+                "/kb",
+                "https://example.github.io/my-kb",
+                "did:web:example.github.io:my-kb",
             ))
         );
     }
@@ -456,9 +472,7 @@ mod tests {
         .await;
         let why = refused.unwrap_err();
         assert!(
-            why.starts_with(&format!(
-                "The gateway at {origin} did not say which knowledge base it serves (/.well-known/oauth-protected-resource): "
-            )),
+            why.starts_with(&archivist_messages_boot_gateway_silent(&origin, "")),
             "{why}"
         );
     }

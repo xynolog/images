@@ -18,6 +18,11 @@ use serde_json::{Value, json};
 use std::task::Poll;
 use std::time::Duration;
 use xynolog::identity::encode_uri_component;
+use xynolog::service_texts::{
+    gateway_messages_messages_content_store_unavailable,
+    gateway_messages_messages_representation_not_found,
+    gateway_messages_messages_resource_not_found,
+};
 use xynolog::timing::TransportTiming;
 use xynolog::types::ResourceId;
 use xynolog_core::spec::{Spec, spec};
@@ -48,10 +53,11 @@ pub struct Archivist {
     token: ServiceToken,
 }
 
-const UNAVAILABLE: &str = "Content store unavailable";
-
 fn unavailable() -> ApiError {
-    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE)
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        gateway_messages_messages_content_store_unavailable(),
+    )
 }
 
 fn client(fields: Value) -> Value {
@@ -477,9 +483,9 @@ impl Archivist {
                     .get("code")
                     .is_some_and(|code| code == "representation")
                 {
-                    "Resource representation not found"
+                    gateway_messages_messages_representation_not_found()
                 } else {
-                    "Resource not found"
+                    gateway_messages_messages_resource_not_found()
                 };
                 return Err(ApiError::new(StatusCode::NOT_FOUND, message));
             }

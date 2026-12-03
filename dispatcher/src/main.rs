@@ -22,6 +22,7 @@ use xynolog::channels::{
 };
 use xynolog::errors::relayed_failure_code;
 use xynolog::identity::kb_did;
+use xynolog::service_texts::service_environment_boot_refusals_line;
 use xynolog::timing::{ClientTiming, TransportTiming};
 use xynolog::transport::Transport;
 use xynolog::types::{BrowseEntityTypesRequest, BrowseTagSchemasRequest, Envelope, TagSchema};
@@ -53,7 +54,7 @@ fn main() {
     std::process::exit(match boot() {
         Ok(()) => 0,
         Err(refusal) => {
-            eprintln!("[fatal] {refusal}");
+            eprintln!("{}", service_environment_boot_refusals_line(&refusal));
             1
         }
     });
@@ -73,8 +74,8 @@ fn boot() -> Result<(), String> {
     };
     let settings = Settings {
         servers: document.queue.servers.clone(),
-        user: secret("queue.userEnv", &document.queue.user_env)?,
-        password: secret("queue.passwordEnv", &document.queue.password_env)?,
+        user: secret("/queue/userEnv", &document.queue.user_env)?,
+        password: secret("/queue/passwordEnv", &document.queue.password_env)?,
         tick: Duration::from_millis(document.timing.tick_ms),
         stale_running: Duration::from_millis(document.timing.stale_running_ms),
         ack_wait: Duration::from_millis(document.timing.ack_wait_ms),
@@ -84,7 +85,7 @@ fn boot() -> Result<(), String> {
     };
     logging::initialize(document.log_level, document.log_format);
     telemetry::initialize(
-        "xynolog-dispatcher",
+        DOCUMENT.service,
         xynolog_core::spec::version(),
         Some(&kb_did(&document.kb.domain)),
     )?;

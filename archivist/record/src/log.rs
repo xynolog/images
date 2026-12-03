@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use xynolog::service_texts::{
+    archivist_layout_event_file_name, archivist_layout_event_stream_path,
+    archivist_messages_logged_not_an_event_fields_what,
+};
 
 /// How many events a file of a stream holds.
 const EVENTS_PER_FILE: u64 = 10_000;
@@ -15,11 +19,12 @@ const EVENTS_PER_FILE: u64 = 10_000;
 /// appended to with how many lines it holds.
 struct Position {
     sequence: u64,
-    file: u32,
+    file: u64,
     lines: u64,
 }
 
 pub struct Log {
+    root: PathBuf,
     events_dir: PathBuf,
     positions: HashMap<String, Position>,
 }
@@ -41,15 +46,12 @@ pub struct Stream {
     pub unread: Vec<String>,
 }
 
-fn file_name(number: u32) -> String {
-    format!("events-{number:06}.jsonl")
-}
-
-fn file_number(name: &str) -> Option<u32> {
-    name.strip_prefix("events-")?
-        .strip_suffix(".jsonl")?
-        .parse()
-        .ok()
+/// The number of the event file named `name`: its digits, when the layout
+/// names that number's file so.
+fn file_number(name: &str) -> Option<u64> {
+    let digits: String = name.chars().filter(char::is_ascii_digit).collect();
+    let number = digits.parse().ok()?;
+    (archivist_layout_event_file_name(number) == name).then_some(number)
 }
 
 /// The time an event is appended: UTC, to the millisecond.
@@ -64,6 +66,7 @@ fn sequence_of(event: &Object) -> Option<u64> {
 impl Log {
     pub fn new(root: &Path) -> Log {
         Log {
+            root: root.to_path_buf(),
             events_dir: root.join(".xynolog").join("events"),
             positions: HashMap::new(),
         }
@@ -76,18 +79,20 @@ impl Log {
         if stream == SYSTEM {
             return Ok(self.events_dir.join(SYSTEM));
         }
-        let (ab, cd) = shard_path(stream);
-        Ok(self.events_dir.join(ab).join(cd).join(stream))
+        Ok(self.root.join(archivist_layout_event_stream_path(
+            &shard_path(stream),
+            stream,
+        )))
     }
 
     /// The files of a stream, by number.
-    fn files(&self, dir: &Path) -> Result<Vec<u32>, RecordError> {
+    fn files(&self, dir: &Path) -> Result<Vec<u64>, RecordError> {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(failed("cannot list", dir, error)),
         };
-        let mut numbers: Vec<u32> = entries
+        let mut numbers: Vec<u64> = entries
             .filter_map(|entry| file_number(&entry.ok()?.file_name().to_string_lossy()))
             .collect();
         numbers.sort_unstable();
@@ -112,11 +117,12 @@ impl Log {
                 Ok(Value::Object(event)) if event.get("type").is_some_and(Value::is_string) => {
                     into.events.push(event);
                 }
-                _ => into.unread.push(format!(
-                    "{} line {} is not an event",
-                    path.display(),
-                    index + 1
-                )),
+                _ => into
+                    .unread
+                    .push(archivist_messages_logged_not_an_event_fields_what(
+                        &path.display().to_string(),
+                        &(index + 1).to_string(),
+                    )),
             }
         }
         Ok(())
@@ -130,7 +136,10 @@ impl Log {
             unread: Vec::new(),
         };
         for number in self.files(&dir)? {
-            Log::read_file(&dir.join(file_name(number)), &mut read)?;
+            Log::read_file(
+                &dir.join(archivist_layout_event_file_name(number)),
+                &mut read,
+            )?;
         }
         Ok(read)
     }
@@ -182,7 +191,7 @@ impl Log {
                     continue;
                 }
                 for (id, id_dir) in dirs(&cd_dir)? {
-                    if ids::is_safe(&id) && shard_path(&id) == (ab.clone(), cd.clone()) {
+                    if ids::is_safe(&id) && self.stream_dir(&id)? == id_dir {
                         streams.push(id);
                     } else {
                         notes.push(format!(
@@ -209,7 +218,7 @@ impl Log {
         let files = self.files(&dir)?;
         let mut start = 0;
         for (index, &number) in files.iter().enumerate() {
-            match Log::first_sequence(&dir.join(file_name(number)))? {
+            match Log::first_sequence(&dir.join(archivist_layout_event_file_name(number)))? {
                 Some(first) if first <= from => start = index,
                 Some(_) => break,
                 None => {}
@@ -220,7 +229,10 @@ impl Log {
             unread: Vec::new(),
         };
         for &number in &files[start..] {
-            Log::read_file(&dir.join(file_name(number)), &mut read)?;
+            Log::read_file(
+                &dir.join(archivist_layout_event_file_name(number)),
+                &mut read,
+            )?;
             read.events
                 .retain(|event| sequence_of(event).is_some_and(|sequence| sequence >= from));
             if read.events.len() >= at_most {
@@ -267,7 +279,10 @@ impl Log {
                 events: Vec::new(),
                 unread: Vec::new(),
             };
-            Log::read_file(&dir.join(file_name(number)), &mut read)?;
+            Log::read_file(
+                &dir.join(archivist_layout_event_file_name(number)),
+                &mut read,
+            )?;
             if let Some(found) = read.events.iter().filter_map(sequence_of).max() {
                 return Ok(found);
             }
@@ -284,7 +299,7 @@ impl Log {
             return Ok(None);
         };
         let sequence = self.last_on_disk(dir)?;
-        let path = dir.join(file_name(last));
+        let path = dir.join(archivist_layout_event_file_name(last));
         let text = std::fs::read_to_string(&path)
             .map_err(|e| failed("failed to read event log entry", &path, e))?;
         if !text.is_empty() && !text.ends_with('\n') {
@@ -316,7 +331,7 @@ impl Log {
                 None => {
                     let fresh = !dir.exists();
                     std::fs::create_dir_all(&dir).map_err(|e| failed("cannot create", &dir, e))?;
-                    let first = dir.join(file_name(1));
+                    let first = dir.join(archivist_layout_event_file_name(1));
                     std::fs::write(&first, "").map_err(|e| failed("cannot write", &first, e))?;
                     if fresh {
                         changed.push(dir.clone());
@@ -335,7 +350,7 @@ impl Log {
             .get_mut(stream)
             .expect("the stream's position was just placed");
         if position.lines >= EVENTS_PER_FILE {
-            let next = dir.join(file_name(position.file + 1));
+            let next = dir.join(archivist_layout_event_file_name(position.file + 1));
             std::fs::write(&next, "").map_err(|e| failed("cannot write", &next, e))?;
             position.file += 1;
             position.lines = 0;
@@ -350,7 +365,7 @@ impl Log {
         );
         let mut line = serde_json::to_string(&stored).expect("a JSON object serializes");
         line.push('\n');
-        let path = dir.join(file_name(position.file));
+        let path = dir.join(archivist_layout_event_file_name(position.file));
         std::fs::OpenOptions::new()
             .append(true)
             .create(true)
@@ -369,9 +384,12 @@ impl Log {
 
 #[cfg(test)]
 mod tests {
-    use super::{Log, file_name};
+    use super::Log;
     use serde_json::{Map, json};
     use xynolog::channels::{Channel, MarkArchived, MarkUnarchived};
+    use xynolog::service_texts::{
+        archivist_layout_event_file_name, archivist_messages_logged_not_an_event_fields_what,
+    };
 
     #[test]
     fn a_line_is_an_event_only_when_it_states_its_type() {
@@ -380,7 +398,7 @@ mod tests {
         let stream = "a-stream";
         let dir = log.stream_dir(stream).expect("a stream is filed by its id");
         std::fs::create_dir_all(&dir).expect("the stream's directory is made");
-        let path = dir.join(file_name(1));
+        let path = dir.join(archivist_layout_event_file_name(1));
         let lines = [
             json!({ "type": MarkArchived::NAME, "metadata": { "sequenceNumber": 1 } }).to_string(),
             String::new(),
@@ -403,7 +421,12 @@ mod tests {
             .map(|event| event["type"].clone())
             .collect();
         assert_eq!(types, [json!(MarkArchived::NAME)]);
-        let note = |line: u32| format!("{} line {line} is not an event", path.display());
+        let note = |line: u32| {
+            archivist_messages_logged_not_an_event_fields_what(
+                &path.display().to_string(),
+                &line.to_string(),
+            )
+        };
         assert_eq!(read.unread, [note(3), note(4), note(5)]);
         // A line that is not an event gives the stream no sequence number:
         // the next event follows the last one read.
@@ -431,12 +454,14 @@ mod tests {
         };
         // A first file that begins with a line that is no event, and two more.
         std::fs::write(
-            dir.join(file_name(1)),
+            dir.join(archivist_layout_event_file_name(1)),
             format!("not an event\n{}", lines(1..=3)),
         )
         .expect("the first file is written");
-        std::fs::write(dir.join(file_name(2)), lines(4..=6)).expect("the second file is written");
-        std::fs::write(dir.join(file_name(3)), lines(7..=7)).expect("the third file is written");
+        std::fs::write(dir.join(archivist_layout_event_file_name(2)), lines(4..=6))
+            .expect("the second file is written");
+        std::fs::write(dir.join(archivist_layout_event_file_name(3)), lines(7..=7))
+            .expect("the third file is written");
 
         let read = |from: u64, at_most: usize| -> Vec<u64> {
             log.read_from(stream, from, at_most)

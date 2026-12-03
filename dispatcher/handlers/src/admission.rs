@@ -14,6 +14,12 @@ use serde::Deserialize;
 use serde::de::value::MapDeserializer;
 use serde_json::{Map, Value};
 use std::future::Future;
+use xynolog::service_texts::{
+    dispatcher_messages_refusals_create_without_user,
+    dispatcher_messages_refusals_entity_type_not_registered,
+    dispatcher_messages_refusals_tag_schema_not_registered,
+    dispatcher_messages_refusals_yield_parameter,
+};
 use xynolog::types::{
     CommandErrorCode, GatheredContextFocus, GenerationJobParams, JobCreateCommand, JobId,
     JobMetadata, JobParams, JobPending, JobPendingStatus, JobQueuedEvent, JobType, MarkJobParams,
@@ -60,10 +66,9 @@ async fn registered(requested: &[String], reads: &impl Vocabulary) -> Result<(),
     if unknown.is_empty() {
         Ok(())
     } else {
-        Err(Refusal::new(format!(
-            "Entity type not registered: {}",
-            unknown.join(", ")
-        )))
+        Err(Refusal::new(
+            dispatcher_messages_refusals_entity_type_not_registered(&unknown.join(", ")),
+        ))
     }
 }
 
@@ -80,9 +85,8 @@ fn taken(given: &Map<String, Value>, params: &GenerationJobParams) -> Result<(),
     if unknown.is_empty() {
         Ok(())
     } else {
-        Err(Refusal::new(format!(
-            "a yield job takes no parameter {}",
-            unknown.join(", ")
+        Err(Refusal::new(dispatcher_messages_refusals_yield_parameter(
+            &unknown.join(", "),
         )))
     }
 }
@@ -115,7 +119,7 @@ pub async fn admit(mut payload: Value, reads: &impl Vocabulary) -> Result<JobPen
     };
     let (Some(user_id), resource_id) = (user_id.clone(), resource_id.clone()) else {
         return Err(Refusal::new(
-            "_userId is required (injected by bus gateway)",
+            dispatcher_messages_refusals_create_without_user(),
         ));
     };
 
@@ -129,10 +133,9 @@ pub async fn admit(mut payload: Value, reads: &impl Vocabulary) -> Result<JobPen
             MarkJobParams::TaggingJobParams(tagging) => {
                 let schemas = reads.tag_schemas().await?;
                 let Some(schema) = schemas.into_iter().find(|s| s.id == tagging.schema_id) else {
-                    return Err(Refusal::new(format!(
-                        "Tag schema not registered: {}",
-                        tagging.schema_id
-                    )));
+                    return Err(Refusal::new(
+                        dispatcher_messages_refusals_tag_schema_not_registered(&tagging.schema_id),
+                    ));
                 };
                 Some(schema)
             }

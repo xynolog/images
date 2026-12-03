@@ -3,6 +3,7 @@
 //! names (the image passes `/etc/xynolog/gateway.json`, where the launcher
 //! mounts it) and validated against its schema before anything in it is used.
 
+use xynolog::service_texts::service_environment_boot_refusals_members_missing;
 use xynolog::types::{GatewayConfig, GatewayConfigSignalType};
 use xynolog_core::config::{self, ConfigError, Document};
 
@@ -39,10 +40,9 @@ pub fn read_gateway_config(
             return Err(config::refused(
                 &path,
                 &DOCUMENT,
-                &[
-                    "/signal is missing servers: a nats plane needs its broker's address"
-                        .to_owned(),
-                ],
+                &[service_environment_boot_refusals_members_missing(
+                    "/signal", "servers",
+                )],
             ));
         }
     };

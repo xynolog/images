@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 use xynolog::claims::will_retry_after;
 use xynolog::job_filter::job_matches_filter;
 use xynolog::job_storage::{JOBS_BUCKET, JOBS_CONSUMER, JOBS_STREAM, JOBS_SUBJECT_ROOT};
+use xynolog::service_texts::dispatcher_messages_errors_presumed_dead;
 use xynolog::types::{
     FailureClass, Job, JobCancelled, JobCancelledStatus, JobComplete, JobCompleteStatus, JobFailed,
     JobFailedStatus, JobFilter, JobId, JobMetadata, JobParams, JobPending, JobPendingStatus,
@@ -512,9 +513,8 @@ impl Inner {
 
     async fn recover_stale_running_jobs(&self) -> Result<(), QueueError> {
         let stale = self.settings.stale_running;
-        let error = format!(
-            "worker presumed dead — no progress within {} minutes",
-            stale.as_millis() as f64 / 60_000.0
+        let error = dispatcher_messages_errors_presumed_dead(
+            &(stale.as_millis() as f64 / 60_000.0).to_string(),
         );
         for id in self.all_keys().await? {
             let Some(record) = self.scan(&id).await? else {

@@ -36,6 +36,15 @@ pub fn did_to_agent(did: &str) -> Object {
     agent
 }
 
+/// Why a supplied generator is not attributed.
+#[derive(Debug)]
+pub enum Unattributable {
+    /// The executor is not software.
+    NotSoftware,
+    /// The generator is not the executor: its `@id`.
+    NotTheExecutor { generator: String },
+}
+
 /// Who a recorded thing is attributed to.
 pub struct Attribution {
     pub creator: Object,
@@ -49,25 +58,19 @@ pub fn attribution(
     requester: &str,
     executor: &str,
     supplied: Option<&Object>,
-) -> Result<Attribution, String> {
+) -> Result<Attribution, Unattributable> {
     let creator = did_to_agent(requester);
     let executing = did_to_agent(executor);
     let is_software = executing["@type"] == "Software";
     let generator = match supplied {
-        Some(_) if !is_software => {
-            return Err(format!(
-                "attribution: a generator was supplied, but the executor {executor} is not software"
-            ));
-        }
+        Some(_) if !is_software => return Err(Unattributable::NotSoftware),
         Some(generator) if generator.get("@id") != executing.get("@id") => {
             let named = match generator.get("@id") {
                 Some(Value::String(id)) => id.clone(),
                 Some(other) => other.to_string(),
                 None => "undefined".to_owned(),
             };
-            return Err(format!(
-                "attribution: generator {named} is not the executor {executor}"
-            ));
+            return Err(Unattributable::NotTheExecutor { generator: named });
         }
         Some(generator) => Some(generator.clone()),
         None if is_software => Some(executing.clone()),

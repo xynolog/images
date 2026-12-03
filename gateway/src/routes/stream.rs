@@ -35,6 +35,10 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::{self, Channel, SessionJoined, SessionLeft, TRACE_FIELD};
+use xynolog::service_texts::{
+    gateway_messages_messages_capacity, gateway_messages_messages_duplicate_scope,
+    gateway_messages_messages_no_subscription, gateway_messages_messages_streams,
+};
 use xynolog::types::{
     BusFrame, BusResumeGap, BusResumeGapReason, BusSubscribeRequest, LimitRefusalCode, ResourceId,
     ServiceTelemetryLogLinesBusOpsItem, SessionJoinedEvent, SessionLeftEvent, TraceCarrier, UserId,
@@ -86,16 +90,15 @@ pub async fn subscribe(
     let pending_replies = request.pending_replies.unwrap_or_default();
     if global.is_empty() && scoped.is_empty() {
         return Err(ApiError::bad_request(
-            "At least one global channel or scoped entry is required",
+            gateway_messages_messages_no_subscription(),
         ));
     }
     let mut seen = HashSet::new();
     for entry in &scoped {
         if !seen.insert(entry.scope.clone()) {
-            return Err(ApiError::bad_request(format!(
-                "duplicate scope \"{}\" in matrix",
-                entry.scope
-            )));
+            return Err(ApiError::bad_request(
+                gateway_messages_messages_duplicate_scope(&entry.scope),
+            ));
         }
     }
     if scoped.len() >= SCOPE_WARN_THRESHOLD {
@@ -110,7 +113,7 @@ pub async fn subscribe(
         return Err(ApiError::limited(
             StatusCode::SERVICE_UNAVAILABLE,
             LimitRefusalCode::Capacity,
-            "The gateway holds as many queued bytes as it can",
+            gateway_messages_messages_capacity(),
             Duration::from_secs(limits.heartbeat_seconds),
         ));
     }
@@ -118,7 +121,7 @@ pub async fn subscribe(
         ApiError::limited(
             StatusCode::TOO_MANY_REQUESTS,
             LimitRefusalCode::Streams,
-            "This principal holds as many streams as it may",
+            gateway_messages_messages_streams(),
             retry_after,
         )
     })?;

@@ -16,13 +16,27 @@ use xynolog::channels::{
 };
 use xynolog::media_types::{AnchoringModel, capabilities_of};
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
+use xynolog::service_texts::{
+    archivist_messages_refusals_annotation_with_creator,
+    archivist_messages_refusals_clone_content_not_found,
+    archivist_messages_refusals_clone_source_not_found,
+    archivist_messages_refusals_entity_type_not_registered,
+    archivist_messages_refusals_executor_not_software,
+    archivist_messages_refusals_generator_not_executor, archivist_messages_refusals_invalid_token,
+    archivist_messages_refusals_multi_agent_annotation,
+    archivist_messages_refusals_multi_agent_create, archivist_messages_refusals_not_annotatable,
+    archivist_messages_refusals_not_the_holder, archivist_messages_refusals_sourceless_create,
+    archivist_messages_refusals_token_expired, archivist_messages_refusals_token_source_not_found,
+    archivist_messages_refusals_unarchive_without_file, archivist_messages_refusals_unassigned_job,
+    archivist_messages_refusals_uncited_worker,
+};
 use xynolog::types::{
     AnnotationId, CloneResourceWithTokenResponse, GetResourceByTokenResponse, MarkCommitOk,
     MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse,
     ResourceId, YieldCloneCreated, YieldClonePersistOk, YieldCreateOk, YieldUpdateOk,
     YieldedResource,
 };
-use xynolog_archivist_record::agents::{Attribution, attribution};
+use xynolog_archivist_record::agents::{Attribution, Unattributable, attribution};
 use xynolog_archivist_record::{Object, ids, log};
 
 /// Who sent a command: the DID the gateway stamped it with.
@@ -40,6 +54,26 @@ fn holds_worker_role(command: &Object) -> bool {
 
 fn required<'a>(channel: &str, command: &'a Object, key: &str) -> Result<&'a str, Refusal> {
     text(command, key).ok_or_else(|| Refusal::from(format!("{channel} missing {key}")))
+}
+
+/// The attribution of what `requester` asked for on `channel` and
+/// `executor` sent, or the refusal of its supplied generator.
+fn attributed(
+    channel: &str,
+    requester: &str,
+    executor: &str,
+    supplied: Option<&Object>,
+) -> Result<Attribution, Refusal> {
+    attribution(requester, executor, supplied).map_err(|unattributable| {
+        Refusal::from(match unattributable {
+            Unattributable::NotSoftware => {
+                archivist_messages_refusals_executor_not_software(channel, executor)
+            }
+            Unattributable::NotTheExecutor { generator } => {
+                archivist_messages_refusals_generator_not_executor(channel, &generator, executor)
+            }
+        })
+    })
 }
 
 /// Copy a field a command may leave out.
@@ -62,6 +96,7 @@ fn entity_types(command: &Object) -> Value {
 /// the job made it, and the writer is the one who made it.
 fn requester_of(
     archivist: &Archivist,
+    channel: &str,
     resource_id: &str,
     job_id: &str,
     writer: &str,
@@ -73,8 +108,8 @@ fn requester_of(
     if let Some(assigned) = assigned {
         let holder = assigned["payload"]["holder"].as_str().unwrap_or_default();
         if holder != writer {
-            return Err(format!(
-                "refused: job {job_id}'s recorded holder is {holder}, not the writer {writer}"
+            return Err(archivist_messages_refusals_not_the_holder(
+                channel, job_id, holder, writer,
             )
             .into());
         }
@@ -87,19 +122,17 @@ fn requester_of(
         e.get("type") == Some(&json!(YieldCreated::NAME)) && e["payload"]["jobId"] == job_id
     });
     let Some(made) = made else {
-        return Err(format!(
-            "refused: cites job {job_id}, but the log of {resource_id} holds no assignment of it, and the job did not make it"
-        )
-        .into());
+        return Err(
+            archivist_messages_refusals_unassigned_job(channel, job_id, resource_id).into(),
+        );
     };
     let Some(maker) = made["userId"].as_str() else {
         return Err(format!("refused: the yield:created of {resource_id} names no sender").into());
     };
     if maker != writer {
-        return Err(format!(
-            "refused: job {job_id}'s recorded holder is {maker}, not the writer {writer}"
-        )
-        .into());
+        return Err(
+            archivist_messages_refusals_not_the_holder(channel, job_id, maker, writer).into(),
+        );
     }
     made["payload"]["creator"]["@id"]
         .as_str()
@@ -127,10 +160,7 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
     let user = sender(CHANNEL, command)?;
     let job_id = text(command, "jobId");
     if holds_worker_role(command) && job_id.is_none() {
-        return Err(
-            "yield:create refused: a worker-role emitter must cite the job it fulfils in `jobId`"
-                .into(),
-        );
+        return Err(archivist_messages_refusals_uncited_worker(CHANNEL).into());
     }
     let source = command.get("generatedFrom").and_then(Value::as_object);
     let source_resource = source.and_then(|s| text(s, "resourceId"));
@@ -138,16 +168,17 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
     let requester = match job_id {
         Some(job_id) => {
             let Some(source_resource) = source_resource else {
-                return Err("yield:create refused: a create citing a job must name the source resource its job was assigned on (generatedFrom.resourceId)".into());
+                return Err(archivist_messages_refusals_sourceless_create().into());
             };
-            requester_of(archivist, source_resource, job_id, user)?
+            requester_of(archivist, CHANNEL, source_resource, job_id, user)?
         }
         None => user.to_owned(),
     };
     if command.get("generator").is_some_and(Value::is_array) {
-        return Err("yield:create refused: a multi-agent generator is not supported; derivation binds one generator to the executor".into());
+        return Err(archivist_messages_refusals_multi_agent_create().into());
     }
-    let derived = attribution(
+    let derived = attributed(
+        CHANNEL,
         &requester,
         user,
         command.get("generator").and_then(Value::as_object),
@@ -274,7 +305,7 @@ fn cloned(
     checksum: &str,
 ) -> Result<Object, Refusal> {
     let user = sender(channel, command)?;
-    let derived = attribution(user, user, None)?;
+    let derived = attributed(channel, user, user, None)?;
     let uri = required(channel, command, "storageUri")?;
     let mut payload = Object::new();
     carry(&mut payload, "name", command.get("name"));
@@ -378,18 +409,13 @@ fn record_annotation(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if annotation.contains_key("creator") {
-        return Err(format!(
-            "{channel} refused: `creator` on annotation {id} is derived by the knowledge base, never sent"
-        )
-        .into());
+        return Err(archivist_messages_refusals_annotation_with_creator(channel, id).into());
     }
     if annotation.get("generator").is_some_and(Value::is_array) {
-        return Err(format!(
-            "{channel} refused: annotation {id} carries a multi-agent generator; derivation binds one generator to the executor"
-        )
-        .into());
+        return Err(archivist_messages_refusals_multi_agent_annotation(channel, id).into());
     }
-    let derived = attribution(
+    let derived = attributed(
+        channel,
         requester,
         user,
         annotation.get("generator").and_then(Value::as_object),
@@ -435,11 +461,9 @@ pub async fn mark_create_request(
         .and_then(capabilities_of)
         .is_some_and(|caps| caps.anchoring != AnchoringModel::None);
     if !annotatable {
-        return Err(format!(
-            "\"{}\" cannot be annotated",
-            media_type.unwrap_or("unknown")
-        )
-        .into());
+        return Err(
+            archivist_messages_refusals_not_annotatable(media_type.unwrap_or("unknown")).into(),
+        );
     }
     if text(request, "motivation").is_none() {
         return Err("motivation is required".into());
@@ -479,13 +503,10 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
         .collect::<Result<_, _>>()?;
     let job_id = text(command, "jobId");
     if holds_worker_role(command) && job_id.is_none() {
-        return Err(
-            "mark:commit refused: a worker-role emitter must cite the job it fulfils in `jobId`"
-                .into(),
-        );
+        return Err(archivist_messages_refusals_uncited_worker(CHANNEL).into());
     }
     let requester = match job_id {
-        Some(job_id) => requester_of(archivist, resource_id, job_id, user)?,
+        Some(job_id) => requester_of(archivist, CHANNEL, resource_id, job_id, user)?,
         None => user.to_owned(),
     };
     let mut present: Vec<Value> = archivist
@@ -609,7 +630,7 @@ pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Result<E
     if let Some(uri) = text(command, "storageUri")
         && !archivist.content.exists(uri).await?
     {
-        return Err(format!("Cannot unarchive: file not found at {uri}").into());
+        return Err(archivist_messages_refusals_unarchive_without_file(uri).into());
     }
     archivist.append(event(
         MarkUnarchived::NAME,
@@ -646,7 +667,10 @@ pub async fn mark_update_entity_types(
             .filter_map(|t| t.as_str())
             .collect();
         if !unknown.is_empty() {
-            return Err(format!("Entity type not registered: {}", unknown.join(", ")).into());
+            return Err(archivist_messages_refusals_entity_type_not_registered(
+                &unknown.join(", "),
+            )
+            .into());
         }
     }
     for (kind, types) in [
@@ -773,11 +797,11 @@ fn instant(at: jiff::Timestamp) -> String {
 fn token_of(archivist: &Archivist, token: &str) -> Result<(String, String), Refusal> {
     let mut tokens = locked(&archivist.tokens);
     let Some(held) = tokens.get(token) else {
-        return Err("Invalid or expired token".into());
+        return Err(archivist_messages_refusals_invalid_token().into());
     };
     if jiff::Timestamp::now() > held.expires_at {
         tokens.remove(token);
-        return Err("Token expired".into());
+        return Err(archivist_messages_refusals_token_expired().into());
     }
     Ok((held.resource_id.clone(), instant(held.expires_at)))
 }
@@ -789,7 +813,7 @@ pub async fn clone_token(
 ) -> Result<Response<CloneResourceWithTokenResponse>, Refusal> {
     let resource_id = required(YieldCloneTokenRequested::NAME, command, "resourceId")?;
     let Some(view) = archivist.held_view(resource_id)? else {
-        return Err("Resource not found".into());
+        return Err(archivist_messages_refusals_clone_source_not_found().into());
     };
     let uri = primary_representation(&view)
         .and_then(|r| r.get("storageUri"))
@@ -799,7 +823,7 @@ pub async fn clone_token(
         None => false,
     };
     if !there {
-        return Err("Resource content not found".into());
+        return Err(archivist_messages_refusals_clone_content_not_found().into());
     }
     let random: [u8; 16] = *uuid::Uuid::new_v4().as_bytes();
     let token = format!(
@@ -834,7 +858,7 @@ pub async fn clone_resource(
     let token = required(YieldCloneResourceRequested::NAME, command, "token")?;
     let (resource_id, expires_at) = token_of(archivist, token)?;
     let Some(view) = archivist.held_view(&resource_id)? else {
-        return Err("Source resource not found".into());
+        return Err(archivist_messages_refusals_token_source_not_found().into());
     };
     Ok(Response {
         response: GetResourceByTokenResponse {
@@ -864,7 +888,7 @@ pub async fn clone_create(
     let token = required(CHANNEL, command, "token")?;
     let (source_id, _) = token_of(archivist, token)?;
     let Some(source) = archivist.held_view(&source_id)? else {
-        return Err("Source resource not found".into());
+        return Err(archivist_messages_refusals_token_source_not_found().into());
     };
     let types = source["resource"]
         .get("entityTypes")

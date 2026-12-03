@@ -19,11 +19,25 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
+use xynolog::service_texts::{
+    archivist_messages_http_anchored_text_no_entry,
+    archivist_messages_http_anchored_text_not_a_write,
+    archivist_messages_http_anchored_text_read_failed,
+    archivist_messages_http_anchored_text_stored_not_found,
+    archivist_messages_http_anchored_text_write_not_found,
+    archivist_messages_http_annotations_not_found,
+    archivist_messages_http_content_no_representation, archivist_messages_http_content_no_resource,
+    archivist_messages_http_content_read_failed, archivist_messages_http_event_read_failed,
+    archivist_messages_http_events_bad_request, archivist_messages_http_jsonld_not_found,
+    archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
+    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_refused,
+    archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
+};
 use xynolog::types::{
     AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries, ArchivistEventsResponse,
-    ArchivistHealth, ArchivistHealthActorsItem, ArchivistStream, ArchivistStreamsResponse,
-    CreateResourceResponse, ErrorResponse, RepresentationNotFound, RepresentationNotFoundCode,
-    ResourceId,
+    ArchivistHealth, ArchivistHealthActorsItem, ArchivistMessagesUnauthorized, ArchivistStream,
+    ArchivistStreamsResponse, CreateResourceResponse, ErrorResponse, RepresentationNotFound,
+    RepresentationNotFoundCode, ResourceId,
 };
 use xynolog_archivist_record::{Object, ids};
 use xynolog_http_service::{IssuerVerifier, bearer_token};
@@ -34,6 +48,33 @@ pub struct Surface {
     pub verifier: IssuerVerifier,
     pub limits: Limits,
     pub uploads: UploadLocks,
+    pub unauthorized: Unauthorized,
+}
+
+/// The table's 401: its status, its body's `error`, and the
+/// `WWW-Authenticate` header with a token presented and without, each checked
+/// at boot as a status and a header.
+pub struct Unauthorized {
+    status: StatusCode,
+    error: String,
+    presented: HeaderValue,
+    absent: HeaderValue,
+}
+
+impl Unauthorized {
+    pub fn of(table: ArchivistMessagesUnauthorized) -> Result<Self, String> {
+        let header = |value: &str| {
+            HeaderValue::from_str(value)
+                .map_err(|e| format!("archivist/messages.json's 401 challenge {value:?}: {e}"))
+        };
+        Ok(Unauthorized {
+            status: StatusCode::from_u16(table.status.0)
+                .map_err(|e| format!("archivist/messages.json's 401 status: {e}"))?,
+            error: table.error,
+            presented: header(&table.presented)?,
+            absent: header(&table.absent)?,
+        })
+    }
 }
 
 /// One lock for each resource an upload is recording: an upload sent again
@@ -153,15 +194,16 @@ async fn refusal(surface: &Surface, headers: &HeaderMap) -> Option<Response> {
     if admitted {
         return None;
     }
-    let mut refusal = error(StatusCode::UNAUTHORIZED, "unauthorized");
-    refusal.headers_mut().insert(
-        header::WWW_AUTHENTICATE,
-        HeaderValue::from_static(if presented.is_some() {
-            "Bearer error=\"invalid_token\""
-        } else {
-            "Bearer"
-        }),
-    );
+    let unauthorized = &surface.unauthorized;
+    let mut refusal = error(unauthorized.status, &unauthorized.error);
+    let challenge = if presented.is_some() {
+        &unauthorized.presented
+    } else {
+        &unauthorized.absent
+    };
+    refusal
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, challenge.clone());
     Some(refusal)
 }
 
@@ -197,7 +239,7 @@ async fn events(
     let (Some(from), true) = (from, ids::is_safe(&resource_id)) else {
         return error(
             StatusCode::BAD_REQUEST,
-            "resourceId path segment and integer fromSequence >= 1 are required",
+            &archivist_messages_http_events_bad_request(),
         );
     };
     let read = surface
@@ -219,7 +261,10 @@ async fn events(
                 "Event read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
-            error(StatusCode::INTERNAL_SERVER_ERROR, "event read failed")
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &archivist_messages_http_event_read_failed(),
+            )
         }
     }
 }
@@ -248,7 +293,10 @@ async fn streams(State(surface): Shared, headers: HeaderMap) -> Response {
                 "Stream listing failed",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
-            error(StatusCode::INTERNAL_SERVER_ERROR, "stream listing failed")
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &archivist_messages_http_stream_listing_failed(),
+            )
         }
     }
 }
@@ -269,7 +317,7 @@ async fn content(
         return json_reply(
             StatusCode::NOT_FOUND,
             &RepresentationNotFound {
-                error: format!("Resource not found: {resource_id}"),
+                error: archivist_messages_http_content_no_resource(&resource_id),
                 code: RepresentationNotFoundCode::Resource,
                 hint: None,
                 details: None,
@@ -281,9 +329,7 @@ async fn content(
         return json_reply(
             StatusCode::NOT_FOUND,
             &RepresentationNotFound {
-                error: format!(
-                    "Resource representation not found: no storageUri for {resource_id}"
-                ),
+                error: archivist_messages_http_content_no_representation(&resource_id),
                 code: RepresentationNotFoundCode::Representation,
                 hint: None,
                 details: None,
@@ -304,7 +350,10 @@ async fn content(
                 "Content read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
             );
-            return error(StatusCode::INTERNAL_SERVER_ERROR, "content read failed");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &archivist_messages_http_content_read_failed(),
+            );
         }
     };
     let chunks = futures::stream::unfold(file, |mut file| async move {
@@ -346,7 +395,10 @@ async fn described(
             );
             response
         }
-        Ok(None) => error(StatusCode::NOT_FOUND, "Resource not found"),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_jsonld_not_found(),
+        ),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
     }
 }
@@ -365,7 +417,10 @@ async fn annotations(
     };
     match held {
         Ok(Some(held)) => json_reply(StatusCode::OK, &held),
-        Ok(None) => error(StatusCode::NOT_FOUND, "Resource not found"),
+        Ok(None) => error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_annotations_not_found(),
+        ),
         Err(refusal) => {
             logging::error(
                 "Annotations read failed",
@@ -405,7 +460,7 @@ async fn anchored_text(
             );
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "anchored-text read failed",
+                &archivist_messages_http_anchored_text_read_failed(),
             )
         }
     }
@@ -494,7 +549,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
     // sending when the answer closes the connection reads no answer.
     let (parts, body) = request.into_parts();
     let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
-        return bad("The body is not multipart/form-data");
+        return bad(archivist_messages_http_upload_not_multipart());
     };
     let headers = parts.headers.clone();
     let request = Request::from_parts(parts, Body::from(body));
@@ -511,9 +566,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
     };
     let principal = header_text("xynolog-principal");
     if principal.is_empty() {
-        return bad(
-            "Xynolog-Principal is required: the record attributes every resource to someone",
-        );
+        return bad(archivist_messages_http_upload_unattributed());
     }
     let Some(key) = headers.get("idempotency-key") else {
         return bad("Idempotency-Key is required: it names the upload on every attempt at it");
@@ -537,7 +590,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         .collect();
 
     let Ok(mut form) = Multipart::from_request(request, &()).await else {
-        return bad("The body is not multipart/form-data");
+        return bad(archivist_messages_http_upload_not_multipart());
     };
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut file: Option<Bytes> = None;
@@ -545,12 +598,12 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         let field = match form.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(_) => return bad("The body is not multipart/form-data"),
+            Err(_) => return bad(archivist_messages_http_upload_not_multipart()),
         };
         let name = field.name().unwrap_or_default().to_owned();
         let is_file = field.file_name().is_some();
         let Ok(bytes) = field.bytes().await else {
-            return bad("The body is not multipart/form-data");
+            return bad(archivist_messages_http_upload_not_multipart());
         };
         if name == "file" && is_file {
             file = Some(bytes);
@@ -572,7 +625,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
     let file = file.unwrap_or_default();
     let base = base_media_type(&fields["format"]);
     if capabilities_of(&base).is_none() {
-        return bad(format!("Unsupported media type: {base}"));
+        return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
     let (is_clone, mut command) = match recording(&fields, &principal, roles) {
         Ok(recording) => recording,
@@ -606,14 +659,17 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         Ok(true) => json_reply(StatusCode::OK, &CreateResourceResponse { resource_id }),
         Ok(false) => error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "This Idempotency-Key names a resource recorded from other fields or other bytes",
+            &archivist_messages_http_upload_key_reused(),
         ),
         Err(refusal) => {
             logging::warn(
                 "Upload not recorded",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
-            error(StatusCode::INTERNAL_SERVER_ERROR, &refusal.message)
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &archivist_messages_http_upload_refused(&refusal.message),
+            )
         }
     }
 }
@@ -673,20 +729,28 @@ async fn store_anchored_text(
         Err(answer) => return *answer,
     };
     if let Some(problems) = xynolog_core::spec::problems("AnchoredTextWrite", &write) {
-        return bad(format!("The body is no AnchoredTextWrite: {problems}"));
+        return bad(archivist_messages_http_anchored_text_not_a_write(&problems));
     }
     if !ids::is_safe(&resource_id) {
-        return error(StatusCode::NOT_FOUND, "Resource not found");
+        return error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_anchored_text_write_not_found(),
+        );
     }
     let (Some(checksum), Some(entry)) = (
         write["contentChecksum"].as_str(),
         write["entry"].as_object(),
     ) else {
-        return bad("The body is no AnchoredTextWrite");
+        return bad(archivist_messages_http_anchored_text_not_a_write(
+            "its contentChecksum is not text, or its entry is not an object",
+        ));
     };
     match anchored::store(&surface.archivist, &resource_id, checksum, entry) {
         Ok(anchored::Checked::Done(())) => no_content(),
-        Ok(anchored::Checked::Unheld) => error(StatusCode::NOT_FOUND, "Resource not found"),
+        Ok(anchored::Checked::Unheld) => error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_anchored_text_write_not_found(),
+        ),
         Ok(anchored::Checked::Stale(has)) => stale(has.as_deref(), checksum),
         Err(refusal) => {
             logging::error(
@@ -729,14 +793,21 @@ async fn stored_anchored_text(
         return bad("contentChecksum must be 64 lowercase hexadecimal digits");
     };
     if !ids::is_safe(&resource_id) {
-        return error(StatusCode::NOT_FOUND, "Resource not found");
+        return error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_anchored_text_stored_not_found(),
+        );
     }
     match anchored::stored(&surface.archivist, &resource_id, &checksum) {
         Ok(anchored::Checked::Done(Some(entry))) => json_reply(StatusCode::OK, &entry),
-        Ok(anchored::Checked::Done(None)) => {
-            error(StatusCode::NOT_FOUND, "No entry is stored for this content")
-        }
-        Ok(anchored::Checked::Unheld) => error(StatusCode::NOT_FOUND, "Resource not found"),
+        Ok(anchored::Checked::Done(None)) => error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_anchored_text_no_entry(),
+        ),
+        Ok(anchored::Checked::Unheld) => error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_anchored_text_stored_not_found(),
+        ),
         Ok(anchored::Checked::Stale(has)) => stale(has.as_deref(), &checksum),
         Err(refusal) => {
             logging::error(

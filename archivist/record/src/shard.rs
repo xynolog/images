@@ -19,11 +19,11 @@ fn shard(key: &str) -> u32 {
     hash.unsigned_abs() % SHARDS
 }
 
-/// The two directory names a key is filed under: its shard as four lowercase
-/// hex digits, split in two.
-pub fn shard_path(key: &str) -> (String, String) {
+/// The two-level shard a key is filed under, `<ab>/<cd>`: its shard as four
+/// lowercase hex digits, split in two.
+pub fn shard_path(key: &str) -> String {
     let hex = format!("{:04x}", shard(key));
-    (hex[..2].to_owned(), hex[2..].to_owned())
+    format!("{}/{}", &hex[..2], &hex[2..])
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@
 mod support;
 
 use serde_json::{Value, json};
+use xynolog::service_texts::dispatcher_messages_refusals_job_not_found;
 use xynolog_dispatcher_handlers::handlers::Reply;
 
 const ALICE: &str = "did:web:example.org:users:alice";
@@ -167,6 +168,9 @@ async fn a_status_request_for_a_job_id_that_is_not_one_is_refused_before_the_que
     assert_eq!(asked, [] as [&str; 0]);
 
     let (replies, asked) = handled("job:status-requested", json!({ "jobId": "job-1" })).await;
-    assert_eq!(refusal(&replies, "job:status-failed"), "Job not found");
+    assert_eq!(
+        refusal(&replies, "job:status-failed"),
+        dispatcher_messages_refusals_job_not_found()
+    );
     assert_eq!(asked, ["get job-1"]);
 }

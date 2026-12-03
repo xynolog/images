@@ -21,6 +21,10 @@ use opentelemetry_sdk::trace::{BatchSpanProcessor, SdkTracerProvider};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use xynolog::service_texts::{
+    service_telemetry_log_lines_supervisor_counted,
+    service_telemetry_telemetry_resource_service_name,
+};
 
 const DEFAULT_METRIC_EXPORT_INTERVAL: Duration = Duration::from_millis(30_000);
 
@@ -38,14 +42,14 @@ fn telemetry() -> Option<&'static Telemetry> {
     TELEMETRY.get().and_then(Option::as_ref)
 }
 
-/// Start exporting, as the environment says, as `service_name` (unless
-/// `OTEL_SERVICE_NAME` says otherwise) at `version`, for `kb`: the DID of the
+/// Start exporting, as the environment says, as `service`'s name in the
+/// telemetry table (unless `OTEL_SERVICE_NAME` says otherwise) at `version`, for `kb`: the DID of the
 /// knowledge base the process serves (`xynolog::identity::kb_did` of its
 /// domain), or none, for a process that serves none. Call
 /// once, before the runtime starts: the OTLP exporter's HTTP client runs
 /// threads of its own.
-pub fn initialize(service_name: &str, version: &str, kb: Option<&str>) -> Result<(), String> {
-    let configured = configure(service_name, version, kb)?;
+pub fn initialize(service: &str, version: &str, kb: Option<&str>) -> Result<(), String> {
+    let configured = configure(service, version, kb)?;
     if TELEMETRY.set(configured).is_err() {
         panic!("telemetry is initialized once");
     }
@@ -61,11 +65,7 @@ pub fn initialize(service_name: &str, version: &str, kb: Option<&str>) -> Result
     Ok(())
 }
 
-fn configure(
-    default_service_name: &str,
-    version: &str,
-    kb: Option<&str>,
-) -> Result<Option<Telemetry>, String> {
+fn configure(service: &str, version: &str, kb: Option<&str>) -> Result<Option<Telemetry>, String> {
     if std::env::var("OTEL_SDK_DISABLED").is_ok_and(|v| v == "true") {
         return Ok(None);
     }
@@ -78,7 +78,7 @@ fn configure(
     }
     let service_name = std::env::var("OTEL_SERVICE_NAME")
         .ok()
-        .unwrap_or_else(|| default_service_name.to_owned());
+        .unwrap_or_else(|| service_telemetry_telemetry_resource_service_name(service));
     let resource = resource(service_name, version, kb);
 
     let url = |path: &str| {
@@ -204,7 +204,7 @@ pub fn register_supervisor_restarts() {
     if events.is_empty() || name.is_empty() {
         return;
     }
-    let marker = format!("starting {name}");
+    let marker = service_telemetry_log_lines_supervisor_counted(&name);
     t.meter
         .u64_observable_gauge("xynolog.process.restarts")
         .with_description("Times the supervisor has restarted this service")
@@ -402,6 +402,7 @@ mod tests {
     use serde_json::Value;
     use std::collections::BTreeSet;
     use xynolog::identity::kb_did;
+    use xynolog::service_texts::service_telemetry_telemetry_resource_service_name;
 
     /// The services built on this crate.
     const SERVICES: [&str; 3] = ["gateway", "dispatcher", "archivist"];
@@ -444,7 +445,11 @@ mod tests {
         // What OTEL_RESOURCE_ATTRIBUTES would split or decode, a DID passes through.
         let kb = kb_did("example.org%2Cone=two,three:kb");
         for service in SERVICES {
-            let resource = resource(format!("xynolog-{service}"), "1.2.3", Some(&kb));
+            let resource = resource(
+                service_telemetry_telemetry_resource_service_name(service),
+                "1.2.3",
+                Some(&kb),
+            );
             assert_eq!(keys(&resource), listed(service), "{service}");
             assert_eq!(
                 resource.get(&Key::from_static_str("xynolog.kb")),
@@ -458,7 +463,11 @@ mod tests {
 
     #[test]
     fn a_process_that_serves_no_knowledge_base_names_none_as_the_worker_does() {
-        let resource = resource("xynolog-conformance-driver".to_owned(), "1.2.3", None);
+        let resource = resource(
+            service_telemetry_telemetry_resource_service_name("conformance-driver"),
+            "1.2.3",
+            None,
+        );
         assert_eq!(keys(&resource), listed("worker"));
     }
 }

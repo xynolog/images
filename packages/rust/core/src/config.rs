@@ -11,6 +11,17 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use xynolog::service_texts::{
+    service_environment_boot_refusals_members_missing,
+    service_environment_boot_refusals_members_other,
+    service_environment_boot_refusals_members_undeclared,
+    service_environment_boot_refusals_refusals_invalid,
+    service_environment_boot_refusals_refusals_no_service_account,
+    service_environment_boot_refusals_refusals_not_json,
+    service_environment_boot_refusals_refusals_unnamed,
+    service_environment_boot_refusals_refusals_unreadable,
+    service_environment_boot_refusals_refusals_unset,
+};
 
 /// Which service reads a document, and the schema it answers to: what a
 /// refusal names.
@@ -70,44 +81,58 @@ pub fn path_from_args(
             return Ok(PathBuf::from(path));
         }
     }
-    Err(ConfigError::Unnamed(format!(
-        "The {}'s configuration document is not named: start it with --config <path>",
-        document.service
-    )))
+    Err(ConfigError::Unnamed(
+        service_environment_boot_refusals_refusals_unnamed(document.service),
+    ))
 }
 
 /// The document at `path`: read, validated against its schema, and only then
 /// deserialized into its generated type.
 pub fn read<T: DeserializeOwned>(path: &Path, document: &Document) -> Result<T, ConfigError> {
     let Document { service, schema } = document;
-    let where_ = path.display();
+    let where_ = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|e| {
-        ConfigError::Unreadable(format!(
-            "Cannot read the {service}'s configuration document at {where_} ({e}). The launcher writes it; a {service} started another way is given one ({schema} in protocol/specs/)."
+        ConfigError::Unreadable(service_environment_boot_refusals_refusals_unreadable(
+            service,
+            &where_,
+            &e.to_string(),
+            schema,
         ))
     })?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|e| ConfigError::NotJson(format!("{where_} is not JSON: {e}")))?;
-    let refusals: Vec<String> = spec()
+    let value: Value = serde_json::from_str(&text).map_err(|e| {
+        ConfigError::NotJson(service_environment_boot_refusals_refusals_not_json(
+            &where_,
+            &e.to_string(),
+        ))
+    })?;
+    let members: Vec<String> = spec()
         .validator(schema)
         .iter_errors(&value)
         .map(|e| describe(&e))
         .collect();
-    if !refusals.is_empty() {
-        return Err(refused(path, document, &refusals));
+    if !members.is_empty() {
+        return Err(refused(path, document, &members));
     }
-    serde_json::from_value(value).map_err(|e| refused(path, document, &[e.to_string()]))
+    serde_json::from_value(value).map_err(|e| {
+        refused(
+            path,
+            document,
+            &[service_environment_boot_refusals_members_other(
+                "/",
+                &e.to_string(),
+            )],
+        )
+    })
 }
 
-/// A document the service will not start on, each reason on a line of its own.
-pub fn refused(path: &Path, document: &Document, refusals: &[String]) -> ConfigError {
-    let lines: Vec<String> = refusals.iter().map(|r| format!("  {r}")).collect();
-    ConfigError::Invalid(format!(
-        "{} is not a {} configuration document ({}):\n{}",
-        path.display(),
+/// A document the service will not start on, each of `members` (a line of
+/// the boot-refusal table's `members`) on a line of its own.
+pub fn refused(path: &Path, document: &Document, members: &[String]) -> ConfigError {
+    ConfigError::Invalid(service_environment_boot_refusals_refusals_invalid(
+        &path.display().to_string(),
         document.service,
         document.schema,
-        lines.join("\n")
+        &members.join("\n"),
     ))
 }
 
@@ -120,18 +145,18 @@ fn describe(error: &jsonschema::ValidationError<'_>) -> String {
     };
     match error.kind() {
         ValidationErrorKind::Required { property } => {
-            format!(
-                "{where_} is missing {}",
-                property
+            service_environment_boot_refusals_members_missing(
+                &where_,
+                &property
                     .as_str()
                     .map(str::to_owned)
-                    .unwrap_or_else(|| property.to_string())
+                    .unwrap_or_else(|| property.to_string()),
             )
         }
         ValidationErrorKind::AdditionalProperties { unexpected } => {
-            format!("{where_} does not declare {}", unexpected.join(", "))
+            service_environment_boot_refusals_members_undeclared(&where_, &unexpected.join(", "))
         }
-        _ => format!("{where_} {}", error.masked()),
+        _ => service_environment_boot_refusals_members_other(&where_, &error.masked().to_string()),
     }
 }
 
@@ -139,9 +164,9 @@ fn describe(error: &jsonschema::ValidationError<'_>) -> String {
 pub fn from_environment(field: &str, name: &str) -> Result<String, ConfigError> {
     match std::env::var(name) {
         Ok(value) if !value.is_empty() => Ok(value),
-        _ => Err(ConfigError::Unset(format!(
-            "{field} names the environment variable {name}, which is not set"
-        ))),
+        _ => Err(ConfigError::Unset(
+            service_environment_boot_refusals_refusals_unset(field, name),
+        )),
     }
 }
 
@@ -166,10 +191,10 @@ pub fn service_account(document: &Document) -> Result<(String, String), ConfigEr
     .into_iter()
     .filter_map(|(name, absent)| absent.then_some(name))
     .collect();
-    let service = document.service;
-    Err(ConfigError::Unset(format!(
-        "{} not set — this {service} has no service account to sign in with.\n\
-         The launcher passes both for each service it starts; a {service} started another way needs the client its realm registers for it (XYNOLOG_OIDC_CLIENT_ID=xynolog-{service}).",
-        missing.join(" and ")
-    )))
+    Err(ConfigError::Unset(
+        service_environment_boot_refusals_refusals_no_service_account(
+            &missing.join(" and "),
+            document.service,
+        ),
+    ))
 }
