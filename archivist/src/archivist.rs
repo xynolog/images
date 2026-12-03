@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated};
+use xynolog::service_texts::archivist_messages_refusals_resource_not_found;
 use xynolog::types::ArchivistConfig;
 use xynolog::types::{CommandErrorCode, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
@@ -47,6 +48,15 @@ pub struct Archivist {
 pub struct Refusal {
     pub message: String,
     pub code: Option<CommandErrorCode>,
+}
+
+impl Refusal {
+    pub fn resource_not_found() -> Refusal {
+        Refusal {
+            message: archivist_messages_refusals_resource_not_found(),
+            code: Some(CommandErrorCode::NotFound),
+        }
+    }
 }
 
 impl From<String> for Refusal {

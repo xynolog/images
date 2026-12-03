@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::service_texts::{
     archivist_messages_refusals_annotation_not_found, archivist_messages_refusals_path_escapes,
-    archivist_messages_refusals_path_not_found, archivist_messages_refusals_resource_not_found,
+    archivist_messages_refusals_path_not_found,
 };
 use xynolog::types::{
     Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
@@ -17,11 +17,11 @@ use xynolog::types::{
     BrowseDirectoryResultResponse, BrowseEnginesResult, BrowseEnginesResultResponse,
     BrowseEntityTypesResult, BrowseEventsResult, BrowseKbResult, BrowseProfilesResult,
     BrowseProfilesResultResponse, BrowseResourceResult, BrowseResourceResultResponse,
-    BrowseResourcesResult, BrowseTagSchemasResult, CommandErrorCode, DirEntry, DirEntryType,
-    DirectoryEntry, Engine, EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse,
-    GetAnnotationResponse, GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse,
-    GetResourceResponse, GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse,
-    MarkJobFilter, MarkJobFilterParams, ResourceId, YieldJobFilter,
+    BrowseResourcesResult, BrowseTagSchemasResult, DirEntry, DirEntryType, DirectoryEntry, Engine,
+    EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse, GetAnnotationResponse,
+    GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse, GetResourceResponse,
+    GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse, MarkJobFilter,
+    MarkJobFilterParams, ResourceId, YieldJobFilter,
 };
 use xynolog_archivist_record::agents::did_to_agent;
 use xynolog_archivist_record::{Object, dictionary_order, kb};
@@ -109,10 +109,7 @@ pub async fn resource(
     let resource_id = required(request, "resourceId")?;
     let view = tokio::task::block_in_place(|| archivist.record().view(resource_id))?;
     let Some(mut view) = view else {
-        return Err(Refusal {
-            message: archivist_messages_refusals_resource_not_found(),
-            code: Some(CommandErrorCode::NotFound),
-        });
+        return Err(Refusal::resource_not_found());
     };
     Ok(BrowseResourceResult {
         response: BrowseResourceResultResponse {

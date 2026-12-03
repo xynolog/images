@@ -452,18 +452,18 @@ pub async fn mark_create_request(
         .unwrap_or(&none);
 
     let view = archivist.held_view(resource_id)?;
-    let media_type = view
+    let Some(media_type) = view
         .as_ref()
         .and_then(primary_representation)
         .and_then(|r| r.get("mediaType"))
-        .and_then(Value::as_str);
-    let annotatable = media_type
-        .and_then(capabilities_of)
-        .is_some_and(|caps| caps.anchoring != AnchoringModel::None);
+        .and_then(Value::as_str)
+    else {
+        return Err(Refusal::resource_not_found());
+    };
+    let annotatable =
+        capabilities_of(media_type).is_some_and(|caps| caps.anchoring != AnchoringModel::None);
     if !annotatable {
-        return Err(
-            archivist_messages_refusals_not_annotatable(media_type.unwrap_or("unknown")).into(),
-        );
+        return Err(archivist_messages_refusals_not_annotatable(media_type).into());
     }
     if text(request, "motivation").is_none() {
         return Err("motivation is required".into());
