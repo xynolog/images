@@ -92,10 +92,6 @@ test.describe('sign out and sign back in', () => {
     await expect(firstCard).toBeVisible({ timeout: 15_000 });
     await firstCard.click();
 
-    await bus.expectRequestResponse(
-      'browse:resource-requested',
-      'browse:resource-result',
-      30_000,
-    );
+    await bus.expectRequestResponse('browse:resource-requested', 30_000);
   });
 });

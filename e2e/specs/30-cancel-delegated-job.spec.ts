@@ -88,7 +88,7 @@ test.describe('cancelling a delegated job', () => {
       );
       await expect(submitBtn).toBeEnabled({ timeout: 5_000 });
       await submitBtn.click();
-      await bus.expectRequestResponse('job:create', 'job:created', 30_000);
+      await bus.expectRequestResponse('job:create', 30_000);
 
       const control = page.locator('[data-testid="xynolog-delegate-control"]');
       const status = page.locator('[data-testid="xynolog-delegate-status"]');
@@ -111,11 +111,7 @@ test.describe('cancelling a delegated job', () => {
       await expect(control).toBeDisabled();
       await expect(control).toHaveAccessibleName('Cancelling...');
       // The queue answered the request.
-      await bus.expectRequestResponse(
-        'job:cancel-requested',
-        'job:cancel-ok',
-        30_000,
-      );
+      await bus.expectRequestResponse('job:cancel-requested', 30_000);
 
       // The job ends cancelled: its display stays to say so, with the bar where
       // the job stopped, and the control closes it.

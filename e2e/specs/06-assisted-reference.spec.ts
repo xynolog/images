@@ -104,11 +104,7 @@ test.describe('delegated reference detection', () => {
 
     // (1) Dispatch — the delegated job crossed the wire as a `mark` job of the
     // linking motivation and the gateway acked.
-    const { request } = await bus.expectRequestResponse(
-      'job:create',
-      'job:created',
-      30_000,
-    );
+    const { request } = await bus.expectRequestResponse('job:create', 30_000);
     expect(request.channel).toBe('job:create');
 
     // (2) Outcome — wait for the extracted references to actually persist

@@ -37,9 +37,6 @@ test.describe('open resource', () => {
     // Protocol-level proof: the browse:resource-requested command was
     // emitted and its response arrived with a matching correlationId.
     // This is the chain that the resource-detail invalidate bug broke.
-    await bus.expectRequestResponse(
-      'browse:resource-requested',
-      'browse:resource-result',
-    );
+    await bus.expectRequestResponse('browse:resource-requested');
   });
 });

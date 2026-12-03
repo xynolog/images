@@ -92,11 +92,7 @@ test.describe('generate from resource', () => {
 
     // ── Gather → real gather.resource round-trips, evidence unfolds in place ──
     await modal.getByRole('button', { name: /gather/i }).click();
-    await bus.expectRequestResponse(
-      'gather:resource-requested',
-      'gather:resource-complete',
-      60_000,
-    );
+    await bus.expectRequestResponse('gather:resource-requested', 60_000);
 
     // The spent controls fold into a receipt, gated on `gatherFired`.
     const receipt = modal.locator('.xynolog-gather-receipt');
@@ -145,7 +141,6 @@ test.describe('generate from resource', () => {
 
     const { request: createReq } = await bus.expectRequestResponse(
       'job:create',
-      'job:created',
       30_000,
     );
     expect(

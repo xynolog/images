@@ -33,11 +33,7 @@ export async function openConfigureStep(
 
   bus.clear();
   await modal.getByRole('button', { name: /gather/i }).click();
-  await bus.expectRequestResponse(
-    'gather:resource-requested',
-    'gather:resource-complete',
-    60_000,
-  );
+  await bus.expectRequestResponse('gather:resource-requested', 60_000);
 
   // ConfigureGenerationStep mounts only under `gatherFired && gatherContext`.
   await expect(modal.locator('#wizard-title')).toBeAttached({
@@ -58,11 +54,7 @@ export async function runGeneration(
     .last()
     .click();
 
-  const { request } = await bus.expectRequestResponse(
-    'job:create',
-    'job:created',
-    30_000,
-  );
+  const { request } = await bus.expectRequestResponse('job:create', 30_000);
   expect(
     request.cid,
     'generation job:create must carry a correlationId',

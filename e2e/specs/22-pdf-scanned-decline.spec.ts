@@ -101,11 +101,7 @@ test.describe('delegated detection on an unreadable scanned PDF', () => {
 
       // Dispatch — the delegated job crosses the wire like any other detection job. The
       // decline happens in the worker, after it tries to read the page.
-      const { request } = await bus.expectRequestResponse(
-        'job:create',
-        'job:created',
-        30_000,
-      );
+      const { request } = await bus.expectRequestResponse('job:create', 30_000);
       expect(request.channel).toBe('job:create');
 
       // (1) the job COMPLETES rather than failing. Race the two so a genuine

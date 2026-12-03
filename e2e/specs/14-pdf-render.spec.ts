@@ -143,11 +143,7 @@ test.describe('pdf render + spatial highlight', () => {
     // ── Protocol proof: the highlight create round-trips (same chain as
     // text 04 — mark.request → pendingAnnotation auto-submits for
     // 'highlighting' → mark:create-request → mark:create-ok). ──
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // ── UI proof: the annotation renders as an SVG <rect> in the overlay. ──
     await expect
@@ -208,11 +204,7 @@ test.describe('pdf render + spatial highlight', () => {
 
     // Same create chain as above — asserted first so a failure here reads as
     // "didn't persist" rather than "persisted without text".
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // The payoff: the panel entry quotes the page text, instead of being an
     // anonymous rectangle.
