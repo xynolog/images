@@ -135,7 +135,7 @@ test('...', async ({ signedInPage: page, bus }) => {
   await page.getByRole('button', { name: /open/i }).click();
 
   // Wait for a request/response pair with matching correlationId:
-  await bus.expectRequestResponse('browse:resource-requested', 'browse:resource-result');
+  await bus.expectRequestResponse('browse:resource-requested');
 
   // Or target individual events:
   await bus.waitForEmit('mark:create-request');
@@ -153,32 +153,20 @@ test('...', async ({ signedInPage: page, bus }) => {
 | `bus.emits(channel)`                                | Filter to `EMIT` on one channel.                                        |
 | `bus.receives(channel)`                             | Filter to `RECV` on one channel.                                        |
 | `bus.sses(channel)`                                 | Filter to `SSE` on one channel (server-side write).                     |
-| `bus.contentPuts()`                                 | Filter to `PUT` on the synthetic `content` channel.                     |
-| `bus.contentGets()`                                 | Filter to `GET` on the synthetic `content` channel.                     |
+| `bus.contentPuts()`                                 | Filter to `PUT`: content uploads.                                       |
+| `bus.contentGets()`                                 | Filter to `GET`: content reads.                                         |
 | `bus.byOp(op, channel?)`                            | Generic op + optional channel filter.                                   |
 | `bus.waitForEmit(channel, { cid?, timeout? })`      | Resolve when an `EMIT` is seen, with optional cid match.                |
 | `bus.waitForRecv(channel, { cid?, timeout? })`      | Resolve when a `RECV` is seen, with optional cid match.                 |
-| `bus.waitForPut({ timeout? })`                      | Resolve when a content `PUT` is seen.                                   |
-| `bus.waitForGet({ timeout? })`                      | Resolve when a content `GET` is seen.                                   |
 | `bus.waitForOp(op, channel, { cid?, timeout? })`    | Generic poller.                                                         |
-| `bus.expectRequestResponse(req, ok, timeout?)`      | Assert matching-cid request→response round-trip.                        |
+| `bus.expectRequestResponse(req, timeout?)`          | Assert a matching-cid round-trip to `req`'s result (`BUS_OPERATIONS`).  |
 | `bus.clear()`                                       | Empty the capture (use between phases).                                 |
 
-Entry shape:
-
-```ts
-type BusOp = 'EMIT' | 'RECV' | 'SSE' | 'PUT' | 'GET';
-
-interface BusLogEntry {
-  op: BusOp;
-  channel: string;
-  scope: string | undefined;
-  cid: string | undefined;     // correlationId, first 8 hex
-  trace: string | undefined;   // W3C trace-id, first 8 hex (Tier 2)
-  raw: string;                 // original console.debug text
-  at: number;                  // Date.now() at capture
-}
-```
+Each entry is the `BusLogTag` that `@xynolog/core`'s `busLogTagOf` reads
+from the line, with the line itself (`raw`) and when it was captured (`at`).
+Its `op` is one of `ServiceTelemetryLogLinesBusOpsItem`, and every channel a
+helper takes is an `EventName`, so a channel no registry names does not
+compile.
 
 All helpers poll at 50ms and default to a 10-second timeout (20
 seconds for `expectRequestResponse`). Override via the `timeout`

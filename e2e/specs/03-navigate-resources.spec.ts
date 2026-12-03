@@ -77,10 +77,7 @@ test.describe('navigate between resources', () => {
     // from the start of the accumulated log, so without a clear the
     // second invocation below would find the same pair again.
     const firstCid = (
-      await bus.expectRequestResponse(
-        'browse:resource-requested',
-        'browse:resource-result',
-      )
+      await bus.expectRequestResponse('browse:resource-requested')
     ).request.cid;
     bus.clear();
 
@@ -116,10 +113,7 @@ test.describe('navigate between resources', () => {
     // the concrete signal: if the state unit stayed bound to rId A,
     // there'd be no second emit at all.
     const secondCid = (
-      await bus.expectRequestResponse(
-        'browse:resource-requested',
-        'browse:resource-result',
-      )
+      await bus.expectRequestResponse('browse:resource-requested')
     ).request.cid;
     expect(secondCid).not.toBe(firstCid);
 

@@ -157,11 +157,7 @@ test.describe('hover → beckon', () => {
       });
 
       // Wait for the create round-trip to land — annotation persisted.
-      await bus.expectRequestResponse(
-        'mark:create-request',
-        'mark:create-ok',
-        30_000,
-      );
+      await bus.expectRequestResponse('mark:create-request', 30_000);
 
       // Switch back to browse mode. The toolbar persists the mode to
       // localStorage, so a plain reload would come back up in annotate

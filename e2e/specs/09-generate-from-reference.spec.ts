@@ -204,7 +204,6 @@ test.describe('generate from unresolved reference', () => {
     // Dispatch: `job:create` was emitted and the gateway acked.
     const { request: createReq } = await bus.expectRequestResponse(
       'job:create',
-      'job:created',
       30_000,
     );
     expect(createReq.cid, 'job:create must carry a correlationId').toBeTruthy();

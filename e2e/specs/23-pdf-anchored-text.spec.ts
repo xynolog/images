@@ -183,11 +183,7 @@ test.describe('scanned PDF annotations quote the server-derived map', () => {
     // from the map the Smelter returns). Cover both lines, with margin.
     await drawOver(page, toCanvas(642, 0) - 6, 112, 40, 470);
 
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     const after = await storedAnnotations(resourceIdFromUrl(page));
     const stored = after.filter((a) => !idsBefore.has(String(a.id)));

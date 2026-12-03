@@ -122,11 +122,7 @@ test.describe('a hybrid PDF (typed page + scanned page)', () => {
     });
     await page.mouse.up();
 
-    await bus.expectRequestResponse(
-      'mark:create-request',
-      'mark:create-ok',
-      30_000,
-    );
+    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // The payoff, and the class-C-specific part: the quote comes from the NATIVE
     // text layer of a document that also holds OCR'd content. If appending had

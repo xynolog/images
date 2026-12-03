@@ -115,11 +115,7 @@ test.describe('delegated detection on a text-layer PDF', () => {
       await submit.click();
 
       // Dispatch — the delegated job crossed the wire as a `mark` job of the commenting motivation.
-      const { request } = await bus.expectRequestResponse(
-        'job:create',
-        'job:created',
-        30_000,
-      );
+      const { request } = await bus.expectRequestResponse('job:create', 30_000);
       expect(request.channel).toBe('job:create');
 
       // Outcome — detected comments anchor to PDF viewrects and render as <rect>s.
@@ -171,11 +167,7 @@ test.describe('delegated detection on a text-layer PDF', () => {
 
       // Dispatch — the delegated job crossed the wire as a `mark` job of the linking
       // motivation.
-      const { request } = await bus.expectRequestResponse(
-        'job:create',
-        'job:created',
-        30_000,
-      );
+      const { request } = await bus.expectRequestResponse('job:create', 30_000);
       expect(request.channel).toBe('job:create');
 
       // Outcome — detected references anchor to PDF viewrects and render as <rect>s.
