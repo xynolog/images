@@ -1,18 +1,26 @@
 //! The reads the Archivist answers: from its views, its log, the working
-//! tree and the knowledge base's engines.
+//! tree and the knowledge base's engines. Each answers its channel's payload.
 
-use crate::archivist::{Archivist, Refusal, primary_representation, text};
+use crate::archivist::{Archivist, Refusal, primary_representation, read_as, text};
 use crate::naming;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::types::{
-    CommandErrorCode, JobFilter, MarkJobFilter, MarkJobFilterParams, YieldJobFilter,
+    Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
+    BrowseAnnotationResult, BrowseDirectoryFailed, BrowseDirectoryResult,
+    BrowseDirectoryResultResponse, BrowseEnginesResult, BrowseEnginesResultResponse,
+    BrowseEntityTypesResult, BrowseEventsResult, BrowseKbResult, BrowseProfilesResult,
+    BrowseProfilesResultResponse, BrowseResourceResult, BrowseResourceResultResponse,
+    BrowseResourcesResult, BrowseTagSchemasResult, CommandErrorCode, DirEntry, DirEntryType,
+    DirectoryEntry, Engine, EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse,
+    GetAnnotationResponse, GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse,
+    GetResourceResponse, GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse,
+    MarkJobFilter, MarkJobFilterParams, ResourceId, YieldJobFilter,
 };
 use xynolog_archivist_record::agents::did_to_agent;
 use xynolog_archivist_record::{Object, dictionary_order, kb};
-
-type Answered = Result<Value, Refusal>;
 
 const NOT_IN_VIEWS: &str = "not found in view storage";
 
@@ -26,6 +34,12 @@ fn view_of(archivist: &Archivist, resource_id: &str) -> Result<Object, Refusal> 
         .ok_or_else(|| Refusal::from(format!("Resource {resource_id} {NOT_IN_VIEWS}")))
 }
 
+/// A member every view holds.
+fn member(view: &mut Object, key: &str) -> Result<Value, Refusal> {
+    view.remove(key)
+        .ok_or_else(|| Refusal::from(format!("a view holds no {key}")))
+}
+
 fn annotations_of(view: &Object) -> Vec<Value> {
     view["annotations"]["annotations"]
         .as_array()
@@ -33,24 +47,26 @@ fn annotations_of(view: &Object) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Name the principals a reply mentions: every person and every agent whose
-/// DID has a profile carries that profile's name. With no readable
-/// projection, no one is named.
-fn named(archivist: &Archivist, mut reply: Value) -> Value {
-    let profiles = match tokio::task::block_in_place(|| archivist.record().projections.profiles()) {
+/// What the principals a reply mentions are called, by DID. With no
+/// readable projection, no one is named.
+fn names(archivist: &Archivist) -> Object {
+    match tokio::task::block_in_place(|| archivist.record().projections.profiles()) {
         Ok(profiles) => profiles,
         Err(error) => {
             xynolog_observability::logging::warn(
                 "Profiles projection unreadable — this reply names no one",
                 json!({ "component": "browser", "error": error.to_string() }),
             );
-            return reply;
+            Object::new()
         }
-    };
-    if !profiles.is_empty() {
-        naming::name(&mut reply, &profiles);
     }
-    reply
+}
+
+/// `value`, `what` the record holds, every principal in it named as `names`
+/// calls it, read as what a reply carries.
+fn named<T: DeserializeOwned>(mut value: Value, names: &Object, what: &str) -> Result<T, Refusal> {
+    naming::name(&mut value, names);
+    read_as(value, what)
 }
 
 fn body_items(annotation: &Value) -> Vec<&Value> {
@@ -63,33 +79,47 @@ fn body_items(annotation: &Value) -> Vec<&Value> {
 
 /// What the JSON-LD route answers: the resource and its annotations. None for
 /// a resource with no events.
-pub fn resource_graph(archivist: &Archivist, resource_id: &str) -> Result<Option<Value>, Refusal> {
+pub fn resource_graph(
+    archivist: &Archivist,
+    resource_id: &str,
+) -> Result<Option<GetResourceResponse>, Refusal> {
     let view = tokio::task::block_in_place(|| archivist.record().view(resource_id))?;
-    let Some(view) = view else {
+    let Some(mut view) = view else {
         return Ok(None);
     };
-    Ok(Some(named(
-        archivist,
-        json!({ "resource": view["resource"], "annotations": annotations_of(&view) }),
-    )))
+    let names = names(archivist);
+    let annotations = Value::Array(annotations_of(&view));
+    Ok(Some(GetResourceResponse {
+        resource: named(member(&mut view, "resource")?, &names, "a resource")?,
+        annotations: named(annotations, &names, "a resource's annotations")?,
+    }))
 }
 
 /// A resource's descriptor and the sequence number of its last event. Its
 /// annotations are not here: their number follows the document's, and they
 /// are read over HTTP.
-pub async fn resource(archivist: &Archivist, request: &Object) -> Answered {
+pub async fn resource(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseResourceResult, Refusal> {
     let resource_id = required(request, "resourceId")?;
     let view = tokio::task::block_in_place(|| archivist.record().view(resource_id))?;
-    match view {
-        Some(view) => Ok(named(
-            archivist,
-            json!({ "resource": view["resource"], "lastSequence": view["lastSequence"] }),
-        )),
-        None => Err(Refusal {
+    let Some(mut view) = view else {
+        return Err(Refusal {
             message: "Resource not found".to_owned(),
             code: Some(CommandErrorCode::NotFound),
-        }),
-    }
+        });
+    };
+    Ok(BrowseResourceResult {
+        response: BrowseResourceResultResponse {
+            resource: named(
+                member(&mut view, "resource")?,
+                &names(archivist),
+                "a resource",
+            )?,
+            last_sequence: read_as(member(&mut view, "lastSequence")?, "a view's lastSequence")?,
+        },
+    })
 }
 
 fn millis(descriptor: &Value) -> i64 {
@@ -100,9 +130,12 @@ fn millis(descriptor: &Value) -> i64 {
         .map_or(0, jiff::Timestamp::as_millisecond)
 }
 
-pub async fn resources(archivist: &Archivist, request: &Object) -> Answered {
-    let offset = request.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = request.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+pub async fn resources(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseResourcesResult, Refusal> {
+    let offset = request.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    let limit = request.get("limit").and_then(Value::as_u64).unwrap_or(50);
     let archived = request.get("archived").and_then(Value::as_bool);
     let entity_type = text(request, "entityType");
     let views = tokio::task::block_in_place(|| archivist.record().views.all());
@@ -129,12 +162,20 @@ pub async fn resources(archivist: &Archivist, request: &Object) -> Answered {
             .to_owned()
     };
     matching.sort_by(|a, b| millis(b).cmp(&millis(a)).then_with(|| id(a).cmp(&id(b))));
-    let total = matching.len();
-    let page: Vec<Value> = matching.into_iter().skip(offset).take(limit).collect();
-    Ok(named(
-        archivist,
-        json!({ "resources": page, "total": total, "offset": offset, "limit": limit }),
-    ))
+    let total = matching.len() as u64;
+    let page: Vec<Value> = matching
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
+    Ok(BrowseResourcesResult {
+        response: ListResourcesResponse {
+            resources: named(Value::Array(page), &names(archivist), "a resource")?,
+            total,
+            offset,
+            limit,
+        },
+    })
 }
 
 /// Every annotation on a resource, the persons it mentions named, and how
@@ -143,21 +184,28 @@ pub async fn resources(archivist: &Archivist, request: &Object) -> Answered {
 pub fn resource_annotations(
     archivist: &Archivist,
     resource_id: &str,
-) -> Result<Option<Value>, Refusal> {
+) -> Result<Option<GetAnnotationsResponse>, Refusal> {
     let Some(view) = archivist.held_view(resource_id)? else {
         return Ok(None);
     };
-    let held = annotations_of(&view);
-    let total = held.len();
-    Ok(Some(named(
-        archivist,
-        json!({ "annotations": held, "total": total }),
-    )))
+    let annotations: Vec<Annotation> = named(
+        Value::Array(annotations_of(&view)),
+        &names(archivist),
+        "a resource's annotations",
+    )?;
+    Ok(Some(GetAnnotationsResponse {
+        total: annotations.len() as u64,
+        annotations,
+        motivation: None,
+    }))
 }
 
 /// The profiles of the principals asked after, by DID. One with no profile
 /// is left out.
-pub async fn profiles(archivist: &Archivist, request: &Object) -> Answered {
+pub async fn profiles(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseProfilesResult, Refusal> {
     let Some(dids) = request.get("dids").and_then(Value::as_array) else {
         return Err(Refusal::from("dids is required"));
     };
@@ -171,7 +219,11 @@ pub async fn profiles(archivist: &Archivist, request: &Object) -> Answered {
                 .map(|profile| (did.to_owned(), profile.clone()))
         })
         .collect();
-    Ok(json!({ "profiles": asked }))
+    Ok(BrowseProfilesResult {
+        response: BrowseProfilesResultResponse {
+            profiles: read_as(Value::Object(asked), "a principal's profile")?,
+        },
+    })
 }
 
 fn annotation_in(view: &Object, annotation_id: &str) -> Result<Value, Refusal> {
@@ -181,12 +233,15 @@ fn annotation_in(view: &Object, annotation_id: &str) -> Result<Value, Refusal> {
         .ok_or_else(|| Refusal::from("Annotation not found"))
 }
 
-pub async fn annotation(archivist: &Archivist, request: &Object) -> Answered {
-    let view = view_of(archivist, required(request, "resourceId")?)?;
+pub async fn annotation(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseAnnotationResult, Refusal> {
+    let mut view = view_of(archivist, required(request, "resourceId")?)?;
     let annotation = annotation_in(&view, required(request, "annotationId")?)?;
     let linked = body_items(&annotation)
         .into_iter()
-        .find(|item| item.get("type") == Some(&json!("SpecificResource")))
+        .find(|item| item.get("type").and_then(Value::as_str) == Some("SpecificResource"))
         .and_then(|item| item.get("source"))
         .and_then(Value::as_str);
     let resolved = match linked {
@@ -195,39 +250,41 @@ pub async fn annotation(archivist: &Archivist, request: &Object) -> Answered {
             .and_then(|mut v| v.remove("resource")),
         None => None,
     };
-    Ok(named(
-        archivist,
-        json!({ "annotation": annotation, "resource": view["resource"], "resolvedResource": resolved }),
-    ))
+    let names = names(archivist);
+    let descriptor = |held: Option<Value>| {
+        held.map(|descriptor| named(descriptor, &names, "a resource"))
+            .transpose()
+    };
+    Ok(BrowseAnnotationResult {
+        response: GetAnnotationResponse {
+            resource: descriptor(view.remove("resource"))?,
+            resolved_resource: descriptor(resolved)?,
+            annotation: named(annotation, &names, "an annotation")?,
+        },
+    })
 }
 
-/// Each event with its sender beside it, as an agent.
-fn attributed(archivist: &Archivist, events: Vec<Object>) -> Value {
-    let with_agents: Vec<Value> = events
+/// Each event with its sender beside it, as an agent. Only the agent is
+/// named: an event's payload is as recorded.
+fn attributed(events: Vec<Object>, names: &Object) -> Result<Vec<AttributedEvent>, Refusal> {
+    events
         .into_iter()
         .map(|mut event| {
-            let sender = event
-                .get("userId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let agent = Value::Object(did_to_agent(sender));
+            let Some(sender) = event.get("userId").and_then(Value::as_str) else {
+                return Err(Refusal::from("a stored event names no userId"));
+            };
+            let mut agent = Value::Object(did_to_agent(sender));
+            naming::name(&mut agent, names);
             event.insert("agent".into(), agent);
-            Value::Object(event)
+            read_as(Value::Object(event), "a stored event")
         })
-        .collect();
-    let mut wrapped = json!({ "events": with_agents });
-    // Only the agents are named: an event's payload is as recorded.
-    if let Some(events) = wrapped["events"].as_array_mut() {
-        for event in events {
-            if let Some(agent) = event.get_mut("agent") {
-                *agent = named(archivist, agent.take());
-            }
-        }
-    }
-    wrapped["events"].take()
+        .collect()
 }
 
-pub async fn events(archivist: &Archivist, request: &Object) -> Answered {
+pub async fn events(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseEventsResult, Refusal> {
     let resource_id = required(request, "resourceId")?;
     let kind = text(request, "type");
     let user = text(request, "userId");
@@ -244,13 +301,19 @@ pub async fn events(archivist: &Archivist, request: &Object) -> Answered {
     {
         events.truncate(limit as usize);
     }
-    let total = events.len();
-    Ok(
-        json!({ "events": attributed(archivist, events), "total": total, "resourceId": resource_id }),
-    )
+    Ok(BrowseEventsResult {
+        response: GetEventsResponse {
+            total: events.len() as u64,
+            events: attributed(events, &names(archivist))?,
+            resource_id: ResourceId::new(resource_id)?,
+        },
+    })
 }
 
-pub async fn annotation_history(archivist: &Archivist, request: &Object) -> Answered {
+pub async fn annotation_history(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseAnnotationHistoryResult, Refusal> {
     let resource_id = required(request, "resourceId")?;
     let annotation_id = required(request, "annotationId")?;
     annotation_in(&view_of(archivist, resource_id)?, annotation_id)?;
@@ -269,56 +332,70 @@ pub async fn annotation_history(archivist: &Archivist, request: &Object) -> Answ
         .filter(about)
         .collect();
     events.sort_by_key(|e| e["metadata"]["sequenceNumber"].as_u64().unwrap_or(0));
-    let total = events.len();
-    Ok(json!({
-        "events": attributed(archivist, events), "total": total,
-        "annotationId": annotation_id, "resourceId": resource_id,
-    }))
+    Ok(BrowseAnnotationHistoryResult {
+        response: GetAnnotationHistoryResponse {
+            total: events.len() as u64,
+            events: attributed(events, &names(archivist))?,
+            annotation_id: AnnotationId::new(annotation_id)?,
+            resource_id: ResourceId::new(resource_id)?,
+        },
+    })
 }
 
-pub async fn entity_types(archivist: &Archivist, _: &Object) -> Answered {
+pub async fn entity_types(
+    archivist: &Archivist,
+    _: &Object,
+) -> Result<BrowseEntityTypesResult, Refusal> {
     let types = tokio::task::block_in_place(|| archivist.record().projections.entity_types())?;
-    Ok(json!({ "entityTypes": types }))
+    Ok(BrowseEntityTypesResult {
+        response: GetEntityTypesResponse {
+            entity_types: read_as(Value::Array(types), "an entity type")?,
+        },
+    })
 }
 
-pub async fn tag_schemas(archivist: &Archivist, _: &Object) -> Answered {
+pub async fn tag_schemas(
+    archivist: &Archivist,
+    _: &Object,
+) -> Result<BrowseTagSchemasResult, Refusal> {
     let schemas = tokio::task::block_in_place(|| archivist.record().projections.tag_schemas())?;
-    Ok(json!({ "tagSchemas": schemas }))
+    Ok(BrowseTagSchemasResult {
+        response: GetTagSchemasResponse {
+            tag_schemas: read_as(Value::Array(schemas), "a tag schema")?,
+        },
+    })
 }
 
 /// The knowledge base's engines: each once, in the order it is first named,
 /// with the jobs it is used for, each named as a claim would name it. The
 /// order is the engines document's own: a `mark` job of each motivation it
-/// names, a `yield` job, then the actors. An engine is a provider and a
+/// names, a `yield` job, then each actor. An engine is a provider and a
 /// model, not a principal: it carries no identity of its own.
-pub async fn engines(archivist: &Archivist, _: &Object) -> Answered {
-    const ACTORS: [&str; 2] = ["gatherer", "matcher"];
+pub async fn engines(archivist: &Archivist, _: &Object) -> Result<BrowseEnginesResult, Refusal> {
     let unreadable = |error: serde_json::Error| Refusal::from(error.to_string());
     let engines = &archivist.config.engines;
-    let mut uses: Vec<(Value, Option<JobFilter>)> = Vec::new();
+    let mut uses: Vec<(Engine, Option<JobFilter>)> = Vec::new();
     let marking = serde_json::to_value(&engines.jobs.mark).map_err(unreadable)?;
     for (motivation, engine) in marking.as_object().into_iter().flatten() {
         let motivation =
             serde_json::from_value(Value::String(motivation.clone())).map_err(unreadable)?;
         let filter = MarkJobFilter::new(MarkJobFilterParams { motivation });
-        uses.push((engine.clone(), Some(filter.into())));
+        uses.push((read_as(engine.clone(), "an engine")?, Some(filter.into())));
     }
     if let Some(engine) = &engines.jobs.r#yield {
-        uses.push((
-            serde_json::to_value(engine).map_err(unreadable)?,
-            Some(YieldJobFilter::new().into()),
-        ));
+        uses.push((engine.clone(), Some(YieldJobFilter::new().into())));
     }
     let actors = serde_json::to_value(&engines.actors).map_err(unreadable)?;
-    for actor in ACTORS {
-        if let Some(engine) = actors.get(actor) {
-            uses.push((engine.clone(), None));
-        }
+    for engine in actors
+        .as_object()
+        .into_iter()
+        .flat_map(|actors| actors.values())
+    {
+        uses.push((read_as(engine.clone(), "an engine")?, None));
     }
 
-    let mut entries: Vec<(Value, Vec<JobFilter>)> = Vec::new();
+    let mut entries: Vec<(Engine, Vec<JobFilter>)> = Vec::new();
     for (engine, job) in uses {
-        let engine = json!({ "provider": engine["provider"], "model": engine["model"] });
         let at = match entries.iter().position(|(held, _)| *held == engine) {
             Some(at) => at,
             None => {
@@ -328,35 +405,37 @@ pub async fn engines(archivist: &Archivist, _: &Object) -> Answered {
         };
         entries[at].1.extend(job);
     }
-    let listed: Vec<Value> = entries
-        .into_iter()
-        .map(|(engine, jobs)| {
-            if jobs.is_empty() {
-                json!({ "engine": engine })
-            } else {
-                json!({ "engine": engine, "jobs": jobs })
-            }
-        })
-        .collect();
-    Ok(json!({ "engines": listed }))
+    Ok(BrowseEnginesResult {
+        response: BrowseEnginesResultResponse {
+            engines: entries
+                .into_iter()
+                .map(|(engine, jobs)| EngineEntry {
+                    engine,
+                    jobs: (!jobs.is_empty()).then_some(jobs),
+                })
+                .collect(),
+        },
+    })
 }
 
-pub async fn knowledge_base(archivist: &Archivist, _: &Object) -> Answered {
+pub async fn knowledge_base(archivist: &Archivist, _: &Object) -> Result<BrowseKbResult, Refusal> {
     let Some(domain) = kb::committed(&archivist.root)?.domain else {
         return Err(
             "The knowledge base commits no .xynolog/config.yaml, so declares no site.domain".into(),
         );
     };
-    let branch = archivist
+    let git_branch = archivist
         .staging
         .current_branch()
         .await
         .map_err(|e| Refusal::from(e.to_string()))?;
-    let mut described = json!({ "name": archivist.kb.name, "domain": domain });
-    if let Some(branch) = branch {
-        described["gitBranch"] = json!(branch);
-    }
-    Ok(described)
+    Ok(BrowseKbResult {
+        response: KbDescription {
+            name: archivist.kb.name.clone(),
+            domain,
+            git_branch,
+        },
+    })
 }
 
 fn modified(metadata: Option<&std::fs::Metadata>) -> String {
@@ -367,14 +446,65 @@ fn modified(metadata: Option<&std::fs::Metadata>) -> String {
     format!("{at:.3}")
 }
 
+fn name_of(entry: &DirectoryEntry) -> &str {
+    match entry {
+        DirectoryEntry::FileEntry(file) => &file.name,
+        DirectoryEntry::DirEntry(dir) => &dir.name,
+    }
+}
+
+fn mtime_of(entry: &DirectoryEntry) -> &str {
+    match entry {
+        DirectoryEntry::FileEntry(file) => &file.mtime,
+        DirectoryEntry::DirEntry(dir) => &dir.mtime,
+    }
+}
+
+/// How many annotations an entry's resource has, to sort by: none for a
+/// directory or a file the knowledge base does not track.
+fn annotation_count_of(entry: &DirectoryEntry) -> i64 {
+    match entry {
+        DirectoryEntry::FileEntry(file) => file.annotation_count.unwrap_or(0),
+        DirectoryEntry::DirEntry(_) => 0,
+    }
+}
+
+/// The file entry of a file whose content is a resource the record holds:
+/// its view's.
+fn tracked_entry(mut untracked: FileEntry, view: &Object) -> Result<FileEntry, Refusal> {
+    let resource = &view["resource"];
+    let entity_types = resource
+        .get("entityTypes")
+        .cloned()
+        .ok_or_else(|| Refusal::from("a tracked resource holds no entityTypes"))?;
+    untracked.tracked = true;
+    untracked.resource_id = Some(read_as(resource["@id"].clone(), "a resource's @id")?);
+    untracked.entity_types = Some(read_as(entity_types, "a resource's entityTypes")?);
+    untracked.annotation_count = Some(annotations_of(view).len() as i64);
+    untracked.creator = resource["wasAttributedTo"]
+        .get(0)
+        .and_then(|a| a.get("@id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Ok(untracked)
+}
+
 /// The directories and regular files at a path of the working tree.
-pub async fn directory(archivist: &Archivist, request: &Object) -> Result<Value, (String, String)> {
+pub async fn directory(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseDirectoryResult, BrowseDirectoryFailed> {
     let asked = request
         .get("path")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let refuse = |message: &str| (asked.clone(), message.to_owned());
+    let refuse = |message: &str| BrowseDirectoryFailed {
+        code: None,
+        message: message.to_owned(),
+        details: None,
+        path: asked.clone(),
+    };
     let relative = Path::new(&asked);
     let mut inside = Vec::new();
     for part in relative.components() {
@@ -420,7 +550,7 @@ pub async fn directory(archivist: &Archivist, request: &Object) -> Result<Value,
             })
     };
 
-    let mut listed: Vec<Value> = Vec::new();
+    let mut listed: Vec<DirectoryEntry> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -431,45 +561,46 @@ pub async fn directory(archivist: &Archivist, request: &Object) -> Result<Value,
         };
         let path = relative.join(&name).to_string_lossy().into_owned();
         let metadata = entry.metadata().ok();
+        let mtime = modified(metadata.as_ref());
         if kind.is_dir() {
-            listed.push(json!({ "type": "dir", "name": name, "path": path, "mtime": modified(metadata.as_ref()) }));
+            listed.push(DirectoryEntry::DirEntry(DirEntry {
+                r#type: DirEntryType::Dir,
+                name,
+                path,
+                mtime,
+            }));
         } else if kind.is_file() {
-            let mut file = json!({
-                "type": "file", "name": name, "path": path,
-                "size": metadata.as_ref().map_or(0, std::fs::Metadata::len),
-                "mtime": modified(metadata.as_ref()),
-            });
-            match tracked(&entry.path()) {
+            let size = i64::try_from(metadata.as_ref().map_or(0, std::fs::Metadata::len))
+                .map_err(|_| refuse("a file is larger than an entry's size can say"))?;
+            let file = FileEntry {
+                r#type: FileEntryType::File,
+                name,
+                path,
+                size,
+                mtime,
+                tracked: false,
+                resource_id: None,
+                entity_types: None,
+                annotation_count: None,
+                creator: None,
+            };
+            listed.push(DirectoryEntry::FileEntry(match tracked(&entry.path()) {
                 Some(view) => {
-                    file["tracked"] = json!(true);
-                    file["resourceId"] = view["resource"]["@id"].clone();
-                    file["entityTypes"] = view["resource"]
-                        .get("entityTypes")
-                        .cloned()
-                        .unwrap_or_else(|| json!([]));
-                    file["annotationCount"] = json!(annotations_of(view).len());
-                    if let Some(creator) = view["resource"]["wasAttributedTo"]
-                        .get(0)
-                        .and_then(|a| a.get("@id"))
-                    {
-                        file["creator"] = creator.clone();
-                    }
+                    tracked_entry(file, view).map_err(|refusal| refuse(&refusal.message))?
                 }
-                None => file["tracked"] = json!(false),
-            }
-            listed.push(file);
+                None => file,
+            }));
         }
     }
-    let name = |entry: &Value| entry["name"].as_str().unwrap_or_default().to_owned();
     match sort.as_str() {
-        "mtime" => listed.sort_by(|a, b| b["mtime"].as_str().cmp(&a["mtime"].as_str())),
-        "annotationCount" => {
-            listed.sort_by_key(|e| std::cmp::Reverse(e["annotationCount"].as_u64().unwrap_or(0)))
-        }
-        _ => listed.sort_by(|a, b| dictionary_order(&name(a), &name(b))),
+        "mtime" => listed.sort_by(|a, b| mtime_of(b).cmp(mtime_of(a))),
+        "annotationCount" => listed.sort_by_key(|e| std::cmp::Reverse(annotation_count_of(e))),
+        _ => listed.sort_by(|a, b| dictionary_order(name_of(a), name_of(b))),
     }
-    Ok(named(
-        archivist,
-        json!({ "path": asked, "entries": listed }),
-    ))
+    Ok(BrowseDirectoryResult {
+        response: BrowseDirectoryResultResponse {
+            path: asked,
+            entries: listed,
+        },
+    })
 }

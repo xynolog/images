@@ -6,6 +6,7 @@
 
 use crate::archivist::{Archivist, Refusal};
 use crate::{browse, commands};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -23,8 +24,8 @@ use xynolog::channels::{
 };
 use xynolog::errors::TransportError;
 use xynolog::transport::{Frame, Frames, Transport};
-use xynolog::types::CommandError;
 use xynolog::types::Envelope;
+use xynolog::types::{BindBodyUpdated, BrowseDirectoryFailed, CommandError, ResourceId};
 use xynolog_archivist_record::{Object, ids};
 use xynolog_observability::logging;
 
@@ -77,8 +78,18 @@ struct Reply {
     payload: Value,
 }
 
+/// `reply`, as the payload of the frame that carries it.
+fn payload_of(reply: &impl Serialize) -> Value {
+    serde_json::to_value(reply).expect("a reply payload's type serializes")
+}
+
+/// What was answered, as its channel's payload.
+fn replied(answered: Result<impl Serialize, Refusal>) -> Result<Value, Refusal> {
+    answered.map(|reply| payload_of(&reply))
+}
+
 fn refused(refusal: Refusal) -> Value {
-    json!(CommandError {
+    payload_of(&CommandError {
         code: refusal.code,
         ..CommandError::new(refusal.message)
     })
@@ -99,7 +110,7 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
         }
         MarkUpdateBody::NAME => {
             return match commands::update_body(archivist, channel, payload).await {
-                Ok(_) => None,
+                Ok(()) => None,
                 Err(refusal) => Some(Reply {
                     channel: MarkBodyUpdateFailed::NAME,
                     payload: refused(refusal),
@@ -129,56 +140,66 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
     let operation = operation(channel)?;
     if channel == BrowseDirectoryRequested::NAME {
         return Some(match browse::directory(archivist, payload).await {
-            Ok(response) => Reply {
+            Ok(listed) => Reply {
                 channel: operation.result,
-                payload: json!({ "response": response }),
+                payload: payload_of(&listed),
             },
-            Err((path, message)) => Reply {
+            Err(failed) => Reply {
                 channel: operation.failure,
-                payload: json!({ "path": path, "message": message }),
+                payload: payload_of(&failed),
             },
         });
     }
     let answered = match channel {
-        YieldCreate::NAME => commands::yield_create(archivist, payload, &ids::mint()).await,
-        YieldClonePersist::NAME => commands::yield_clone_persist(archivist, payload).await,
-        YieldUpdate::NAME => commands::yield_update(archivist, payload).await,
-        YieldCloneCreate::NAME => commands::clone_create(archivist, payload, &ids::mint()).await,
-        YieldCloneTokenRequested::NAME => commands::clone_token(archivist, payload).await,
-        YieldCloneResourceRequested::NAME => commands::clone_resource(archivist, payload).await,
-        MarkCreateRequest::NAME => commands::mark_create_request(archivist, payload).await,
-        MarkCommit::NAME => commands::mark_commit(archivist, payload).await,
-        MarkDelete::NAME => commands::mark_delete(archivist, payload).await,
-        BindUpdateBody::NAME => commands::update_body(archivist, channel, payload).await,
-        MarkArchive::NAME => commands::mark_archive(archivist, payload).await,
-        MarkUnarchive::NAME => commands::mark_unarchive(archivist, payload).await,
-        MarkUpdateEntityTypes::NAME => commands::mark_update_entity_types(archivist, payload).await,
-        FrameAddEntityType::NAME => commands::frame_add_entity_type(archivist, payload).await,
-        FrameAddTagSchema::NAME => commands::frame_add_tag_schema(archivist, payload).await,
-        BrowseResourceRequested::NAME => browse::resource(archivist, payload).await,
-        BrowseResourcesRequested::NAME => browse::resources(archivist, payload).await,
-        BrowseAnnotationRequested::NAME => browse::annotation(archivist, payload).await,
-        BrowseAnnotationHistoryRequested::NAME => {
-            browse::annotation_history(archivist, payload).await
+        YieldCreate::NAME => {
+            replied(commands::yield_create(archivist, payload, &ids::mint()).await)
         }
-        BrowseEventsRequested::NAME => browse::events(archivist, payload).await,
-        BrowseEntityTypesRequested::NAME => browse::entity_types(archivist, payload).await,
-        BrowseTagSchemasRequested::NAME => browse::tag_schemas(archivist, payload).await,
-        BrowseEnginesRequested::NAME => browse::engines(archivist, payload).await,
-        BrowseProfilesRequested::NAME => browse::profiles(archivist, payload).await,
-        BrowseKbRequested::NAME => browse::knowledge_base(archivist, payload).await,
+        YieldClonePersist::NAME => replied(commands::yield_clone_persist(archivist, payload).await),
+        YieldUpdate::NAME => replied(commands::yield_update(archivist, payload).await),
+        YieldCloneCreate::NAME => {
+            replied(commands::clone_create(archivist, payload, &ids::mint()).await)
+        }
+        YieldCloneTokenRequested::NAME => replied(commands::clone_token(archivist, payload).await),
+        YieldCloneResourceRequested::NAME => {
+            replied(commands::clone_resource(archivist, payload).await)
+        }
+        MarkCreateRequest::NAME => replied(commands::mark_create_request(archivist, payload).await),
+        MarkCommit::NAME => replied(commands::mark_commit(archivist, payload).await),
+        MarkDelete::NAME => replied(commands::mark_delete(archivist, payload).await),
+        BindUpdateBody::NAME => replied(
+            commands::update_body(archivist, channel, payload)
+                .await
+                .map(|()| BindBodyUpdated {}),
+        ),
+        MarkArchive::NAME => replied(commands::mark_archive(archivist, payload).await),
+        MarkUnarchive::NAME => replied(commands::mark_unarchive(archivist, payload).await),
+        MarkUpdateEntityTypes::NAME => {
+            replied(commands::mark_update_entity_types(archivist, payload).await)
+        }
+        FrameAddEntityType::NAME => {
+            replied(commands::frame_add_entity_type(archivist, payload).await)
+        }
+        FrameAddTagSchema::NAME => {
+            replied(commands::frame_add_tag_schema(archivist, payload).await)
+        }
+        BrowseResourceRequested::NAME => replied(browse::resource(archivist, payload).await),
+        BrowseResourcesRequested::NAME => replied(browse::resources(archivist, payload).await),
+        BrowseAnnotationRequested::NAME => replied(browse::annotation(archivist, payload).await),
+        BrowseAnnotationHistoryRequested::NAME => {
+            replied(browse::annotation_history(archivist, payload).await)
+        }
+        BrowseEventsRequested::NAME => replied(browse::events(archivist, payload).await),
+        BrowseEntityTypesRequested::NAME => replied(browse::entity_types(archivist, payload).await),
+        BrowseTagSchemasRequested::NAME => replied(browse::tag_schemas(archivist, payload).await),
+        BrowseEnginesRequested::NAME => replied(browse::engines(archivist, payload).await),
+        BrowseProfilesRequested::NAME => replied(browse::profiles(archivist, payload).await),
+        BrowseKbRequested::NAME => replied(browse::knowledge_base(archivist, payload).await),
         _ => return None,
     };
     Some(match answered {
-        // The replies that carry nothing are the empty object; the rest
-        // carry what was answered as their `response`.
-        Ok(response) if response.as_object().is_some_and(Object::is_empty) => Reply {
+        Ok(payload) => Reply {
             channel: operation.result,
-            payload: json!({}),
-        },
-        Ok(response) => Reply {
-            channel: operation.result,
-            payload: json!({ "response": response }),
+            payload,
         },
         Err(refusal) => Reply {
             channel: operation.failure,
@@ -209,11 +230,17 @@ fn unsent(channel: &str, request: &Object, replied: &str, why: &str) -> Option<R
     }
     let message = format!("The answer could not be sent: {why}");
     let payload = match channel {
-        BrowseDirectoryRequested::NAME => json!({
-            "path": request.get("path").and_then(Value::as_str).unwrap_or_default(),
-            "message": message,
+        BrowseDirectoryRequested::NAME => payload_of(&BrowseDirectoryFailed {
+            code: None,
+            message,
+            details: None,
+            path: request
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         }),
-        _ => json!({ "message": message }),
+        _ => payload_of(&CommandError::new(message)),
     };
     Some(Reply {
         channel: operation.failure,
@@ -247,7 +274,9 @@ async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) 
         };
         let channel = reply.channel;
         let largest = archivist.largest_bus_message;
-        let bytes = reply.payload.to_string().len();
+        let bytes = xynolog::json_number::to_string(&reply.payload)
+            .expect("a JSON value holds only finite numbers")
+            .len();
         // The gateway refuses a frame larger than this, so it is not sent.
         let why = if bytes > largest {
             format!("it is {bytes} bytes, and a bus message may be {largest}")
@@ -338,9 +367,7 @@ pub fn publish_facts(
                 .get("resourceId")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let scope = resource
-                .as_deref()
-                .and_then(|id| serde_json::from_value(json!(id)).ok());
+            let scope = resource.as_deref().and_then(|id| ResourceId::new(id).ok());
             let unscoped = transport.emit(&kind, event.clone(), Envelope::default());
             let outcomes = match scope {
                 Some(scope) => {

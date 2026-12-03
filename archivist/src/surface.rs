@@ -2,7 +2,7 @@
 //! resource's content, description and anchored text, and the upload that
 //! stores content and records it.
 
-use crate::archivist::{Archivist, Refusal, locked, primary_representation, text};
+use crate::archivist::{Archivist, Refusal, locked, primary_representation, read_as, text};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -10,6 +10,7 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Query, Reque
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -18,6 +19,12 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
+use xynolog::types::{
+    AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries, ArchivistEventsResponse,
+    ArchivistHealth, ArchivistHealthActorsItem, ArchivistStream, ArchivistStreamsResponse,
+    CreateResourceResponse, ErrorResponse, RepresentationNotFound, RepresentationNotFoundCode,
+    ResourceId,
+};
 use xynolog_archivist_record::{Object, ids};
 use xynolog_http_service::{IssuerVerifier, bearer_token};
 use xynolog_observability::logging;
@@ -107,8 +114,10 @@ impl Limits {
 
 type Shared = State<Arc<Surface>>;
 
-fn json_reply(status: StatusCode, body: Value) -> Response {
-    let mut response = (status, body.to_string()).into_response();
+fn json_reply(status: StatusCode, body: &impl Serialize) -> Response {
+    let body = xynolog::json_number::to_string(body)
+        .expect("a reply of the Archivist's API types is JSON, its numbers finite");
+    let mut response = (status, body).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
@@ -117,7 +126,15 @@ fn json_reply(status: StatusCode, body: Value) -> Response {
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
-    json_reply(status, json!({ "error": message }))
+    json_reply(
+        status,
+        &ErrorResponse {
+            error: message.to_owned(),
+            code: None,
+            hint: None,
+            details: None,
+        },
+    )
 }
 
 /// The refusal of a caller that is not a service of this knowledge base: a
@@ -151,7 +168,11 @@ async fn refusal(surface: &Surface, headers: &HeaderMap) -> Option<Response> {
 async fn health() -> Response {
     json_reply(
         StatusCode::OK,
-        json!({ "status": "ok", "actors": ["stower", "browser", "cloneTokenManager"] }),
+        &ArchivistHealth::new(vec![
+            ArchivistHealthActorsItem::Stower,
+            ArchivistHealthActorsItem::Browser,
+            ArchivistHealthActorsItem::CloneTokenManager,
+        ]),
     )
 }
 
@@ -179,14 +200,20 @@ async fn events(
             "resourceId path segment and integer fromSequence >= 1 are required",
         );
     };
-    match surface
+    let read = surface
         .archivist
         .events_from(&resource_id, from, surface.limits.events)
-    {
-        Ok((events, last)) => json_reply(
-            StatusCode::OK,
-            json!({ "events": events, "lastSequence": last }),
-        ),
+        .and_then(|(events, last_sequence)| {
+            Ok(ArchivistEventsResponse {
+                events: events
+                    .into_iter()
+                    .map(|event| read_as(Value::Object(event), "a stored event"))
+                    .collect::<Result<_, _>>()?,
+                last_sequence,
+            })
+        });
+    match read {
+        Ok(answer) => json_reply(StatusCode::OK, &answer),
         Err(refusal) => {
             logging::error(
                 "Event read failed",
@@ -201,14 +228,21 @@ async fn streams(State(surface): Shared, headers: HeaderMap) -> Response {
     if let Some(refusal) = refusal(&surface, &headers).await {
         return refusal;
     }
-    match surface.archivist.streams() {
-        Ok(streams) => {
-            let listed: Vec<Value> = streams
+    let listed = surface.archivist.streams().and_then(|streams| {
+        Ok(ArchivistStreamsResponse {
+            streams: streams
                 .into_iter()
-                .map(|(stream, last)| json!({ "resourceId": stream, "lastSequence": last }))
-                .collect();
-            json_reply(StatusCode::OK, json!({ "streams": listed }))
-        }
+                .map(|(stream, last_sequence)| {
+                    Ok(ArchivistStream {
+                        resource_id: ResourceId::new(stream)?,
+                        last_sequence,
+                    })
+                })
+                .collect::<Result<_, Refusal>>()?,
+        })
+    });
+    match listed {
+        Ok(listed) => json_reply(StatusCode::OK, &listed),
         Err(refusal) => {
             logging::error(
                 "Stream listing failed",
@@ -234,14 +268,26 @@ async fn content(
     let Some(view) = view else {
         return json_reply(
             StatusCode::NOT_FOUND,
-            json!({ "error": format!("Resource not found: {resource_id}"), "code": "resource" }),
+            &RepresentationNotFound {
+                error: format!("Resource not found: {resource_id}"),
+                code: RepresentationNotFoundCode::Resource,
+                hint: None,
+                details: None,
+            },
         );
     };
     let representation = primary_representation(&view);
     let Some(uri) = representation.and_then(|r| text(r, "storageUri")) else {
         return json_reply(
             StatusCode::NOT_FOUND,
-            json!({ "error": format!("Resource representation not found: no storageUri for {resource_id}"), "code": "representation" }),
+            &RepresentationNotFound {
+                error: format!(
+                    "Resource representation not found: no storageUri for {resource_id}"
+                ),
+                code: RepresentationNotFoundCode::Representation,
+                hint: None,
+                details: None,
+            },
         );
     };
     let media_type = representation
@@ -293,7 +339,7 @@ async fn described(
     };
     match graph {
         Ok(Some(graph)) => {
-            let mut response = (StatusCode::OK, graph.to_string()).into_response();
+            let mut response = json_reply(StatusCode::OK, &graph);
             response.headers_mut().insert(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/ld+json; charset=utf-8"),
@@ -318,7 +364,7 @@ async fn annotations(
         false => Ok(None),
     };
     match held {
-        Ok(Some(held)) => json_reply(StatusCode::OK, held),
+        Ok(Some(held)) => json_reply(StatusCode::OK, &held),
         Ok(None) => error(StatusCode::NOT_FOUND, "Resource not found"),
         Err(refusal) => {
             logging::error(
@@ -341,12 +387,17 @@ async fn anchored_text(
     // An absence is an answer here, never a 404: an id the record cannot
     // hold is as unknown as one it does not.
     if !ids::is_safe(&resource_id) {
-        return json_reply(StatusCode::OK, json!({ "kind": "unknown" }));
+        return json_reply(
+            StatusCode::OK,
+            &AnchoredTextAbsent {
+                kind: AnchoredTextAbsentKind::Unknown,
+            },
+        );
     }
     match anchored::anchored_text(&surface.archivist, &resource_id, surface.limits.settle_wait)
         .await
     {
-        Ok(answer) => json_reply(StatusCode::OK, Value::Object(answer)),
+        Ok(answer) => json_reply(StatusCode::OK, &answer),
         Err(refusal) => {
             logging::error(
                 "Anchored-text read failed",
@@ -366,9 +417,10 @@ fn bad(message: impl AsRef<str>) -> Response {
 
 /// The id of the resource `principal`'s upload under `key` records. The
 /// resource is the Archivist's memory of the key, for as long as it is held.
-fn keyed_id(principal: &str, key: &str) -> String {
+fn keyed_id(principal: &str, key: &str) -> ResourceId {
     let named = serde_json::to_vec(&[principal, key]).expect("two strings serialize");
-    content::checksum(&named)[..32].to_owned()
+    ResourceId::new(&content::checksum(&named)[..32])
+        .expect("32 hexadecimal digits are a ResourceId")
 }
 
 /// The command an upload's fields make: a copy when they carry a clone
@@ -551,7 +603,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
     }
     .await;
     match made_by_this_upload {
-        Ok(true) => json_reply(StatusCode::OK, json!({ "resourceId": resource_id })),
+        Ok(true) => json_reply(StatusCode::OK, &CreateResourceResponse { resource_id }),
         Ok(false) => error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "This Idempotency-Key names a resource recorded from other fields or other bytes",
@@ -680,9 +732,7 @@ async fn stored_anchored_text(
         return error(StatusCode::NOT_FOUND, "Resource not found");
     }
     match anchored::stored(&surface.archivist, &resource_id, &checksum) {
-        Ok(anchored::Checked::Done(Some(entry))) => {
-            json_reply(StatusCode::OK, Value::Object(entry))
-        }
+        Ok(anchored::Checked::Done(Some(entry))) => json_reply(StatusCode::OK, &entry),
         Ok(anchored::Checked::Done(None)) => {
             error(StatusCode::NOT_FOUND, "No entry is stored for this content")
         }
@@ -703,7 +753,7 @@ async fn anchored_text_keys(State(surface): Shared, headers: HeaderMap) -> Respo
         return refusal;
     }
     match anchored::keys(&surface.archivist) {
-        Ok(checksums) => json_reply(StatusCode::OK, json!({ "checksums": checksums })),
+        Ok(checksums) => json_reply(StatusCode::OK, &AnchoredTextEntries { checksums }),
         Err(refusal) => {
             logging::error(
                 "Anchored-text keys not listed",

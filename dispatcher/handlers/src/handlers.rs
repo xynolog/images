@@ -13,14 +13,14 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::channels::{
     Channel, JobAssign, JobCancel, JobCancelRequested, JobCheckpoint, JobClaim, JobComplete,
-    JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request,
+    JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request, Response,
 };
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::types::{
     BusFrame, CommandError, CommandErrorCode, Job, JobAssignCommand, JobCancelCommand,
-    JobCancelRequest, JobCheckpointCommand, JobClaimCommand, JobClaimedResult, JobCompleteCommand,
-    JobCreatedResult, JobCreatedResultResponse, JobFailCommand, JobId, JobProgress,
-    JobReportProgressCommand, JobResult, JobStatusRequest, JobStatusResponse,
+    JobCancelRequest, JobCancelResult, JobCheckpointCommand, JobClaimCommand, JobClaimedResult,
+    JobCompleteCommand, JobCreatedResult, JobCreatedResultResponse, JobFailCommand, JobId,
+    JobProgress, JobReportProgressCommand, JobResult, JobStatusRequest, JobStatusResponse,
     JobStatusResponseStatus, JobStatusResult, JobStoredProgress, JobStoredResult, MarkJobResult,
     YieldJobResult,
 };
@@ -301,21 +301,9 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     }
 
     async fn report_progress(&self, command: JobReportProgressCommand) {
-        let progress = match command.progress {
-            Some(progress) => progress,
-            None => match serde_json::from_value::<JobProgress>(
-                json!({ "percentage": command.percentage }),
-            ) {
-                Ok(progress) => progress,
-                Err(error) => {
-                    logging::error(
-                        "A bare percentage that is not a progress report",
-                        fields(json!({ "jobId": command.job_id, "error": error.to_string() })),
-                    );
-                    return;
-                }
-            },
-        };
+        let progress = command
+            .progress
+            .unwrap_or_else(|| JobProgress::new(command.percentage));
         if let Err(error) = self
             .queue
             .record_progress(&command.job_id, JobStoredProgress::JobProgress(progress))
@@ -363,7 +351,9 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             let (channel, payload) = match cancelled {
                 Ok(cancelled) => (
                     <<JobCancelRequested as Request>::Result as Channel>::NAME,
-                    object(&json!({ "response": { "cancelled": cancelled } })),
+                    object(&Response {
+                        response: JobCancelResult { cancelled },
+                    }),
                 ),
                 Err(message) => (
                     <<JobCancelRequested as Request>::Failure as Channel>::NAME,

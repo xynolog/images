@@ -432,12 +432,16 @@ pub fn missing_credential(app: &App, headers: &HeaderMap) -> ApiError {
     }
     crate::metrics::record_unauthenticated(Unauthenticated::MissingToken);
     ApiError {
-        status: StatusCode::UNAUTHORIZED,
-        body: json!({
-            "error": "Unauthorized",
-            "hint": "Authentication required: send an `Authorization: Bearer <token>` header. A raw browser navigation to a protected resource is unauthenticated.",
-        }),
         headers: vec![(header::WWW_AUTHENTICATE, challenge(app, headers, false))],
+        ..ApiError::stating(
+            StatusCode::UNAUTHORIZED,
+            ErrorResponse {
+                error: "Unauthorized".to_owned(),
+                code: None,
+                hint: Some("Authentication required: send an `Authorization: Bearer <token>` header. A raw browser navigation to a protected resource is unauthenticated.".to_owned()),
+                details: None,
+            },
+        )
     }
 }
 
@@ -454,9 +458,8 @@ pub fn refused(
     }
     crate::metrics::record_unauthenticated(reason);
     ApiError {
-        status: StatusCode::UNAUTHORIZED,
-        body: json!({ "error": message }),
         headers: vec![(header::WWW_AUTHENTICATE, challenge(app, headers, true))],
+        ..ApiError::new(StatusCode::UNAUTHORIZED, message)
     }
 }
 
