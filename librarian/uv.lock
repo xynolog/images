@@ -2286,8 +2286,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.2.dev20261203213205+g6757fe9"
-source = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" }
+version = "0.8.2.dev20261203214647+g0af1237"
+source = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -2295,7 +2295,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl", hash = "sha256:52de2b9ad958d4e8e3444c02a8427a1176d2261f3697dbe1c15f7d5f3cff2cf6" },
+    { filename = "xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl", hash = "sha256:e6ffa0bac7f6e150711673f436bd36a27cb09a516f885361ed5558f15a2f9dc4" },
 ]
 
 [package.metadata]
@@ -2333,7 +2333,7 @@ requires-dist = [
     { name = "gremlinpython", marker = "extra == 'neptune'", specifier = ">=3.8,<4" },
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=6.4,<7" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" },
 ]
 provides-extras = ["janusgraph", "neo4j", "neptune"]
 
@@ -2388,7 +2388,7 @@ requires-dist = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "together", marker = "extra == 'together'", specifier = ">=2.40,<3" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" },
 ]
 provides-extras = ["anthropic", "google", "llamacpp", "openai", "together", "vllm"]
 
@@ -2460,7 +2460,7 @@ dev = [
 requires-dist = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" },
     { name = "xynolog-graph", editable = "../shared/python/graph" },
     { name = "xynolog-graph", extras = ["janusgraph"], marker = "extra == 'janusgraph'", editable = "../shared/python/graph" },
     { name = "xynolog-graph", extras = ["neo4j"], marker = "extra == 'neo4j'", editable = "../shared/python/graph" },
@@ -2507,7 +2507,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30,<2" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]
@@ -2532,7 +2532,7 @@ dependencies = [
 requires-dist = [
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203213205+g6757fe9-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]
