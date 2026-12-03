@@ -40,18 +40,15 @@ close.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
 from functools import partial
 from types import TracebackType
 from typing import Final, Self, final, override
 
-from pydantic import JsonValue
-from xynolog import telemetry
-from xynolog.bus import Bus, decoded
-from xynolog.channel import Channel
+from xynolog.bus import Bus, Heard, heard
+from xynolog.channel import Channel, Operation
 from xynolog.channels import SMELT_SETTLED, WEAVE_APPLIED
-from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.model import Response, WireModel
 from xynolog.operations import (
     GATHER_LIMITS_REQUESTED,
@@ -67,22 +64,19 @@ from xynolog.required import said
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame, FrameSink, Transport
 from xynolog.types import (
-    CommandError,
     ContextualSummaryResponse,
+    Delivered,
     Fault,
     FrameRefusal,
     GatherAnnotationComplete,
     GatherAnnotationRequest,
-    GatherFailed,
     GatherReferencedByRequest,
     GatherReferencedByResult,
     GatherResourceComplete,
-    GatherResourceFailed,
     GatherResourceRequest,
     GatherSummaryRequest,
     MatchResourcesRequest,
     MatchResourcesResult,
-    MatchSearchFailed,
     MatchSearchRequest,
     MatchSearchResult,
 )
@@ -114,39 +108,9 @@ def words_of(failure: BaseException) -> str:
     return f"{type(failure).__name__}: {failure}"
 
 
-def _annotation_named(payload: Mapping[str, JsonValue], member: str) -> AnnotationId | None:
-    """The annotation a payload names under `member`, where it names one."""
-    stated = payload.get(member)
-    return AnnotationId.parse(stated) if isinstance(stated, str) else None
-
-
-def _resource_named(payload: Mapping[str, JsonValue], member: str) -> ResourceId | None:
-    """The resource a payload names under `member`, where it names one."""
-    stated = payload.get(member)
-    return ResourceId.parse(stated) if isinstance(stated, str) else None
-
-
-def _search_unread(payload: Mapping[str, JsonValue], said: str) -> MatchSearchFailed | None:
-    """The failure of a reference search that could not be read: it names the reference, so it is none where no reference is named."""
-    reference = _annotation_named(payload, "referenceId")
-    return None if reference is None else MatchSearchFailed(reference_id=reference, message=said)
-
-
-def _gather_unread(payload: Mapping[str, JsonValue], said: str) -> GatherFailed | None:
-    """The failure of a gather around an annotation that could not be read: none where no annotation is named."""
-    annotation = _annotation_named(payload, "annotationId")
-    return None if annotation is None else GatherFailed(annotation_id=annotation, message=said)
-
-
-def _resource_gather_unread(payload: Mapping[str, JsonValue], said: str) -> GatherResourceFailed | None:
-    """The failure of a gather around a resource that could not be read: none where no resource is named."""
-    resource = _resource_named(payload, "resourceId")
-    return None if resource is None else GatherResourceFailed(resource_id=resource, message=said)
-
-
-def _command_unread(payload: Mapping[str, JsonValue], said: str) -> CommandError | None:
-    """The failure of a request that could not be read, where a failure names nothing of its request."""
-    return CommandError(message=said)
+def _fault_of(refused: FrameRefusal) -> str:
+    """What every SDK says of the fault a refusal names."""
+    return said(Fault(member=refused.member, reason=refused.reason))
 
 
 @final
@@ -282,31 +246,21 @@ class Librarian:
                 if decided is not None:
                     self._smelt.noted(decided.resource_id, decided.content_checksum, decided.outcome)
             case "gather:requested":
-                around = self._asked(frame, GATHER_REQUESTED.request, GATHER_REQUESTED.failure, _gather_unread)
-                if around is not None:
-                    self._lanes.put(f"{frame.channel} {around.resource_id}", partial(self._gather_annotation, frame, around))
-            case "gather:resource-requested":
-                whole = self._asked(frame, GATHER_RESOURCE_REQUESTED.request, GATHER_RESOURCE_REQUESTED.failure, _resource_gather_unread)
-                if whole is not None:
-                    self._lanes.put(f"{frame.channel} {whole.resource_id}", partial(self._gather_resource, frame, whole))
-            case "match:search-requested":
-                reference = self._asked(frame, MATCH_SEARCH_REQUESTED.request, MATCH_SEARCH_REQUESTED.failure, _search_unread)
-                if reference is not None:
-                    self._lanes.put(_SEARCHES, partial(self._search_references, frame, reference))
-            case "match:resources-requested":
-                text = self._asked(frame, MATCH_RESOURCES_REQUESTED.request, MATCH_RESOURCES_REQUESTED.failure, _command_unread)
-                if text is not None:
-                    self._beside(self._search_text(frame, text))
-            case "gather:referenced-by-requested":
-                referring = self._asked(
-                    frame, GATHER_REFERENCED_BY_REQUESTED.request, GATHER_REFERENCED_BY_REQUESTED.failure, _command_unread
+                self._take(
+                    GATHER_REQUESTED, frame, self._gathered_around_annotation, lambda around: f"{frame.channel} {around.resource_id}"
                 )
-                if referring is not None:
-                    self._beside(self._refer(frame, referring))
+            case "gather:resource-requested":
+                self._take(
+                    GATHER_RESOURCE_REQUESTED, frame, self._gathered_around_resource, lambda whole: f"{frame.channel} {whole.resource_id}"
+                )
+            case "match:search-requested":
+                self._take(MATCH_SEARCH_REQUESTED, frame, self._references_found, lambda _: _SEARCHES)
+            case "match:resources-requested":
+                self._take(MATCH_RESOURCES_REQUESTED, frame, self._text_found)
+            case "gather:referenced-by-requested":
+                self._take(GATHER_REFERENCED_BY_REQUESTED, frame, self._referring)
             case "gather:summary-requested":
-                passage = self._asked(frame, GATHER_SUMMARY_REQUESTED.request, GATHER_SUMMARY_REQUESTED.failure, _command_unread)
-                if passage is not None:
-                    self._beside(self._summarize(frame, passage))
+                self._take(GATHER_SUMMARY_REQUESTED, frame, self._summarized)
             case _:
                 # The two limits requests among them, whose answerer listens for them itself, and the replies to what
                 # the record and the profiles are asked.
@@ -314,35 +268,35 @@ class Librarian:
 
     def _signalled[P: WireModel](self, frame: Frame, channel: Channel[P]) -> P | None:
         """A signal's payload as its channel types it. Nothing for one that is not its channel's, which is logged and passed by."""
-        read = decoded(channel, frame.payload)
-        if isinstance(read, Fault):
-            LOG.error("A signal that is not its channel's was passed by", extra={"channel": frame.channel, "fault": said(read)})
-            return None
-        return read
+        match heard(channel, frame):
+            case Delivered(payload=payload):
+                return payload
+            case FrameRefusal() as refused:
+                LOG.error("A signal that is not its channel's was passed by", extra={"channel": frame.channel, "fault": _fault_of(refused)})
+                return None
 
-    def _asked[Q: WireModel, F: WireModel](
-        self, frame: Frame, request: Channel[Q], failure: Channel[F], unread_as: Callable[[Mapping[str, JsonValue], str], F | None]
-    ) -> Q | None:
-        """A request's payload as its channel types it.
+    def _take[Q: WireModel, R: WireModel, F: WireModel](
+        self, operation: Operation[Q, R, F], frame: Frame, handle: Callable[[Q], Awaitable[R]], lane: Callable[[Q], str] | None = None
+    ) -> None:
+        """Take a request of `operation`: it is answered in its lane, where `lane` names one, or else beside whatever else is in hand.
 
-        Nothing for one that is not its channel's. It is logged, and where
-        it has a correlation id and states what its failure names, it is
-        answered on its failure channel. The failure says its first fault, as
-        every SDK says it, and nothing of what it held.
+        One that is not its channel's is logged, and answered beside
+        everything else: as failed, where it has a correlation id and states
+        what its failure names.
         """
-        read = decoded(request, frame.payload)
-        if not isinstance(read, Fault):
-            return read
-        fault = said(read)
-        LOG.error(
-            "A request that is not its channel's was not handled",
-            extra={"channel": frame.channel, "correlationId": frame.correlation_id, "fault": fault},
-        )
-        refused = f"The request on {frame.channel} is not what that channel carries: {fault}"
-        refusal = None if frame.correlation_id is None else unread_as(frame.payload, refused)
-        if refusal is not None:
-            self._beside(self._say(failure, refusal, frame.correlation_id))
-        return None
+        asked = heard(operation.request, frame)
+        answer = partial(self._answer, operation, asked, handle)
+        match asked:
+            case FrameRefusal():
+                LOG.error(
+                    "A request that is not its channel's was not handled",
+                    extra={"channel": frame.channel, "correlationId": frame.correlation_id, "fault": _fault_of(asked)},
+                )
+                self._beside(answer())
+            case Delivered(payload=request) if lane is not None:
+                self._lanes.put(lane(request), answer)
+            case Delivered():
+                self._beside(answer())
 
     def _beside(self, work: Coroutine[None, None, None]) -> None:
         """Begin a piece of work beside whatever else is in hand. The Librarian keeps it until it is done, and gives it up when it stops."""
@@ -352,148 +306,99 @@ class Librarian:
 
     # ── Answering ──────────────────────────────────────────────────────
 
-    async def _answer[R: WireModel, F: WireModel](
-        self, frame: Frame, result: Channel[R], failure: Channel[F], handle: Callable[[], Awaitable[R]], failed: Callable[[str], F]
+    async def _answer[Q: WireModel, R: WireModel, F: WireModel](
+        self, operation: Operation[Q, R, F], asked: Heard[Q], handle: Callable[[Q], Awaitable[R]]
     ) -> None:
-        """Handle one request, and answer it: on `result` with what `handle` answers, or on `failure` with what it raised.
+        """Answer one request as `Bus.answer` answers one: on its result channel with what `handle` answers, or on its failure channel.
 
-        It is handled in the trace its frame was sent under. It raises
-        nothing but its being cancelled: what handling a request failed
-        with is that request's answer, and no other request's.
+        What handling it raised is logged, and is that request's answer and
+        no other's. An answer that cannot be sent is logged, and ends
+        nothing: whoever asked is left to the end of its own wait, and the
+        lane it was answered in goes on to its next.
         """
-        with telemetry.continuing(frame.trace):
+
+        async def handled(request: Delivered[Q]) -> R:
             try:
-                reply = await handle()
+                return await handle(request.payload)
             except Exception as raised:
                 LOG.error(
                     "A request failed, and is answered on its failure channel",
-                    extra={"channel": frame.channel, "correlationId": frame.correlation_id, "error": words_of(raised)},
+                    extra={"channel": operation.request.name, "correlationId": request.correlation_id, "error": words_of(raised)},
                 )
-                await self._say(failure, failed(str(raised)), frame.correlation_id)
-                return
-            await self._say(result, reply, frame.correlation_id)
+                raise
 
-    async def _say[P: WireModel](self, channel: Channel[P], payload: P, correlation_id: str | None) -> None:
-        """Send a reply, under the correlation id of its request.
-
-        One that cannot be sent is logged, and ends nothing: whoever asked
-        is left to the end of its own wait.
-        """
         try:
-            await self._bus.emit(channel, payload, correlation_id=correlation_id)
+            await self._bus.answer(operation, asked, handled)
         except Exception as unsent:
             LOG.error(
-                "A reply could not be sent", extra={"channel": channel.name, "correlationId": correlation_id, "error": words_of(unsent)}
+                "A reply could not be sent",
+                extra={"channel": operation.request.name, "correlationId": asked.correlation_id, "error": words_of(unsent)},
             )
 
-    async def _gather_annotation(self, frame: Frame, request: GatherAnnotationRequest) -> None:
-        """Answer a `gather:requested`: the context gathered around an annotation, with the annotation it was asked for."""
+    async def _gathered_around_annotation(self, request: GatherAnnotationRequest) -> GatherAnnotationComplete:
+        """What answers a `gather:requested`: the context gathered around an annotation, with the annotation it was asked for."""
+        context = await gather_annotation(
+            request,
+            record=self._record,
+            content=self._content,
+            anchored=self._anchored,
+            graph=self._graph,
+            vectors=self._vectors,
+            weave=self._weave,
+            embedding=self._embedding,
+            inference=self._gatherer,
+            degraded=self._degraded,
+        )
+        return GatherAnnotationComplete(annotation_id=request.annotation_id, response=context)
 
-        async def gathered() -> GatherAnnotationComplete:
-            context = await gather_annotation(
-                request,
-                record=self._record,
-                content=self._content,
-                anchored=self._anchored,
-                graph=self._graph,
-                vectors=self._vectors,
-                weave=self._weave,
-                embedding=self._embedding,
-                inference=self._gatherer,
-                degraded=self._degraded,
-            )
-            return GatherAnnotationComplete(annotation_id=request.annotation_id, response=context)
+    async def _gathered_around_resource(self, request: GatherResourceRequest) -> GatherResourceComplete:
+        """What answers a `gather:resource-requested`: the context gathered around a resource, with the resource it was asked for."""
+        context = await gather_resource(
+            request,
+            record=self._record,
+            content=self._content,
+            anchored=self._anchored,
+            graph=self._graph,
+            vectors=self._vectors,
+            weave=self._weave,
+            smelt=self._smelt,
+            inference=self._gatherer,
+            degraded=self._degraded,
+            settle_within=self._settle_within,
+        )
+        return GatherResourceComplete(resource_id=request.resource_id, response=context)
 
-        def failed(said: str) -> GatherFailed:
-            return GatherFailed(annotation_id=request.annotation_id, message=said)
+    async def _references_found(self, request: MatchSearchRequest) -> MatchSearchResult:
+        """What answers a `match:search-requested`: the candidates of a reference, by score."""
+        return await search_references(
+            request,
+            graph=self._graph,
+            record=self._record,
+            vectors=self._vectors,
+            embedding=self._embedding,
+            inference=self._matcher,
+            profiles=self._profiles,
+            now=self._now,
+        )
 
-        await self._answer(frame, GATHER_REQUESTED.result, GATHER_REQUESTED.failure, gathered, failed)
+    async def _text_found(self, request: MatchResourcesRequest) -> MatchResourcesResult:
+        """What answers a `match:resources-requested`: the page a text finds, its persons named."""
+        return await answer_text_search(
+            request,
+            graph=self._graph,
+            record=self._record,
+            vectors=self._vectors,
+            embedding=self._embedding,
+            semantic_floor=self._semantic_floor,
+            content=self._content,
+            profiles=self._profiles,
+        )
 
-    async def _gather_resource(self, frame: Frame, request: GatherResourceRequest) -> None:
-        """Answer a `gather:resource-requested`: the context gathered around a resource, with the resource it was asked for."""
+    async def _referring(self, request: GatherReferencedByRequest) -> GatherReferencedByResult:
+        """What answers a `gather:referenced-by-requested`: what refers to a resource."""
+        return await answer_referenced_by(request, graph=self._graph, record=self._record)
 
-        async def gathered() -> GatherResourceComplete:
-            context = await gather_resource(
-                request,
-                record=self._record,
-                content=self._content,
-                anchored=self._anchored,
-                graph=self._graph,
-                vectors=self._vectors,
-                weave=self._weave,
-                smelt=self._smelt,
-                inference=self._gatherer,
-                degraded=self._degraded,
-                settle_within=self._settle_within,
-            )
-            return GatherResourceComplete(resource_id=request.resource_id, response=context)
-
-        def failed(said: str) -> GatherResourceFailed:
-            return GatherResourceFailed(resource_id=request.resource_id, message=said)
-
-        await self._answer(frame, GATHER_RESOURCE_REQUESTED.result, GATHER_RESOURCE_REQUESTED.failure, gathered, failed)
-
-    async def _search_references(self, frame: Frame, request: MatchSearchRequest) -> None:
-        """Answer a `match:search-requested`: the candidates of a reference, by score. Its failure names the reference."""
-
-        async def searched() -> MatchSearchResult:
-            return await search_references(
-                request,
-                graph=self._graph,
-                record=self._record,
-                vectors=self._vectors,
-                embedding=self._embedding,
-                inference=self._matcher,
-                profiles=self._profiles,
-                now=self._now,
-            )
-
-        def failed(said: str) -> MatchSearchFailed:
-            return MatchSearchFailed(reference_id=request.reference_id, message=said)
-
-        await self._answer(frame, MATCH_SEARCH_REQUESTED.result, MATCH_SEARCH_REQUESTED.failure, searched, failed)
-
-    async def _search_text(self, frame: Frame, request: MatchResourcesRequest) -> None:
-        """Answer a `match:resources-requested`: the page a text finds, its persons named."""
-
-        async def searched() -> MatchResourcesResult:
-            return await answer_text_search(
-                request,
-                graph=self._graph,
-                record=self._record,
-                vectors=self._vectors,
-                embedding=self._embedding,
-                semantic_floor=self._semantic_floor,
-                content=self._content,
-                profiles=self._profiles,
-            )
-
-        def failed(said: str) -> CommandError:
-            return CommandError(message=said)
-
-        await self._answer(frame, MATCH_RESOURCES_REQUESTED.result, MATCH_RESOURCES_REQUESTED.failure, searched, failed)
-
-    async def _refer(self, frame: Frame, request: GatherReferencedByRequest) -> None:
-        """Answer a `gather:referenced-by-requested`: what refers to a resource."""
-
-        async def referred() -> GatherReferencedByResult:
-            return await answer_referenced_by(request, graph=self._graph, record=self._record)
-
-        def failed(said: str) -> CommandError:
-            return CommandError(message=said)
-
-        await self._answer(frame, GATHER_REFERENCED_BY_REQUESTED.result, GATHER_REFERENCED_BY_REQUESTED.failure, referred, failed)
-
-    async def _summarize(self, frame: Frame, request: GatherSummaryRequest) -> None:
-        """Answer a `gather:summary-requested`: what the Gatherer's model says of a passage where it stands."""
-
-        async def summarized() -> Response[ContextualSummaryResponse]:
-            summary = await summarize(
-                request, record=self._record, content=self._content, anchored=self._anchored, inference=self._gatherer
-            )
-            return Response[ContextualSummaryResponse](response=summary)
-
-        def failed(said: str) -> CommandError:
-            return CommandError(message=said)
-
-        await self._answer(frame, GATHER_SUMMARY_REQUESTED.result, GATHER_SUMMARY_REQUESTED.failure, summarized, failed)
+    async def _summarized(self, request: GatherSummaryRequest) -> Response[ContextualSummaryResponse]:
+        """What answers a `gather:summary-requested`: what the Gatherer's model says of a passage where it stands."""
+        summary = await summarize(request, record=self._record, content=self._content, anchored=self._anchored, inference=self._gatherer)
+        return Response[ContextualSummaryResponse](response=summary)

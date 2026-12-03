@@ -133,28 +133,15 @@ def test_a_prompt_is_the_text_the_table_gives_with_its_token_limit_and_its_tempe
     assert made(text(case["prompt"], "prompt"), thing(case["from"], "from")) == expected, text(case["why"], "why")
 
 
-# The table holds every cut where every count is the same. This holds what a cut counts.
-
-
-def stated(schema: JsonObject) -> JsonObject:
-    """A schema the table states, or names by its `$ref`: the one Protocol's file of that `$id` holds, less what names the file."""
-    if set(schema) != {"$ref"}:
-        return schema
-    ref = text(schema["$ref"], "$ref")
-    (found,) = [read(path) for path in SPEC.rglob(ref.rsplit("/", 1)[1])]
-    assert found["$id"] == ref
-    return {key: value for key, value in found.items() if key not in ("$schema", "$id")}
-
-
-def test_the_two_prompts_asked_for_elements_are_sent_with_the_schemas_the_table_states() -> None:
+def test_the_two_prompts_asked_for_elements_are_sent_with_the_elements_their_answer_formats_state() -> None:
     assert set(TABLE) == {"$comment", "elements", "cases"}
-    elements = thing(TABLE["elements"], "elements")
-    assert {name: stated(thing(schema, name)) for name, schema in elements.items()} == {
-        "score": SCORE_ELEMENT,
-        "reference-suggestions": SUGGESTION_ELEMENT,
-    }
+    rows = objects(read(SPEC / "librarian/answer-formats.json")["formats"], "the answer formats")
+    formats = {text(row["name"], "a format's name"): row["element"] for row in rows}
+    assert set(thing(TABLE["elements"], "elements")) == set(formats)
+    assert formats == {"score": SCORE_ELEMENT, "reference-suggestions": SUGGESTION_ELEMENT}
 
 
+# The table holds every cut where every count is the same. This holds what a cut counts.
 def test_a_cut_counts_code_points_and_splits_no_character() -> None:
     book = "\U0001f4d6"
     summary = resource_summary_prompt(name="Books", content=book * 2001, entity_types=[])
