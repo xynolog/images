@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol, final
 
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.types import InferenceProvider
 
 __all__ = [
@@ -141,7 +142,7 @@ class StructuredReadError(Exception):
     """
 
     def __init__(self, detail: str, stop_reason: str) -> None:
-        super().__init__(f"Structured response could not be read: {detail} (stop_reason: {stop_reason})")
+        super().__init__(service_texts.worker_messages_errors_unreadable(detail=detail, stop_reason=stop_reason))
         self.stop_reason = stop_reason
 
 
@@ -197,11 +198,12 @@ class ProviderWithheldError(Exception):
     Whatever the reply carried is no answer, and is not passed on: a caller
     that got it as text would keep a refusal as a document.
 
-    `reason` is the provider's own word for what it did, as it stated it.
+    The message is the driver's own. `reason` is the provider's own word for
+    what it did, as it stated it.
     """
 
-    def __init__(self, detail: str, reason: str) -> None:
-        super().__init__(f"The provider withheld its answer: {detail}")
+    def __init__(self, message: str, reason: str) -> None:
+        super().__init__(message)
         self.reason = reason
 
 

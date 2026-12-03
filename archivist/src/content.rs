@@ -5,6 +5,10 @@ use ring::digest::{Context, SHA256};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
+use xynolog::service_texts::{
+    archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_outside,
+    archivist_messages_refusals_storage_uri_scheme,
+};
 use xynolog_archivist_staging::Staging;
 
 pub struct Content {
@@ -35,18 +39,14 @@ impl Content {
     /// names a place outside the working tree, names none.
     pub fn resolve(&self, uri: &str) -> Result<PathBuf, String> {
         let Some(path) = uri.strip_prefix("file://") else {
-            return Err(format!(
-                "Invalid storage URI (must start with file://): {uri}"
-            ));
+            return Err(archivist_messages_refusals_storage_uri_scheme(uri));
         };
         let relative = Path::new(path.trim_start_matches('/'));
         if relative
             .components()
             .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
         {
-            return Err(format!(
-                "Invalid storage URI (must name a file inside the working tree): {uri}"
-            ));
+            return Err(archivist_messages_refusals_storage_uri_outside(uri));
         }
         Ok(self.root.join(relative))
     }
@@ -108,10 +108,10 @@ impl Content {
             && expected != checksum
         {
             let head = |checksum: &str| checksum.chars().take(8).collect::<String>();
-            return Err(format!(
-                "Checksum mismatch for {uri}: expected {}... but got {}...\nThe file on disk differs from the recorded checksum. Has it been modified since staging?",
-                head(expected),
-                head(&checksum)
+            return Err(archivist_messages_refusals_checksum_mismatch(
+                uri,
+                &head(expected),
+                &head(&checksum),
             ));
         }
         self.staging.stage(&self.resolve(uri)?);

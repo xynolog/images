@@ -21,6 +21,7 @@ from aio import run, turns
 from holding import EVERY_JOB, SOURCE, TEXT, Parties, answering, claimed, failed_at_its_claim, job, worked
 from pydantic import JsonValue
 from standing_in import GENERATOR
+from xynolog import service_texts
 from xynolog.errors import TransportError
 from xynolog.identifiers import ResourceId
 from xynolog.testing import ContentCall, GetAnchoredText, GetBinary, PutBinary
@@ -222,8 +223,8 @@ def test_a_resource_whose_description_states_no_representation_has_no_text_to_re
     assert parties.sequence() == ["job:start", "browse:resource-requested", "job:fail"]
     (failure,) = parties.sent("job:fail")
     assert (failure["failureClass"], failure["willRetry"]) == ("deterministic", False)
-    assert failure["error"] == (
-        f"Cannot run mark (highlighting) on resource {SOURCE}: media type 'unknown' has no extractable text to analyze"
+    assert failure["error"] == service_texts.worker_messages_errors_unextractable(
+        job=service_texts.worker_messages_job_mark(motivation="highlighting"), resource_id=SOURCE, media_type="unknown"
     )
     # No bytes were read.
     assert parties.content.calls == []
@@ -240,7 +241,7 @@ def test_a_tagging_job_handed_over_without_the_schema_the_dispatcher_resolves_fa
     assert parties.sequence() == ["job:start", "browse:resource-requested", "job:fail"]
     (failure,) = parties.sent("job:fail")
     assert (failure["error"], failure["failureClass"], failure["willRetry"]) == (
-        "No processor for job: mark (tagging)",
+        service_texts.worker_messages_errors_no_processor(job=service_texts.worker_messages_job_mark(motivation="tagging")),
         "deterministic",
         False,
     )

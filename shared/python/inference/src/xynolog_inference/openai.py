@@ -44,6 +44,7 @@ import time
 from typing import Final, Literal, final
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from xynolog import service_texts
 
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
@@ -306,14 +307,14 @@ class OpenAIInferenceClient:
                 "Empty response from OpenAI",
                 extra={"model": self.model_id, "stopReason": stop_reason, "outputTypes": [item.get("type") for item in _output(said)]},
             )
-            raise StructuredReadError("response is empty", stop_reason)
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
         return text, stop_reason
 
     def _withheld(self, started: float, counts: Counts, status: JsonValue, reason: str, detail: str) -> ProviderWithheldError:
         """The failure of a reply the provider withheld, for the provider's own word `reason`. It is counted and logged here."""
         self._record(started, "error", counts)
         LOG.error("The provider withheld its answer", extra={"model": self.model_id, "status": status, "reason": reason})
-        return ProviderWithheldError(detail, reason)
+        return ProviderWithheldError(f"The provider withheld its answer: {detail}", reason)
 
     def _failed(self, started: float, counts: Counts, error: JsonValue) -> ProviderWithheldError | RuntimeError:
         """The failure of a reply whose status is `failed`, by the code it states.

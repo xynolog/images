@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use xynolog::service_texts::gateway_messages_messages_plane_unavailable;
 
 /// Routing facts that ride beside a payload, carried verbatim.
 pub type Meta = HashMap<String, String>;
@@ -88,10 +89,7 @@ pub struct Unavailable;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "The signal plane is unavailable: its broker is not connected"
-        )
+        f.write_str(&gateway_messages_messages_plane_unavailable())
     }
 }
 

@@ -10,6 +10,7 @@ from typing import Final
 
 import pytest
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.timing import HELD_JOB_STALL_MS
 from xynolog.types import KbIdentity, LibrarianConfig
 from xynolog_service.config import Refused
@@ -115,8 +116,8 @@ def test_a_settle_bound_that_with_the_wait_for_the_graph_is_not_under_the_held_j
 def test_a_settle_bound_that_is_no_number_above_zero_is_refused_by_the_schema(tmp_path: Path) -> None:
     for stated in (0, -1):
         said = refused(tmp_path, gather={"settleTimeoutMs": stated})
-        assert said.splitlines()[1:] == ["  gather.settleTimeoutMs: is not what the schema states"]
-    assert refused(tmp_path, gather={}).splitlines()[1:] == ["  Missing required property: settleTimeoutMs"]
+        assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_other(member="gather.settleTimeoutMs")]
+    assert refused(tmp_path, gather={}).splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="settleTimeoutMs")]
 
 
 def test_the_graph_databases_password_is_read_from_the_variable_the_document_names() -> None:

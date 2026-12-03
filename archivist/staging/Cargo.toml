@@ -8,6 +8,7 @@ description = "The Archivist's staging, as protocol/contract/ARCHIVIST.md states
 
 [dependencies]
 opentelemetry = { workspace = true, features = ["metrics"] }
+xynolog.workspace = true
 xynolog-observability.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["process", "fs", "sync", "time", "rt", "macros"] }

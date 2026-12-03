@@ -22,6 +22,7 @@ from aio import hurried, run, settle, soon
 from opentelemetry import trace
 from provider import HANG_UP, HOLD, Answer, Anthropic, Reply, model_info, refused, reply, saying
 from spec import JsonObject
+from xynolog import service_texts
 
 from xynolog_inference.anthropic import AnthropicInferenceClient
 from xynolog_inference.interface import (
@@ -90,9 +91,8 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
                 await client.limits()
             # A refused discovery is classed as a refused generation is, by its status: the library's failure is its cause.
             assert isinstance(unlearned.value.__cause__, anthropic.NotFoundError)
-            assert str(unlearned.value) == (
-                "Failed to discover model limits for 'claude-unknown' from the Models API: refused with status 404: "
-                + refusal_said(unlearned.value)
+            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
+                model="claude-unknown", status="404", said=refusal_said(unlearned.value)
             )
             assert "model: claude-unknown" in str(unlearned.value)
             assert unlearned.value.status == 404
@@ -109,8 +109,11 @@ def test_a_models_api_that_refuses_is_asked_three_times_in_all() -> None:
     async def scenario() -> None:
         async with Anthropic() as played:
             played.model = refused(500, "api_error", "the provider failed")
-            with pytest.raises(ProviderStatusError, match="Failed to discover model limits for 'claude-x'") as unlearned:
+            with pytest.raises(ProviderStatusError) as unlearned:
                 await driver(played).limits()
+            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
+                model="claude-x", status="500", said=refusal_said(unlearned.value)
+            )
             assert unlearned.value.status == 500
             assert len(played.retrievals) == 3
 
@@ -190,9 +193,8 @@ def test_a_structured_generation_whose_model_the_models_api_refuses_to_state_fai
             client = driver(played)
             with pytest.raises(ProviderStatusError) as unlearned:
                 await client.generate_structured("p", 100, 0, ELEMENT)
-            assert str(unlearned.value) == (
-                "Failed to discover model limits for 'claude-x' from the Models API: refused with status 404: "
-                + refusal_said(unlearned.value)
+            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
+                model="claude-x", status="404", said=refusal_said(unlearned.value)
             )
             assert "model: claude-x" in str(unlearned.value)
             assert unlearned.value.status == 404
@@ -412,7 +414,9 @@ def test_a_reply_with_nothing_in_it_is_a_failure_that_carries_the_stop_reason(
                 await generation()
             assert (empty.value.stop_reason, str(empty.value)) == (
                 "max_tokens",
-                "Structured response could not be read: response is empty (stop_reason: max_tokens)",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_empty(), stop_reason="max_tokens"
+                ),
             )
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
@@ -444,9 +448,9 @@ def test_a_reply_with_nothing_in_it_and_no_stop_reason_fails_with_the_stop_reaso
         (
             [{"type": "text", "text": '[{"exact":"Paris"}]'}],
             {"type": "refusal", "category": "cyber", "explanation": "This request could enable cyber harm."},
-            "The provider withheld its answer: refusal (cyber): This request could enable cyber harm.",
+            service_texts.worker_messages_errors_withheld(why=" (cyber): This request could enable cyber harm."),
         ),
-        ([], None, "The provider withheld its answer: refusal"),
+        ([], None, service_texts.worker_messages_errors_withheld(why="")),
     ],
     ids=["with what it had written, and why", "with nothing written, and no word of why"],
 )
@@ -621,9 +625,13 @@ def seconds_from_now(seconds: float) -> str:
     return email.utils.formatdate(time.time() + seconds, usegmt=True)
 
 
-def not_waited(header: str, stated: str) -> str:
-    """What a failure says, after the refusal itself, of a wait the provider stated and this driver does not wait."""
-    return f"; the provider said to wait ({header}: {stated}), which is longer than the 120 seconds this driver waits"
+def not_waited(refusal: str, header: str, stated: str) -> str:
+    """What a failure says of the refusal `refusal` and of the wait it stated, `stated` in `header`, which this driver does not wait."""
+    if header == "retry-after-ms":
+        said = service_texts.worker_messages_waits_milliseconds(milliseconds=stated)
+    else:
+        said = service_texts.worker_messages_waits_seconds(seconds=stated)
+    return service_texts.worker_messages_errors_wait_stated(failure=refusal, said=said)
 
 
 def refusal_said(failure: ProviderStatusError) -> str:
@@ -669,7 +677,8 @@ def test_a_wait_of_over_two_minutes_is_not_waited_and_the_request_is_not_made_ag
             # The refusal's own status, so it is classed as any refusal is: and what the provider said, with the wait it stated.
             assert refused.value.status == 429
             assert "the account is over its rate" in str(refused.value)
-            assert str(refused.value).endswith(not_waited(header, stated))
+            refusal = service_texts.worker_messages_errors_anthropic_refused(said=refusal_said(refused.value))
+            assert str(refused.value) == not_waited(refusal, header, stated)
             assert isinstance(refused.value.__cause__, anthropic.RateLimitError)
             assert len(played.generations) == 1
 
@@ -689,7 +698,8 @@ def test_a_date_the_provider_states_is_waited_for_when_it_is_within_two_minutes_
             with pytest.raises(ProviderStatusError) as refused:
                 await hurried(client.generate_text("p", 100, 0))
             assert refused.value.status == 429
-            assert str(refused.value).endswith(not_waited("retry-after", later))
+            refusal = service_texts.worker_messages_errors_anthropic_refused(said=refusal_said(refused.value))
+            assert str(refused.value) == not_waited(refusal, "retry-after", later)
             assert len(played.generations) == 3
 
     run(scenario())
@@ -716,11 +726,10 @@ def test_a_models_api_that_says_to_wait_over_two_minutes_is_asked_once_and_the_f
             played.model = told_to_wait(header, stated)
             with pytest.raises(ProviderStatusError) as unlearned:
                 await hurried(driver(played).limits())
-            assert str(unlearned.value) == (
-                "Failed to discover model limits for 'claude-x' from the Models API: refused with status 429: "
-                + refusal_said(unlearned.value)
-                + not_waited(header, stated)
+            refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
+                model="claude-x", status="429", said=refusal_said(unlearned.value)
             )
+            assert str(unlearned.value) == not_waited(refusal, header, stated)
             assert unlearned.value.status == 429
             assert len(played.retrievals) == 1
 
@@ -734,9 +743,8 @@ def test_a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_thre
             with pytest.raises(ProviderStatusError) as unlearned:
                 await hurried(driver(played).limits())
             # A wait that was waited is not spoken of: the failure is the refusal's alone.
-            assert str(unlearned.value) == (
-                "Failed to discover model limits for 'claude-x' from the Models API: refused with status 429: "
-                + refusal_said(unlearned.value)
+            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
+                model="claude-x", status="429", said=refusal_said(unlearned.value)
             )
             at = [asked.at for asked in played.asked]
             assert len(at) == 3

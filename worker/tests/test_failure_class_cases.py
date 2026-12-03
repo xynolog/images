@@ -10,6 +10,7 @@ from typing import Annotated, Final, Literal
 import pytest
 from pydantic import BaseModel, Field
 from spec import SPEC
+from xynolog import service_texts
 from xynolog.errors import TransportError
 from xynolog.retry import JOB, RetryFacts
 from xynolog.types import FailureClass
@@ -124,7 +125,8 @@ def test_every_status_is_classed_by_the_job_rule_and_by_no_second_list() -> None
 
 
 def test_a_failure_is_said_in_its_own_words_or_by_its_kind_where_it_has_none() -> None:
-    assert words_of(DeterministicJobError("No processor for job: mark (tagging)")) == "No processor for job: mark (tagging)"
+    said = service_texts.worker_messages_errors_no_processor(job=service_texts.worker_messages_job_mark(motivation="tagging"))
+    assert words_of(DeterministicJobError(said)) == said
     assert words_of(TransportError.of_status("/bus/emit 503: not now", 503, None)) == "/bus/emit 503: not now"
     # A failure raised with nothing to say is still said: by what it is.
     assert words_of(TimeoutError()) == "TimeoutError"

@@ -8,7 +8,9 @@ the Smelter asks its knowledge base on, and its being told to stop while it
 asks.
 """
 
+import errno
 import json
+import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -17,6 +19,7 @@ from typing import Final, Self, final
 
 import pytest
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.channels import PERSISTED_EVENT_TYPES
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
@@ -112,7 +115,7 @@ def test_its_stream_names_every_event_of_the_record_the_command_it_answers_and_t
 
 
 def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> None:
-    said = "The smelter's configuration document is not named: start it with --config <path>"
+    said = service_texts.service_environment_boot_refusals_refusals_unnamed(service="smelter")
     assert refusal([], ACCOUNT) == said
     assert refusal(["--config"], ACCOUNT) == said
     assert refusal(["--config", "--verbose"], ACCOUNT) == said
@@ -123,10 +126,17 @@ def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> No
 
 def test_a_document_that_cannot_be_read_or_is_no_json_is_refused_by_its_path(tmp_path: Path) -> None:
     missing = str(tmp_path / "nowhere.json")
-    assert refusal(["--config", missing], ACCOUNT).startswith(f"Cannot read the smelter's configuration document at {missing} (")
+    assert refusal(["--config", missing], ACCOUNT) == service_texts.service_environment_boot_refusals_refusals_unreadable(
+        service="smelter",
+        path=missing,
+        reason=str(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), missing)),
+        schema="SmelterConfig",
+    )
     path = tmp_path / "smelter.json"
     path.write_text("{ not json", encoding="utf-8")
-    assert refusal(["--config", str(path)], ACCOUNT).startswith(f"{path} is not JSON: ")
+    assert refusal(["--config", str(path)], ACCOUNT).startswith(
+        service_texts.service_environment_boot_refusals_refusals_not_json(path=str(path), reason="")
+    )
 
 
 def test_a_document_that_is_not_the_schemas_is_refused_naming_its_first_fault_and_no_value(tmp_path: Path) -> None:
@@ -138,9 +148,11 @@ def test_a_document_that_is_not_the_schemas_is_refused_naming_its_first_fault_an
     }
     path = written(tmp_path, document)
     said = refusal(["--config", path], ACCOUNT)
-    assert said.splitlines()[0] == f"{path} is not a smelter configuration document (SmelterConfig):"
+    assert said.startswith(
+        service_texts.service_environment_boot_refusals_refusals_invalid(path=path, service="smelter", schema="SmelterConfig", members="")
+    )
     # The first fault every SDK finds: the members the schema requires, in the order it states them, come first.
-    assert said.splitlines()[1:] == ["  Missing required property: pdfsAtOnce"]
+    assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="pdfsAtOnce")]
     # A key written where its variable's name belongs is never said back.
     assert "hunter2" not in said
 
@@ -182,16 +194,16 @@ def test_nothing_the_document_leaves_out_is_supplied_and_each_is_refused_by_name
     tmp_path: Path, document: dict[str, JsonValue], missing: str
 ) -> None:
     said = refusal(["--config", written(tmp_path, document)], ACCOUNT)
-    assert said.splitlines()[1:] == [f"  Missing required property: {missing}"]
+    assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member=missing)]
 
 
 def test_an_embedding_provider_or_an_index_of_no_stated_kind_is_refused_without_saying_what_was_written(tmp_path: Path) -> None:
     untold = written(tmp_path, {**DOCUMENT, "embedding": lacking(OLLAMA, "type")})
-    assert refusal(["--config", untold], ACCOUNT).splitlines()[1:] == ["  Missing required property: type"]
+    assert refusal(["--config", untold], ACCOUNT).splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="type")]
     # No kind's tag is the one it states, so it is read as the first kind, which has members it lacks.
     for part, lacked in (("embedding", "model"), ("vectors", "host")):
         said = refusal(["--config", written(tmp_path, {**DOCUMENT, part: {"type": "hunter2"}})], ACCOUNT)
-        assert said.splitlines()[1:] == [f"  Missing required property: {lacked}"]
+        assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member=lacked)]
         assert "hunter2" not in said
 
 
@@ -205,7 +217,9 @@ def test_an_index_held_in_the_smelters_own_memory_is_refused(tmp_path: Path) -> 
 def test_the_document_is_settled_before_the_account_the_account_before_the_providers_key_and_that_before_the_indexs_token(
     tmp_path: Path,
 ) -> None:
-    assert refusal(["--config", written(tmp_path, without("vectors"))], {}).endswith("  Missing required property: vectors")
+    assert refusal(["--config", written(tmp_path, without("vectors"))], {}).endswith(
+        service_texts.worker_messages_reasons_missing(member="vectors")
+    )
     keyed = written(tmp_path, {**DOCUMENT, "embedding": VOYAGE})
     assert refusal(["--config", keyed], {}) == (
         "XYNOLOG_OIDC_CLIENT_ID is not set in the smelter's environment: a smelter signs in as a service account"
@@ -251,8 +265,8 @@ def test_a_refusal_is_one_line_on_stderr_and_status_1_and_nothing_on_stdout(
 
     said = capsys.readouterr()
     assert said.out == ""
-    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the smelter's environment"
-    assert said.err == f"[fatal] {unset}: a smelter signs in as a service account\n"
+    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the smelter's environment: a smelter signs in as a service account"
+    assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unset)}\n"
 
 
 @final
@@ -373,10 +387,11 @@ def test_where_the_knowledge_base_says_it_is_another_it_refuses_naming_both_and_
     assert main() == 1
 
     assert knowledge_base.done == ["signed in", ASKED_ON, "asked browse:kb-requested", "closed"]
-    assert capsys.readouterr().err == (
-        "[fatal] The knowledge base at the gateway is did:web:example.github.io:other-kb, "
-        "and the document names did:web:example.github.io:example-kb\n"
+    said = (
+        "The knowledge base at the gateway is did:web:example.github.io:other-kb, "
+        "and the document names did:web:example.github.io:example-kb"
     )
+    assert capsys.readouterr().err == f"{service_texts.service_environment_boot_refusals_line(refusal=said)}\n"
 
 
 def test_told_to_stop_while_it_asks_it_exits_0_having_reached_no_index(

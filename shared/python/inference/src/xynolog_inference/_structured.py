@@ -4,6 +4,7 @@ import json
 from typing import NoReturn
 
 from pydantic import JsonValue
+from xynolog import service_texts
 
 from xynolog_inference.interface import StructuredReadError
 
@@ -37,7 +38,7 @@ def read_json(text: str, stop_reason: str) -> JsonValue:
     try:
         parsed: JsonValue = json.loads(text, parse_constant=_refuse)
     except ValueError as error:
-        raise StructuredReadError("response is not valid JSON", stop_reason) from error
+        raise StructuredReadError(service_texts.worker_messages_details_not_json(), stop_reason) from error
     return parsed
 
 
@@ -50,5 +51,5 @@ def read_array(text: str, stop_reason: str) -> list[JsonValue]:
     """
     parsed = read_json(text, stop_reason)
     if not isinstance(parsed, list):
-        raise StructuredReadError(f"parsed to {kind(parsed)}, not an array", stop_reason)
+        raise StructuredReadError(service_texts.worker_messages_details_not_array(kind=kind(parsed)), stop_reason)
     return parsed

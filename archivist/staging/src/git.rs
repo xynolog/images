@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::Instant;
+use xynolog::service_texts::archivist_messages_boot_not_a_checkout;
 use xynolog_observability::{logging, telemetry};
 
 /// git has no wait for the index lock (its lock timeouts cover refs, not the
@@ -192,10 +193,9 @@ impl Inner {
     }
 
     fn refusal(&self, why: &str) -> StagingError {
-        StagingError(format!(
-            "The knowledge base's project file says git.sync is true, and {} is not a git checkout ({why}). \
-             Make it one (git init), or set git.sync to false.",
-            self.root.display()
+        StagingError(archivist_messages_boot_not_a_checkout(
+            &self.root.display().to_string(),
+            why,
         ))
     }
 

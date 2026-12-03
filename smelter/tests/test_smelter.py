@@ -26,6 +26,7 @@ from aio import hurried, run
 from pydantic import JsonValue
 from rig import DIMENSIONS, AnnotationPoint, Held, Rig, checksum_of, drawn, scanned
 from spec import JsonObject
+from xynolog import service_texts
 from xynolog.errors import BusRequestError, TransportError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.transport import ConnectionState, Frame
@@ -2208,9 +2209,7 @@ def test_a_rebuild_that_could_not_do_every_resource_answers_that_it_failed_and_s
             assert rig.answered("smelt:rebuild-anchors-ok") == []
             (answer,) = rig.answered("smelt:rebuild-anchors-failed")
             assert answer.correlation_id == "c-1"
-            message = answer.payload["message"]
-            assert isinstance(message, str)
-            assert "1 of 2" in message
+            assert answer.payload["message"] == service_texts.smelter_messages_refusals_rebuild_incomplete(failed="1", total="2")
             # The one that could be done is done.
             assert await rig.store.list() == [checksum_of(PDF)]
 

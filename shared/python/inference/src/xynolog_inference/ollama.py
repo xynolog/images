@@ -6,10 +6,11 @@ from typing import Final, Literal, final
 
 import httpx
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from xynolog import service_texts
 
 from xynolog_inference._estimate import estimate_that_fits
 from xynolog_inference._log import LOG
-from xynolog_inference._once import Once, refused_discovery
+from xynolog_inference._once import Once
 from xynolog_inference._structured import read_array
 from xynolog_inference._telemetry import record
 from xynolog_inference._tokens import as_usage, count, read_counts
@@ -130,12 +131,15 @@ class OllamaInferenceClient:
         async with httpx.AsyncClient(timeout=_DISCOVERY_TIMEOUT, trust_env=False) as http:
             response = await http.post(f"{self._base_url}/api/show", json={"model": self.model_id})
         if not response.is_success:
-            raise refused_discovery(
-                f"Failed to discover model limits for '{self.model_id}' from Ollama's /api/show", response.status_code, response.text
+            raise ProviderStatusError(
+                service_texts.worker_messages_errors_ollama_limits_refused(
+                    model=self.model_id, status=str(response.status_code), said=response.text
+                ),
+                response.status_code,
             )
         context_tokens = _context_length(response.content)
         if context_tokens is None:
-            raise RuntimeError(f"/api/show reports no context length for '{self.model_id}'")
+            raise RuntimeError(service_texts.worker_messages_errors_no_context_length(model=self.model_id))
         # One window: what goes in and what comes out draw on the same context, and there is no
         # separate ceiling on what comes out. So the window is stated as both. Ollama takes a
         # temperature for every model it serves.
@@ -196,7 +200,10 @@ class OllamaInferenceClient:
         if not response.is_success:
             self._record(started, "error", None, None)
             LOG.error("Ollama API error", extra={"model": self.model_id, "status": response.status_code, "body": response.text})
-            raise ProviderStatusError(f"Ollama API error ({response.status_code}): {response.text}", response.status_code)
+            raise ProviderStatusError(
+                service_texts.worker_messages_errors_ollama_refused(status=str(response.status_code), body=response.text),
+                response.status_code,
+            )
 
         try:
             said = _OBJECT.validate_json(response.content)
@@ -224,7 +231,7 @@ class OllamaInferenceClient:
             )
             # Cut off before its first character is still cut off: the stop reason goes with the
             # failure, so that `max_tokens` is read as a budget too small and not as a mystery.
-            raise StructuredReadError("response is empty", stop_reason)
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
 
         self._record(started, "success", *counts)
         LOG.info("Text generation completed", extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason})

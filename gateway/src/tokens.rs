@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use xynolog::service_tables::gateway_media_token;
+use xynolog::service_texts::{gateway_media_token_claims_iss, gateway_media_token_claims_sub};
 use xynolog::types::{
     GatewayMediaTokenClaimsPurpose, GatewayMediaTokenHeader, GatewayMediaTokenHeaderAlg,
 };
@@ -76,10 +77,10 @@ enum Refusal {
 }
 
 #[derive(Serialize)]
-struct MediaToken<'a> {
+struct MediaToken {
     purpose: GatewayMediaTokenClaimsPurpose,
-    iss: &'a str,
-    sub: &'a str,
+    iss: String,
+    sub: String,
     iat: u64,
     exp: u64,
 }
@@ -125,8 +126,8 @@ impl KeyRing {
         let iat = now();
         self.sign(&MediaToken {
             purpose: self.purpose,
-            iss: &self.domain,
-            sub: resource_id,
+            iss: gateway_media_token_claims_iss(&self.domain),
+            sub: gateway_media_token_claims_sub(resource_id),
             iat,
             exp: iat.saturating_add(self.lifetime_seconds),
         })
@@ -164,10 +165,10 @@ impl KeyRing {
         if claim("purpose") != Some(self.purpose.as_str()) {
             return Err("Invalid media token".to_owned());
         }
-        if claim("iss") != Some(self.domain.as_str()) {
+        if claim("iss") != Some(gateway_media_token_claims_iss(&self.domain).as_str()) {
             return Err("Media token of another knowledge base".to_owned());
         }
-        if claim("sub") != Some(resource_id) {
+        if claim("sub") != Some(gateway_media_token_claims_sub(resource_id).as_str()) {
             return Err("Media token resource mismatch".to_owned());
         }
         Ok(())
@@ -223,7 +224,7 @@ mod tests {
         let token = keys
             .sign(&serde_json::json!({
                 "purpose": keys.purpose,
-                "sub": "r1",
+                "sub": gateway_media_token_claims_sub("r1"),
                 "iat": iat,
                 "exp": iat + keys.lifetime_seconds,
             }))

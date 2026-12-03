@@ -18,6 +18,12 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::{Channel, PrincipalProfile};
+use xynolog::service_texts::{
+    gateway_messages_failures_peer_unavailable, gateway_messages_messages_correlation_claimed,
+    gateway_messages_messages_correlation_without_client, gateway_messages_messages_emit_rate,
+    gateway_messages_messages_invalid_payload, gateway_messages_messages_unanswered_requests,
+    gateway_messages_messages_unknown_channel,
+};
 use xynolog::types::TraceCarrier;
 use xynolog::types::{
     BusEmitAccepted, BusEmitRequest, CommandError, CommandErrorCode, LimitRefusalCode,
@@ -93,7 +99,7 @@ pub async fn emit(
         return Err(ApiError::limited(
             StatusCode::TOO_MANY_REQUESTS,
             LimitRefusalCode::EmitRate,
-            "This principal's emits have used its bucket",
+            gateway_messages_messages_emit_rate(),
             retry_after,
         ));
     }
@@ -131,7 +137,9 @@ async fn carry_out(
     let client_id = client_id.filter(|c| !c.is_empty());
 
     let Some(schema) = spec().channel_schema(&channel) else {
-        return Err(ApiError::bad_request(format!("Unknown channel: {channel}")));
+        return Err(ApiError::bad_request(
+            gateway_messages_messages_unknown_channel(&channel),
+        ));
     };
     if let Some(schema) = schema {
         let candidate = Value::Object(payload.clone());
@@ -142,9 +150,9 @@ async fn carry_out(
                     json!({ "channel": channel, "scope": scope, "schemaName": schema, "errorMessage": problems }),
                 ),
             );
-            return Err(ApiError::bad_request(format!(
-                "Invalid payload for {channel}: {problems}"
-            )));
+            return Err(ApiError::bad_request(
+                gateway_messages_messages_invalid_payload(&channel, &problems),
+            ));
         }
     }
 
@@ -170,9 +178,9 @@ async fn carry_out(
     let mut claimed = None;
     if let (Some(_), Some(cid)) = (&operation, &correlation_id) {
         let Some(client) = &client_id else {
-            return Err(ApiError::bad_request(format!(
-                "clientId is required to emit {channel} with a correlationId"
-            )));
+            return Err(ApiError::bad_request(
+                gateway_messages_messages_correlation_without_client(&channel),
+            ));
         };
         match composition
             .ledger
@@ -188,7 +196,7 @@ async fn carry_out(
                 );
                 return Err(ApiError::new(
                     StatusCode::CONFLICT,
-                    format!("correlationId {cid} is already claimed"),
+                    gateway_messages_messages_correlation_claimed(cid),
                 ));
             }
             ClaimOutcome::AtCapacity { retry_after } => {
@@ -196,7 +204,7 @@ async fn carry_out(
                 return Err(ApiError::limited(
                     StatusCode::TOO_MANY_REQUESTS,
                     LimitRefusalCode::UnansweredRequests,
-                    format!("client has {max} unanswered requests; retry when one settles"),
+                    gateway_messages_messages_unanswered_requests(&max.to_string()),
                     retry_after,
                 ));
             }
@@ -286,9 +294,7 @@ async fn answer_unanswerable(
     )]
     let refusal: Map<String, Value> = serde_json::to_value(CommandError {
         code: Some(CommandErrorCode::PeerUnavailable),
-        message: format!(
-            "No subscriber for {channel}: the service that answers it is not connected"
-        ),
+        message: gateway_messages_failures_peer_unavailable(channel),
         details: None,
     })
     .and_then(serde_json::from_value)

@@ -10,10 +10,11 @@ use xynolog::channels::{
     MarkRemoved, MarkUnarchived, YieldCloned, YieldCreated, YieldMoved, YieldRepresentationAdded,
     YieldRepresentationRemoved, YieldUpdated,
 };
+use xynolog::service_texts::archivist_layout_view_path;
 
 /// The views of a knowledge base: one file per resource.
 pub struct Views {
-    resources_dir: PathBuf,
+    state_dir: PathBuf,
 }
 
 fn text<'a>(object: &'a Object, key: &str) -> Option<&'a str> {
@@ -357,18 +358,15 @@ pub fn build(resource_id: &str, events: &[Object]) -> Option<Object> {
 impl Views {
     pub fn new(state_dir: &Path) -> Views {
         Views {
-            resources_dir: state_dir.join("resources"),
+            state_dir: state_dir.to_path_buf(),
         }
     }
 
     pub fn path(&self, resource_id: &str) -> Result<PathBuf, RecordError> {
         let id = ids::safe(resource_id)?;
-        let (ab, cd) = shard_path(id);
         Ok(self
-            .resources_dir
-            .join(ab)
-            .join(cd)
-            .join(format!("{id}.json")))
+            .state_dir
+            .join(archivist_layout_view_path(&shard_path(id), id)))
     }
 
     /// A resource's view, or none: when there is no file, and when the file
@@ -389,7 +387,7 @@ impl Views {
     /// Every view file, with the resource it says it is of.
     pub fn all(&self) -> Vec<(PathBuf, Option<Object>)> {
         let mut found = Vec::new();
-        let mut pending = vec![self.resources_dir.clone()];
+        let mut pending = vec![self.state_dir.join("resources")];
         while let Some(dir) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;

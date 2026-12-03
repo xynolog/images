@@ -16,6 +16,10 @@ use xynolog::channels::{
     JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request, Response,
 };
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
+use xynolog::service_texts::{
+    dispatcher_messages_refusals_claim_without_user, dispatcher_messages_refusals_job_not_found,
+    dispatcher_messages_refusals_none_pending, dispatcher_messages_refusals_not_a_worker,
+};
 use xynolog::types::{
     BusFrame, CommandError, CommandErrorCode, Job, JobAssignCommand, JobCancelCommand,
     JobCancelRequest, JobCancelResult, JobCheckpointCommand, JobClaimCommand, JobClaimedResult,
@@ -191,7 +195,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             .is_some_and(|roles| roles.iter().any(|r| r == XYNOLOG_WORKER_ROLE));
         if !worker {
             return refused(
-                "job:claim refused: the caller is not a worker for this knowledge base".to_owned(),
+                dispatcher_messages_refusals_not_a_worker(),
                 Some(CommandErrorCode::Unauthorized),
             );
         }
@@ -199,17 +203,14 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             Ok(Claim::Claimed(job)) => job,
             Ok(Claim::Declined) => {
                 return refused(
-                    "No pending job matches the claim".to_owned(),
+                    dispatcher_messages_refusals_none_pending(),
                     Some(CommandErrorCode::NonePending),
                 );
             }
             Err(error) => return refused(error.0, None),
         };
         let Some(holder) = command._user_id else {
-            return refused(
-                "job:claim missing _userId (gateway injection)".to_owned(),
-                None,
-            );
+            return refused(dispatcher_messages_refusals_claim_without_user(), None);
         };
         let assignment = JobAssignCommand {
             _user_id: None,
@@ -434,7 +435,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             ),
             Ok(None) => reply(
                 <<JobStatusRequested as Request>::Failure as Channel>::NAME,
-                failure("Job not found", None),
+                failure(dispatcher_messages_refusals_job_not_found(), None),
             ),
             Err(error) => reply(
                 <<JobStatusRequested as Request>::Failure as Channel>::NAME,

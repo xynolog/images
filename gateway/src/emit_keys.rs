@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
+use xynolog::service_texts::gateway_messages_messages_idempotency_key_reused;
 use xynolog::timing::EMIT_TIMEOUT;
 use xynolog::types::BusEmitAccepted;
 use xynolog_observability::logging;
@@ -189,7 +190,7 @@ impl EmitKeys {
                 .map_err(|e| ApiError::internal("reading an emit's key", e))?;
             if entry.digest() != digest {
                 return Err(ApiError::unprocessable(
-                    "This Idempotency-Key was first sent with another body",
+                    gateway_messages_messages_idempotency_key_reused(),
                 ));
             }
             match entry {

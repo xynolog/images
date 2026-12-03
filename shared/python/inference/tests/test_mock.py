@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from aio import run
 from spec import JsonObject
+from xynolog import service_texts
 
 from xynolog_inference.interface import ElementSchema, InferenceLimits, InferenceResponse, StructuredReadError, StructuredResponse
 from xynolog_inference.mock import MockInferenceClient
@@ -91,10 +92,14 @@ def test_a_structured_call_reads_its_reply_as_a_driver_does_and_keeps_the_schema
         # A reply that is not a JSON array raises as a real driver's does: a test asks for the failure by queueing the shape.
         with pytest.raises(StructuredReadError) as cut_off:
             await client.generate_structured("p", 100, 0, element)
-        assert str(cut_off.value) == "Structured response could not be read: response is not valid JSON (stop_reason: max_tokens)"
+        assert str(cut_off.value) == service_texts.worker_messages_errors_unreadable(
+            detail=service_texts.worker_messages_details_not_json(), stop_reason="max_tokens"
+        )
         with pytest.raises(StructuredReadError) as not_an_array:
             await client.generate_structured("p", 100, 0, element)
-        assert str(not_an_array.value) == "Structured response could not be read: parsed to object, not an array (stop_reason: end_turn)"
+        assert str(not_an_array.value) == service_texts.worker_messages_errors_unreadable(
+            detail=service_texts.worker_messages_details_not_array(kind="object"), stop_reason="end_turn"
+        )
         assert recorded(client) == [("p", 100, 0, element)] * 3
 
     run(scenario())

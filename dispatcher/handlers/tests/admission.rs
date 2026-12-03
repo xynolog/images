@@ -7,6 +7,11 @@
 
 use serde_json::{Value, json};
 use xynolog::job_filter::job_matches_filter;
+use xynolog::service_texts::{
+    dispatcher_messages_refusals_entity_type_not_registered,
+    dispatcher_messages_refusals_tag_schema_not_registered,
+    dispatcher_messages_refusals_yield_parameter,
+};
 use xynolog::types::{JobFilter, JobParams, JobPending, TagSchema};
 use xynolog_dispatcher_handlers::admission::{Refusal, Vocabulary, admit, announcement};
 
@@ -159,7 +164,7 @@ async fn a_tagging_job_is_held_with_its_schema_beside_its_schema_id_and_announce
             json!({ "motivation": "tagging", "schemaId": "nope", "categories": ["Issue"] })
         ))
         .await,
-        "Tag schema not registered: nope"
+        dispatcher_messages_refusals_tag_schema_not_registered("nope")
     );
 }
 
@@ -191,7 +196,7 @@ async fn a_caller_states_nothing_the_dispatcher_adds_to_the_job_it_holds() {
         stated.insert(name.clone(), value);
         assert_eq!(
             refused(yielding(Value::Object(stated))).await,
-            format!("a yield job takes no parameter {name}")
+            dispatcher_messages_refusals_yield_parameter(&name)
         );
     }
 }
@@ -207,7 +212,7 @@ async fn a_linking_jobs_entity_types_are_the_knowledge_bases() {
             json!({ "motivation": "linking", "entityTypes": ["Person", "Unicorn", "Dragon"] })
         ))
         .await,
-        "Entity type not registered: Unicorn, Dragon"
+        dispatcher_messages_refusals_entity_type_not_registered("Unicorn, Dragon")
     );
 }
 
@@ -236,14 +241,14 @@ async fn a_yield_job_is_about_its_contexts_focus_and_is_announced_without_its_co
 async fn a_parameter_a_yield_job_does_not_take_is_refused_by_name() {
     assert_eq!(
         refused(yielding(json!({ "referenceId": "ann-1" }))).await,
-        "a yield job takes no parameter referenceId"
+        dispatcher_messages_refusals_yield_parameter("referenceId")
     );
     assert_eq!(
         refused(yielding(
             json!({ "resourceId": "res-caller", "schemaId": "irac" })
         ))
         .await,
-        "a yield job takes no parameter resourceId, schemaId"
+        dispatcher_messages_refusals_yield_parameter("resourceId, schemaId")
     );
     let beside = {
         let mut payload = yielding(json!({}));
@@ -254,7 +259,7 @@ async fn a_parameter_a_yield_job_does_not_take_is_refused_by_name() {
     assert!(message.contains("unknown field `resourceId`"), "{message}");
     assert_eq!(
         refused(yielding(json!({ "entityTypes": ["Unicorn"] }))).await,
-        "Entity type not registered: Unicorn"
+        dispatcher_messages_refusals_entity_type_not_registered("Unicorn")
     );
 }
 

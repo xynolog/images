@@ -17,6 +17,7 @@ from aio import run
 from pydantic import BaseModel, Field, JsonValue
 from spec import SPEC
 from standing_in import AskedToGenerate, Handed, compiler_stood_in, generation_stood_in, landing_stood_in, report
+from xynolog import service_texts
 from xynolog.identifiers import ResourceId
 from xynolog.timing import GENERATION_STALL_ASSUMED_TOKENS_COUNT
 from xynolog.types import GenerationJobParams
@@ -158,8 +159,8 @@ def test_a_format_the_registry_does_not_mark_generatable_is_refused_as_determini
         generate(handed, job({"outputMediaType": media_type}))
 
     assert classify_failure(refused.value) == "deterministic"
-    assert str(refused.value) == (
-        f"Unsupported outputMediaType for generation: {media_type}. Generation produces text/markdown or text/plain or application/pdf."
+    assert str(refused.value) == service_texts.worker_messages_errors_unsupported_output(
+        media_type=media_type, generatable="text/markdown or text/plain or application/pdf"
     )
     assert (asked, handed.told.reports) == ([], [])
 

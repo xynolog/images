@@ -11,6 +11,7 @@ two lives is answered at once.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -21,10 +22,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
+from xynolog import service_texts
+
 SUPERVISOR: Final = Path(__file__).resolve().parents[4] / "shared" / "supervise.sh"
 
 _LONGEST_WAIT: Final = 90.0
 """How long a test waits for a line it expects, in seconds: a crash-looping life here is eleven of them."""
+
+
+def a_life(line: str, name: str) -> bool:
+    """Whether `line` is the table's line for a start of `name`, at any time and after any count of rapid failures."""
+    line_of_a_life = re.escape(service_texts.service_telemetry_log_lines_supervisor_line(time="TIME", name=name, count="COUNT"))
+    return re.fullmatch(line_of_a_life.replace("TIME", r"\S+").replace("COUNT", r"\d+"), line) is not None
 
 
 class Supervised:
@@ -88,7 +97,7 @@ def test_a_child_that_dies_within_seconds_of_its_start_five_times_is_given_up_on
     try:
         assert supervised.ended() == 1
         supervised.when(lambda line: "gave up: 5 rapid failures" in line)
-        lives = supervised.said(lambda line: f"starting {supervised.name} (" in line)
+        lives = supervised.said(lambda line: a_life(line, supervised.name))
         assert len(lives) == 5
         assert supervised.said(lambda line: "gave up: 5 rapid failures" in line)
         # A refusal to boot is no crash loop: it is not waited out, and it is not called one.
@@ -109,7 +118,7 @@ def test_a_child_that_dies_within_a_minute_of_its_start_is_crash_looping_and_wai
         assert looping[1].endswith("deaths in a row within 60s of a start: 2; the next start is in 4s")
 
         # The first wait was two seconds: the second life began no sooner.
-        second_life = supervised.when(lambda line: f"starting {supervised.name} (" in line, count=2)
+        second_life = supervised.when(lambda line: a_life(line, supervised.name), count=2)
         assert second_life - first >= 1.5
 
         # A TERM in the wait after the second death is answered at once, not when the wait is over.
@@ -121,8 +130,8 @@ def test_a_child_that_dies_within_a_minute_of_its_start_is_crash_looping_and_wai
         assert second < told
 
         # The restart count counts the lives alone: no other line names the start of the service.
-        named = supervised.said(lambda line: f"starting {supervised.name}" in line)
-        assert all(f"starting {supervised.name} (rapid failures so far: " in line for line in named)
+        named = supervised.said(lambda line: service_texts.service_telemetry_log_lines_supervisor_counted(name=supervised.name) in line)
+        assert all(a_life(line, supervised.name) for line in named)
         assert len(named) == 2
     finally:
         supervised.close()

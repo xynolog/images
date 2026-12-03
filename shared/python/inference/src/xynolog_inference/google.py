@@ -153,6 +153,7 @@ from typing import Final, Literal, Protocol, assert_never, final
 
 import httpx
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from xynolog import service_texts
 
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
@@ -556,7 +557,7 @@ class GoogleInferenceClient:
                 "Empty response from Google",
                 extra={"model": self.model_id, "stopReason": stop_reason, "thoughtsTokens": _counted(said, "thoughtsTokenCount")},
             )
-            raise StructuredReadError("response is empty", stop_reason)
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
         return text, stop_reason
 
     def _withheld(
@@ -565,7 +566,7 @@ class GoogleInferenceClient:
         """The failure of a reply the provider withheld, for the provider's own word `reason`. It is counted and logged here."""
         self._record(started, "error", counts)
         LOG.error("The provider withheld its answer", extra={"model": self.model_id, "reason": reason, "blocked": blocked})
-        return ProviderWithheldError(detail, reason)
+        return ProviderWithheldError(f"The provider withheld its answer: {detail}", reason)
 
     @asynccontextmanager
     async def _library(self, bounds: httpx.Timeout) -> AsyncGenerator[Client, None]:

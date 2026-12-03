@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 use xynolog::identity;
+use xynolog::service_texts::service_environment_boot_refusals_line;
 use xynolog::types::GatewayConfig;
 use xynolog_core::config;
 use xynolog_http_service::{IssuerVerifier, KeyTimings};
@@ -66,7 +67,7 @@ pub fn main() -> i32 {
     match boot() {
         Ok(code) => code,
         Err(refusal) => {
-            eprintln!("{refusal}");
+            eprintln!("{}", service_environment_boot_refusals_line(&refusal));
             1
         }
     }
@@ -80,7 +81,7 @@ fn boot() -> Result<i32, String> {
         config::service_account(&crate::config::DOCUMENT).map_err(|e| e.to_string())?;
     logging::initialize(config.log_level, config.log_format);
     telemetry::initialize(
-        "xynolog-gateway",
+        crate::config::DOCUMENT.service,
         xynolog_core::spec::version(),
         Some(&identity::kb_did(&config.kb.domain)),
     )?;

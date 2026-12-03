@@ -8,7 +8,9 @@ the Weaver asks its knowledge base on, and its being told to stop while it
 asks.
 """
 
+import errno
 import json
+import os
 import signal
 import sys
 from collections.abc import Mapping, Sequence
@@ -17,6 +19,7 @@ from typing import Final, Self, final
 
 import pytest
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.channels import PERSISTED_EVENT_TYPES
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
@@ -83,7 +86,7 @@ def test_its_stream_names_every_event_of_the_record_the_command_it_answers_and_t
 
 
 def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> None:
-    said = "The weaver's configuration document is not named: start it with --config <path>"
+    said = service_texts.service_environment_boot_refusals_refusals_unnamed(service="weaver")
     assert refusal([], {**ACCOUNT, **PASSWORD}) == said
     assert refusal(["--config"], {**ACCOUNT, **PASSWORD}) == said
     assert refusal(["--config", "--verbose"], {**ACCOUNT, **PASSWORD}) == said
@@ -94,12 +97,17 @@ def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> No
 
 def test_a_document_that_cannot_be_read_or_is_no_json_is_refused_by_its_path(tmp_path: Path) -> None:
     missing = str(tmp_path / "nowhere.json")
-    assert refusal(["--config", missing], {**ACCOUNT, **PASSWORD}).startswith(
-        f"Cannot read the weaver's configuration document at {missing} ("
+    assert refusal(["--config", missing], {**ACCOUNT, **PASSWORD}) == service_texts.service_environment_boot_refusals_refusals_unreadable(
+        service="weaver",
+        path=missing,
+        reason=str(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), missing)),
+        schema="WeaverConfig",
     )
     path = tmp_path / "weaver.json"
     path.write_text("{ not json", encoding="utf-8")
-    assert refusal(["--config", str(path)], {**ACCOUNT, **PASSWORD}).startswith(f"{path} is not JSON: ")
+    assert refusal(["--config", str(path)], {**ACCOUNT, **PASSWORD}).startswith(
+        service_texts.service_environment_boot_refusals_refusals_not_json(path=str(path), reason="")
+    )
 
 
 def test_a_document_that_is_not_the_schemas_is_refused_naming_its_first_fault_and_no_value(tmp_path: Path) -> None:
@@ -111,9 +119,11 @@ def test_a_document_that_is_not_the_schemas_is_refused_naming_its_first_fault_an
     }
     path = written(tmp_path, document)
     said = refusal(["--config", path], {**ACCOUNT, **PASSWORD})
-    assert said.splitlines()[0] == f"{path} is not a weaver configuration document (WeaverConfig):"
+    assert said.startswith(
+        service_texts.service_environment_boot_refusals_refusals_invalid(path=path, service="weaver", schema="WeaverConfig", members="")
+    )
     # The first fault every SDK finds: the members the schema requires, in the order it states them, come first.
-    assert said.splitlines()[1:] == ["  Missing required property: cursorsPath"]
+    assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="cursorsPath")]
     # A password written where its variable's name belongs is never said back.
     assert "hunter2" not in said
 
@@ -122,7 +132,7 @@ def test_a_kind_of_graph_database_the_schema_does_not_name_is_refused_without_sa
     path = written(tmp_path, {**DOCUMENT, "graph": {"type": "hunter2"}})
     said = refusal(["--config", path], {**ACCOUNT, **PASSWORD})
     # No kind's tag is the one it states, so it is read as the first kind, which has members it lacks.
-    assert said.splitlines()[1:] == ["  Missing required property: uri"]
+    assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="uri")]
     assert "hunter2" not in said
 
 
@@ -134,7 +144,9 @@ def test_a_graph_held_in_the_weavers_own_memory_is_refused(tmp_path: Path) -> No
 
 
 def test_the_document_is_settled_before_the_account_and_the_account_before_the_password(tmp_path: Path) -> None:
-    assert refusal(["--config", written(tmp_path, without("graph"))], {}).endswith("  Missing required property: graph")
+    assert refusal(["--config", written(tmp_path, without("graph"))], {}).endswith(
+        service_texts.worker_messages_reasons_missing(member="graph")
+    )
     path = written(tmp_path)
     assert refusal(["--config", path], {}) == (
         "XYNOLOG_OIDC_CLIENT_ID is not set in the weaver's environment: a weaver signs in as a service account"
@@ -170,7 +182,8 @@ def test_a_refusal_is_one_line_on_stderr_and_status_1_and_nothing_on_stdout(
 
     said = capsys.readouterr()
     assert said.out == ""
-    assert said.err == "[fatal] XYNOLOG_OIDC_CLIENT_ID is not set in the weaver's environment: a weaver signs in as a service account\n"
+    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the weaver's environment: a weaver signs in as a service account"
+    assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unset)}\n"
 
 
 @final
@@ -283,10 +296,11 @@ def test_where_the_knowledge_base_says_it_is_another_it_refuses_naming_both_and_
     assert main() == 1
 
     assert knowledge_base.done == ["signed in", ASKED_ON, "asked browse:kb-requested", "closed"]
-    assert capsys.readouterr().err == (
-        "[fatal] The knowledge base at the gateway is did:web:example.github.io:other-kb, "
-        "and the document names did:web:example.github.io:example-kb\n"
+    said = (
+        "The knowledge base at the gateway is did:web:example.github.io:other-kb, "
+        "and the document names did:web:example.github.io:example-kb"
     )
+    assert capsys.readouterr().err == f"{service_texts.service_environment_boot_refusals_line(refusal=said)}\n"
 
 
 def test_told_to_stop_while_it_asks_it_exits_0_having_reached_no_graph(

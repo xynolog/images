@@ -33,7 +33,6 @@ fn every_key_is_filed_where_the_shared_table_says() {
         "the shard table has no cases: a gate that runs nothing passes on silence"
     );
     for case in table.cases {
-        let (ab, cd) = shard_path(&case.key);
-        assert_eq!(format!("{ab}/{cd}"), case.shard, "{}", case.why);
+        assert_eq!(shard_path(&case.key), case.shard, "{}", case.why);
     }
 }

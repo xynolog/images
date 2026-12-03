@@ -52,9 +52,10 @@ from dataclasses import dataclass
 from typing import Final, Literal, Protocol, final
 
 from pydantic import JsonValue, TypeAdapter
+from xynolog import service_texts
 
 from xynolog_inference._log import LOG
-from xynolog_inference._once import Once, refused_discovery
+from xynolog_inference._once import Once
 from xynolog_inference._structured import read_array
 from xynolog_inference._telemetry import record
 from xynolog_inference._tokens import Counts, as_usage, read_counts
@@ -179,15 +180,19 @@ def _wait_not_waited(headers: Mapping[str, str]) -> str | None:
     """
     in_milliseconds = headers.get("retry-after-ms")
     milliseconds = None if in_milliseconds is None else _number(in_milliseconds)
-    if milliseconds is not None:
-        return f"retry-after-ms: {in_milliseconds}" if milliseconds / 1000 > _LONGEST_STATED_WAIT else None
+    if in_milliseconds is not None and milliseconds is not None:
+        if milliseconds / 1000 > _LONGEST_STATED_WAIT:
+            return service_texts.worker_messages_waits_milliseconds(milliseconds=in_milliseconds)
+        return None
     stated = headers.get("retry-after")
     if stated is None:
         return None
     seconds = _number(stated)
     if seconds is None:
         seconds = _until(stated)
-    return f"retry-after: {stated}" if seconds is not None and seconds > _LONGEST_STATED_WAIT else None
+    if seconds is not None and seconds > _LONGEST_STATED_WAIT:
+        return service_texts.worker_messages_waits_seconds(seconds=stated)
+    return None
 
 
 async def _stop_at_a_wait_too_long(answered: _Answered) -> None:
@@ -206,10 +211,7 @@ def _stating_the_wait(failure: ProviderStatusError, refused: APIStatusError) -> 
     said = _wait_not_waited(refused.response.headers)
     if said is None:
         return failure
-    return ProviderStatusError(
-        f"{failure}; the provider said to wait ({said}), which is longer than the {_LONGEST_STATED_WAIT} seconds this driver waits",
-        failure.status,
-    )
+    return ProviderStatusError(service_texts.worker_messages_errors_wait_stated(failure=str(failure), said=said), failure.status)
 
 
 def _said(model: Message | ModelInfo) -> dict[str, JsonValue]:
@@ -275,12 +277,7 @@ class AnthropicInferenceClient:
         # completes a job that found nothing. It is the same discovery `limits()` makes.
         discovery = await self._discovery.get()
         if not discovery.structured_outputs_supported:
-            raise StructuredUnsupportedError(
-                f"Model '{self.model_id}' does not report support for strict structured outputs "
-                "(Models API capabilities.structured_outputs). It is refused: a generation the provider does not hold "
-                "to the schema can come back unreadable. Give the agent that does this work a model that reports "
-                "supported: true."
-            )
+            raise StructuredUnsupportedError(service_texts.worker_messages_errors_no_structured_outputs(model=self.model_id))
 
         LOG.debug(
             "Generating structured output with inference client",
@@ -332,7 +329,10 @@ class AnthropicInferenceClient:
                 "The provider withheld its answer", extra={"model": self.model_id, "stopReason": message.stop_reason, "category": category}
             )
             raise ProviderWithheldError(
-                f"refusal{f' ({category})' if category else ''}{f': {explanation}' if explanation else ''}", "refusal"
+                service_texts.worker_messages_errors_withheld(
+                    why=f"{f' ({category})' if category else ''}{f': {explanation}' if explanation else ''}"
+                ),
+                "refusal",
             )
         text = next((block.text for block in message.content if block.type == "text"), None)
         if not text:
@@ -345,7 +345,7 @@ class AnthropicInferenceClient:
                     "contentTypes": [block.type for block in message.content],
                 },
             )
-            raise StructuredReadError("response is empty", message.stop_reason or "unknown")
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), message.stop_reason or "unknown")
         return text
 
     def _library(self) -> AsyncAnthropic:
@@ -370,13 +370,15 @@ class AnthropicInferenceClient:
         async with self._library() as library:
             # The Models API states each model's ceilings and what it can do, so there is no
             # table here to go stale when a model is released.
-            learning = f"Failed to discover model limits for '{self.model_id}' from the Models API"
             try:
                 info = await library.models.retrieve(self.model_id)
             except APIStatusError as refused:
-                raise _stating_the_wait(refused_discovery(learning, refused.status_code, refused.message), refused) from refused
+                refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
+                    model=self.model_id, status=str(refused.status_code), said=refused.message
+                )
+                raise _stating_the_wait(ProviderStatusError(refusal, refused.status_code), refused) from refused
             except Exception as unlearned:
-                raise RuntimeError(learning) from unlearned
+                raise RuntimeError(f"Failed to discover model limits for '{self.model_id}' from the Models API") from unlearned
             if info.max_input_tokens is None or info.max_tokens is None:
                 raise RuntimeError(f"Models API reports no context/output ceilings for '{self.model_id}'")
             # A model the provider says nothing of here is read as one that does not answer in
@@ -407,7 +409,10 @@ class AnthropicInferenceClient:
                 # it from the response the stream opened with, whose status is 200. No status
                 # refused this generation, so it is passed on as it came.
                 raise
-            raise _stating_the_wait(ProviderStatusError(refused.message, refused.status_code), refused) from refused
+            raise _stating_the_wait(
+                ProviderStatusError(service_texts.worker_messages_errors_anthropic_refused(said=refused.message), refused.status_code),
+                refused,
+            ) from refused
         except BaseException:
             # A failure of the library's with no status (a connection that ended), which is passed
             # on as it came, and a caller that cancelled. The library has no failure of its own

@@ -19,11 +19,19 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Instant;
 use xynolog::errors::TransportErrorCode;
+use xynolog::service_texts::{
+    gateway_messages_challenges_no_credential, gateway_messages_challenges_refused,
+    gateway_messages_messages_idempotency_key_length,
+    gateway_messages_messages_idempotency_key_not_text, gateway_messages_messages_internal,
+    gateway_messages_messages_no_credential, gateway_messages_messages_no_idempotency_key,
+    gateway_messages_messages_not_found, gateway_messages_messages_not_json,
+    gateway_messages_messages_refusal_rate, gateway_messages_messages_refused_media_token,
+    gateway_messages_messages_refused_token, gateway_messages_messages_resource_not_found,
+    gateway_messages_messages_too_large,
+};
 use xynolog::types::{ErrorResponse, LimitRefusal, LimitRefusalCode, ResourceId};
 use xynolog_http_service::bearer_token;
 use xynolog_observability::logging;
-
-pub const PROTECTED_RESOURCE_METADATA_PATH: &str = "/.well-known/oauth-protected-resource";
 
 // ── Every response ───────────────────────────────────────────────────────
 
@@ -236,11 +244,14 @@ impl ApiError {
             "Unhandled error during request processing",
             json!({ "type": "unhandled_error", "during": what, "error": cause.to_string() }),
         );
-        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            gateway_messages_messages_internal(),
+        )
     }
 
     pub fn not_found() -> ApiError {
-        ApiError::new(StatusCode::NOT_FOUND, "Not found")
+        ApiError::new(StatusCode::NOT_FOUND, gateway_messages_messages_not_found())
     }
 
     /// The plane's 503, for a shared table its broker could not read or
@@ -292,10 +303,7 @@ pub async fn json_body(body: Body, operation: &str) -> Result<Value, ApiError> {
     let too_large = || {
         ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
-            format!(
-                "The body is larger than {} bytes, this operation's maxBodyBytes",
-                accepts.max_bytes
-            ),
+            gateway_messages_messages_too_large(&accepts.max_bytes.to_string()),
         )
     };
     let declared = http_body::Body::size_hint(&body).lower();
@@ -305,13 +313,15 @@ pub async fn json_body(body: Body, operation: &str) -> Result<Value, ApiError> {
     let mut bytes = Vec::with_capacity(declared as usize);
     let mut data = body.into_data_stream();
     while let Some(chunk) = data.next().await {
-        let chunk = chunk.map_err(|_| ApiError::bad_request("The body is not JSON"))?;
+        let chunk =
+            chunk.map_err(|_| ApiError::bad_request(gateway_messages_messages_not_json()))?;
         if bytes.len().saturating_add(chunk.len()) > accepts.max_bytes {
             return Err(too_large());
         }
         bytes.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request("The body is not JSON"))
+    serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::bad_request(gateway_messages_messages_not_json()))
 }
 
 /// A JSON body held to its operation's schema, 400 when it does not match,
@@ -337,20 +347,21 @@ pub fn idempotency_key<'a>(
 ) -> Result<&'a str, ApiError> {
     let Some(value) = headers.get("idempotency-key") else {
         return Err(ApiError::bad_request(
-            "The request carries no Idempotency-Key",
+            gateway_messages_messages_no_idempotency_key(),
         ));
     };
     let Ok(key) = value.to_str() else {
         return Err(ApiError::bad_request(
-            "The Idempotency-Key is not text: only visible ASCII characters",
+            gateway_messages_messages_idempotency_key_not_text(),
         ));
     };
     if !length.contains(&key.chars().count()) {
-        return Err(ApiError::bad_request(format!(
-            "The Idempotency-Key must be {} to {} characters",
-            length.start(),
-            length.end()
-        )));
+        return Err(ApiError::bad_request(
+            gateway_messages_messages_idempotency_key_length(
+                &length.start().to_string(),
+                &length.end().to_string(),
+            ),
+        ));
     }
     Ok(key)
 }
@@ -371,14 +382,11 @@ fn origin(public_url: &str, headers: &HeaderMap) -> String {
 /// resource's metadata (RFC 9728 §5.1), and `invalid_token` when a token was
 /// presented and refused.
 pub fn challenge(app: &App, headers: &HeaderMap, invalid: bool) -> String {
-    let metadata = format!(
-        "resource_metadata=\"{}{PROTECTED_RESOURCE_METADATA_PATH}\"",
-        origin(&app.config.public_url, headers)
-    );
+    let origin = origin(&app.config.public_url, headers);
     if invalid {
-        format!("Bearer error=\"invalid_token\", {metadata}")
+        gateway_messages_challenges_refused(&origin)
     } else {
-        format!("Bearer {metadata}")
+        gateway_messages_challenges_no_credential(&origin)
     }
 }
 
@@ -406,7 +414,7 @@ fn past_the_allowance(wait: std::time::Duration) -> ApiError {
     ApiError::limited(
         StatusCode::TOO_MANY_REQUESTS,
         LimitRefusalCode::RefusalRate,
-        "The credential was refused, and its holder's refused requests have used their allowance",
+        gateway_messages_messages_refusal_rate(),
         wait,
     )
 }
@@ -436,7 +444,7 @@ pub fn missing_credential(app: &App, headers: &HeaderMap) -> ApiError {
         ..ApiError::stating(
             StatusCode::UNAUTHORIZED,
             ErrorResponse {
-                error: "Unauthorized".to_owned(),
+                error: gateway_messages_messages_no_credential(),
                 code: None,
                 hint: Some("Authentication required: send an `Authorization: Bearer <token>` header. A raw browser navigation to a protected resource is unauthenticated.".to_owned()),
                 details: None,
@@ -502,7 +510,7 @@ pub async fn authenticate(
                 headers,
                 &token,
                 Unauthenticated::InvalidToken,
-                "Invalid token",
+                &gateway_messages_messages_refused_token(),
             ))
         }
     }
@@ -566,7 +574,7 @@ impl FromRequestParts<Arc<App>> for MediaOrBearer {
                         &parts.headers,
                         &token,
                         Unauthenticated::InvalidMediaToken,
-                        "Invalid media token",
+                        &gateway_messages_messages_refused_media_token(),
                     ))
                 }
             };
@@ -585,7 +593,12 @@ impl<S: Send + Sync> FromRequestParts<S> for ResourcePath {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let no_resource = || ApiError::new(StatusCode::NOT_FOUND, "Resource not found");
+        let no_resource = || {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                gateway_messages_messages_resource_not_found(),
+            )
+        };
         let Path(id) = Path::<String>::from_request_parts(parts, state)
             .await
             .map_err(|_| no_resource())?;

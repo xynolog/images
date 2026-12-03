@@ -11,6 +11,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use xynolog::service_texts::archivist_messages_boot_not_a_checkout;
 use xynolog_archivist_staging::{Bounds, Staging, staging_for};
 
 const QUICK: Bounds = Bounds {
@@ -581,11 +582,7 @@ async fn a_relocate_git_refuses_for_another_reason_still_succeeds() {
 fn assert_refusal(message: &str, root: &Path, why: &str) {
     assert_eq!(
         message,
-        format!(
-            "The knowledge base's project file says git.sync is true, and {} is not a git checkout ({why}). \
-             Make it one (git init), or set git.sync to false.",
-            root.display()
-        )
+        archivist_messages_boot_not_a_checkout(&root.display().to_string(), why)
     );
 }
 

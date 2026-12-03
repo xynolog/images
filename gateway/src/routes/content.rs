@@ -17,6 +17,7 @@ use opentelemetry::trace::SpanKind;
 use serde_json::json;
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
+use xynolog::service_texts::gateway_messages_messages_resource_not_found;
 use xynolog::types::{CreateResourceResponse, ResourceId, ServiceTelemetryLogLinesBusOpsItem};
 use xynolog_observability::logging;
 
@@ -155,7 +156,10 @@ pub async fn description(
         .with_context(caller_trace(&headers))
         .await?;
     let Some(description) = described else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "Resource not found"));
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            gateway_messages_messages_resource_not_found(),
+        ));
     };
     let mut response = json_response(StatusCode::OK, &description);
     response.headers_mut().insert(
@@ -183,7 +187,10 @@ pub async fn annotations(
         .with_context(caller_trace(&headers))
         .await?;
     let Some(body) = held else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "Resource not found"));
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            gateway_messages_messages_resource_not_found(),
+        ));
     };
     let mut response = Response::new(body);
     let out = response.headers_mut();

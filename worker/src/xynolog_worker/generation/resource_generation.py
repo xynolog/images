@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, final
 
+from xynolog import service_texts
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.timing import GENERATION_STALL_ASSUMED_TOKENS_COUNT
 from xynolog.types import (
@@ -370,8 +371,12 @@ async def generate_resource_from_topic(
     prompt_tokens = estimate_tokens(prompt)
     if limits.max_output_tokens >= limits.context_tokens and prompt_tokens + max_tokens > limits.context_tokens:
         raise DeterministicJobError(
-            f"The prompt (~{prompt_tokens} tokens) and the {as_javascript_writes(max_tokens)} tokens asked for are together over "
-            f"the context window of '{client.model_id}' ({limits.context_tokens} tokens)"
+            service_texts.worker_messages_errors_over_window(
+                prompt_tokens=str(prompt_tokens),
+                max_tokens=as_javascript_writes(max_tokens),
+                model=client.model_id,
+                context_tokens=str(limits.context_tokens),
+            )
         )
 
     LOG.debug("Sending prompt to inference", extra={"promptLength": len(prompt), "temperature": temperature, "maxTokens": max_tokens})

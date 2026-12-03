@@ -16,6 +16,7 @@ import pytest
 from aio import pass_time, run, settle, soon
 from provider import HANG_UP, HOLD, Answer, Ollama, generated, saying, shown, window
 from spec import SPEC, JsonObject, objects, read, text, thing
+from xynolog import service_texts
 
 from xynolog_inference.interface import (
     InferenceLimits,
@@ -85,7 +86,7 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_the_s
                 await client.limits()
             # A refused discovery is classed as a refused generation is, by its status, and says what Ollama said.
             assert str(refused.value).startswith(
-                "Failed to discover model limits for 'llama3' from Ollama's /api/show: refused with status 500: "
+                service_texts.worker_messages_errors_ollama_limits_refused(model="llama3", status="500", said="")
             )
             assert "the model is loading" in str(refused.value)
             assert refused.value.status == 500
@@ -114,8 +115,9 @@ def test_a_show_that_states_no_context_length_is_refused(said: Answer) -> None:
     async def scenario() -> None:
         async with Ollama() as ollama:
             ollama.show = said
-            with pytest.raises(RuntimeError, match=re.escape("/api/show reports no context length for 'llama3'")):
+            with pytest.raises(RuntimeError) as refused:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).limits()
+            assert str(refused.value) == service_texts.worker_messages_errors_no_context_length(model="llama3")
 
     run(scenario())
 
@@ -369,7 +371,9 @@ def test_an_unreadable_reply_with_no_done_reason_fails_with_the_stop_reason_unkn
             with pytest.raises(StructuredReadError) as unread:
                 await OllamaInferenceClient(model="gemma4:26b", base_url=ollama.origin).generate_structured("p", 100, 0, {"type": "object"})
             assert unread.value.stop_reason == "unknown"
-            assert str(unread.value) == "Structured response could not be read: response is not valid JSON (stop_reason: unknown)"
+            assert str(unread.value) == service_texts.worker_messages_errors_unreadable(
+                detail=service_texts.worker_messages_details_not_json(), stop_reason="unknown"
+            )
             assert unread.value.__cause__ is not None
 
     run(scenario())
@@ -398,7 +402,9 @@ def test_an_empty_reply_is_a_failure_that_carries_the_stop_reason_on_either_path
                 await client.generate_structured("p", 100, 0, {"type": "object"})
             assert (cut_off.value.stop_reason, str(cut_off.value)) == (
                 "max_tokens",
-                "Structured response could not be read: response is empty (stop_reason: max_tokens)",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_empty(), stop_reason="max_tokens"
+                ),
             )
             with pytest.raises(StructuredReadError) as broken:
                 await client.generate_text("p", 100, 0)
@@ -413,13 +419,13 @@ def test_an_empty_reply_is_a_failure_that_carries_the_stop_reason_on_either_path
 @pytest.mark.parametrize(
     ("response", "detail"),
     [
-        ('{"entities": []}', "parsed to object, not an array"),
-        ('"Paris"', "parsed to string, not an array"),
-        ("12", "parsed to number, not an array"),
-        ("true", "parsed to boolean, not an array"),
-        ("null", "parsed to null, not an array"),
-        ("[NaN]", "response is not valid JSON"),
-        ("I found three passages.", "response is not valid JSON"),
+        ('{"entities": []}', service_texts.worker_messages_details_not_array(kind="object")),
+        ('"Paris"', service_texts.worker_messages_details_not_array(kind="string")),
+        ("12", service_texts.worker_messages_details_not_array(kind="number")),
+        ("true", service_texts.worker_messages_details_not_array(kind="boolean")),
+        ("null", service_texts.worker_messages_details_not_array(kind="null")),
+        ("[NaN]", service_texts.worker_messages_details_not_json()),
+        ("I found three passages.", service_texts.worker_messages_details_not_json()),
     ],
 )
 def test_a_reply_that_is_not_a_json_array_could_not_be_read(response: str, detail: str) -> None:
@@ -428,7 +434,7 @@ def test_a_reply_that_is_not_a_json_array_could_not_be_read(response: str, detai
             ollama.script(generated(response))
             with pytest.raises(StructuredReadError) as unread:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_structured("p", 100, 0, {"type": "object"})
-            assert str(unread.value) == f"Structured response could not be read: {detail} (stop_reason: end_turn)"
+            assert str(unread.value) == service_texts.worker_messages_errors_unreadable(detail=detail, stop_reason="end_turn")
 
     run(scenario())
 
@@ -520,7 +526,10 @@ def test_a_refused_generation_is_a_provider_status_error_that_says_what_the_prov
             ollama.script(Answer(status=status, body=b"error body"))
             with pytest.raises(ProviderStatusError) as refused:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_text("p", 100, 0)
-            assert (refused.value.status, str(refused.value)) == (status, f"Ollama API error ({status}): error body")
+            assert (refused.value.status, str(refused.value)) == (
+                status,
+                service_texts.worker_messages_errors_ollama_refused(status=str(status), body="error body"),
+            )
             # Asked once: a refusal is not asked again by the driver.
             assert len(ollama.generations) == 1
 
