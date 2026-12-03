@@ -10,6 +10,7 @@
 # its COPY, by the path's name.
 
 .git
+protocol/.git
 .claude
 .plans
 

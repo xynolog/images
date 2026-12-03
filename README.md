@@ -33,7 +33,7 @@ make clean
 
 Each top-level service directory contains its image source and Dockerfile. `shared/` contains runtime files copied into images; `shared/python/` contains the Python graph, vector, inference, and service libraries shared by the Python images. `e2e/`, `tests/`, and `scripts/` hold image integration coverage and tooling.
 
-`packages/` and `protocol/` currently retain the Rust and Python SDK/build inputs these images consume. They are temporary build inputs pending the separate package and protocol repositories.
+`packages/` holds the Rust workspace the Rust images build from. `protocol/` is not part of the repository: a build checks Protocol out there, at the commit the SDK bundle of `upstream.lock.json` records (`scripts/checkout-protocol.sh`).
 
 ## Publishing
 

@@ -49,7 +49,7 @@ $(IMAGE_NAMES):
 $(PYTHON_IMAGES): shared
 
 ##@ Generated files
-## generate: Write the generated files with the pinned SDK's generator, from the pinned Protocol
+## generate: Write the generated files with the pinned SDK's generator, from the Protocol its bundle records
 generate:
 	@./scripts/generated.sh generate
 

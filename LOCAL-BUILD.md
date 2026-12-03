@@ -16,4 +16,4 @@ make clean
 
 Each image is tagged locally as `ghcr.io/xynolog/xynolog-<name>:local`. Builds do not push images. `make clean` removes those local tags and the local shared-package distributions, while retaining staged SDK artifacts.
 
-The Dockerfiles use the repository root as build context because they copy shared runtime files and the current SDK/protocol build inputs as well as each service's source. The SDK and protocol source directories are temporary build dependencies while their separate repositories are being prepared.
+The Dockerfiles use the repository root as build context because they copy shared runtime files, the staged SDK bundle and Protocol's specs as well as each service's source. Images pins no Protocol of its own: a build checks Protocol out at `protocol/`, which git ignores, at the commit the SDK bundle of `upstream.lock.json` records (`scripts/checkout-protocol.sh`).
