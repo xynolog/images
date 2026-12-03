@@ -5,7 +5,8 @@ Both are asked for as an array of elements the provider holds to a schema
 `protocol/contract/LIBRARIAN.md` § The model's score and § Gathering around a
 resource state the two readings. `protocol/specs/src/librarian/reply-cases.json` is
 the rule of what is read from the elements, and
-`protocol/specs/src/librarian/prompt-cases.json` states the two schemas.
+`protocol/specs/src/librarian/answer-formats.json` states the element each prompt
+asks for, by the prompt's name.
 
 A provider holds a reply to the shape of a schema, and to nothing a schema
 of this kind cannot say: that a number is whole, or from 0 to 1, or the
@@ -17,6 +18,7 @@ from collections.abc import Sequence
 from typing import Final, final
 
 from pydantic import JsonValue
+from xynolog.service_tables import LIBRARIAN_ANSWER_FORMATS
 from xynolog_inference.interface import ElementSchema, InferenceClient
 from xynolog_service.white_space import trimmed
 
@@ -24,20 +26,25 @@ from xynolog_librarian.prompts import Prompt
 
 __all__ = ["SCORE_ELEMENT", "SUGGESTION_ELEMENT", "ReplyCutOff", "ask_for_elements", "read_scores", "read_suggestions"]
 
-SCORE_ELEMENT: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"candidate": {"type": "number"}, "score": {"type": "number"}},
-    "required": ["candidate", "score"],
-    "additionalProperties": False,
-}
+
+def _element_of(prompt: str) -> ElementSchema:
+    """The element the table states for `prompt`, by its name.
+
+    Raises `LookupError` for a prompt the table has no row of, and
+    `TypeError` for a row whose element is no schema object.
+    """
+    for row in LIBRARIAN_ANSWER_FORMATS.formats:
+        if row.name == prompt:
+            if not isinstance(row.element, dict):
+                raise TypeError(f"librarian/answer-formats.json states {prompt}'s element as no schema object")
+            return row.element
+    raise LookupError(f"librarian/answer-formats.json states no element for {prompt}")
+
+
+SCORE_ELEMENT: Final = _element_of("score")
 """One element of a reply to a score prompt: a candidate's number in the prompt, and its score."""
 
-SUGGESTION_ELEMENT: Final[ElementSchema] = {
-    "type": "object",
-    "properties": {"suggestion": {"type": "string"}},
-    "required": ["suggestion"],
-    "additionalProperties": False,
-}
+SUGGESTION_ELEMENT: Final = _element_of("reference-suggestions")
 """One element of a reply to a reference-suggestions prompt: one suggestion."""
 
 _SUGGESTIONS: Final = 3
