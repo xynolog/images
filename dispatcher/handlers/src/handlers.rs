@@ -13,14 +13,14 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::channels::{
     Channel, JobAssign, JobCancel, JobCancelRequested, JobCheckpoint, JobClaim, JobComplete,
-    JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request,
+    JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request, Response,
 };
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::types::{
     BusFrame, CommandError, CommandErrorCode, Job, JobAssignCommand, JobCancelCommand,
-    JobCancelRequest, JobCheckpointCommand, JobClaimCommand, JobClaimedResult, JobCompleteCommand,
-    JobCreatedResult, JobCreatedResultResponse, JobFailCommand, JobId, JobProgress,
-    JobReportProgressCommand, JobResult, JobStatusRequest, JobStatusResponse,
+    JobCancelRequest, JobCancelResult, JobCheckpointCommand, JobClaimCommand, JobClaimedResult,
+    JobCompleteCommand, JobCreatedResult, JobCreatedResultResponse, JobFailCommand, JobId,
+    JobProgress, JobReportProgressCommand, JobResult, JobStatusRequest, JobStatusResponse,
     JobStatusResponseStatus, JobStatusResult, JobStoredProgress, JobStoredResult, MarkJobResult,
     YieldJobResult,
 };
@@ -363,7 +363,9 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             let (channel, payload) = match cancelled {
                 Ok(cancelled) => (
                     <<JobCancelRequested as Request>::Result as Channel>::NAME,
-                    object(&json!({ "response": { "cancelled": cancelled } })),
+                    object(&Response {
+                        response: JobCancelResult { cancelled },
+                    }),
                 ),
                 Err(message) => (
                     <<JobCancelRequested as Request>::Failure as Channel>::NAME,

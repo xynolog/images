@@ -9,8 +9,8 @@ use axum::response::Response;
 use std::sync::Arc;
 use xynolog::types::{MediaTokenRequest, MediaTokenResponse};
 
-/// `POST /api/tokens/media`: a token naming one resource for five minutes,
-/// for the links that cannot send a header.
+/// `POST /api/tokens/media`: a token naming one resource for the lifetime
+/// gateway/media-token.json states, for the links that cannot send a header.
 pub async fn media(
     State(app): State<Arc<App>>,
     Authenticated(_): Authenticated,

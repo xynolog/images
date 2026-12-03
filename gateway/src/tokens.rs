@@ -4,7 +4,9 @@
 //! signed by any key verifies, so the signing key can change without
 //! invalidating what is outstanding (`JWT_SECRET=<new>,<old>`). A media token
 //! names the knowledge base whose gateway minted it, and no other's gateway
-//! accepts it, so two knowledge bases sharing a ring share no access.
+//! accepts it, so two knowledge bases sharing a ring share no access. What a
+//! media token is — its header, its `purpose` and its lifetime — is
+//! protocol/specs/src/gateway/media-token.json's.
 
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -12,9 +14,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// How long a media token lives.
-const MEDIA_TOKEN_SECONDS: u64 = 5 * 60;
+use xynolog::service_tables::gateway_media_token;
+use xynolog::types::{
+    GatewayMediaTokenClaimsPurpose, GatewayMediaTokenHeader, GatewayMediaTokenHeaderAlg,
+};
 
 pub struct KeyRing {
     /// The first key: the one that signs.
@@ -24,6 +27,26 @@ pub struct KeyRing {
     /// The domain of the knowledge base the gateway serves: the `iss` of every
     /// media token it mints, and of every one it accepts.
     domain: String,
+    /// The JOSE header every media token carries.
+    header: Header,
+    /// The `purpose` every media token states.
+    purpose: GatewayMediaTokenClaimsPurpose,
+    /// `exp` less `iat`.
+    lifetime_seconds: u64,
+}
+
+/// The algorithm the table names, as the JWT library knows it.
+fn algorithm(alg: GatewayMediaTokenHeaderAlg) -> Algorithm {
+    match alg {
+        GatewayMediaTokenHeaderAlg::HS256 => Algorithm::HS256,
+    }
+}
+
+/// The table's header, as the JWT library writes it.
+fn header(stated: &GatewayMediaTokenHeader) -> Header {
+    let mut header = Header::new(algorithm(stated.alg));
+    header.typ = Some(stated.typ.as_str().to_owned());
+    header
 }
 
 /// JWT_SECRET's keys, or why one cannot be a key; `KeyRing::new` refuses
@@ -54,7 +77,7 @@ enum Refusal {
 
 #[derive(Serialize)]
 struct MediaToken<'a> {
-    purpose: &'static str,
+    purpose: GatewayMediaTokenClaimsPurpose,
     iss: &'a str,
     sub: &'a str,
     iat: u64,
@@ -77,6 +100,8 @@ impl KeyRing {
         let first = keys
             .first()
             .ok_or_else(|| "JWT_SECRET is empty".to_owned())?;
+        let media = gateway_media_token()
+            .map_err(|error| format!("gateway/media-token.json cannot be read: {error}"))?;
         Ok(KeyRing {
             signing: EncodingKey::from_secret(first.as_bytes()).map_err(refused)?,
             verifying: keys
@@ -84,30 +109,33 @@ impl KeyRing {
                 .map(|key| DecodingKey::from_secret(key.as_bytes()).map_err(refused))
                 .collect::<Result<_, _>>()?,
             domain,
+            header: header(&media.header),
+            purpose: media.claims.purpose,
+            lifetime_seconds: media.lifetime_seconds,
         })
     }
 
     fn sign(&self, claims: &impl Serialize) -> Result<String, jsonwebtoken::errors::Error> {
-        encode(&Header::new(Algorithm::HS256), claims, &self.signing)
+        encode(&self.header, claims, &self.signing)
     }
 
-    /// A token naming one resource of this knowledge base, for five minutes,
-    /// and nothing else.
+    /// A token naming one resource of this knowledge base, for the table's
+    /// lifetime, and nothing else.
     pub fn media_token(&self, resource_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
         let iat = now();
         self.sign(&MediaToken {
-            purpose: "media",
+            purpose: self.purpose,
             iss: &self.domain,
             sub: resource_id,
             iat,
-            exp: iat.saturating_add(MEDIA_TOKEN_SECONDS),
+            exp: iat.saturating_add(self.lifetime_seconds),
         })
     }
 
     /// The claims of a token any key of the ring signed. Expiry and
     /// not-yet-valid belong to the token, not to the key, so they end the walk.
     fn verify_across(&self, token: &str) -> Result<Value, Refusal> {
-        let mut validation = Validation::new(Algorithm::HS256);
+        let mut validation = Validation::new(self.header.alg);
         validation.leeway = 0;
         validation.validate_nbf = true;
         validation.validate_aud = false;
@@ -133,7 +161,7 @@ impl KeyRing {
             Err(_) => return Err("Invalid media token".to_owned()),
         };
         let claim = |name: &str| claims.get(name).and_then(Value::as_str);
-        if claim("purpose") != Some("media") {
+        if claim("purpose") != Some(self.purpose.as_str()) {
             return Err("Invalid media token".to_owned());
         }
         if claim("iss") != Some(self.domain.as_str()) {
@@ -194,10 +222,10 @@ mod tests {
         let iat = now();
         let token = keys
             .sign(&serde_json::json!({
-                "purpose": "media",
+                "purpose": keys.purpose,
                 "sub": "r1",
                 "iat": iat,
-                "exp": iat + MEDIA_TOKEN_SECONDS,
+                "exp": iat + keys.lifetime_seconds,
             }))
             .unwrap();
         assert_eq!(

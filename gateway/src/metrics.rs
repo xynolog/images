@@ -6,6 +6,7 @@ use crate::http::Unauthenticated;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, UpDownCounter};
 use std::sync::OnceLock;
+use xynolog::types::BusResumeGapReason;
 use xynolog_observability::telemetry;
 
 struct Instruments {
@@ -63,11 +64,11 @@ pub fn record_reply_suppressed(channel: &str) {
     }
 }
 
-pub fn record_resume_gap(reason: &str) {
+pub fn record_resume_gap(reason: BusResumeGapReason) {
     if let Some(t) = instruments() {
         t.resume_gaps.add(
             1,
-            &[KeyValue::new("bus.resume_gap.reason", reason.to_owned())],
+            &[KeyValue::new("bus.resume_gap.reason", reason.as_str())],
         );
     }
 }

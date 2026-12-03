@@ -20,8 +20,8 @@ use xynolog::bus_log::bus_log;
 use xynolog::channels::{Channel, PrincipalProfile};
 use xynolog::types::TraceCarrier;
 use xynolog::types::{
-    BusEmitAccepted, BusEmitRequest, CommandErrorCode, LimitRefusalCode,
-    ServiceTelemetryLogLinesBusOpsItem,
+    BusEmitAccepted, BusEmitRequest, CommandError, CommandErrorCode, LimitRefusalCode,
+    PrincipalProfileCommand, ServiceTelemetryLogLinesBusOpsItem,
 };
 use xynolog_core::spec::spec;
 use xynolog_observability::logging;
@@ -66,13 +66,17 @@ pub async fn publish_profile(
     let Some(name) = principal.name.as_ref() else {
         return Ok(());
     };
+    #[allow(
+        clippy::expect_used,
+        reason = "a PrincipalProfileCommand is a DID and a name, which serde_json always writes"
+    )]
+    let command = serde_json::to_value(PrincipalProfileCommand {
+        _user_id: Some(principal.did.clone()),
+        name: name.clone(),
+    })
+    .expect("a PrincipalProfileCommand serializes");
     plane
-        .ingest(
-            PrincipalProfile::NAME.to_owned(),
-            json!({ "_userId": principal.did, "name": name }),
-            None,
-            None,
-        )
+        .ingest(PrincipalProfile::NAME.to_owned(), command, None, None)
         .await?;
     Ok(())
 }
@@ -276,16 +280,20 @@ async fn answer_unanswerable(
     };
     failure.remove("_userId");
     failure.remove("_roles");
-    failure.insert(
-        "code".to_owned(),
-        json!(CommandErrorCode::PeerUnavailable.as_str()),
-    );
-    failure.insert(
-        "message".to_owned(),
-        json!(format!(
+    #[allow(
+        clippy::expect_used,
+        reason = "a CommandError is a code and a message, which serde_json always writes as an object"
+    )]
+    let refusal: Map<String, Value> = serde_json::to_value(CommandError {
+        code: Some(CommandErrorCode::PeerUnavailable),
+        message: format!(
             "No subscriber for {channel}: the service that answers it is not connected"
-        )),
-    );
+        ),
+        details: None,
+    })
+    .and_then(serde_json::from_value)
+    .expect("a CommandError serializes as an object");
+    failure.extend(refusal);
     metrics::record_unanswerable(channel);
     logging::warn(
         "[bus UNANSWERABLE] synthesizing failure for an unsubscribed request",

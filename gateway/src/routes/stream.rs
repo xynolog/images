@@ -34,9 +34,11 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tokio::sync::Notify;
 use xynolog::bus_log::bus_log;
-use xynolog::channels::TRACE_FIELD;
-use xynolog::types::TraceCarrier;
-use xynolog::types::{BusSubscribeRequest, LimitRefusalCode, ServiceTelemetryLogLinesBusOpsItem};
+use xynolog::channels::{self, Channel, SessionJoined, SessionLeft, TRACE_FIELD};
+use xynolog::types::{
+    BusFrame, BusResumeGap, BusResumeGapReason, BusSubscribeRequest, LimitRefusalCode, ResourceId,
+    ServiceTelemetryLogLinesBusOpsItem, SessionJoinedEvent, SessionLeftEvent, TraceCarrier, UserId,
+};
 use xynolog_core::spec::spec;
 use xynolog_http_service::ConnectionAbort;
 use xynolog_observability::logging;
@@ -57,7 +59,7 @@ fn bus(fields: Value) -> Value {
 }
 
 struct Scoped {
-    scope: String,
+    scope: ResourceId,
     channels: Vec<String>,
     last_event_id: Option<String>,
 }
@@ -76,7 +78,7 @@ pub async fn subscribe(
         .unwrap_or_default()
         .into_iter()
         .map(|entry| Scoped {
-            scope: entry.scope.into(),
+            scope: entry.scope,
             channels: entry.channels,
             last_event_id: entry.last_event_id,
         })
@@ -122,7 +124,7 @@ pub async fn subscribe(
     })?;
     let connection = Connection::new(
         app,
-        principal.did.into(),
+        principal.did,
         client_id,
         abort,
         !scoped.iter().all(|e| e.last_event_id.is_none()),
@@ -159,7 +161,7 @@ struct Queued {
     publish_id: String,
     channel: String,
     payload: Arc<Value>,
-    scope: Option<String>,
+    scope: Option<ResourceId>,
     correlation_id: Option<String>,
     trace: Option<(String, Option<String>)>,
 }
@@ -169,13 +171,13 @@ struct Delivery {
     buffer: Vec<Queued>,
     /// The last persisted sequence delivered per scope: live frames a replay
     /// already delivered are not delivered twice.
-    last_sequence: HashMap<String, u64>,
+    last_sequence: HashMap<ResourceId, u64>,
 }
 
 struct Connection {
     app: Arc<App>,
     id: String,
-    did: String,
+    did: UserId,
     client_id: String,
     limits: &'static Limits,
     abort: ConnectionAbort,
@@ -245,6 +247,27 @@ fn parse_persisted(raw: &str) -> Option<(String, u64)> {
     Some((scope.to_owned(), sequence.parse().ok()?))
 }
 
+/// The `data` line of a `bus-event`: the BusFrame of `payload` on `channel`,
+/// the payload carrying the trace it is sent under.
+fn framed(
+    channel: &str,
+    payload: &Value,
+    scope: Option<ResourceId>,
+    correlation_id: Option<String>,
+    trace: Option<&TraceCarrier>,
+) -> serde_json::Result<String> {
+    let mut payload: Map<String, Value> = serde_json::from_value(payload.clone())?;
+    if let Some(trace) = trace {
+        payload.insert(TRACE_FIELD.to_owned(), serde_json::to_value(trace)?);
+    }
+    serde_json::to_string(&BusFrame {
+        channel: channel.to_owned(),
+        correlation_id,
+        payload,
+        scope,
+    })
+}
+
 fn trace_of(meta: Option<&HashMap<String, String>>) -> Option<(String, Option<String>)> {
     let meta = meta?;
     Some((
@@ -256,13 +279,13 @@ fn trace_of(meta: Option<&HashMap<String, String>>) -> Option<(String, Option<St
 impl Connection {
     fn new(
         app: Arc<App>,
-        did: String,
+        did: UserId,
         client_id: String,
         abort: ConnectionAbort,
         buffering: bool,
         lease: Option<StreamLease>,
     ) -> Arc<Connection> {
-        let gate = app.bus.ledger.gate(&client_id, Some(&did));
+        let gate = app.bus.ledger.gate(&client_id, Some(did.as_str()));
         Arc::new(Connection {
             limits: limits::limits(),
             id: uuid::Uuid::new_v4().to_string(),
@@ -374,41 +397,31 @@ impl Connection {
             None => opentelemetry::Context::current(),
         };
         let write = || {
-            let mut payload = (*payload).clone();
             let traced = xynolog::trace::active_trace();
-            if let (
-                Value::Object(fields),
-                Some(TraceCarrier {
-                    traceparent,
-                    tracestate,
-                }),
-            ) = (&mut payload, &traced)
-            {
-                let mut carrier = Map::new();
-                carrier.insert("traceparent".to_owned(), json!(traceparent));
-                if let Some(state) = tracestate {
-                    carrier.insert("tracestate".to_owned(), json!(state));
-                }
-                fields.insert(TRACE_FIELD.to_owned(), Value::Object(carrier));
-            }
-            let mut data = Map::new();
-            data.insert("channel".to_owned(), json!(channel));
-            if let Some(cid) = &correlation_id {
-                data.insert("correlationId".to_owned(), json!(cid));
-            }
             bus_log(
                 ServiceTelemetryLogLinesBusOpsItem::SSE,
                 &channel,
                 &payload,
-                scope.as_deref(),
+                scope.as_ref().map(ResourceId::as_str),
                 correlation_id.as_deref(),
                 traced.as_ref(),
             );
-            data.insert("payload".to_owned(), payload);
-            if let Some(scope) = &scope {
-                data.insert("scope".to_owned(), json!(scope));
+            let frame = framed(
+                &channel,
+                &payload,
+                scope.clone(),
+                correlation_id.clone(),
+                traced.as_ref(),
+            );
+            match frame {
+                Ok(data) => self.write("bus-event", &data, Some(&id)),
+                Err(error) => logging::error(
+                    "[bus FRAME-UNWRITTEN] a frame is no BusFrame",
+                    bus(
+                        json!({ "connectionId": self.id, "channel": channel, "error": error.to_string() }),
+                    ),
+                ),
             }
-            self.write("bus-event", &Value::Object(data).to_string(), Some(&id));
         };
         match correlation_id.as_deref().filter(|c| !c.is_empty()) {
             Some(cid) => {
@@ -417,7 +430,7 @@ impl Connection {
                     KeyValue::new("bus.cid", cid.to_owned()),
                 ];
                 if let Some(scope) = &scope {
-                    attributes.push(KeyValue::new("bus.scope", scope.clone()));
+                    attributes.push(KeyValue::new("bus.scope", scope.to_string()));
                 }
                 xynolog_telemetry::in_span_now(
                     format!("sse.deliver:{channel}"),
@@ -454,26 +467,48 @@ impl Connection {
         delivery.buffer.push(frame);
     }
 
-    fn resume_gap(self: &Arc<Self>, reason: &str, scope: &str, last_seen_id: &str) {
+    fn resume_gap(
+        self: &Arc<Self>,
+        reason: BusResumeGapReason,
+        scope: &ResourceId,
+        last_seen_id: &str,
+    ) {
         metrics::record_resume_gap(reason);
-        let data = json!({ "channel": "bus:resume-gap", "payload": { "reason": reason, "scope": scope, "lastSeenId": last_seen_id } });
-        let id = format!("e-{}", publish_id());
-        let _delivery = locked(&self.delivery);
-        self.write("bus-event", &data.to_string(), Some(&id));
+        let gap = BusResumeGap {
+            scope: scope.clone(),
+            last_seen_id: last_seen_id.to_owned(),
+            reason,
+        };
+        let frame = serde_json::to_value(gap)
+            .and_then(|payload| framed(channels::BusResumeGap::NAME, &payload, None, None, None));
+        match frame {
+            Ok(data) => {
+                let id = format!("e-{}", publish_id());
+                let _delivery = locked(&self.delivery);
+                self.write("bus-event", &data, Some(&id));
+            }
+            Err(error) => logging::error(
+                "[bus FRAME-UNWRITTEN] a resume gap is no BusFrame",
+                bus(json!({ "connectionId": self.id, "scope": scope, "error": error.to_string() })),
+            ),
+        }
     }
 
-    async fn announce(app: Arc<App>, channel: &'static str, did: String, connection_id: String) {
-        let presence = json!({ "participant": did, "connectionId": connection_id });
-        if app
-            .bus
-            .plane
-            .ingest(channel.to_owned(), presence, None, None)
-            .await
-            .is_err()
-        {
+    /// `payload` on `C`: a frame of this connection's presence.
+    async fn announce<C: Channel>(app: Arc<App>, payload: C::Payload, connection_id: String) {
+        let carried = match serde_json::to_value(payload) {
+            Ok(presence) => app
+                .bus
+                .plane
+                .ingest(C::NAME.to_owned(), presence, None, None)
+                .await
+                .map_err(|_| "the signal plane could not carry it".to_owned()),
+            Err(error) => Err(error.to_string()),
+        };
+        if let Err(error) = carried {
             logging::warn(
-                "[bus PRESENCE-DROPPED] the signal plane could not carry a presence frame",
-                bus(json!({ "channel": channel, "connectionId": connection_id })),
+                "[bus PRESENCE-DROPPED] a presence frame was not carried",
+                bus(json!({ "channel": C::NAME, "connectionId": connection_id, "error": error })),
             );
         }
     }
@@ -489,10 +524,12 @@ impl Connection {
         drop(locked(&self.lease).take());
         self.gate.close();
         metrics::subscriber_disconnected();
-        tokio::spawn(Self::announce(
+        tokio::spawn(Self::announce::<SessionLeft>(
             self.app.clone(),
-            "session:left",
-            self.did.clone(),
+            SessionLeftEvent {
+                participant: self.did.clone(),
+                connection_id: self.id.clone(),
+            },
             self.id.clone(),
         ));
         let pending = {
@@ -528,10 +565,12 @@ impl Connection {
             })),
         );
         metrics::subscriber_connected();
-        Self::announce(
+        Self::announce::<SessionJoined>(
             self.app.clone(),
-            "session:joined",
-            self.did.clone(),
+            SessionJoinedEvent {
+                participant: self.did.clone(),
+                connection_id: self.id.clone(),
+            },
             self.id.clone(),
         )
         .await;
@@ -544,15 +583,28 @@ impl Connection {
                 .and_then(|m| m.get("correlationId"))
                 .cloned();
             let trace = trace_of(frame.meta.as_ref());
+            let scope = match frame.scope.map(ResourceId::new).transpose() {
+                Ok(scope) => scope,
+                Err(error) => {
+                    logging::error(
+                        "[bus FRAME-UNWRITTEN] a frame's scope is no ResourceId",
+                        bus(
+                            json!({ "connectionId": connection.id, "channel": frame.channel, "error": error.to_string() }),
+                        ),
+                    );
+                    return;
+                }
+            };
+            let unscoped = scope.is_none();
             let queued = Queued {
                 publish_id: frame.publish_id,
                 channel: frame.channel.clone(),
                 payload: frame.payload,
-                scope: frame.scope.clone(),
+                scope,
                 correlation_id: correlation_id.clone(),
                 trace,
             };
-            if frame.scope.is_none() && spec().is_correlated(&frame.channel) {
+            if unscoped && spec().is_correlated(&frame.channel) {
                 let target = connection.clone();
                 connection.gate.offer(
                     &frame.channel,
@@ -572,7 +624,7 @@ impl Connection {
                 scoped: scoped
                     .iter()
                     .map(|s| ScopedChannels {
-                        scope: s.scope.clone(),
+                        scope: s.scope.to_string(),
                         channels: s.channels.clone(),
                     })
                     .collect(),
@@ -607,13 +659,21 @@ impl Connection {
                 continue;
             };
             match parse_persisted(last) {
-                None => self.resume_gap("unparseable-last-event-id", &entry.scope, last),
-                Some((scope, _)) if scope != entry.scope => {
-                    self.resume_gap("scope-mismatch", &entry.scope, last)
+                None => self.resume_gap(
+                    BusResumeGapReason::UnparseableLastEventId,
+                    &entry.scope,
+                    last,
+                ),
+                Some((scope, _)) if entry.scope != scope.as_str() => {
+                    self.resume_gap(BusResumeGapReason::ScopeMismatch, &entry.scope, last)
                 }
                 Some((_, sequence)) => match sequence.checked_add(1) {
                     // The last sequence a u64 holds names none after it to replay from.
-                    None => self.resume_gap("unparseable-last-event-id", &entry.scope, last),
+                    None => self.resume_gap(
+                        BusResumeGapReason::UnparseableLastEventId,
+                        &entry.scope,
+                        last,
+                    ),
                     Some(from) => match self.app.archivist.replay(&entry.scope, from).await {
                         Ok(events) => {
                             if events
@@ -621,7 +681,11 @@ impl Connection {
                                 .and_then(sequence_of)
                                 .is_some_and(|first| first > from)
                             {
-                                self.resume_gap("retention-exceeded", &entry.scope, last);
+                                self.resume_gap(
+                                    BusResumeGapReason::RetentionExceeded,
+                                    &entry.scope,
+                                    last,
+                                );
                             }
                             let mut delivery = locked(&self.delivery);
                             for event in events {
@@ -650,7 +714,7 @@ impl Connection {
                                     json!({ "scope": entry.scope, "fromSequence": from, "error": error }),
                                 ),
                             );
-                            self.resume_gap("query-error", &entry.scope, last);
+                            self.resume_gap(BusResumeGapReason::QueryError, &entry.scope, last);
                         }
                     },
                 },
@@ -666,7 +730,7 @@ impl Connection {
                 .app
                 .bus
                 .ledger
-                .lookup_reply(cid, &self.client_id, Some(&self.did))
+                .lookup_reply(cid, &self.client_id, Some(self.did.as_str()))
                 .await
             {
                 let frame = Queued {
