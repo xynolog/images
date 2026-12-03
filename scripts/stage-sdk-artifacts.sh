@@ -21,7 +21,8 @@ actual_protocol="$(git -C protocol rev-parse HEAD 2>/dev/null || true)"
   exit 2
 }
 
-verify_args=(--protocol-commit "$expected_protocol")
+sdk_commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sdk"]["commit"])' upstream.lock.json)"
+verify_args=(--sdk-commit "$sdk_commit" --protocol-commit "$expected_protocol")
 for language in "$@"; do verify_args+=(--language "$language"); done
 python3 "$bundle/tools/verify-artifact-bundle.py" "$bundle" "${verify_args[@]}" >/dev/null
 
