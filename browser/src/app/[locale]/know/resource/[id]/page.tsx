@@ -19,7 +19,6 @@ import { Link, routes } from '@/lib/routing';
 import { ResourceLoadingState, ResourceErrorState, ResourceViewerPage } from '@xynolog/react-ui';
 import { ToolbarPanels } from '@/components/toolbar/ToolbarPanels';
 import NotFound from '../../../not-found';
-import type { XynologResource } from '@xynolog/react-ui';
 
 /**
  * Main page component — routing, session gating, and initial resource load.
@@ -78,7 +77,7 @@ function KnowledgeResourcePageInner({
   const activeKnowledgeBase = session.kb;
 
   const loader = useSessionStateUnit(session, (s) => createResourceLoaderStateUnit(s, rId));
-  const resourceData = useObservable(loader?.resource$);
+  const resource = useObservable(loader?.resource$);
   const isLoading = useObservable(loader?.isLoading$) ?? true;
   const loadError = useObservable(loader?.error$) ?? null;
 
@@ -86,10 +85,10 @@ function KnowledgeResourcePageInner({
   useEffect(() => {
     if (loadError) {
       console.error(`[Document] Resource ${rId} failed to load:`, loadError.message);
-    } else if (!isLoading && !resourceData) {
+    } else if (!isLoading && !resource) {
       console.error(`[Document] Resource ${rId} not found`);
     }
-  }, [isLoading, loadError, rId, resourceData]);
+  }, [isLoading, loadError, rId, resource]);
 
   const refetchDocument = useCallback(async () => {
     loader?.invalidate();
@@ -104,11 +103,9 @@ function KnowledgeResourcePageInner({
   if (isLoading) {
     return <ResourceLoadingState />;
   }
-  if (!resourceData) {
+  if (!resource) {
     return <ResourceErrorState error={new Error(`Resource ${rId} not found`)} onRetry={refetchDocument} />;
   }
-
-  const resource = resourceData as XynologResource;
 
   // Render with minimal props - all data loading/events handled inside ResourceViewerPage
   return (
