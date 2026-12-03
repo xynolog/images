@@ -7,12 +7,11 @@ raises, an empty array is an answer, and a model that does not report that it
 holds a reply to a schema is refused before any generation is asked for.
 """
 
-import re
-
 import pytest
 from aio import run
 from provider import Anthropic, model_info, reply
 from spec import JsonObject
+from xynolog import service_texts
 
 from xynolog_inference.anthropic import AnthropicInferenceClient
 from xynolog_inference.interface import StructuredReadError, StructuredResponse, StructuredUnsupportedError, TokenUsage
@@ -38,12 +37,12 @@ def driver(played: Anthropic, model: str = "claude-x") -> AnthropicInferenceClie
     ("said", "stop_reason", "detail"),
     [
         # A backslash from OCR that was never escaped, and the reply cut off after it.
-        ('[{"exact":"\\Villiam Crookes","entityType":"Person"},{"exact":"', "end_turn", "response is not valid JSON"),
+        ('[{"exact":"\\Villiam Crookes","entityType":"Person"},{"exact":"', "end_turn", service_texts.worker_messages_details_not_json()),
         # Cut off by the budget: the same request is cut off the same way again, which the stop reason lets a worker know.
-        ('[{"exact":"William Crookes","entityTy', "max_tokens", "response is not valid JSON"),
-        ('{"entities": []}', "end_turn", "parsed to object, not an array"),
+        ('[{"exact":"William Crookes","entityTy', "max_tokens", service_texts.worker_messages_details_not_json()),
+        ('{"entities": []}', "end_turn", service_texts.worker_messages_details_not_array(kind="object")),
         # Checked before the reply is read as JSON: an answer with nothing in it is its own failure.
-        ("", "max_tokens", "response is empty"),
+        ("", "max_tokens", service_texts.worker_messages_details_empty()),
     ],
     ids=["an invalid escape", "cut off", "not an array", "empty"],
 )
@@ -51,9 +50,9 @@ def test_a_reply_that_cannot_be_read_as_the_array_raises(said: str, stop_reason:
     async def scenario() -> None:
         async with Anthropic() as played:
             played.script(reply(said, stop_reason=stop_reason))
-            with pytest.raises(StructuredReadError, match="could not be read") as unread:
+            with pytest.raises(StructuredReadError) as unread:
                 await driver(played).generate_structured("p", 1000, 0.3, PERSON)
-            assert str(unread.value) == f"Structured response could not be read: {detail} (stop_reason: {stop_reason})"
+            assert str(unread.value) == service_texts.worker_messages_errors_unreadable(detail=detail, stop_reason=stop_reason)
             assert unread.value.stop_reason == stop_reason
 
     run(scenario())
@@ -89,11 +88,9 @@ def test_a_model_that_does_not_report_that_it_answers_in_a_schema_is_refused_bef
             played.script(reply("It was never built."))
             client = driver(played, "claude-legacy")
             # The interface's own failure, so a caller classes it without reading its words.
-            with pytest.raises(
-                StructuredUnsupportedError, match=re.escape("Model 'claude-legacy' does not report support for strict structured outputs")
-            ) as refused:
+            with pytest.raises(StructuredUnsupportedError) as refused:
                 await client.generate_structured("p", 1000, 0.3, PERSON)
-            assert "capabilities.structured_outputs" in str(refused.value)
+            assert str(refused.value) == service_texts.worker_messages_errors_no_structured_outputs(model="claude-legacy")
             # It learned of the model, and asked it for nothing.
             assert (len(played.retrievals), played.generations) == (1, [])
             # Plain text wants no schema, and is asked for all the same.

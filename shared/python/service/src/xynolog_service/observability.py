@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Final, final
 
 from opentelemetry import metrics, trace
 from opentelemetry.metrics import CallbackOptions, Meter, Observation
-from xynolog import service_environment
+from xynolog import service_environment, service_texts
 from xynolog.identifiers import UserId
 
 from xynolog_service.config import set_in
@@ -160,7 +160,7 @@ def memory(_: CallbackOptions) -> Iterable[Observation]:
 
 def lives_less_one(events: str, name: str) -> Callable[[CallbackOptions], Iterable[Observation]]:
     """What reads how many times the supervisor has restarted the service: the lives its events log records, less one."""
-    marker = f"starting {name}"
+    marker = service_texts.service_telemetry_log_lines_supervisor_counted(name=name)
 
     def restarts(_: CallbackOptions) -> Iterable[Observation]:
         try:
@@ -280,7 +280,7 @@ def resource_of(service: str, environment: Mapping[str, str], *, kb: UserId | No
     """
     from opentelemetry.sdk.resources import Resource
 
-    distribution = f"xynolog-{service}"
+    distribution = service_texts.service_telemetry_telemetry_resource_service_name(service=service)
     named = {
         "service.name": set_in(environment, service_environment.OTEL_SERVICE_NAME) or distribution,
         "service.version": version(distribution),

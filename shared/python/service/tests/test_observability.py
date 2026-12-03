@@ -29,6 +29,7 @@ from opentelemetry.sdk.metrics.export import Gauge, InMemoryMetricReader, Metric
 from opentelemetry.util.types import AttributeValue
 from spec import ROOT
 from telemetry_rows import metrics_named, resource_keys
+from xynolog import service_texts
 from xynolog.identifiers import UserId
 from xynolog.identity import kb_did
 from xynolog.types import ServiceTelemetryTelemetryMetricsItem
@@ -48,7 +49,10 @@ from xynolog_service.observability import (
 PYTHON_SERVICES: Final = sorted(path.parent.name for path in ROOT.glob("*/pyproject.toml"))
 """The services built on this package, each by its word for itself."""
 
-NAMED: Final = {"service.name": "xynolog-service", "service.version": version("xynolog-service")}
+NAMED: Final = {
+    "service.name": service_texts.service_telemetry_telemetry_resource_service_name(service="service"),
+    "service.version": version("xynolog-service"),
+}
 """The name and the version every resource built here states: this package's own (`exported_under`)."""
 
 
@@ -257,7 +261,7 @@ def test_under_a_supervisor_a_process_reports_the_lives_its_log_records_less_one
     events = tmp_path / "events.log"
 
     def life(n: int, name: str = "worker") -> str:
-        return f"[supervise 2026-09-30T00:00:0{n}Z] starting {name} (rapid failures so far: {n})"
+        return service_texts.service_telemetry_log_lines_supervisor_line(time=f"2026-09-30T00:00:0{n}Z", name=name, count=str(n))
 
     supervised = {"SUPERVISE_EVENTS": str(events), "SUPERVISE_NAME": "worker"}
     restarts = "xynolog.process.restarts"

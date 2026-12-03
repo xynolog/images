@@ -34,6 +34,7 @@ from provider import HANG_UP, HOLD, Answer, saying
 from provider_google import Generated, Google, blocked, candidate, counted, gemini_model, generated, google_error, said, text_part
 from pydantic import JsonValue, TypeAdapter
 from spec import PACKAGE, SPEC, JsonObject, objects, read, strings, text, thing
+from xynolog import service_texts
 
 from xynolog_inference.catalogue import (
     BudgetTokensOption,
@@ -973,7 +974,7 @@ def test_a_reply_of_more_than_one_candidate_is_a_failure_and_none_of_them_is_cho
                 await generation(driver(played), structured)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "end_turn",
-                "Structured response could not be read: the reply holds 2 candidates, not one (stop_reason: end_turn)",
+                service_texts.worker_messages_errors_unreadable(detail="the reply holds 2 candidates, not one", stop_reason="end_turn"),
             )
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
@@ -1090,7 +1091,9 @@ def test_a_reply_with_no_text_is_a_failure_that_carries_the_stop_reason(
                 await generation(driver(played), structured)
             assert (empty.value.stop_reason, str(empty.value)) == (
                 "max_tokens",
-                "Structured response could not be read: response is empty (stop_reason: max_tokens)",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_empty(), stop_reason="max_tokens"
+                ),
             )
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
@@ -1116,7 +1119,9 @@ def test_a_reply_with_no_candidate_and_no_word_of_why_is_empty_and_its_stop_reas
                 await generation(driver(played), structured)
             assert (empty.value.stop_reason, str(empty.value)) == (
                 "unknown",
-                "Structured response could not be read: response is empty (stop_reason: unknown)",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_empty(), stop_reason="unknown"
+                ),
             )
 
     run(scenario())
@@ -1229,31 +1234,31 @@ def test_an_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
                 await driver(played).generate_text("p", 100, 0)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "unknown",
-                "Structured response could not be read: the provider's answer is not a JSON object (stop_reason: unknown)",
+                service_texts.worker_messages_errors_unreadable(detail="the provider's answer is not a JSON object", stop_reason="unknown"),
             )
 
     run(scenario())
 
 
 @pytest.mark.parametrize(
-    ("reply", "detail"),
+    ("reply", "detail", "stop_reason"),
     [
         # A backslash from OCR that was never escaped.
-        (generated('[{"exact":"\\Villiam Crookes"}]'), "response is not valid JSON (stop_reason: end_turn)"),
+        (generated('[{"exact":"\\Villiam Crookes"}]'), service_texts.worker_messages_details_not_json(), "end_turn"),
         # Cut off by the budget: the same request is cut off the same way again, which the stop reason lets a worker know.
-        (cut_off(said(text_part('[{"exact":"William Cro'))), "response is not valid JSON (stop_reason: max_tokens)"),
-        (generated('{"elements":[]}'), "parsed to object, not an array (stop_reason: end_turn)"),
-        (generated('"none"'), "parsed to string, not an array (stop_reason: end_turn)"),
+        (cut_off(said(text_part('[{"exact":"William Cro'))), service_texts.worker_messages_details_not_json(), "max_tokens"),
+        (generated('{"elements":[]}'), service_texts.worker_messages_details_not_array(kind="object"), "end_turn"),
+        (generated('"none"'), service_texts.worker_messages_details_not_array(kind="string"), "end_turn"),
     ],
     ids=["an invalid escape", "cut off", "an object", "a text"],
 )
-def test_a_reply_that_cannot_be_read_as_the_array_raises_and_is_never_an_empty_one(reply: Generated, detail: str) -> None:
+def test_a_reply_that_cannot_be_read_as_the_array_raises_and_is_never_an_empty_one(reply: Generated, detail: str, stop_reason: str) -> None:
     async def scenario() -> None:
         async with Google() as played:
             played.script(reply)
             with pytest.raises(StructuredReadError) as unread:
                 await driver(played).generate_structured("p", 1000, 0.3, PERSON)
-            assert str(unread.value) == f"Structured response could not be read: {detail}"
+            assert str(unread.value) == service_texts.worker_messages_errors_unreadable(detail=detail, stop_reason=stop_reason)
 
     run(scenario())
 

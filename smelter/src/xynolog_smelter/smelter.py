@@ -60,6 +60,7 @@ from types import TracebackType
 from typing import Final, Self, assert_never, final, override
 
 from pydantic import ValidationError
+from xynolog import service_texts
 from xynolog.annotations import annotation_exact_text, entity_types
 from xynolog.bus import Bus, decoded
 from xynolog.channels import (
@@ -456,7 +457,7 @@ class Smelter:
                         "Smelter failed to process event",
                         extra={
                             "type": event.type,
-                            "resourceId": resource,
+                            "resourceId": service_texts.smelter_messages_logged_event_failed_fields_resource_id(resource_id=resource),
                             "sequenceNumber": event.metadata.sequence_number,
                             **failure_said(failure),
                         },
@@ -593,7 +594,12 @@ class Smelter:
         if isinstance(read, _Declined):
             LOG.warning(
                 "Smelter did not index resource",
-                extra={"resourceId": resource, "reason": read.reason, "contentType": read.content_type, "contentChecksum": read.checksum},
+                extra={
+                    "resourceId": service_texts.smelter_messages_logged_not_indexed_fields_resource_id(resource_id=resource),
+                    "reason": service_texts.smelter_messages_logged_not_indexed_fields_reason(reason=read.reason),
+                    "contentType": service_texts.smelter_messages_logged_not_indexed_fields_content_type(media_type=read.content_type),
+                    "contentChecksum": service_texts.smelter_messages_logged_not_indexed_fields_content_checksum(checksum=read.checksum),
+                },
             )
             # A decline is a decision, and the index is made to agree with it: a resource whose bytes give no
             # text keeps no points made from bytes it had before.
@@ -609,7 +615,13 @@ class Smelter:
         else:
             # No decision: nothing is signalled and the index is not changed. A signal of `skipped` would tell
             # whoever waits that the resource will never have text, which is not known.
-            LOG.warning("Smelter could not read resource content", extra={"resourceId": resource, "error": words_of(read.failure)})
+            LOG.warning(
+                "Smelter could not read resource content",
+                extra={
+                    "resourceId": service_texts.smelter_messages_logged_content_unread_fields_resource_id(resource_id=resource),
+                    "error": words_of(read.failure),
+                },
+            )
         return _Concluded(reason=read.reason if isinstance(read, _Declined) else None)
 
     async def _text_of(self, resource: ResourceId, *, in_turn: bool) -> _Text | _Declined | _Unread | _OutsideTurn:
@@ -1049,7 +1061,9 @@ class Smelter:
             if failed:
                 await self._bus.emit(
                     SMELT_REBUILD_ANCHORS_FAILED,
-                    CommandError(message=f"{failed} of {len(resources)} resources failed to re-anchor: see the Smelter's log"),
+                    CommandError(
+                        message=service_texts.smelter_messages_refusals_rebuild_incomplete(failed=str(failed), total=str(len(resources)))
+                    ),
                     correlation_id=commanded.correlation_id,
                 )
                 return

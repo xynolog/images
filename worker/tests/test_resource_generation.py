@@ -13,6 +13,7 @@ from typing import Final, final
 import pytest
 from aio import pass_time, run, turns
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.timing import GENERATION_STALL_ASSUMED_TOKENS_COUNT
 from xynolog.types import GenerationJobParams, SupportedMediaType
 from xynolog_inference.interface import ElementSchema, InferenceLimits, InferenceResponse, ProviderStatusError, StructuredResponse
@@ -164,9 +165,8 @@ def test_a_job_one_token_over_a_shared_window_is_refused_as_deterministic_and_th
     with pytest.raises(DeterministicJobError) as refused:
         run(generate_resource_from_topic(params, "text/markdown", client, None))
 
-    assert str(refused.value) == (
-        f"The prompt (~{prompt_tokens} tokens) and the 300 tokens asked for are together over "
-        f"the context window of 'mock-model' ({context_tokens} tokens)"
+    assert str(refused.value) == service_texts.worker_messages_errors_over_window(
+        prompt_tokens=str(prompt_tokens), max_tokens="300", model="mock-model", context_tokens=str(context_tokens)
     )
     assert classify_failure(refused.value) == "deterministic"
     assert client.calls == []
@@ -223,7 +223,7 @@ class Unlearned:
 
 def test_a_model_whose_limits_cannot_be_learned_is_not_asked_and_the_failure_is_the_provider_s_own() -> None:
     failure = ProviderStatusError(
-        "Failed to discover model limits for 'unlearned-model' from the Models API: refused with status 401: invalid x-api-key", 401
+        service_texts.worker_messages_errors_anthropic_limits_refused(model="unlearned-model", status="401", said="invalid x-api-key"), 401
     )
     client = Unlearned(failure)
 

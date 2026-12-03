@@ -45,6 +45,7 @@ from typing import Final, Literal, final
 from openai import APIStatusError, Omit, Timeout, omit
 from openai.types.shared_params import ResponseFormatJSONSchema
 from pydantic import JsonValue, TypeAdapter, ValidationError
+from xynolog import service_texts
 from xynolog.types import InferenceProvider
 
 from xynolog_inference._log import LOG
@@ -238,7 +239,7 @@ class ChatCompletions:
             LOG.error(
                 "Empty response from the server", extra={"model": self._model, "stopReason": stop_reason, "thinkingChars": thinking_chars}
             )
-            raise StructuredReadError("response is empty", stop_reason)
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
         return content, stop_reason
 
     async def _recorded(

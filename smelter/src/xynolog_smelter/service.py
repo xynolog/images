@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Final, final
 
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, SMELT_REBUILD_ANCHORS
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
@@ -241,7 +242,8 @@ def main() -> int:
         asyncio.run(_serve(started, exporting))
     except Exception as failure:
         # Whatever ends the service that was not its being told to stop is said once, as every service says it.
-        sys.stderr.write(f"[fatal] {failure if isinstance(failure, Refused) else words_of(failure)}\n")
+        said = str(failure) if isinstance(failure, Refused) else words_of(failure)
+        sys.stderr.write(f"{service_texts.service_environment_boot_refusals_line(refusal=said)}\n")
         return 1
     finally:
         if exporting is not None:

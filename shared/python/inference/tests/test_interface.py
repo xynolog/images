@@ -4,6 +4,7 @@ import dataclasses
 
 import pytest
 from spec import SPEC, objects, read, text
+from xynolog import service_texts
 
 from xynolog_inference import interface
 from xynolog_inference.anthropic import AnthropicInferenceClient
@@ -113,29 +114,34 @@ def test_no_field_of_an_answer_has_a_default() -> None:
 
 
 def test_a_reply_that_cannot_be_read_says_why_and_carries_the_stop_reason() -> None:
-    error = StructuredReadError("response is not valid JSON", "max_tokens")
-    assert str(error) == "Structured response could not be read: response is not valid JSON (stop_reason: max_tokens)"
+    error = StructuredReadError(service_texts.worker_messages_details_not_json(), "max_tokens")
+    assert str(error) == service_texts.worker_messages_errors_unreadable(
+        detail=service_texts.worker_messages_details_not_json(), stop_reason="max_tokens"
+    )
     assert error.stop_reason == "max_tokens"
 
 
 def test_a_structured_generation_a_model_is_not_known_to_hold_to_a_schema_is_refused_in_its_drivers_words_and_carries_nothing_else() -> (
     None
 ):
-    error = StructuredUnsupportedError("Model 'claude-legacy' does not report support for strict structured outputs")
-    assert str(error) == "Model 'claude-legacy' does not report support for strict structured outputs"
+    refusal = service_texts.worker_messages_errors_no_structured_outputs(model="claude-legacy")
+    error = StructuredUnsupportedError(refusal)
+    assert str(error) == refusal
     # Whoever catches it holds the client, which says its model: the failure states no member of its own.
     assert vars(error) == {}
 
 
 def test_a_refusal_carries_the_status_as_a_number() -> None:
-    error = ProviderStatusError("Ollama API error (503): loading", 503)
-    assert str(error) == "Ollama API error (503): loading"
+    refusal = service_texts.worker_messages_errors_ollama_refused(status="503", body="loading")
+    error = ProviderStatusError(refusal, 503)
+    assert str(error) == refusal
     assert error.status == 503
 
 
 def test_an_answer_withheld_carries_the_providers_word_for_what_it_did() -> None:
-    error = ProviderWithheldError("refusal (cyber): This request could enable cyber harm.", "refusal")
-    assert str(error) == "The provider withheld its answer: refusal (cyber): This request could enable cyber harm."
+    withheld = service_texts.worker_messages_errors_withheld(why=" (cyber): This request could enable cyber harm.")
+    error = ProviderWithheldError(withheld, "refusal")
+    assert str(error) == withheld
     assert error.reason == "refusal"
 
 
@@ -161,7 +167,7 @@ def test_the_failures_the_failure_class_table_names_of_a_driver_are_the_ones_dec
         if failure.get("name") == "StructuredReadError":
             stop_reason = failure["stopReason"]
             assert isinstance(stop_reason, str)
-            assert StructuredReadError("response is not valid JSON", stop_reason).stop_reason == stop_reason
+            assert StructuredReadError(service_texts.worker_messages_details_not_json(), stop_reason).stop_reason == stop_reason
             built += 1
         if failure.get("name") == "ProviderWithheldError":
             assert ProviderWithheldError("refusal", "refusal").reason == "refusal"

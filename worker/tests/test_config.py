@@ -14,6 +14,7 @@ from typing import Final
 
 import pytest
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.types import WorkerConfig
 from xynolog_service.config import Refused
 
@@ -83,15 +84,15 @@ def test_a_document_names_each_knowledge_base_with_its_gateway_its_account_and_t
 
 def test_two_knowledge_bases_that_name_one_domain_are_refused_by_their_places_and_the_domain_is_not_said() -> None:
     third = {**SECOND, "domain": "third.example"}
-    cases: list[tuple[list[JsonValue], str]] = [
-        ([FIRST, {**SECOND, "domain": "first.example"}], "knowledgeBases[1].domain is the domain of knowledgeBases[0]"),
-        ([FIRST, third, {**FIRST, "gatewayUrl": "http://elsewhere"}], "knowledgeBases[2].domain is the domain of knowledgeBases[0]"),
-        ([FIRST, third, {**SECOND, "domain": "third.example"}], "knowledgeBases[2].domain is the domain of knowledgeBases[1]"),
+    cases: list[tuple[list[JsonValue], str, str]] = [
+        ([FIRST, {**SECOND, "domain": "first.example"}], "1", "0"),
+        ([FIRST, third, {**FIRST, "gatewayUrl": "http://elsewhere"}], "2", "0"),
+        ([FIRST, third, {**SECOND, "domain": "third.example"}], "2", "1"),
     ]
-    for knowledge_bases, said in cases:
+    for knowledge_bases, later, earlier in cases:
         with pytest.raises(Refused) as refused:
             served_once(config(knowledgeBases=knowledge_bases))
-        assert str(refused.value) == f"{said}: a worker serves a knowledge base once"
+        assert str(refused.value) == service_texts.worker_messages_boot_domain_twice(later=later, earlier=earlier)
         assert "example" not in str(refused.value)
 
 
@@ -109,7 +110,7 @@ def test_an_engine_whose_provider_takes_no_key_has_none() -> None:
 def test_a_variable_that_is_not_set_or_is_set_to_nothing_is_refused_by_the_member_that_named_it(environment: dict[str, str]) -> None:
     with pytest.raises(Refused) as refused:
         api_key_of(config(), 1, 0, environment)
-    assert str(refused.value) == "knowledgeBases[1].engines[0].apiKeyEnv names a variable that is not set in the worker's environment"
+    assert str(refused.value) == service_texts.worker_messages_boot_api_key_unset(knowledge_base="1", engine="0")
 
 
 def test_the_refusal_never_repeats_what_the_document_gave_as_the_variable_s_name() -> None:

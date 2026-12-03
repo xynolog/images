@@ -22,6 +22,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, final
 
+from xynolog import service_texts
 from xynolog.http import KeyCredential, ServiceToken
 from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig, WorkerKnowledgeBaseHealth, WorkerKnowledgeBaseHealthState
@@ -30,9 +31,6 @@ from xynolog_service.config import Refused
 
 from xynolog_worker.agent import AgentWorker, KnowledgeBaseRefused, KnowledgeBaseTrouble, engine_of
 from xynolog_worker.log import LOG
-
-NO_KNOWLEDGE_BASE_ADMITS: Final = "No knowledge base admits this worker: each of its knowledgeBases refused it"
-"""Why a service every knowledge base of which refused it, none of them confirmed first, did not start (R5)."""
 
 
 @final
@@ -115,13 +113,23 @@ class KnowledgeBase:
                 return
             except KnowledgeBaseRefused as refused:
                 self._agent, self._state = None, "refused"
-                LOG.error("Knowledge base refused the worker", extra={"domain": entry.domain, "reason": str(refused)})
+                LOG.error(
+                    "Knowledge base refused the worker",
+                    extra={
+                        "domain": service_texts.worker_messages_logged_refused_fields_domain(domain=entry.domain),
+                        "reason": str(refused),
+                    },
+                )
                 return
             except KnowledgeBaseTrouble as trouble:
                 self._agent, self._state = None, "starting"
                 LOG.warning(
                     "Knowledge base in trouble \N{EM DASH} starting it again",
-                    extra={"domain": entry.domain, "error": str(trouble), "waitMs": wait_ms},
+                    extra={
+                        "domain": service_texts.worker_messages_logged_trouble_fields_domain(domain=entry.domain),
+                        "error": str(trouble),
+                        "waitMs": wait_ms,
+                    },
                 )
             await asyncio.sleep(wait_ms / 1000)
             wait_ms = min(wait_ms * 2, MAX_RECONNECT_MS)
@@ -184,5 +192,5 @@ class KnowledgeBases:
                 task.cancel()
             await asyncio.gather(stopping, *running, return_exceptions=True)
         if not self._first_confirmed.is_set():
-            raise Refused(NO_KNOWLEDGE_BASE_ADMITS)
+            raise Refused(service_texts.worker_messages_boot_none_admits())
         return 1

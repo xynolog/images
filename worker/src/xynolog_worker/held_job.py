@@ -21,6 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal, assert_never, final
 
+from xynolog import service_texts
 from xynolog.annotations import TextSpan, annotation_of_resource, annotation_of_span
 from xynolog.claims import HeldJob, HeldMarkJob, HeldYieldJob
 from xynolog.client import XynologClient
@@ -138,7 +139,7 @@ def _what(job: HeldJob) -> str:
     """What a job is, as a claim names it, for a message."""
     if isinstance(job, HeldYieldJob):
         return job.job_type
-    return f"mark ({job.description.motivation})"
+    return service_texts.worker_messages_job_mark(motivation=job.description.motivation)
 
 
 async def run_job(
@@ -221,7 +222,7 @@ async def _work(
     if not any(job_matches_filter(written(accepted), held) for accepted in accepts):
         # The dispatcher hands out only what the claim accepts, so this is a job the two disagree about. No second
         # attempt changes the jobs this engine is claimed for.
-        raise DeterministicJobError(f"Worker not configured for job: {_what(job)}")
+        raise DeterministicJobError(service_texts.worker_messages_errors_not_served(job=_what(job)))
     if isinstance(job, HeldMarkJob):
         return await _mark(job, client, inference, generator, reports, stood)
     return await _yield(job, client, inference, generator, reports)
@@ -247,18 +248,17 @@ async def _mark(
             case "not-yet":
                 # The Smelter has not settled this resource's text. The work is not ready: the failure has no class,
                 # so a later attempt may find it.
-                raise RuntimeError(
-                    f"Anchored text not yet derived for resource {resource_id} \N{EM DASH} Smelter has not settled; retrying"
-                )
+                raise RuntimeError(service_texts.worker_messages_errors_not_settled(resource_id=resource_id))
             case "no-extractor":
                 # A media type with nothing to read is as unreadable on every attempt.
                 raise DeterministicJobError(
-                    f"Cannot run {what} on resource {resource_id}: "
-                    f"media type '{media_type or 'unknown'}' has no extractable text to analyze"
+                    service_texts.worker_messages_errors_unextractable(
+                        job=what, resource_id=resource_id, media_type=media_type or "unknown"
+                    )
                 )
             case "no-map" | "unknown":
                 raise DeterministicJobError(
-                    f"Cannot run {what} on resource {resource_id}: anchored-text consult returned '{source.declined}'"
+                    service_texts.worker_messages_errors_anchored_declined(job=what, resource_id=resource_id, declined=source.declined)
                 )
             case "no-text-layer" | "encrypted" | "corrupt" | "too-large" | "empty":
                 # The resource has nothing to read. Nothing went wrong: the job completes, and says why it did no work.
@@ -355,7 +355,7 @@ async def _detect(
             if schema is None:
                 # A job this engine was handed and cannot run: a tagging job without the schema the Dispatcher resolves
                 # for its `schemaId`. A second attempt would be handed the same job.
-                raise DeterministicJobError(f"No processor for job: {_what(job)}")
+                raise DeterministicJobError(service_texts.worker_messages_errors_no_processor(job=_what(job)))
             return await process_tag_job(
                 source.text,
                 inference,

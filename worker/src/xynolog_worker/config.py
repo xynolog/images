@@ -10,6 +10,7 @@ here. `protocol/contract/WORKER-SERVICE.md` § Configuration states each refusal
 from collections.abc import Mapping
 from typing import Final
 
+from xynolog import service_texts
 from xynolog.types import WorkerConfig
 from xynolog_service.config import Refused, set_in
 
@@ -27,7 +28,7 @@ def served_once(config: WorkerConfig) -> None:
     for at, knowledge_base in enumerate(config.knowledge_bases):
         earlier = first_named_at.setdefault(knowledge_base.domain, at)
         if earlier != at:
-            raise Refused(f"knowledgeBases[{at}].domain is the domain of knowledgeBases[{earlier}]: a worker serves a knowledge base once")
+            raise Refused(service_texts.worker_messages_boot_domain_twice(later=str(at), earlier=str(earlier)))
 
 
 def api_key_of(config: WorkerConfig, knowledge_base: int, index: int, environment: Mapping[str, str]) -> str | None:
@@ -41,7 +42,5 @@ def api_key_of(config: WorkerConfig, knowledge_base: int, index: int, environmen
         return None
     key = set_in(environment, name)
     if key is None:
-        raise Refused(
-            f"knowledgeBases[{knowledge_base}].engines[{index}].apiKeyEnv names a variable that is not set in the worker's environment"
-        )
+        raise Refused(service_texts.worker_messages_boot_api_key_unset(knowledge_base=str(knowledge_base), engine=str(index)))
     return key

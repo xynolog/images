@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
+from xynolog import service_texts
 from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.types import WorkerConfig, WorkerEngineConfig
@@ -113,7 +114,7 @@ def boot(arguments: Sequence[str], environment: Mapping[str, str]) -> _Started:
     configure(SERVICE, config.log_level, config.log_format, own=(LOG.name, "xynolog_inference", "xynolog"))
     served_once(config)
     credentials = tuple(
-        key_account_of(SERVICE, knowledge_base.identity.issuer, knowledge_base.identity.client_id, environment)
+        key_account_of(knowledge_base.identity.issuer, knowledge_base.identity.client_id, environment)
         for knowledge_base in config.knowledge_bases
     )
     clients = _clients_of(config, environment)
@@ -132,7 +133,7 @@ async def _answer_once_confirmed(health: asyncio.Server, knowledge_bases: Knowle
     try:
         await health.start_serving()
     except OSError as unheard:
-        raise Refused(f"Cannot listen on port {port}: {unheard}") from unheard
+        raise Refused(service_texts.worker_messages_boot_cannot_listen(port=str(port), why=str(unheard))) from unheard
     LOG.info("Health endpoint ready", extra={"port": port})
 
 
@@ -151,7 +152,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> int:
     try:
         health = await bind_health(config.port, lambda: written(knowledge_bases.health()))
     except OSError as unheard:
-        raise Refused(f"Cannot listen on port {config.port}: {unheard}") from unheard
+        raise Refused(service_texts.worker_messages_boot_cannot_listen(port=str(config.port), why=str(unheard))) from unheard
 
     sampling = None if exporting is None else asyncio.ensure_future(exporting.sample_the_loop())
     answering = asyncio.ensure_future(_answer_once_confirmed(health, knowledge_bases, config.port))
@@ -192,7 +193,7 @@ def main() -> int:
     except Exception as failure:
         # Whatever ends the service that was not its being told to stop, or its every knowledge base refusing it once
         # one had admitted it, is said once, as every service says it.
-        sys.stderr.write(f"[fatal] {words_of(failure)}\n")
+        sys.stderr.write(f"{service_texts.service_environment_boot_refusals_line(refusal=words_of(failure))}\n")
         return 1
     finally:
         if exporting is not None:

@@ -10,6 +10,8 @@ Librarian asks its knowledge base on, and its being told to stop while it
 asks.
 """
 
+import errno
+import os
 import signal
 import sys
 from collections.abc import Mapping, Sequence
@@ -19,6 +21,7 @@ from typing import Final, Self, final, get_args
 import pytest
 from pydantic import JsonValue
 from test_config import DOCUMENT, ENGINE, VOYAGE, written
+from xynolog import service_texts
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
 from xynolog.identity import kb_did
@@ -111,7 +114,7 @@ def test_its_health_says_it_is_up_names_the_knowledge_base_it_serves_and_names_i
 
 
 def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> None:
-    said = "The librarian's configuration document is not named: start it with --config <path>"
+    said = service_texts.service_environment_boot_refusals_refusals_unnamed(service="librarian")
     environment = STARTED
     assert refusal([], environment) == said
     assert refusal(["--config"], environment) == said
@@ -123,10 +126,17 @@ def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> No
 
 def test_a_document_that_cannot_be_read_or_is_no_json_is_refused_by_its_path(tmp_path: Path) -> None:
     missing = str(tmp_path / "nowhere.json")
-    assert refusal(["--config", missing], ACCOUNT).startswith(f"Cannot read the librarian's configuration document at {missing} (")
+    assert refusal(["--config", missing], ACCOUNT) == service_texts.service_environment_boot_refusals_refusals_unreadable(
+        service="librarian",
+        path=missing,
+        reason=str(FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), missing)),
+        schema="LibrarianConfig",
+    )
     path = tmp_path / "librarian.json"
     path.write_text("{ not json", encoding="utf-8")
-    assert refusal(["--config", str(path)], ACCOUNT).startswith(f"{path} is not JSON: ")
+    assert refusal(["--config", str(path)], ACCOUNT).startswith(
+        service_texts.service_environment_boot_refusals_refusals_not_json(path=str(path), reason="")
+    )
 
 
 @pytest.mark.parametrize(
@@ -152,10 +162,9 @@ def test_a_document_that_cannot_be_read_or_is_no_json_is_refused_by_its_path(tmp
 def test_nothing_the_document_leaves_out_is_supplied_and_each_is_refused_by_name(tmp_path: Path, missing: str) -> None:
     path = written(tmp_path, without(missing))
     said = refusal(["--config", path], STARTED)
-    assert said.splitlines() == [
-        f"{path} is not a librarian configuration document (LibrarianConfig):",
-        f"  Missing required property: {missing}",
-    ]
+    assert said == service_texts.service_environment_boot_refusals_refusals_invalid(
+        path=path, service="librarian", schema="LibrarianConfig", members=service_texts.worker_messages_reasons_missing(member=missing)
+    )
 
 
 def test_a_store_held_in_the_librarians_own_memory_and_a_settle_bound_past_the_stall_are_refused_before_the_account(
@@ -170,7 +179,9 @@ def test_a_store_held_in_the_librarians_own_memory_and_a_settle_bound_past_the_s
 
 
 def test_the_document_is_settled_before_the_account_and_the_account_before_each_secret_the_document_names(tmp_path: Path) -> None:
-    assert refusal(["--config", written(tmp_path, without("vectors"))], {}).endswith("  Missing required property: vectors")
+    assert refusal(["--config", written(tmp_path, without("vectors"))], {}).endswith(
+        service_texts.worker_messages_reasons_missing(member="vectors")
+    )
     keyed = written(tmp_path, KEYED)
     assert refusal(["--config", keyed], {}) == (
         "XYNOLOG_OIDC_CLIENT_ID is not set in the librarian's environment: a librarian signs in as a service account"
@@ -249,8 +260,8 @@ def test_a_refusal_is_one_line_on_stderr_and_status_1_and_nothing_on_stdout(
 
     said = capsys.readouterr()
     assert said.out == ""
-    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the librarian's environment"
-    assert said.err == f"[fatal] {unset}: a librarian signs in as a service account\n"
+    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the librarian's environment: a librarian signs in as a service account"
+    assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unset)}\n"
 
 
 @final
@@ -385,10 +396,11 @@ def test_where_the_knowledge_base_says_it_is_another_it_refuses_naming_both_and_
     assert main() == 1
 
     assert knowledge_base.done == ["signed in", ASKED_ON, "asked browse:kb-requested", "closed"]
-    assert capsys.readouterr().err == (
-        "[fatal] The knowledge base at the gateway is did:web:example.github.io:other-kb, "
-        "and the document names did:web:example.github.io:example-kb\n"
+    said = (
+        "The knowledge base at the gateway is did:web:example.github.io:other-kb, "
+        "and the document names did:web:example.github.io:example-kb"
     )
+    assert capsys.readouterr().err == f"{service_texts.service_environment_boot_refusals_line(refusal=said)}\n"
 
 
 def test_told_to_stop_while_it_asks_it_exits_0_having_reached_neither_store(

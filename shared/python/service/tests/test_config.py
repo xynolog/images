@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.http import SecretCredential
 from xynolog.types import WeaverConfig, WorkerConfig
 
@@ -83,6 +84,15 @@ def refusal_of(tmp_path: Path, document: object) -> str:
     return str(refused.value)
 
 
+def why_unread(path: str) -> str:
+    """The system's reason for not reading `path`, which names no file."""
+    try:
+        Path(path).read_bytes()
+    except OSError as unread:
+        return str(unread)
+    pytest.fail(f"{path} names a file")
+
+
 # ── where the document is ───────────────────────────────────────────────
 
 
@@ -96,7 +106,7 @@ def test_the_path_is_what_follows_the_flag_or_is_joined_to_it() -> None:
 def test_a_path_that_is_not_named_is_refused_and_never_guessed(arguments: list[str]) -> None:
     with pytest.raises(Refused) as refused:
         config_path_of("worker", arguments)
-    assert str(refused.value) == "The worker's configuration document is not named: start it with --config <path>"
+    assert str(refused.value) == service_texts.service_environment_boot_refusals_refusals_unnamed(service="worker")
 
 
 def test_a_flag_with_no_path_does_not_hide_one_named_after_it() -> None:
@@ -123,17 +133,18 @@ def test_a_path_that_names_no_file_is_refused_saying_where_it_looked_and_who_wri
     absent = str(tmp_path / "absent.json")
     with pytest.raises(Refused) as refused:
         read(absent)
-    said = str(refused.value)
-    assert said.startswith(f"Cannot read the worker's configuration document at {absent} (")
-    assert said.endswith("). The launcher writes it; a worker started another way is given one (WorkerConfig in protocol/specs/).")
+    assert str(refused.value) == service_texts.service_environment_boot_refusals_refusals_unreadable(
+        service="worker", path=absent, reason=why_unread(absent), schema="WorkerConfig"
+    )
 
 
 def test_what_is_not_json_is_refused_as_that_naming_the_file(tmp_path: Path) -> None:
     # A knowledge base's own config is TOML, and is not the worker's document.
     said = refusal_of(tmp_path, '[workers]\ndefault = "ollama"\n')
     path = str(tmp_path / "worker.json")
-    assert said.startswith(f"{path} is not JSON: ")
-    assert len(said) > len(f"{path} is not JSON: ")
+    unexplained = service_texts.service_environment_boot_refusals_refusals_not_json(path=path, reason="")
+    assert said.startswith(unexplained)
+    assert len(said) > len(unexplained)
     assert "ollama" not in said
 
 
@@ -142,7 +153,7 @@ def test_bytes_that_are_no_text_are_refused_as_not_json(tmp_path: Path) -> None:
     path.write_bytes(b"\xff\xfe\x00{")
     with pytest.raises(Refused) as refused:
         read(str(path))
-    assert str(refused.value).startswith(f"{path} is not JSON: ")
+    assert str(refused.value).startswith(service_texts.service_environment_boot_refusals_refusals_not_json(path=str(path), reason=""))
 
 
 @pytest.mark.parametrize(
@@ -164,25 +175,27 @@ def test_bytes_that_are_no_text_are_refused_as_not_json(tmp_path: Path) -> None:
     ],
 )
 def test_a_member_the_document_lacks_is_named_on_a_line_of_its_own(tmp_path: Path, member: str, document: dict[str, JsonValue]) -> None:
-    head, *reasons = refusal_of(tmp_path, document).split("\n")
-    assert head == f"{tmp_path / 'worker.json'} is not a worker configuration document (WorkerConfig):"
-    assert f"  Missing required property: {member}" in reasons
-    assert all(reason.startswith("  ") for reason in reasons)
+    said = refusal_of(tmp_path, document)
+    assert said == service_texts.worker_messages_boot_invalid(
+        path=str(tmp_path / "worker.json"), reasons=service_texts.worker_messages_reasons_missing(member=member)
+    )
 
 
 def test_the_first_fault_every_sdk_finds_is_the_reason_said(tmp_path: Path) -> None:
     # The members the schema requires, in the order it states them; then what each holds; then a member it does not name.
     lacking = {name: value for name, value in DOCUMENT.items() if name not in ("port", "logLevel")}
     reasons = refusal_of(tmp_path, {**lacking, "dispatcherUrl": "http://dispatcher"}).split("\n")[1:]
-    assert reasons == ["  Missing required property: port"]
+    assert reasons == [service_texts.worker_messages_reasons_missing(member="port")]
 
 
 def test_a_member_is_known_by_the_name_the_document_gives_it_and_by_no_other(tmp_path: Path) -> None:
     # The SDK's shapes are built in Python by Python's names. A document is held to the wire's.
     renamed = {("knowledge_bases" if name == "knowledgeBases" else name): value for name, value in DOCUMENT.items()}
     reasons = refusal_of(tmp_path, renamed).split("\n")[1:]
-    assert reasons == ["  Missing required property: knowledgeBases"]
-    assert refusal_of(tmp_path, {**DOCUMENT, "knowledge_bases": []}).split("\n")[1:] == ["  knowledge_bases: is not what the schema states"]
+    assert reasons == [service_texts.worker_messages_reasons_missing(member="knowledgeBases")]
+    assert refusal_of(tmp_path, {**DOCUMENT, "knowledge_bases": []}).split("\n")[1:] == [
+        service_texts.worker_messages_reasons_other(member="knowledge_bases")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -210,17 +223,20 @@ def test_a_value_that_is_not_the_kind_the_schema_states_is_refused_naming_its_me
     tmp_path: Path, document: dict[str, JsonValue], member: str
 ) -> None:
     reasons = refusal_of(tmp_path, document).split("\n")[1:]
-    assert len(reasons) == 1
-    assert reasons[0].startswith(f"  {member}: ")
+    assert reasons == [service_texts.worker_messages_reasons_other(member=member)]
 
 
 def test_a_member_inside_an_engine_is_named_by_the_way_to_it(tmp_path: Path) -> None:
     # The way every SDK names a member: the members it is within, and not which of an array's items.
     second: dict[str, JsonValue] = {**DOCUMENT_ENGINE, "jobs": [], "apiKey": "hunter2-not-a-name"}
     document = changed(knowledgeBases=[KNOWLEDGE_BASE, {**KNOWLEDGE_BASE, "domain": "other.example", "engines": [DOCUMENT_ENGINE, second]}])
-    assert refusal_of(tmp_path, document).split("\n")[1:] == ["  knowledgeBases.engines.jobs: is not what the schema states"]
+    assert refusal_of(tmp_path, document).split("\n")[1:] == [
+        service_texts.worker_messages_reasons_other(member="knowledgeBases.engines.jobs")
+    ]
     unnamed = changed(knowledgeBases=[KNOWLEDGE_BASE, {**KNOWLEDGE_BASE, "engines": [{**DOCUMENT_ENGINE, "apiKey": "hunter2-not-a-name"}]}])
-    assert refusal_of(tmp_path, unnamed).split("\n")[1:] == ["  knowledgeBases.engines.apiKey: is not what the schema states"]
+    assert refusal_of(tmp_path, unnamed).split("\n")[1:] == [
+        service_texts.worker_messages_reasons_other(member="knowledgeBases.engines.apiKey")
+    ]
 
 
 SECRET: Final = "sk-conformance-0123456789abcdef"
@@ -270,7 +286,7 @@ def test_a_filter_that_states_no_job_type_the_protocol_has_is_refused_as_the_fir
     # No filter's job type is the one it states, so it is read as the first filter, which has parameters it lacks.
     engine: dict[str, JsonValue] = {**DOCUMENT_ENGINE, "jobs": [{"jobType": "smelt"}]}
     (reason,) = refusal_of(tmp_path, changed_at_the_knowledge_base(engines=[engine])).split("\n")[1:]
-    assert reason == "  Missing required property: params"
+    assert reason == service_texts.worker_messages_reasons_missing(member="params")
 
 
 # ── read for another service, and as another shape ──────────────────────
@@ -279,21 +295,22 @@ def test_a_filter_that_states_no_job_type_the_protocol_has_is_refused_as_the_fir
 def test_a_refusal_is_worded_for_the_service_and_the_shape_the_document_was_read_as(tmp_path: Path) -> None:
     with pytest.raises(Refused) as unnamed:
         config_path_of("weaver", [])
-    assert str(unnamed.value) == "The weaver's configuration document is not named: start it with --config <path>"
+    assert str(unnamed.value) == service_texts.service_environment_boot_refusals_refusals_unnamed(service="weaver")
 
     absent = str(tmp_path / "absent.json")
     with pytest.raises(Refused) as unread:
         read_config("weaver", WeaverConfig, absent)
-    assert str(unread.value).startswith(f"Cannot read the weaver's configuration document at {absent} (")
-    assert str(unread.value).endswith(
-        "). The launcher writes it; a weaver started another way is given one (WeaverConfig in protocol/specs/)."
+    assert str(unread.value) == service_texts.service_environment_boot_refusals_refusals_unreadable(
+        service="weaver", path=absent, reason=why_unread(absent), schema="WeaverConfig"
     )
 
     # The Worker's document is no Weaver's.
     path = written(tmp_path, DOCUMENT)
     with pytest.raises(Refused) as refused:
         read_config("weaver", WeaverConfig, path)
-    assert str(refused.value).split("\n")[0] == f"{path} is not a weaver configuration document (WeaverConfig):"
+    assert str(refused.value).startswith(
+        service_texts.service_environment_boot_refusals_refusals_invalid(path=path, service="weaver", schema="WeaverConfig", members="")
+    )
 
 
 # ── what the environment holds beside the document ──────────────────────
@@ -336,9 +353,7 @@ _PKCS1: Final = _KEY.private_bytes(
 
 def test_a_key_account_is_the_documents_client_proven_by_the_rsa_key_its_variable_holds_and_no_client_id_is_read() -> None:
     # Which client holds the key's public half is each knowledge base's to say, in the document.
-    account = key_account_of(
-        "worker", "https://auth.example.org/realms/kb", "xynolog-worker-alice", {"XYNOLOG_OIDC_CLIENT_KEY": _pem(_KEY)}
-    )
+    account = key_account_of("https://auth.example.org/realms/kb", "xynolog-worker-alice", {"XYNOLOG_OIDC_CLIENT_KEY": _pem(_KEY)})
     assert (account.issuer, account.client_id) == ("https://auth.example.org/realms/kb", "xynolog-worker-alice")
     assert account.private_key.private_numbers() == _KEY.private_numbers()
 
@@ -347,31 +362,30 @@ def test_a_key_account_is_the_documents_client_proven_by_the_rsa_key_its_variabl
 def test_the_key_unset_or_empty_is_refused_by_name(left: str) -> None:
     environment = {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker"} if left == "unset" else {"XYNOLOG_OIDC_CLIENT_KEY": ""}
     with pytest.raises(Refused) as refused:
-        key_account_of("worker", ISSUER, "xynolog-worker", environment)
-    assert str(refused.value) == "XYNOLOG_OIDC_CLIENT_KEY is not set in the worker's environment: a worker signs in as a service account"
+        key_account_of(ISSUER, "xynolog-worker", environment)
+    assert str(refused.value) == service_texts.worker_messages_boot_key_unset()
 
 
 def test_a_secret_is_no_key() -> None:
-    with pytest.raises(Refused, match=r"^XYNOLOG_OIDC_CLIENT_KEY is not set in the worker's environment"):
-        key_account_of(
-            "worker", ISSUER, "xynolog-worker", {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker", "XYNOLOG_OIDC_CLIENT_SECRET": "s3cret"}
-        )
+    with pytest.raises(Refused) as refused:
+        key_account_of(ISSUER, "xynolog-worker", {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker", "XYNOLOG_OIDC_CLIENT_SECRET": "s3cret"})
+    assert str(refused.value) == service_texts.worker_messages_boot_key_unset()
 
 
 @pytest.mark.parametrize(
     ("held", "saying"),
     [
-        ("not a key at all", "is not an unencrypted PEM private key"),
-        (_pem(_KEY, serialization.BestAvailableEncryption(b"a passphrase")), "is not an unencrypted PEM private key"),
-        (_PKCS1, "is not an unencrypted PEM private key"),
-        (_pem(ec.generate_private_key(ec.SECP256R1())), "is not an RSA key: a worker signs its assertions with RS256"),
+        ("not a key at all", service_texts.worker_messages_boot_key_unreadable()),
+        (_pem(_KEY, serialization.BestAvailableEncryption(b"a passphrase")), service_texts.worker_messages_boot_key_unreadable()),
+        (_PKCS1, service_texts.worker_messages_boot_key_unreadable()),
+        (_pem(ec.generate_private_key(ec.SECP256R1())), service_texts.worker_messages_boot_key_not_rsa()),
     ],
     ids=["not PEM", "encrypted", "PKCS#1", "not RSA"],
 )
 def test_a_key_that_is_not_an_unencrypted_rsa_key_is_refused_and_never_said(held: str, saying: str) -> None:
     with pytest.raises(Refused) as refused:
-        key_account_of("worker", ISSUER, "xynolog-worker", {"XYNOLOG_OIDC_CLIENT_KEY": held})
-    assert str(refused.value) == f"XYNOLOG_OIDC_CLIENT_KEY in the worker's environment {saying}"
+        key_account_of(ISSUER, "xynolog-worker", {"XYNOLOG_OIDC_CLIENT_KEY": held})
+    assert str(refused.value) == saying
     assert held not in str(refused.value)
     assert refused.value.__cause__ is None
 

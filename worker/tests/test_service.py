@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from gateways import KnowledgeBaseStoodIn, stand_in
 from holding import LIMITS, Parties, answering, job
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.errors import SignInError
 from xynolog.http import KeyCredential
 from xynolog.model import written
@@ -42,7 +43,7 @@ from xynolog_service.config import Refused
 from xynolog_service.knowledge_base import CONFIRMING_CHANNELS
 
 from xynolog_worker import agent
-from xynolog_worker.knowledge_base import NO_KNOWLEDGE_BASE_ADMITS, KnowledgeBases, Served
+from xynolog_worker.knowledge_base import KnowledgeBases, Served
 from xynolog_worker.log import LOG
 from xynolog_worker.service import boot, main
 
@@ -234,25 +235,23 @@ def test_the_document_is_refused_before_the_key_the_key_before_a_provider_s_and_
 ) -> None:
     path = document_file(tmp_path)
     # Nothing it needs is there: the first thing said is that no document is named.
-    assert refusal([], {}) == "The worker's configuration document is not named: start it with --config <path>"
+    assert refusal([], {}) == service_texts.service_environment_boot_refusals_refusals_unnamed(service="worker")
     # A document that is refused, with no key either: the document is said.
     broken = document_file(tmp_path / "..", {**DOCUMENT, "port": "24100"})
-    assert refusal(["--config", broken], {}).startswith(f"{broken} is not a worker configuration document (WorkerConfig):")
+    assert refusal(["--config", broken], {}).startswith(service_texts.worker_messages_boot_invalid(path=broken, reasons=""))
     # A document that names one knowledge base twice, with no key either: it is the document's to say first.
     knowledge_bases = DOCUMENT["knowledgeBases"]
     assert isinstance(knowledge_bases, list)
     twice = document_file(tmp_path / "..", {**DOCUMENT, "knowledgeBases": [*knowledge_bases, knowledge_bases[0]]})
-    assert refusal(["--config", twice], {}) == (
-        "knowledgeBases[2].domain is the domain of knowledgeBases[0]: a worker serves a knowledge base once"
-    )
+    assert refusal(["--config", twice], {}) == service_texts.worker_messages_boot_domain_twice(later="2", earlier="0")
     # The key, before any provider's key. A secret, or a client id, is no key.
-    assert refusal(["--config", path], {}).startswith("XYNOLOG_OIDC_CLIENT_KEY is not set")
+    assert refusal(["--config", path], {}) == service_texts.worker_messages_boot_key_unset()
     accounts = {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker", "XYNOLOG_OIDC_CLIENT_SECRET": "s3cret"}
-    assert refusal(["--config", path], accounts).startswith("XYNOLOG_OIDC_CLIENT_KEY is not set")
+    assert refusal(["--config", path], accounts) == service_texts.worker_messages_boot_key_unset()
     # The providers' keys, the first knowledge base's first engine's first.
-    assert refusal(["--config", path], ACCOUNT).startswith("knowledgeBases[0].engines[0].apiKeyEnv names a variable")
-    assert refusal(["--config", path], {**ACCOUNT, "FIRST_KEY": "sk-first"}).startswith(
-        "knowledgeBases[1].engines[0].apiKeyEnv names a variable"
+    assert refusal(["--config", path], ACCOUNT) == service_texts.worker_messages_boot_api_key_unset(knowledge_base="0", engine="0")
+    assert refusal(["--config", path], {**ACCOUNT, "FIRST_KEY": "sk-first"}) == service_texts.worker_messages_boot_api_key_unset(
+        knowledge_base="1", engine="0"
     )
     assert boot(["--config", path], {**ACCOUNT, **KEYS}).config.log_level == "warn"
 
@@ -272,23 +271,11 @@ def test_from_boot_on_the_log_is_written_as_the_document_says(tmp_path: Path, ca
 @pytest.mark.parametrize(
     ("arguments", "environment", "said"),
     [
-        ([], ACCOUNT, "[fatal] The worker's configuration document is not named: start it with --config <path>\n"),
-        (["--config"], ACCOUNT, "[fatal] The worker's configuration document is not named: start it with --config <path>\n"),
-        (
-            ["--config", "<document>"],
-            {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker"},
-            "[fatal] XYNOLOG_OIDC_CLIENT_KEY is not set in the worker's environment: a worker signs in as a service account\n",
-        ),
-        (
-            ["--config", "<document>"],
-            ACCOUNT,
-            "[fatal] knowledgeBases[0].engines[0].apiKeyEnv names a variable that is not set in the worker's environment\n",
-        ),
-        (
-            ["--config", "<twice>"],
-            ACCOUNT,
-            "[fatal] knowledgeBases[2].domain is the domain of knowledgeBases[0]: a worker serves a knowledge base once\n",
-        ),
+        ([], ACCOUNT, service_texts.service_environment_boot_refusals_refusals_unnamed(service="worker")),
+        (["--config"], ACCOUNT, service_texts.service_environment_boot_refusals_refusals_unnamed(service="worker")),
+        (["--config", "<document>"], {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-worker"}, service_texts.worker_messages_boot_key_unset()),
+        (["--config", "<document>"], ACCOUNT, service_texts.worker_messages_boot_api_key_unset(knowledge_base="0", engine="0")),
+        (["--config", "<twice>"], ACCOUNT, service_texts.worker_messages_boot_domain_twice(later="2", earlier="0")),
     ],
 )
 def test_a_service_that_does_not_start_says_why_once_on_stderr_and_exits_with_status_1(
@@ -308,7 +295,7 @@ def test_a_service_that_does_not_start_says_why_once_on_stderr_and_exits_with_st
     monkeypatch.setattr(os, "environ", environment)
     assert main() == 1
     captured = capsys.readouterr()
-    assert captured.err == said
+    assert captured.err == f"{service_texts.service_environment_boot_refusals_line(refusal=said)}\n"
     assert captured.out == ""
     assert PEM not in captured.err
     assert "example" not in captured.err
@@ -323,9 +310,10 @@ def test_a_document_the_schema_refuses_is_said_with_its_first_fault_on_a_line_of
     monkeypatch.setattr(sys, "argv", ["xynolog_worker", f"--config={document}"])
     monkeypatch.setattr(os, "environ", dict(ACCOUNT))
     assert main() == 1
-    head, *reasons = capsys.readouterr().err.splitlines()
-    assert head == f"[fatal] {document} is not a worker configuration document (WorkerConfig):"
-    assert reasons == ["  Missing required property: knowledgeBases"]
+    refusal = service_texts.worker_messages_boot_invalid(
+        path=document, reasons=service_texts.worker_messages_reasons_missing(member="knowledgeBases")
+    )
+    assert capsys.readouterr().err == f"{service_texts.service_environment_boot_refusals_line(refusal=refusal)}\n"
 
 
 # ── the knowledge bases, each apart ─────────────────────────────────────
@@ -892,7 +880,7 @@ def test_every_knowledge_base_refused_with_none_confirmed_first_is_a_refusal_to_
     async def scenario() -> None:
         with pytest.raises(Refused) as refused:
             await asyncio.wait_for(at_work(a_and_b()).work(asyncio.Event()), 5)
-        assert str(refused.value) == NO_KNOWLEDGE_BASE_ADMITS
+        assert str(refused.value) == service_texts.worker_messages_boot_none_admits()
 
     run(scenario())
     assert [domain for _, domain in said_of(caplog, REFUSED, "domain")] == ["a.example", "b.example"]
@@ -1068,7 +1056,10 @@ def test_a_service_every_knowledge_base_of_which_refused_it_none_confirmed_says_
     monkeypatch.setattr(os, "environ", dict(ACCOUNT))
     assert main() == 1
     captured = capsys.readouterr()
-    assert captured.err == f"[fatal] {NO_KNOWLEDGE_BASE_ADMITS}\n"
+    assert (
+        captured.err
+        == f"{service_texts.service_environment_boot_refusals_line(refusal=service_texts.worker_messages_boot_none_admits())}\n"
+    )
     refusals = [line for line in logged_lines(captured.out) if line["message"] == REFUSED]
     assert sorted((line["level"], line["domain"]) for line in refusals) == [("error", "a.example"), ("error", "b.example")]
     assert PEM not in captured.out

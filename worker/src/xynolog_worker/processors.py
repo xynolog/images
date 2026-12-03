@@ -30,6 +30,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, final
 
+from xynolog import service_texts
 from xynolog.annotations import ReconciledSpan, TextSpan, reconcile
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.model import stated
@@ -932,7 +933,9 @@ async def process_generation_job(
     output_media_type: SupportedMediaType = "text/markdown" if params.output_media_type is None else params.output_media_type
     if output_media_type not in GENERATABLE_MEDIA_TYPES:
         raise DeterministicJobError(
-            f"Unsupported outputMediaType for generation: {output_media_type}. Generation produces {' or '.join(GENERATABLE_MEDIA_TYPES)}."
+            service_texts.worker_messages_errors_unsupported_output(
+                media_type=output_media_type, generatable=" or ".join(GENERATABLE_MEDIA_TYPES)
+            )
         )
 
     def report(percentage: int, message: JobProgressMessage) -> None:

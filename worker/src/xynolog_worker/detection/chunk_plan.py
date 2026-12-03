@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from pydantic import JsonValue
+from xynolog import service_texts
 from xynolog.types import UnitCursor
 from xynolog.watched import Watched
 from xynolog_inference.interface import InferenceLimits, StructuredReadError, TokenUsage
@@ -203,9 +204,9 @@ def derive_detection_budget(limits: InferenceLimits, scaffold_tokens: int, types
 
     if input_budget <= OVERLAP_TOKENS:
         raise DeterministicJobError(
-            f"Inference window too small for detection: context {context_tokens} tokens minus scaffold {scaffold_tokens} "
-            f"leaves an input budget of {input_budget} (need > {OVERLAP_TOKENS}). "
-            "Use a model with a larger context window or reduce the prompt scaffold."
+            service_texts.worker_messages_errors_window_too_small(
+                context_tokens=str(context_tokens), scaffold_tokens=str(scaffold_tokens), input_budget=str(input_budget)
+            )
         )
 
     return DetectionBudget(

@@ -6,13 +6,13 @@ whichever language planned it.
 """
 
 import asyncio
-import re
 from collections.abc import Coroutine
 from typing import Annotated, Final, Literal
 
 import pytest
 from pydantic import BaseModel, Field, JsonValue
 from spec import SPEC
+from xynolog import service_texts
 from xynolog.types import UnitCursor
 from xynolog.watched import Variable
 from xynolog_inference.interface import InferenceLimits, StructuredReadError, TokenUsage
@@ -279,10 +279,12 @@ def test_a_unit_opens_with_the_budget_the_table_gives(case: BudgetCase) -> None:
 
 def test_a_window_refused_says_what_it_was_and_what_it_left() -> None:
     limits = InferenceLimits(context_tokens=694, max_output_tokens=694, output_tokens_per_hour=None, accepts_temperature=None)
-    with pytest.raises(DeterministicJobError, match="window too small") as refusal:
+    with pytest.raises(DeterministicJobError) as refusal:
         derive_detection_budget(limits, 500, 1)
-    # The window, the prompt around the text, what the two leave the text, and what it must have more than.
-    assert [int(number) for number in re.findall(r"[0-9]+", str(refusal.value))] == [694, 500, 64, 64]
+    # The window, the prompt around the text, and what the two leave the text.
+    assert str(refusal.value) == service_texts.worker_messages_errors_window_too_small(
+        context_tokens="694", scaffold_tokens="500", input_budget="64"
+    )
 
 
 @pytest.mark.parametrize("case", STEPS, ids=lambda case: case.why)
