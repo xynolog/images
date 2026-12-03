@@ -26,7 +26,7 @@ from pydantic import JsonValue, TypeAdapter
 from spec import PACKAGE, ROOT, SDK
 from xynolog import channels, service_environment
 from xynolog.channels import PERSISTED_EVENT_TYPES
-from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
+from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES, SMELTER_APPLIED
 
 from xynolog_smelter.config import SERVICE
 from xynolog_smelter.ocr_engine import OcrEngine
@@ -201,13 +201,10 @@ def test_each_engine_is_reached_by_one_module_and_the_rules_know_neither() -> No
 
 
 def test_the_events_it_does_something_with_are_the_ones_the_protocol_lists_and_each_has_its_case() -> None:
-    page = (ROOT / "protocol/contract/SMELTER.md").read_text(encoding="utf-8")
-    rule = re.search(r"\*\*Eleven events of the record do something:\*\*(.*?)\*Held by", page, re.DOTALL)
-    assert rule is not None, "protocol/contract/SMELTER.md no longer lists the events a Smelter does something with"
-    listed = re.findall(r"`([a-z]+:[a-z-]+)`", rule.group(1))
-    assert len(listed) == len(set(listed)) == 11
+    listed = SMELTER_APPLIED.events
+    assert len(listed) == len(set(listed))
     # What each does is one `match` over the event's type. An event of the record that has no case there is taken
-    # as nothing: one the page lists and the match lacks would be passed by without a word.
+    # as nothing: one smelter/applied.json lists and the match lacks would be passed by without a word.
     source = (SRC / "smelter.py").read_text(encoding="utf-8")
     applying = source[source.index("    async def _apply(") : source.index("    # ── Indexing a resource")]
     stated = re.findall(r"^            case (.+):$", applying, re.MULTILINE)

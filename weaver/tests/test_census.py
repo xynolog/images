@@ -24,7 +24,7 @@ from pathlib import Path
 from pydantic import JsonValue, TypeAdapter
 from spec import PROJECT, ROOT, SDK
 from xynolog import channels, service_environment
-from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
+from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES, WEAVER_FOLDED
 
 from xynolog_weaver.config import SERVICE
 from xynolog_weaver.recorded import FOLDED
@@ -211,11 +211,8 @@ def test_nothing_in_the_fold_or_the_weaver_reads_a_clock_or_derives_who_a_thing_
 
 
 def test_the_events_its_fold_applies_are_the_ones_the_protocol_lists() -> None:
-    page = (ROOT / "protocol/contract/WEAVER.md").read_text(encoding="utf-8")
-    rule = re.search(r"\*\*Its fold applies eight recorded events:\*\*(.*?)\. Every other event", page, re.DOTALL)
-    assert rule is not None, "protocol/contract/WEAVER.md no longer lists what a Weaver's fold applies"
-    assert sorted(re.findall(r"`([a-z]+:[a-z-]+)`", rule.group(1))) == sorted(FOLDED)
-    assert len(FOLDED) == 8
+    assert sorted(WEAVER_FOLDED.events) == sorted(FOLDED)
+    assert len(FOLDED) == len(set(FOLDED))
 
 
 def naming(text: str) -> list[str]:

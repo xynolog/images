@@ -50,7 +50,7 @@ from xynolog_service.config import Refused, config_path_of, service_account_of
 from xynolog_service.connect import connected
 from xynolog_service.follower import Cursors
 from xynolog_service.health import Health, bind_health
-from xynolog_service.knowledge_base import CONFIRMING_CHANNELS, confirmed
+from xynolog_service.knowledge_base import CONFIRMING_CHANNELS, confirmed, log_confirmed
 from xynolog_service.log import configure
 from xynolog_service.observability import Exporting, install
 
@@ -136,7 +136,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
             if not await confirmed(Bus(asking, client_timing), config.kb.domain, told_to_stop):
                 LOG.info("Shutting down")
                 return
-        LOG.info("Knowledge base confirmed", extra={"kb": kb})
+        log_confirmed(LOG, config.kb.domain, agent.did)
         await connected("graph database", started.graph.connect())
         LOG.info("Graph database ready", extra={"type": config.graph.type})
         try:

@@ -7,6 +7,7 @@ use opentelemetry::trace::TraceContextExt;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::sync::OnceLock;
+use xynolog::service_texts::service_telemetry_log_lines_logger_simple;
 use xynolog::types::{LogFormat, LogLevel};
 
 struct Logger {
@@ -92,11 +93,12 @@ fn log(level: LogLevel, message: &str, fields: Value) {
             } else {
                 format!(" {}", Value::Object(meta))
             };
-            format!(
-                "{} [{}] {message}{fields}",
-                now.strftime("%Y-%m-%d %H:%M:%S"),
-                level_name(level).to_uppercase()
-            )
+            let line = service_telemetry_log_lines_logger_simple(
+                &now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                &level_name(level).to_uppercase(),
+                message,
+            );
+            format!("{line}{fields}")
         }
     };
     let mut stdout = std::io::stdout().lock();

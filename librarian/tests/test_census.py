@@ -33,7 +33,7 @@ from pydantic import JsonValue, TypeAdapter
 from spec import PROJECT, ROOT, SDK
 from xynolog import service_environment
 from xynolog.bus import reply_channels_for
-from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
+from xynolog.service_tables import LIBRARIAN_FOLLOWED, SERVICE_ENVIRONMENT_VARIABLES
 from xynolog_vectors.store import VectorReader, VectorStore
 
 from xynolog_librarian.config import SERVICE
@@ -388,7 +388,7 @@ def test_every_channel_its_stream_names_is_answered_followed_or_a_reply_to_what_
     assert sorted(listening) == [("GATHER_LIMITS_REQUESTED", "gatherer"), ("MATCH_LIMITS_REQUESTED", "matcher")]
     limits = ["gather:limits-requested", "match:limits-requested"]
     assert sorted([*cases, *limits]) == taken
-    # They are the requests the bus registry says a Librarian answers, and the two signals the protocol's rule names.
+    # They are the requests the bus registry says a Librarian answers, and the signals librarian/followed.json names.
     registry = _OBJECT.validate_json((ROOT / "protocol/specs/src/bus/registry.json").read_bytes())
     operations = registry["operations"]
     assert isinstance(operations, list), "the bus registry's operations are not a list"
@@ -400,13 +400,7 @@ def test_every_channel_its_stream_names_is_answered_followed_or_a_reply_to_what_
         if operation["answeredBy"] == SERVICE:
             requests.append(request)
     assert len(requests) == 8
-    page = (ROOT / "protocol/contract/LIBRARIAN.md").read_text(encoding="utf-8")
-    section = re.search(r"^## What it answers\n(.*?)^## ", page, re.DOTALL | re.MULTILINE)
-    assert section is not None, "protocol/contract/LIBRARIAN.md no longer has a section on what a Librarian answers"
-    rule = re.search(r"\*\*It follows two signals:\*\*(.*?)\*Held by", section.group(1), re.DOTALL)
-    assert rule is not None, "protocol/contract/LIBRARIAN.md no longer names the signals a Librarian follows"
-    signals = re.findall(r"`([a-z]+:[a-z-]+)`", rule.group(1))
-    assert sorted([*requests, *signals]) == taken
+    assert sorted([*requests, *LIBRARIAN_FOLLOWED.signals]) == taken
 
 
 def test_the_variables_it_reads_by_name_are_the_rows_the_protocol_lists_for_it() -> None:
