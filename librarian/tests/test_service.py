@@ -10,21 +10,21 @@ Librarian asks its knowledge base on, and its being told to stop while it
 asks.
 """
 
-import json
 import signal
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, Self, final
+from typing import Final, Self, final, get_args
 
 import pytest
 from pydantic import JsonValue
 from test_config import DOCUMENT, ENGINE, VOYAGE, written
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import UserId
+from xynolog.identity import kb_did
 from xynolog.testing import FaultyTransport
 from xynolog.timing import TransportTiming
-from xynolog.types import GraphConfig, VectorsConfig
+from xynolog.types import GraphConfig, KbDid, LibrarianHealth, LibrarianHealthActorsItem, VectorsConfig
 from xynolog.watched import Variable, Watched
 from xynolog_graph.neo4j import Neo4jGraphReader
 from xynolog_inference.ollama import OllamaInferenceClient
@@ -105,9 +105,9 @@ def test_its_stream_names_the_eight_requests_it_answers_the_two_signals_it_follo
 
 
 def test_its_health_says_it_is_up_names_the_knowledge_base_it_serves_and_names_its_two_actors() -> None:
-    kb = "did:web:example.github.io:plain-kb"
-    assert health(kb) == {"status": "ok", "kb": kb, "actors": ["matcher", "gatherer"]}
-    assert json.dumps(health(kb)) == '{"status": "ok", "kb": "did:web:example.github.io:plain-kb", "actors": ["matcher", "gatherer"]}'
+    kb = kb_did("example.github.io:plain-kb")
+    # Every actor LibrarianHealth names, which are the two it makes a client for.
+    assert health(kb) == LibrarianHealth(status="ok", kb=KbDid(kb), actors=list(get_args(LibrarianHealthActorsItem.__value__)))
 
 
 def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> None:

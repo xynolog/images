@@ -24,6 +24,8 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter
 from spec import PROJECT, ROOT, SDK
+from xynolog import service_environment
+from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
 
 from xynolog_worker.config import SERVICE
 
@@ -234,41 +236,28 @@ def test_one_module_names_opentelemetry_and_one_names_the_logger() -> None:
     assert (SRC / "log.py").read_text(encoding="utf-8").count('getLogger("xynolog_worker")') == 1
 
 
-def test_one_module_reads_the_process_s_environment_and_the_variables_read_are_the_ones_the_protocol_lists() -> None:
+def test_one_module_reads_the_process_s_environment_and_the_variables_read_are_the_rows_the_protocol_lists_for_it() -> None:
     sources = {str(path.relative_to(SRC)): path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.py"))}
     # The process's environment and its arguments are read in one place, and handed on from there.
     reading = re.compile(r"\bos\.environ\b|\bos\.getenv\b|\bsys\.argv\b|\bgetenv\(")
     assert sorted(name for name, source in sources.items() if reading.search(source)) == ["service.py"]
 
-    # Every variable the service's code names, its own and the shared package's it is built on, as a variable's
-    # name is written: capitals, joined by underscores.
+    # Every variable the service's code names, its own and the shared package's it is built on.
     shared = [path.read_text(encoding="utf-8") for path in sorted((SHARED / "src").rglob("*.py"))]
     assert shared, "shared/python/service has no source: the variables it reads for the service are not seen"
-    # A module's `__all__` names what it exports, in quotes too: a constant's name there is no variable read.
-    texts = [re.sub(r"^__all__ = \[.*?\]$", "", source, flags=re.DOTALL | re.MULTILINE) for source in (*sources.values(), *shared)]
-    named = {found for text in texts for found in re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', text)}
-    document = (ROOT / "protocol/contract/WORKER-SERVICE.md").read_text(encoding="utf-8")
-    section = re.search(r"\n## Environment\n(.*?)\n## ", document, re.DOTALL)
-    assert section is not None
-    listed = set(re.findall(r"`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`", section.group(1)))
-    assert len(listed) >= 13
-    not_read_here = {
-        # Named by the section as the two the service does not read: how much it logs is its document's to say.
-        "LOG_LEVEL",
-        "LOG_FORMAT",
-        # Read by OpenTelemetry's SDK, and not by the service's own code (E8).
-        "OTEL_BSP_SCHEDULE_DELAY",
-        # Read by the SDK, whose transport writes the bus log, and not by the service's own code (E9).
-        "XYNOLOG_BUS_LOG",
-    }
-    assert not_read_here <= listed
+    texts = [*sources.values(), *shared]
+    named = {found for text in texts for found in re.findall(r"\bservice_environment\.([A-Z][A-Z0-9_]+)\b", text)}
+    # A variable is named by the SDK's constant for it, and by no string of the code's own.
+    rows = SERVICE_ENVIRONMENT_VARIABLES.variables
+    assert {found for text in texts for found in re.findall(r'"([A-Z][A-Z0-9]*_[A-Z0-9_]+)"', text)} & {row.name for row in rows} == set()
     # The shared package reads a secret account too, a client id and its secret, for the services that prove
     # themselves with one. The worker proves itself with its key (B3), and each knowledge base's entry names the
     # client it is there: it never asks for that account.
-    secret_account = {"XYNOLOG_OIDC_CLIENT_ID", "XYNOLOG_OIDC_CLIENT_SECRET"}
+    secret_account = {service_environment.XYNOLOG_OIDC_CLIENT_ID, service_environment.XYNOLOG_OIDC_CLIENT_SECRET}
     assert secret_account <= named
     assert not any("service_account_of" in source for source in sources.values())
-    assert named - secret_account == listed - not_read_here
+    # The rows that list it as read by its own code. What every SDK reads in every process it runs in (`sdk`) is the SDK's.
+    assert named - secret_account == {row.name for row in rows if SERVICE in row.services and row.read_by == "service" and not row.sdk}
 
 
 def test_a_providers_library_is_an_extra_and_the_image_asks_for_every_one() -> None:

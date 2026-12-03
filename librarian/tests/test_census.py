@@ -15,7 +15,7 @@ Python service is built on. It opens no file of the record: what it reads of
 the record and of the principals' profiles it asks the Archivist on the bus.
 Every channel its stream names is answered, followed or a reply to what it
 asks, and it answers and follows no other. The variables its code reads
-by name are the ones the protocol's page lists.
+by name are the rows Protocol's table of variables lists for it.
 
 How its document is read, how its log is written and what exports its
 telemetry are every Python service's, in the package the service is built on
@@ -31,7 +31,9 @@ from pathlib import Path
 
 from pydantic import JsonValue, TypeAdapter
 from spec import PROJECT, ROOT, SDK
+from xynolog import service_environment
 from xynolog.bus import reply_channels_for
+from xynolog.service_tables import SERVICE_ENVIRONMENT_VARIABLES
 from xynolog_vectors.store import VectorReader, VectorStore
 
 from xynolog_librarian.config import SERVICE
@@ -74,6 +76,7 @@ FORCED = re.compile(r"\bcast\(|#\s*type:\s*ignore|#\s*pyright:\s*ignore|#\s*noqa
 type Toml = dict[str, JsonValue]
 
 _TOML = TypeAdapter[Toml](Toml)
+_OBJECT = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
 
 
 def toml(path: Path) -> Toml:
@@ -144,7 +147,6 @@ def test_every_module_states_its_public_names_and_has_each() -> None:
     assert sorted(importlib.import_module("xynolog_librarian.reads").__all__) == sorted(HANDED)
     assert importlib.import_module("xynolog_librarian.config").__all__ == [
         "SERVICE",
-        "Actor",
         "api_key_of",
         "embedding_key_of",
         "graph_password_of",
@@ -386,49 +388,38 @@ def test_every_channel_its_stream_names_is_answered_followed_or_a_reply_to_what_
     assert sorted(listening) == [("GATHER_LIMITS_REQUESTED", "gatherer"), ("MATCH_LIMITS_REQUESTED", "matcher")]
     limits = ["gather:limits-requested", "match:limits-requested"]
     assert sorted([*cases, *limits]) == taken
-    # They are the eight requests the protocol's table lists, and the two signals its rule names.
+    # They are the requests the bus registry says a Librarian answers, and the two signals the protocol's rule names.
+    registry = _OBJECT.validate_json((ROOT / "protocol/specs/src/bus/registry.json").read_bytes())
+    operations = registry["operations"]
+    assert isinstance(operations, list), "the bus registry's operations are not a list"
+    requests: list[str] = []
+    for operation in operations:
+        assert isinstance(operation, dict), "an operation of the bus registry is not an object"
+        request = operation["request"]
+        assert isinstance(request, str), "an operation's request is not a channel's name"
+        if operation["answeredBy"] == SERVICE:
+            requests.append(request)
+    assert len(requests) == 8
     page = (ROOT / "protocol/contract/LIBRARIAN.md").read_text(encoding="utf-8")
     section = re.search(r"^## What it answers\n(.*?)^## ", page, re.DOTALL | re.MULTILINE)
     assert section is not None, "protocol/contract/LIBRARIAN.md no longer has a section on what a Librarian answers"
-    requests = re.findall(r"^\s*\| `([a-z]+:[a-z-]+)` \|", section.group(1), re.MULTILINE)
-    assert len(requests) == 8
     rule = re.search(r"\*\*It follows two signals:\*\*(.*?)\*Held by", section.group(1), re.DOTALL)
     assert rule is not None, "protocol/contract/LIBRARIAN.md no longer names the signals a Librarian follows"
     signals = re.findall(r"`([a-z]+:[a-z-]+)`", rule.group(1))
     assert sorted([*requests, *signals]) == taken
 
 
-def test_the_variables_it_reads_by_name_are_the_ones_the_protocol_lists() -> None:
-    page = (ROOT / "protocol/contract/LIBRARIAN.md").read_text(encoding="utf-8")
-    section = re.search(r"^## Environment\n(.*?)^## ", page, re.DOTALL | re.MULTILINE)
-    assert section is not None, "protocol/contract/LIBRARIAN.md no longer has an Environment section"
-    listed_there = {
-        name
-        for row in section.group(1).splitlines()
-        if row.startswith("| ") and not row.startswith("| Variable")
-        for name in re.findall(r"`([A-Z][A-Z0-9_]+)`", row.split("|")[1])
-    }
+def test_the_variables_it_reads_by_name_are_the_rows_the_protocol_lists_for_it() -> None:
     # Every variable the service's code names: its own, and the shared package's it is built on.
     sources = sorted([*SRC.rglob("*.py"), *(SHARED / "src").rglob("*.py")])
     assert any(path.is_relative_to(SHARED) for path in sources), "shared/python/service has no source"
-    # A module's `__all__` names what it exports, in quotes too: a constant's name there is no variable read.
-    texts = [re.sub(r"^__all__ = \[.*?\]$", "", path.read_text(encoding="utf-8"), flags=re.DOTALL | re.MULTILINE) for path in sources]
-    read_here = {name for text in texts for name in re.findall(r'"([A-Z][A-Z0-9]*_[A-Z0-9_]+)"', text)}
+    texts = [path.read_text(encoding="utf-8") for path in sources]
+    read_here = {name for text in texts for name in re.findall(r"\bservice_environment\.([A-Z][A-Z0-9_]+)\b", text)}
+    # A variable is named by the SDK's constant for it, and by no string of the code's own.
+    rows = SERVICE_ENVIRONMENT_VARIABLES.variables
+    assert {name for text in texts for name in re.findall(r'"([A-Z][A-Z0-9]*_[A-Z0-9_]+)"', text)} & {row.name for row in rows} == set()
     # The shared package reads the worker's key too: this service proves itself with its secret, and reads no key.
-    assert "XYNOLOG_OIDC_CLIENT_KEY" in read_here
-    read_here -= {"XYNOLOG_OIDC_CLIENT_KEY"}
-    assert read_here == listed_there
-    # Its service account, and what says where its telemetry goes and under what name. Each secret is in a
-    # variable its document names, and so is named by no code.
-    assert read_here == {
-        "XYNOLOG_OIDC_CLIENT_ID",
-        "XYNOLOG_OIDC_CLIENT_SECRET",
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_SERVICE_NAME",
-        "OTEL_SDK_DISABLED",
-        "OTEL_CONSOLE_EXPORTER",
-        "OTEL_METRICS_EXPORTER",
-        "OTEL_METRIC_EXPORT_INTERVAL",
-        "SUPERVISE_EVENTS",
-        "SUPERVISE_NAME",
-    }
+    assert service_environment.XYNOLOG_OIDC_CLIENT_KEY in read_here
+    read_here -= {service_environment.XYNOLOG_OIDC_CLIENT_KEY}
+    # The rows that list it as read by its own code. What every SDK reads in every process it runs in (`sdk`) is the SDK's.
+    assert read_here == {row.name for row in rows if SERVICE in row.services and row.read_by == "service" and not row.sdk}

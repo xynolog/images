@@ -10,6 +10,8 @@ secret is never in the document, which names the variable that holds it,
 and one the kind takes is refused where none is handed.
 """
 
+from typing import get_args
+
 import pytest
 from aio import run
 from provider import KEY, Ollama, Voyage
@@ -18,6 +20,7 @@ from qdrant_stand_in import TOKEN, PlayedQdrant
 from xynolog.identity import kb_did
 from xynolog.types import EmbeddingConfig, VectorsConfig
 
+from xynolog_vectors.embedding import ProviderName
 from xynolog_vectors.factory import create_embedding_provider, create_vector_reader, create_vector_store
 from xynolog_vectors.memory import MemoryVectorStore
 from xynolog_vectors.ollama import OllamaEmbeddingProvider
@@ -144,3 +147,10 @@ def test_a_reader_of_the_kind_memory_is_an_index_in_memory_that_holds_nothing_an
         await made.disconnect()
 
     run(scenario())
+
+
+def test_who_serves_a_model_is_each_kind_of_provider_embedding_config_tells_apart() -> None:
+    # `ProviderName` is a Literal the SDK generates no type for: a provider EmbeddingConfig gains, or loses, fails here.
+    (members, *_) = get_args(EmbeddingConfig.__value__)
+    kinds = [kind for member in get_args(members) for kind in get_args(member.model_fields["type"].annotation)]
+    assert kinds == list(get_args(ProviderName.__value__))

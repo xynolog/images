@@ -43,7 +43,7 @@ from typing import Final, Literal, Protocol, final
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from xynolog.channels import CHANNELS, PERSISTED_EVENT_TYPES
 from xynolog.transport import ConnectionState, Frame
-from xynolog.types import StoredEventResponse
+from xynolog.types import FollowerFollowing, FollowerFollowingSweep, StoredEventResponse
 from xynolog.watched import Watched
 
 from xynolog_service.lanes import Lanes
@@ -204,9 +204,6 @@ class Cursors:
         os.replace(beside, self._path)
 
 
-type _Phase = Literal["pending", "running", "done", "due"]
-
-
 @final
 class Follower:
     """A follower of `record`, taking each log it `follows` with `take`, its cursors kept in `cursors`. See the module's documentation.
@@ -248,7 +245,7 @@ class Follower:
         self._stopped: Final[set[str]] = set()
         self._refused = 0
         self._drops = 0
-        self._phase: _Phase = "pending"
+        self._phase: FollowerFollowingSweep = "pending"
         self._sweeping: asyncio.Task[None] | None = None
         self._again = False
         """Whether another sweep is to follow the one under way."""
@@ -272,9 +269,9 @@ class Follower:
         """The last event of a log taken. 0 for a log of which none is."""
         return self._at.get(log, 0)
 
-    def said(self) -> dict[str, JsonValue]:
+    def said(self) -> FollowerFollowing:
         """This, as a service's health reports it."""
-        return {"sweep": self._phase, "stopped": len(self._stopped), "refused": self._refused, "streamDrops": self._drops}
+        return FollowerFollowing(sweep=self._phase, stopped=len(self._stopped), refused=self._refused, stream_drops=self._drops)
 
     async def settled(self) -> None:
         """Wait until nothing is left to take, and every cursor moved is in its file.

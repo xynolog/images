@@ -32,16 +32,15 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
-from typing import Final, final, override
+from typing import Final, final, get_args, override
 
-from pydantic import JsonValue
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import SMELT_SETTLED, WEAVE_APPLIED
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
-from xynolog.identifiers import ResourceId
+from xynolog.identifiers import ResourceId, UserId
 from xynolog.identity import kb_did
+from xynolog.model import written
 from xynolog.operations import (
     GATHER_LIMITS_REQUESTED,
     GATHER_REFERENCED_BY_REQUESTED,
@@ -54,7 +53,7 @@ from xynolog.operations import (
 )
 from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.transport import ContentTransport
-from xynolog.types import AnchoredTextAnswer, LibrarianConfig, LibrarianEngineConfig
+from xynolog.types import AnchoredTextAnswer, KbDid, LibrarianConfig, LibrarianEngineConfig, LibrarianHealth, LibrarianHealthActorsItem
 from xynolog_graph.factory import create_graph_reader
 from xynolog_graph.interface import GraphReader
 from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
@@ -72,7 +71,6 @@ from xynolog_vectors.store import VectorReader
 
 from xynolog_librarian.config import (
     SERVICE,
-    Actor,
     api_key_of,
     embedding_key_of,
     graph_password_of,
@@ -104,10 +102,9 @@ CHANNELS: Final[tuple[str, ...]] = (
 """What the Librarian's stream names: the eight requests it answers, the two signals it follows, and the replies of what it asks."""
 
 
-def health(kb: str) -> JsonValue:
-    """What `GET /health` answers: that the service is up, the DID of the knowledge base it serves, and the two actors it runs."""
-    actors: list[JsonValue] = ["matcher", "gatherer"]
-    return {"status": "ok", "kb": kb, "actors": actors}
+def health(kb: UserId) -> LibrarianHealth:
+    """What `GET /health` answers: that it is up, the DID of the knowledge base it serves, and every actor LibrarianHealth names."""
+    return LibrarianHealth(status="ok", kb=KbDid(kb), actors=list(get_args(LibrarianHealthActorsItem.__value__)))
 
 
 @final
@@ -141,7 +138,7 @@ class _Started:
     gatherer: InferenceClient
 
 
-def _client_of(actor: Actor, config: LibrarianConfig, environment: Mapping[str, str]) -> InferenceClient:
+def _client_of(actor: LibrarianHealthActorsItem, config: LibrarianConfig, environment: Mapping[str, str]) -> InferenceClient:
     """A client of an actor's engine, as its part of the document states it.
 
     Refused, by the member, for a provider that takes a key where the
@@ -183,10 +180,10 @@ def boot(arguments: Sequence[str], environment: Mapping[str, str]) -> _Started:
     )
 
 
-async def _listening(port: int, kb: str) -> asyncio.Server:
+async def _listening(port: int, kb: UserId) -> asyncio.Server:
     """The health endpoint, holding its port and answering nothing yet. Refused where the port cannot be taken."""
     try:
-        return await bind_health(port, partial(health, kb))
+        return await bind_health(port, lambda: written(health(kb)))
     except OSError as unheard:
         raise Refused(f"Cannot listen on port {port}: {unheard}") from unheard
 

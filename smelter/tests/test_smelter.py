@@ -29,7 +29,7 @@ from spec import JsonObject
 from xynolog.errors import BusRequestError, TransportError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.transport import ConnectionState, Frame
-from xynolog.types import ExtractedText, ExtractionDeclined, SmeltSettledReason
+from xynolog.types import ExtractedText, ExtractionDeclined, SmelterHealthReconcile, SmeltSettledReason
 from xynolog_service.content import Content
 from xynolog_vectors.mock import deterministic_vector
 from xynolog_vectors.store import AnnotationPayload, AnnotationStamp, Declined, EmbeddingChunk, ResourceStamp, SearchFilter, SearchOptions
@@ -1084,7 +1084,7 @@ def test_an_event_that_fails_stops_its_resources_record_until_the_next_sweep_and
             assert (await rig.held()).stamps == {"res-2": stamp(TEXT, "Person")}
             assert signals(rig) == [indexed("res-2", TEXT)]
             assert applied(rig) == 2
-            assert rig.smelter.following["stopped"] == 1
+            assert rig.smelter.following.stopped == 1
 
             # The resource's next event waits where its record stopped, though the provider answers again.
             rig.provider.failing = False
@@ -1098,7 +1098,7 @@ def test_an_event_that_fails_stops_its_resources_record_until_the_next_sweep_and
 
             assert (await rig.held()).stamps == {"res-2": stamp(TEXT, "Person"), "res-1": stamp(LATER)}
             assert applied(rig) == 4
-            assert rig.smelter.following["stopped"] == 0
+            assert rig.smelter.following.stopped == 0
 
     with caplog.at_level(logging.ERROR, logger="xynolog_smelter"):
         run(scenario())
@@ -2393,8 +2393,8 @@ def test_an_event_whose_payload_is_not_its_events_is_refused_taken_as_nothing_an
 
             assert (await rig.held()).annotations == {}
             assert (await rig.held()).stamps == {"res-1": stamp(TEXT, "Person")}
-            assert rig.smelter.following["refused"] == 1
-            assert rig.smelter.following["stopped"] == 0
+            assert rig.smelter.following.refused == 1
+            assert rig.smelter.following.stopped == 0
             assert applied(rig) == 2
 
     with caplog.at_level(logging.ERROR, logger="xynolog_smelter"):
@@ -2453,7 +2453,7 @@ def test_an_event_of_a_kind_it_does_nothing_with_is_taken_as_nothing(tmp_path: P
 
             assert (await rig.held()).stamps == {"res-1": stamp(TEXT, "Person")}
             assert applied(rig) == 2
-            assert rig.smelter.following["refused"] == 0
+            assert rig.smelter.following.refused == 0
             # Missed, it is a gap all the same, read from the record and taken as nothing.
             rig.world.recorded("yield:moved", "res-1")
             await rig.happened(rig.world.untag("res-1", "Person"))
@@ -2526,24 +2526,24 @@ def test_each_drop_of_its_stream_is_counted_and_said(tmp_path: Path, caplog: pyt
     async def scenario() -> None:
         async with Rig(tmp_path) as rig:
             await a_while()
-            assert rig.smelter.following["streamDrops"] == 0
+            assert rig.smelter.following.stream_drops == 0
 
             # It drops, is down for long enough to be called degraded, and opens again: one drop, counted when it dropped.
             await becomes(rig, "reconnecting")
-            assert rig.smelter.following["streamDrops"] == 1
+            assert rig.smelter.following.stream_drops == 1
             await becomes(rig, "degraded", "connecting", "open")
-            assert rig.smelter.following["streamDrops"] == 1
+            assert rig.smelter.following.stream_drops == 1
 
             # One that drops and opens again before the Smelter has looked is a drop too: open, and open again.
             rig.transport.set_state("reconnecting")
             rig.transport.set_state("connecting")
             rig.transport.set_state("open")
             await a_while()
-            assert rig.smelter.following["streamDrops"] == 2
+            assert rig.smelter.following.stream_drops == 2
 
             # A token that is refused ends the stream as a drop does.
             await becomes(rig, "reconnecting", "unauthenticated")
-            assert rig.smelter.following["streamDrops"] == 3
+            assert rig.smelter.following.stream_drops == 3
             await rig.settled()
 
     with caplog.at_level(logging.WARNING, logger="xynolog_service.follower"):
@@ -2558,7 +2558,7 @@ def test_a_stream_that_is_closed_has_not_dropped(tmp_path: Path, caplog: pytest.
             rig.transport.set_state("closed")
             await a_while()
 
-            assert rig.smelter.following["streamDrops"] == 0
+            assert rig.smelter.following.stream_drops == 0
 
     with caplog.at_level(logging.WARNING, logger="xynolog_service.follower"):
         run(scenario())
@@ -2591,7 +2591,7 @@ def test_what_is_recorded_while_its_stream_is_down_is_taken_by_the_sweep_when_it
             assert applied(rig) == 3
             # A sweep takes what was missed: no reconcile is asked to find it.
             assert rig.asked("browse:resources-requested") == []
-            assert rig.smelter.following["sweep"] == "done"
+            assert rig.smelter.following.sweep == "done"
 
     run(scenario())
 
@@ -2616,7 +2616,7 @@ def test_drops_while_a_sweep_is_under_way_make_one_more_after_it(tmp_path: Path)
                 rig.transport.set_state("connecting")
                 rig.transport.set_state("open")
                 await a_while()
-            assert rig.smelter.following["sweep"] == "running"
+            assert rig.smelter.following.sweep == "running"
             assert rig.world.listings == listed + 1
 
             let_go.set()
@@ -2624,7 +2624,7 @@ def test_drops_while_a_sweep_is_under_way_make_one_more_after_it(tmp_path: Path)
 
             # Three drops while it ran, and one more sweep after it.
             assert rig.world.listings == listed + 2
-            assert rig.smelter.following["streamDrops"] == 4
+            assert rig.smelter.following.stream_drops == 4
             assert (await rig.held()).stamps == {"res-1": stamp(LATER)}
 
     run(scenario())
@@ -2636,9 +2636,9 @@ def test_a_start_whose_reconcile_fails_is_said_and_begun_again(tmp_path: Path) -
         rig.world.put("res-1", TEXT)
         rig.failing.add("browse:resources-requested")
         async with rig:
-            await until(lambda: rig.smelter.following["sweep"] == "due")
+            await until(lambda: rig.smelter.following.sweep == "due")
             # Read as the health answers it: a check of `.phase` here would hold it to "failed" for a type checker after the wait.
-            assert rig.smelter.reconcile_state.said()["phase"] == "failed"
+            assert rig.smelter.reconcile_state.said().phase == "failed"
 
             # The Archivist answers again. The start is begun again by the loop's clock, and is a reconcile again.
             rig.failing.clear()
@@ -2647,7 +2647,7 @@ def test_a_start_whose_reconcile_fails_is_said_and_begun_again(tmp_path: Path) -
 
             assert rig.smelter.reconcile_state.phase == "done"
             assert (await rig.held()).stamps == {"res-1": stamp(TEXT)}
-            assert rig.smelter.following["sweep"] == "done"
+            assert rig.smelter.following.sweep == "done"
 
     run(scenario())
 
@@ -2657,7 +2657,7 @@ def test_reconcile_state_says_how_far_the_reconcile_of_this_start_has_got(tmp_pa
         async with Rig(tmp_path) as rig:
             rig.world.put("res-1", TEXT)
             assert rig.smelter.reconcile_state == ReconcileState(phase="pending")
-            assert rig.smelter.reconcile_state.said() == {"phase": "pending"}
+            assert rig.smelter.reconcile_state.said() == SmelterHealthReconcile(phase="pending")
 
             let_go = asyncio.Event()
             rig.provider.held = let_go
@@ -2671,7 +2671,7 @@ def test_reconcile_state_says_how_far_the_reconcile_of_this_start_has_got(tmp_pa
 
             assert summary == came_to(embedded=1, eligible=1, indexed=1)
             assert rig.smelter.reconcile_state == ReconcileState(phase="done", summary=summary)
-            assert rig.smelter.reconcile_state.said() == {"phase": "done", "summary": summary.said()}
+            assert rig.smelter.reconcile_state.said() == SmelterHealthReconcile(phase="done", summary=summary.said())
 
     run(scenario())
 

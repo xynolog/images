@@ -20,10 +20,12 @@ from typing import Final, final
 from pydantic import JsonValue
 from xynolog.channels import (
     MARK_ADDED,
+    MARK_ARCHIVED,
     MARK_BODY_UPDATED,
     MARK_ENTITY_TAG_ADDED,
     MARK_ENTITY_TAG_REMOVED,
     MARK_REMOVED,
+    MARK_UNARCHIVED,
     YIELD_CREATED,
 )
 from xynolog.identifiers import ResourceId
@@ -131,13 +133,13 @@ async def apply(graph: GraphDatabase, event: StoredEventResponse) -> None:
     views' alone.
     """
     match event.type:
-        case "yield:created":
+        case YIELD_CREATED.name:
             await graph.create_resource(_created(event))
-        case "mark:archived":
+        case MARK_ARCHIVED.name:
             await graph.update_resource(_resource_of(event), ResourceChange(archived=True))
-        case "mark:unarchived":
+        case MARK_UNARCHIVED.name:
             await graph.update_resource(_resource_of(event), ResourceChange(archived=False))
-        case "mark:added":
+        case MARK_ADDED.name:
             annotation = MARK_ADDED.event(event).annotation
             # Made once: an annotation added again would lose every change made to its body since.
             if await graph.get_annotation(annotation.id) is not None:
@@ -146,17 +148,17 @@ async def apply(graph: GraphDatabase, event: StoredEventResponse) -> None:
                 # The record's creator is the party that asked. The graph makes none up.
                 raise Refused(f"{said_of(event)} records annotation {annotation.id} with no creator")
             await graph.create_annotation(annotation)
-        case "mark:removed":
+        case MARK_REMOVED.name:
             await graph.delete_annotation(MARK_REMOVED.event(event).annotation_id)
-        case "mark:body-updated":
+        case MARK_BODY_UPDATED.name:
             await _update_body(graph, event)
-        case "mark:entity-tag-added":
+        case MARK_ENTITY_TAG_ADDED.name:
             resource_id, tag = _resource_of(event), MARK_ENTITY_TAG_ADDED.event(event).entity_type
             resource = await graph.get_resource(resource_id)
             # A resource's entity types are a set: one added twice is there once.
             if resource is not None and tag not in (resource.entity_types or ()):
                 await graph.update_resource(resource_id, ResourceChange(entity_types=[*(resource.entity_types or ()), tag]))
-        case "mark:entity-tag-removed":
+        case MARK_ENTITY_TAG_REMOVED.name:
             resource_id, tag = _resource_of(event), MARK_ENTITY_TAG_REMOVED.event(event).entity_type
             resource = await graph.get_resource(resource_id)
             if resource is not None:

@@ -156,7 +156,7 @@ def test_each_opening_after_a_drop_sweeps_and_nothing_is_taken_twice() -> None:
 
             assert rig.applied() == {"res-1": 3}
             assert rig.signalled() == {"res-1": [1, 2, 3]}
-            assert rig.weaver.follower.said()["streamDrops"] == 2
+            assert rig.weaver.follower.said().stream_drops == 2
             await rig.same_as_the_views()
 
     run(scenario())
@@ -213,7 +213,7 @@ def test_a_stopped_log_holds_no_other_resource_s(monkeypatch: pytest.MonkeyPatch
         async with Rig(after=first) as rig:
             assert rig.applied() == {"res-1": 1, "res-2": 1}
             assert rig.weaver.follower.stopped == {"res-1"}
-            assert rig.weaver.follower.said()["stopped"] == 1
+            assert rig.weaver.follower.said().stopped == 1
 
     run(scenario())
 

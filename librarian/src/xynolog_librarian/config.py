@@ -11,12 +11,13 @@ states each refusal.
 """
 
 from collections.abc import Mapping
-from typing import Final, Literal
+from typing import Final
 
 from xynolog.timing import HELD_JOB_STALL_MS
 from xynolog.types import (
     LibrarianConfig,
     LibrarianEngineConfig,
+    LibrarianHealthActorsItem,
     MemoryGraphConfig,
     MemoryVectorsConfig,
     Neo4jGraphConfig,
@@ -27,13 +28,10 @@ from xynolog_service.config import Refused, read_config, set_in
 
 from xynolog_librarian.knowledge_graph import GRAPH_WAIT_BUDGET
 
-__all__ = ["SERVICE", "Actor", "api_key_of", "embedding_key_of", "graph_password_of", "read_librarian_config", "vectors_token_of"]
+__all__ = ["SERVICE", "api_key_of", "embedding_key_of", "graph_password_of", "read_librarian_config", "vectors_token_of"]
 
 SERVICE: Final = "librarian"
 """What the service is called among a knowledge base's services, as its image and its container are named."""
-
-type Actor = Literal["matcher", "gatherer"]
-"""One of the two that ask a model: the Matcher, in a reference search, and the Gatherer, in a gather and a summary."""
 
 _GRAPH_WAIT_MS: Final = round(GRAPH_WAIT_BUDGET * 1000)
 """The longest a gather waits for the graph, in milliseconds, as the document states a bound."""
@@ -102,7 +100,7 @@ def vectors_token_of(config: LibrarianConfig, environment: Mapping[str, str]) ->
     return token
 
 
-def api_key_of(actor: Actor, entry: LibrarianEngineConfig, environment: Mapping[str, str]) -> str | None:
+def api_key_of(actor: LibrarianHealthActorsItem, entry: LibrarianEngineConfig, environment: Mapping[str, str]) -> str | None:
     """The key of an actor's engine, read from the variable the document names for it. `entry` is the actor's part of the document.
 
     An actor whose provider takes no key names no variable and has none.
