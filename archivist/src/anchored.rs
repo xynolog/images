@@ -3,7 +3,7 @@
 //! stated, and the wait for the Smelter to settle content not yet in it.
 
 use crate::archivist::{Archivist, Refusal, locked, primary_representation};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -11,6 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use xynolog::media_types::yields_geometry_of;
+use xynolog::types::{
+    AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextAnswer, AnchoredTextDeclinedEntry,
+    AnchoredTextExtractedEntry, ExtractedText, ExtractedTextKind, ExtractionDeclined,
+    ExtractionDeclinedKind, PdfTextItem,
+};
 use xynolog_archivist_record::{Object, RecordError, anchored_text};
 
 /// How long the last settlement of a resource is remembered.
@@ -92,52 +97,57 @@ impl SmeltProgress {
     }
 }
 
+/// A word's offset into the text, as its entry stores it: a whole number,
+/// not below zero.
+fn offset(stored: f64) -> Option<u64> {
+    (stored.fract() == 0.0 && (0.0..=u64::MAX as f64).contains(&stored)).then_some(stored as u64)
+}
+
 /// The store's entry for content of this checksum, as an answer: a hit only
 /// for an entry of the store's version under the stamp last stated. Every
 /// miss is none. A word's offsets are the entry's, carried as they are stored.
-async fn read_entry(dir: &Path, checksum: &str) -> Option<Object> {
-    let mut entry = tokio::task::block_in_place(|| anchored_text::entry(dir, checksum))
+async fn read_entry(dir: &Path, checksum: &str) -> Option<AnchoredTextAnswer> {
+    let entry = tokio::task::block_in_place(|| anchored_text::entry(dir, checksum))
         .ok()
         .flatten()?;
-    let mut answer = Object::new();
-    if let Some(declined) = entry.get("declined").filter(|d| d.is_string()) {
-        answer.insert("kind".into(), json!("declined"));
-        answer.insert("declined".into(), declined.clone());
-        return Some(answer);
+    if entry.contains_key("declined") {
+        let entry: AnchoredTextDeclinedEntry = serde_json::from_value(Value::Object(entry)).ok()?;
+        return Some(AnchoredTextAnswer::ExtractionDeclined(ExtractionDeclined {
+            kind: ExtractionDeclinedKind::Declined,
+            declined: entry.declined,
+        }));
     }
-    let text = entry.remove("text").filter(Value::is_string)?;
-    let lines = entry.remove("lines")?;
-    if !entry.get("method").is_some_and(Value::is_string) {
-        return None;
-    }
+    let entry: AnchoredTextExtractedEntry = serde_json::from_value(Value::Object(entry)).ok()?;
     let mut items = Vec::new();
-    for line in lines.as_array()? {
-        let (page, y, height) = (line.get("p")?, line.get("y")?, line.get("h")?);
-        for word in line.get("words")?.as_array()? {
-            let word = word
-                .as_array()
-                .filter(|w| w.len() == 4 && w.iter().all(Value::is_number))?;
-            items.push(json!({
-                "start": word[2], "end": word[3], "page": page,
-                "x": word[0], "y": y, "width": word[1], "height": height,
-            }));
+    for line in entry.lines {
+        for word in line.words {
+            let [x, width, start, end] = word[..] else {
+                return None;
+            };
+            items.push(PdfTextItem {
+                start: offset(start)?,
+                end: offset(end)?,
+                page: line.p,
+                x,
+                y: line.y,
+                width,
+                height: line.h,
+            });
         }
     }
-    answer.insert("kind".into(), json!("extracted"));
-    answer.insert("text".into(), text);
-    answer.insert("items".into(), Value::Array(items));
-    for (key, value) in entry {
-        if key != "v" && key != "stamp" {
-            answer.insert(key, value);
-        }
-    }
-    Some(answer)
+    Some(AnchoredTextAnswer::ExtractedText(ExtractedText {
+        text: entry.text,
+        items,
+        kind: ExtractedTextKind::Extracted,
+        method: entry.method,
+        pdf_class: entry.pdf_class,
+        ocr_confidence: entry.ocr_confidence,
+        unread_pages: entry.unread_pages,
+    }))
 }
 
-fn absent(kind: &str) -> Object {
-    let mut answer = Object::new();
-    answer.insert("kind".into(), json!(kind));
-    answer
+fn absent(kind: AnchoredTextAbsentKind) -> AnchoredTextAnswer {
+    AnchoredTextAnswer::AnchoredTextAbsent(AnchoredTextAbsent { kind })
 }
 
 /// A resource's anchored text: the stored entry for its content, or why
@@ -156,21 +166,21 @@ pub async fn anchored_text(
     archivist: &Archivist,
     resource_id: &str,
     settle_wait: Duration,
-) -> Result<Object, Refusal> {
+) -> Result<AnchoredTextAnswer, Refusal> {
     let view = archivist.held_view(resource_id)?;
     let representation = view.as_ref().and_then(primary_representation);
     let checksum = representation
         .and_then(|r| r.get("checksum"))
         .and_then(Value::as_str);
     let Some(checksum) = checksum else {
-        return Ok(absent("unknown"));
+        return Ok(absent(AnchoredTextAbsentKind::Unknown));
     };
     let has_anchored_text = representation
         .and_then(|r| r.get("mediaType"))
         .and_then(Value::as_str)
         .is_some_and(yields_geometry_of);
     if !has_anchored_text {
-        return Ok(absent("no-map"));
+        return Ok(absent(AnchoredTextAbsentKind::NoMap));
     }
     let dir = Path::new(&archivist.config.anchored_text_dir);
     if let Some(entry) = read_entry(dir, checksum).await {
@@ -184,7 +194,7 @@ pub async fn anchored_text(
     {
         return Ok(entry);
     }
-    Ok(absent("not-yet"))
+    Ok(absent(AnchoredTextAbsentKind::NotYet))
 }
 
 /// What became of a call that names a resource and the content it read.

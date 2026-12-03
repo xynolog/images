@@ -115,7 +115,8 @@ impl Limits {
 type Shared = State<Arc<Surface>>;
 
 fn json_reply(status: StatusCode, body: &impl Serialize) -> Response {
-    let body = serde_json::to_string(body).expect("a reply of the Archivist's API types is JSON");
+    let body = xynolog::json_number::to_string(body)
+        .expect("a reply of the Archivist's API types is JSON, its numbers finite");
     let mut response = (status, body).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -338,7 +339,7 @@ async fn described(
     };
     match graph {
         Ok(Some(graph)) => {
-            let mut response = (StatusCode::OK, graph.to_string()).into_response();
+            let mut response = json_reply(StatusCode::OK, &graph);
             response.headers_mut().insert(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/ld+json; charset=utf-8"),

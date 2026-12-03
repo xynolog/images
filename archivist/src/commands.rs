@@ -2,24 +2,28 @@
 //! what it stands for, and answers what its reply carries.
 
 use crate::archivist::{
-    Archivist, CloneToken, Refusal, event, locked, primary_representation, text,
+    Archivist, CloneToken, Refusal, event, locked, primary_representation, read_as, text,
 };
 use serde_json::{Value, json};
 use xynolog::channels::{
-    Channel, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded, FrameTagSchemaAdded,
-    JobAssign, JobAssigned, JobComplete, JobCompleted, JobFailed, JobStart, JobStarted, MarkAdded,
-    MarkArchive, MarkArchived, MarkBodyUpdated, MarkCommit, MarkCreateRequest, MarkDelete,
-    MarkEntityTagAdded, MarkEntityTagRemoved, MarkRemoved, MarkUnarchive, MarkUnarchived,
-    MarkUpdateEntityTypes, PrincipalProfile, PrincipalProfiled, YieldCloneCreate,
-    YieldClonePersist, YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCloned,
-    YieldCreate, YieldCreated, YieldUpdate, YieldUpdated,
+    Channel, Empty, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded,
+    FrameTagSchemaAdded, JobAssign, JobAssigned, JobComplete, JobCompleted, JobFailed, JobStart,
+    JobStarted, MarkAdded, MarkArchive, MarkArchived, MarkBodyUpdated, MarkCommit,
+    MarkCreateRequest, MarkDelete, MarkEntityTagAdded, MarkEntityTagRemoved, MarkRemoved,
+    MarkUnarchive, MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfile, PrincipalProfiled,
+    Response, YieldCloneCreate, YieldClonePersist, YieldCloneResourceRequested,
+    YieldCloneTokenRequested, YieldCloned, YieldCreate, YieldCreated, YieldUpdate, YieldUpdated,
 };
 use xynolog::media_types::{AnchoringModel, capabilities_of};
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
+use xynolog::types::{
+    AnnotationId, CloneResourceWithTokenResponse, GetResourceByTokenResponse, MarkCommitOk,
+    MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse,
+    ResourceId, YieldCloneCreated, YieldClonePersistOk, YieldCreateOk, YieldUpdateOk,
+    YieldedResource,
+};
 use xynolog_archivist_record::agents::{Attribution, attribution};
 use xynolog_archivist_record::{Object, ids, log};
-
-type Answered = Result<Value, Refusal>;
 
 /// Who sent a command: the DID the gateway stamped it with.
 pub fn sender<'a>(channel: &str, command: &'a Object) -> Result<&'a str, Refusal> {
@@ -217,7 +221,12 @@ fn created(command: &Object, creating: Creating, checksum: &str) -> Object {
 
 /// `yield:create`: record, as `resource_id`, a resource whose content is in
 /// the working tree.
-pub async fn yield_create(archivist: &Archivist, command: &Object, resource_id: &str) -> Answered {
+pub async fn yield_create(
+    archivist: &Archivist,
+    command: &Object,
+    resource_id: &str,
+) -> Result<YieldCreateOk, Refusal> {
+    let resource = ResourceId::new(resource_id)?;
     let creating = creating(archivist, command)?;
     let checksum = archivist
         .content
@@ -248,7 +257,11 @@ pub async fn yield_create(archivist: &Archivist, command: &Object, resource_id: 
             );
         }
     }
-    Ok(json!({ "resourceId": resource_id }))
+    Ok(YieldCreateOk {
+        response: YieldedResource {
+            resource_id: resource,
+        },
+    })
 }
 
 /// What `yield:cloned` records of `command`, a copy of `parent` whose
@@ -304,10 +317,13 @@ async fn clone_persist_as(
 }
 
 /// `yield:clone-persist`.
-pub async fn yield_clone_persist(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn yield_clone_persist(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<YieldClonePersistOk, Refusal> {
     const CHANNEL: &str = YieldClonePersist::NAME;
     let parent = required(CHANNEL, command, "parentResourceId")?.to_owned();
-    let resource_id = ids::mint();
+    let resource_id = ResourceId::new(ids::mint())?;
     clone_persist_as(
         archivist,
         CHANNEL,
@@ -317,14 +333,19 @@ pub async fn yield_clone_persist(archivist: &Archivist, command: &Object) -> Ans
         &resource_id,
     )
     .await?;
-    Ok(json!({ "resourceId": resource_id }))
+    Ok(YieldClonePersistOk {
+        response: YieldedResource { resource_id },
+    })
 }
 
 /// `yield:update`: record new content for a resource.
-pub async fn yield_update(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn yield_update(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<YieldUpdateOk, Refusal> {
     const CHANNEL: &str = YieldUpdate::NAME;
     let user = sender(CHANNEL, command)?;
-    let resource_id = required(CHANNEL, command, "resourceId")?;
+    let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
     archivist
         .content
@@ -337,8 +358,10 @@ pub async fn yield_update(archivist: &Archivist, command: &Object) -> Answered {
         command.get("contentChecksum"),
     );
     carry(&mut payload, "contentByteSize", command.get("byteSize"));
-    archivist.append(event(YieldUpdated::NAME, Some(resource_id), user, payload))?;
-    Ok(json!({ "resourceId": resource_id }))
+    archivist.append(event(YieldUpdated::NAME, Some(&resource_id), user, payload))?;
+    Ok(YieldUpdateOk {
+        response: YieldedResource { resource_id },
+    })
 }
 
 /// Record one annotation as sent, attributed to `requester` and the sender.
@@ -387,7 +410,10 @@ fn record_annotation(
 }
 
 /// `mark:create-request`: assemble an annotation from its parts and record it.
-pub async fn mark_create_request(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_create_request(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<MarkCreateOk, Refusal> {
     const CHANNEL: &str = MarkCreateRequest::NAME;
     let Some(user) = text(command, "_userId") else {
         return Err("_userId is required (injected by bus gateway)".into());
@@ -419,23 +445,25 @@ pub async fn mark_create_request(archivist: &Archivist, command: &Object) -> Ans
         return Err("motivation is required".into());
     }
 
-    let annotation_id = ids::mint();
+    let annotation_id = AnnotationId::new(ids::mint())?;
     let now = log::now();
     let mut annotation = Object::new();
     annotation.insert("@context".into(), json!("http://www.w3.org/ns/anno.jsonld"));
     annotation.insert("type".into(), json!("Annotation"));
-    annotation.insert("id".into(), json!(annotation_id));
+    annotation.insert("id".into(), json!(annotation_id.as_str()));
     carry(&mut annotation, "motivation", request.get("motivation"));
     carry(&mut annotation, "target", request.get("target"));
     carry(&mut annotation, "body", request.get("body"));
     annotation.insert("created".into(), json!(now));
     annotation.insert("modified".into(), json!(now));
     record_annotation(archivist, CHANNEL, resource_id, user, user, &annotation)?;
-    Ok(json!({ "annotationId": annotation_id }))
+    Ok(MarkCreateOk {
+        response: MarkCreateOkResponse { annotation_id },
+    })
 }
 
 /// `mark:commit`: record a batch, each annotation once.
-pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<MarkCommitOk, Refusal> {
     const CHANNEL: &str = MarkCommit::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
@@ -444,6 +472,11 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Answered {
         .and_then(Value::as_array)
         .map(|sent| sent.iter().filter_map(Value::as_object).collect())
         .unwrap_or_default();
+    let annotation_ids: Vec<AnnotationId> = annotations
+        .iter()
+        .filter_map(|a| a.get("id"))
+        .map(|id| read_as(id.clone(), "an annotation's id"))
+        .collect::<Result<_, _>>()?;
     let job_id = text(command, "jobId");
     if holds_worker_role(command) && job_id.is_none() {
         return Err(
@@ -479,23 +512,34 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Answered {
         )?;
         present.push(id.clone());
     }
-    let ids: Vec<&Value> = annotations.iter().filter_map(|a| a.get("id")).collect();
-    Ok(json!({ "persisted": annotations.len(), "annotationIds": ids }))
+    Ok(MarkCommitOk {
+        response: MarkCommitOkResponse {
+            persisted: annotations.len() as i64,
+            annotation_ids,
+        },
+    })
 }
 
 /// `mark:delete`.
-pub async fn mark_delete(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_delete(archivist: &Archivist, command: &Object) -> Result<MarkDeleteOk, Refusal> {
     const CHANNEL: &str = MarkDelete::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
+    let annotation_id = AnnotationId::new(required(CHANNEL, command, "annotationId")?)?;
     let mut payload = Object::new();
     carry(&mut payload, "annotationId", command.get("annotationId"));
     archivist.append(event(MarkRemoved::NAME, Some(resource_id), user, payload))?;
-    Ok(json!({ "annotationId": command.get("annotationId") }))
+    Ok(MarkDeleteOk {
+        response: MarkDeleteOkResponse { annotation_id },
+    })
 }
 
 /// `mark:update-body` and `bind:update-body`: record body operations.
-pub async fn update_body(archivist: &Archivist, channel: &str, command: &Object) -> Answered {
+pub async fn update_body(
+    archivist: &Archivist,
+    channel: &str,
+    command: &Object,
+) -> Result<(), Refusal> {
     let Some(user) = text(command, "_userId") else {
         return Err("_userId is required (injected by bus gateway)".into());
     };
@@ -509,29 +553,35 @@ pub async fn update_body(archivist: &Archivist, channel: &str, command: &Object)
         user,
         payload,
     ))?;
-    Ok(json!({}))
+    Ok(())
 }
 
 /// `frame:add-entity-type`.
-pub async fn frame_add_entity_type(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn frame_add_entity_type(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<Empty, Refusal> {
     let user = sender(FrameAddEntityType::NAME, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "entityType", command.get("tag"));
     archivist.append(event(FrameEntityTypeAdded::NAME, None, user, payload))?;
-    Ok(json!({}))
+    Ok(Empty {})
 }
 
 /// `frame:add-tag-schema`.
-pub async fn frame_add_tag_schema(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn frame_add_tag_schema(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<Empty, Refusal> {
     let user = sender(FrameAddTagSchema::NAME, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "schema", command.get("schema"));
     archivist.append(event(FrameTagSchemaAdded::NAME, None, user, payload))?;
-    Ok(json!({}))
+    Ok(Empty {})
 }
 
 /// `mark:archive`: remove the file the command names, and record the archive.
-pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkArchive::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
@@ -548,11 +598,11 @@ pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Answered {
         user,
         Object::new(),
     ))?;
-    Ok(json!({}))
+    Ok(Empty {})
 }
 
 /// `mark:unarchive`.
-pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkUnarchive::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
@@ -567,11 +617,14 @@ pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Answered
         user,
         Object::new(),
     ))?;
-    Ok(json!({}))
+    Ok(Empty {})
 }
 
 /// `mark:update-entity-types`: add and remove what the two lists differ by.
-pub async fn mark_update_entity_types(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn mark_update_entity_types(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkUpdateEntityTypes::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
@@ -606,20 +659,20 @@ pub async fn mark_update_entity_types(archivist: &Archivist, command: &Object) -
             archivist.append(event(kind, Some(resource_id), user, payload))?;
         }
     }
-    Ok(json!({}))
+    Ok(Empty {})
 }
 
 /// `principal:profile`: record the sender's name, when it is new.
-pub async fn principal_profile(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn principal_profile(archivist: &Archivist, command: &Object) -> Result<(), Refusal> {
     let user = sender(PrincipalProfile::NAME, command)?;
     let profiles = tokio::task::block_in_place(|| archivist.record().projections.profiles())?;
     if profiles.get(user).and_then(|profile| profile.get("name")) == command.get("name") {
-        return Ok(json!({}));
+        return Ok(());
     }
     let mut payload = Object::new();
     carry(&mut payload, "name", command.get("name"));
     archivist.append(event(PrincipalProfiled::NAME, None, user, payload))?;
-    Ok(json!({}))
+    Ok(())
 }
 
 /// The verb a resource's stream records for a job: the `jobType` of the
@@ -648,7 +701,7 @@ fn recorded_verb(
 /// job is not that job's completion, and is not recorded. A completion of a
 /// job the stream records nothing of is recorded, since nothing here says
 /// which verb's it is.
-pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Answered {
+pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
     let resource_id = required(channel, command, "resourceId")?;
     if channel == JobComplete::NAME
@@ -665,7 +718,7 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Answ
                 "completedAs": command.get("jobType"),
             }),
         );
-        return Ok(json!({}));
+        return Ok(());
     }
     let (kind, fields): (&str, &[&str]) = match channel {
         JobStart::NAME => (JobStarted::NAME, &["jobId", "jobType", "annotationId"]),
@@ -703,7 +756,7 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Answ
         carry(&mut payload, field, command.get(*field));
     }
     archivist.append(event(kind, Some(resource_id), user, payload))?;
-    Ok(json!({}))
+    Ok(())
 }
 
 // ── Clone tokens ──────────────────────────────────────────────────────────
@@ -730,7 +783,10 @@ fn token_of(archivist: &Archivist, token: &str) -> Result<(String, String), Refu
 }
 
 /// `yield:clone-token-requested`.
-pub async fn clone_token(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn clone_token(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<Response<CloneResourceWithTokenResponse>, Refusal> {
     let resource_id = required(YieldCloneTokenRequested::NAME, command, "resourceId")?;
     let Some(view) = archivist.held_view(resource_id)? else {
         return Err("Resource not found".into());
@@ -761,17 +817,31 @@ pub async fn clone_token(archivist: &Archivist, command: &Object) -> Answered {
             expires_at,
         },
     );
-    Ok(json!({ "token": token, "expiresAt": instant(expires_at), "resource": view["resource"] }))
+    Ok(Response {
+        response: CloneResourceWithTokenResponse {
+            token,
+            expires_at: instant(expires_at),
+            resource: read_as(view["resource"].clone(), "a resource")?,
+        },
+    })
 }
 
 /// `yield:clone-resource-requested`: the token stays valid.
-pub async fn clone_resource(archivist: &Archivist, command: &Object) -> Answered {
+pub async fn clone_resource(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<Response<GetResourceByTokenResponse>, Refusal> {
     let token = required(YieldCloneResourceRequested::NAME, command, "token")?;
     let (resource_id, expires_at) = token_of(archivist, token)?;
     let Some(view) = archivist.held_view(&resource_id)? else {
         return Err("Source resource not found".into());
     };
-    Ok(json!({ "sourceResource": view["resource"], "expiresAt": expires_at }))
+    Ok(Response {
+        response: GetResourceByTokenResponse {
+            source_resource: read_as(view["resource"].clone(), "a resource")?,
+            expires_at,
+        },
+    })
 }
 
 /// What a copy made by `yield:clone-create` is recorded from: its command,
@@ -783,8 +853,13 @@ fn clone_persisting(command: &Object) -> Object {
 }
 
 /// `yield:clone-create`: spend a token on a copy, recorded as `resource_id`.
-pub async fn clone_create(archivist: &Archivist, command: &Object, resource_id: &str) -> Answered {
+pub async fn clone_create(
+    archivist: &Archivist,
+    command: &Object,
+    resource_id: &str,
+) -> Result<YieldCloneCreated, Refusal> {
     const CHANNEL: &str = YieldCloneCreate::NAME;
+    let resource = ResourceId::new(resource_id)?;
     let user = sender(CHANNEL, command)?;
     let token = required(CHANNEL, command, "token")?;
     let (source_id, _) = token_of(archivist, token)?;
@@ -818,7 +893,11 @@ pub async fn clone_create(archivist: &Archivist, command: &Object, resource_id: 
         ))?;
     }
     locked(&archivist.tokens).remove(token);
-    Ok(json!({ "resourceId": resource_id }))
+    Ok(YieldCloneCreated {
+        response: YieldedResource {
+            resource_id: resource,
+        },
+    })
 }
 
 /// Whether `command`, an upload whose key names a resource already recorded,
