@@ -93,7 +93,7 @@ async fn a_mark_job_is_held_with_its_parameters_as_they_came_and_its_resource() 
     assert_eq!(job.params.schema, None);
     assert_eq!(
         announced(&job)["params"],
-        json!({ "motivation": "assessing", "tone": "critical", "density": 3.0 })
+        json!({ "motivation": "assessing", "tone": "critical", "density": 3 })
     );
 }
 
@@ -227,7 +227,7 @@ async fn a_yield_job_is_about_its_contexts_focus_and_is_announced_without_its_co
     let announced = announced(&job);
     assert_eq!(
         announced["params"],
-        json!({ "title": "Ouranos", "storageUri": "file://ouranos.md", "prompt": "in one page", "maxTokens": 800.0 })
+        json!({ "title": "Ouranos", "storageUri": "file://ouranos.md", "prompt": "in one page", "maxTokens": 800 })
     );
     assert_eq!(announced["resourceId"], "res-focus");
 }

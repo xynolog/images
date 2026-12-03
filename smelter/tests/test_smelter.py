@@ -2116,6 +2116,27 @@ def test_a_rebuild_naming_none_derives_the_anchored_text_of_every_resource_whose
     run(scenario())
 
 
+def test_a_rebuild_command_that_is_none_is_logged_with_its_first_fault_and_passed_by(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def scenario() -> None:
+        async with Rig(tmp_path, pdfs={PDF: WRITTEN}) as rig:
+            rig.world.put("pdf-1", PDF, "application/pdf")
+
+            rig.command("smelt:rebuild-anchors", {"resourceId": 7}, correlation_id="c-1")
+            await rig.settled()
+
+            assert rig.answered("smelt:rebuild-anchors-ok") == []
+            assert rig.answered("smelt:rebuild-anchors-failed") == []
+            assert rig.world.read_of == []
+
+    with caplog.at_level(logging.ERROR, logger="xynolog_smelter"):
+        run(scenario())
+    passed_by_message = "A smelt:rebuild-anchors that is no rebuild command was passed by"
+    (passed_by,) = [said for said in lines(caplog, logging.ERROR) if said["msg"] == passed_by_message]
+    assert passed_by["error"] == "its `resourceId` is malformed"
+
+
 def test_a_rebuild_keeps_an_entry_that_is_there_and_derives_nothing_for_it(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with Rig(tmp_path, pdfs={PDF: WRITTEN}) as rig:

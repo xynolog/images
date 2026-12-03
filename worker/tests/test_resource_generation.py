@@ -195,17 +195,6 @@ def test_a_whole_length_is_asked_for_as_the_whole_number_it_is() -> None:
     assert (asked, type(asked)) == (21333, int)
 
 
-def test_a_length_that_is_no_whole_number_is_refused_as_deterministic_and_the_model_is_not_asked() -> None:
-    params = job({"maxTokens": 300.5})
-    client = answering("Body.", "end_turn", SHARED)
-
-    with pytest.raises(DeterministicJobError, match=r"300\.5") as refused:
-        run(generate_resource_from_topic(params, "text/markdown", client, None))
-
-    assert classify_failure(refused.value) == "deterministic"
-    assert client.calls == []
-
-
 @final
 class Unlearned:
     """A client whose model's limits cannot be learned, and that keeps how often it was asked for anything else."""

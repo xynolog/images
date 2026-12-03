@@ -506,6 +506,24 @@ def test_a_rebuild_that_meets_an_event_the_graph_cannot_take_takes_it_as_nothing
     run(scenario())
 
 
+def test_a_rebuild_command_that_is_none_is_logged_with_its_first_fault_and_passed_by(caplog: pytest.LogCaptureFixture) -> None:
+    async def scenario() -> None:
+        async with Rig() as rig:
+            rig.transport.deliver(Frame(channel="weave:rebuild", payload={"resourceId": 7}, correlation_id="c-1"))
+            await rig.settled()
+
+            assert rig.answered("weave:rebuild-ok") == []
+            assert rig.answered("weave:rebuild-failed") == []
+
+    with caplog.at_level(logging.ERROR, logger="xynolog_weaver"):
+        run(scenario())
+    (passed_by,) = caplog.records
+    assert (passed_by.getMessage(), vars(passed_by)["error"]) == (
+        "A weave:rebuild that is no rebuild command was passed by",
+        "its `resourceId` is malformed",
+    )
+
+
 def test_a_rebuild_that_stops_at_an_event_it_could_not_apply_answers_that_it_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
         async with Rig() as rig:

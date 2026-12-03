@@ -36,7 +36,7 @@ use tokio::sync::Notify;
 use xynolog::bus_log::bus_log;
 use xynolog::channels::TRACE_FIELD;
 use xynolog::types::TraceCarrier;
-use xynolog::types::{BusSubscribeRequest, LimitRefusalCode};
+use xynolog::types::{BusSubscribeRequest, LimitRefusalCode, ServiceTelemetryLogLinesBusOpsItem};
 use xynolog_core::spec::spec;
 use xynolog_http_service::ConnectionAbort;
 use xynolog_observability::logging;
@@ -375,13 +375,14 @@ impl Connection {
         };
         let write = || {
             let mut payload = (*payload).clone();
+            let traced = xynolog::trace::active_trace();
             if let (
                 Value::Object(fields),
                 Some(TraceCarrier {
                     traceparent,
                     tracestate,
                 }),
-            ) = (&mut payload, xynolog::trace::active_trace())
+            ) = (&mut payload, &traced)
             {
                 let mut carrier = Map::new();
                 carrier.insert("traceparent".to_owned(), json!(traceparent));
@@ -396,11 +397,12 @@ impl Connection {
                 data.insert("correlationId".to_owned(), json!(cid));
             }
             bus_log(
-                "SSE",
+                ServiceTelemetryLogLinesBusOpsItem::SSE,
                 &channel,
                 &payload,
                 scope.as_deref(),
                 correlation_id.as_deref(),
+                traced.as_ref(),
             );
             data.insert("payload".to_owned(), payload);
             if let Some(scope) = &scope {

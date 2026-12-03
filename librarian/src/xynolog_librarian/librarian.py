@@ -46,7 +46,7 @@ from functools import partial
 from types import TracebackType
 from typing import Final, Self, final, override
 
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 from xynolog import telemetry
 from xynolog.bus import Bus, decoded
 from xynolog.channel import Channel
@@ -63,11 +63,13 @@ from xynolog.operations import (
     MATCH_RESOURCES_REQUESTED,
     MATCH_SEARCH_REQUESTED,
 )
+from xynolog.required import said
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame, FrameSink, Transport
 from xynolog.types import (
     CommandError,
     ContextualSummaryResponse,
+    Fault,
     FrameRefusal,
     GatherAnnotationComplete,
     GatherAnnotationRequest,
@@ -110,13 +112,6 @@ _SEARCHES: Final = "match:search-requested"
 def words_of(failure: BaseException) -> str:
     """A failure, in a line: what kind it is, and what it says."""
     return f"{type(failure).__name__}: {failure}"
-
-
-def _lacking(unread: ValidationError) -> str:
-    """What a payload that is not its channel's was refused for: each member refused, by its name, and nothing the payload held."""
-    refusals = unread.errors(include_url=False, include_input=False)
-    members = sorted({".".join(str(step) for step in refusal["loc"]) or "the payload" for refusal in refusals})
-    return ", ".join(members)
 
 
 def _annotation_named(payload: Mapping[str, JsonValue], member: str) -> AnnotationId | None:
@@ -319,11 +314,11 @@ class Librarian:
 
     def _signalled[P: WireModel](self, frame: Frame, channel: Channel[P]) -> P | None:
         """A signal's payload as its channel types it. Nothing for one that is not its channel's, which is logged and passed by."""
-        try:
-            return decoded(channel, frame.payload)
-        except ValidationError as unread:
-            LOG.error("A signal that is not its channel's was passed by", extra={"channel": frame.channel, "lacking": _lacking(unread)})
+        read = decoded(channel, frame.payload)
+        if isinstance(read, Fault):
+            LOG.error("A signal that is not its channel's was passed by", extra={"channel": frame.channel, "fault": said(read)})
             return None
+        return read
 
     def _asked[Q: WireModel, F: WireModel](
         self, frame: Frame, request: Channel[Q], failure: Channel[F], unread_as: Callable[[Mapping[str, JsonValue], str], F | None]
@@ -332,22 +327,22 @@ class Librarian:
 
         Nothing for one that is not its channel's. It is logged, and where
         it has a correlation id and states what its failure names, it is
-        answered on its failure channel. The failure says which members were
-        refused, and nothing of what they held.
+        answered on its failure channel. The failure says its first fault, as
+        every SDK says it, and nothing of what it held.
         """
-        try:
-            return decoded(request, frame.payload)
-        except ValidationError as unread:
-            lacking = _lacking(unread)
-            LOG.error(
-                "A request that is not its channel's was not handled",
-                extra={"channel": frame.channel, "correlationId": frame.correlation_id, "lacking": lacking},
-            )
-            said = f"The request on {frame.channel} is not what that channel carries: {lacking}"
-            refusal = None if frame.correlation_id is None else unread_as(frame.payload, said)
-            if refusal is not None:
-                self._beside(self._say(failure, refusal, frame.correlation_id))
-            return None
+        read = decoded(request, frame.payload)
+        if not isinstance(read, Fault):
+            return read
+        fault = said(read)
+        LOG.error(
+            "A request that is not its channel's was not handled",
+            extra={"channel": frame.channel, "correlationId": frame.correlation_id, "fault": fault},
+        )
+        refused = f"The request on {frame.channel} is not what that channel carries: {fault}"
+        refusal = None if frame.correlation_id is None else unread_as(frame.payload, refused)
+        if refusal is not None:
+            self._beside(self._say(failure, refusal, frame.correlation_id))
+        return None
 
     def _beside(self, work: Coroutine[None, None, None]) -> None:
         """Begin a piece of work beside whatever else is in hand. The Librarian keeps it until it is done, and gives it up when it stops."""

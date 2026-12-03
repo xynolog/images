@@ -74,19 +74,11 @@ class GeneratedDocument:
 
 
 def tokens_asked(params: GenerationJobParams) -> int:
-    """How long a document `params` asks for, in tokens: the job's `maxTokens`, or `generationStallAssumedTokensCount` where it states none.
+    """How long a document `params` asks for, in tokens.
 
-    Raises a `DeterministicJobError` for a length that is no whole number. A
-    job states its length as a JSON number, a model is asked for a whole
-    number of tokens, and the job states the same length on every attempt.
+    The job's `maxTokens`, or `generationStallAssumedTokensCount` where it states none.
     """
-    if params.max_tokens is None:
-        return GENERATION_STALL_ASSUMED_TOKENS_COUNT
-    if not params.max_tokens.is_integer():
-        raise DeterministicJobError(
-            f"The job asks for {as_javascript_writes(params.max_tokens)} tokens, and a model is asked for a whole number of them"
-        )
-    return int(params.max_tokens)
+    return GENERATION_STALL_ASSUMED_TOKENS_COUNT if params.max_tokens is None else params.max_tokens
 
 
 def _two_places(score: float) -> str:

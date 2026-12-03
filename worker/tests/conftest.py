@@ -23,15 +23,20 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from xynolog_worker.telemetry import serving
 
 
 @pytest.fixture(scope="session")
 def exported_spans() -> InMemorySpanExporter:
-    """Every span ended since this was first asked for, in the order they ended."""
+    """Every span ended since this was first asked for, in the order they ended.
+
+    Every span is sampled, whatever its trace says: a job whose claim reply arrived in no trace, as the SDK's test
+    transport delivers every reply, is held in an unsampled trace of its own (WORKER-CONTRACT T1).
+    """
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
+    provider = TracerProvider(sampler=ALWAYS_ON)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
     return exporter

@@ -53,6 +53,7 @@ from xynolog.types import (
     MarkJobDone,
     PutBinaryRequest,
     SpecificResource,
+    TaggingJobParams,
     UnitCursor,
     YieldJobDone,
 )
@@ -62,7 +63,6 @@ from xynolog_worker import telemetry
 from xynolog_worker.detection.prepare_detection import DetectionDecline, DetectionSource, prepare_detection
 from xynolog_worker.failure_class import DeterministicJobError, classify_failure, words_of
 from xynolog_worker.generation.claim_search import find_landed_claim
-from xynolog_worker.held_params import HeldTagging, held_generation, held_mark, motivation_of
 from xynolog_worker.log import LOG
 from xynolog_worker.processors import (
     Cancelled,
@@ -136,9 +136,9 @@ class _Stood:
 
 def _what(job: HeldJob) -> str:
     """What a job is, as a claim names it, for a message."""
-    if job.job_type == "yield":
+    if isinstance(job, HeldYieldJob):
         return job.job_type
-    return f"mark ({motivation_of(job.params) or 'no motivation'})"
+    return f"mark ({job.description.motivation})"
 
 
 async def run_job(
@@ -157,7 +157,7 @@ async def run_job(
     """
     LOG.info("Processing job", extra={"jobId": job.job_id, "type": job.job_type, "resourceId": job.resource_id})
     began = time.perf_counter()
-    motivation = motivation_of(job.params) if job.job_type == "mark" else None
+    motivation = job.description.motivation if isinstance(job, HeldMarkJob) else None
     reports = _Reports(job)
     stood = _Stood()
     noting = asyncio.ensure_future(_note_a_cancellation(job))
@@ -267,13 +267,7 @@ async def _mark(
             case _:
                 assert_never(source.declined)
 
-    description = held_mark(job.params)
-    if description is None:
-        # A job this engine was handed and cannot run: a tagging job without the schema its `schemaId` names. A
-        # second attempt would be handed the same job.
-        raise DeterministicJobError(f"No processor for job: {what}")
-
-    ended = await _detect(job, description, source, inference, reports, stood)
+    ended = await _detect(job, source, inference, reports, stood)
     await reports.taken()
     if isinstance(ended, Cancelled):
         # Stopped for a cancellation: the job is said to be cancelled, with the units it did finish.
@@ -285,7 +279,6 @@ async def _mark(
 
 async def _detect(
     job: HeldMarkJob,
-    description: HighlightingJobParams | CommentingJobParams | AssessingJobParams | LinkingJobParams | HeldTagging,
     source: DetectionSource,
     inference: InferenceClient,
     reports: _Reports,
@@ -309,6 +302,7 @@ async def _detect(
         stood.unit_cursors = dict(unit_cursors)
         await job.checkpoint(JobCheckpoint(completed_units=list(stood.completed_units), unit_cursors=dict(unit_cursors) or None))
 
+    description = job.description
     match description:
         case HighlightingJobParams():
             return await process_highlight_job(
@@ -356,12 +350,17 @@ async def _detect(
                 resume_cursors=job.unit_cursors,
                 completed_units=job.completed_units,
             )
-        case HeldTagging():
+        case TaggingJobParams():
+            schema = job.params.schema_
+            if schema is None:
+                # A job this engine was handed and cannot run: a tagging job without the schema the Dispatcher resolves
+                # for its `schemaId`. A second attempt would be handed the same job.
+                raise DeterministicJobError(f"No processor for job: {_what(job)}")
             return await process_tag_job(
                 source.text,
                 inference,
-                description.params,
-                description.schema,
+                description,
+                schema,
                 build_annotation=source.build_annotation,
                 on_progress=reports.say,
                 cancelled=job.cancelled,
@@ -379,7 +378,7 @@ async def _yield(
     job: HeldYieldJob, client: XynologClient[Transport], inference: InferenceClient, generator: Agent, reports: _Reports
 ) -> Outcome:
     # The claim fails a job whose params are no generation's, and never hands it out.
-    params = held_generation(job.params)
+    params = job.description
     made = await process_generation_job(inference, params, on_progress=reports.say, cancelled=job.cancelled)
     if isinstance(made, Cancelled):
         # Cancelled by the time its model had answered: nothing is uploaded and nothing committed.
