@@ -535,7 +535,7 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
     }
     Ok(MarkCommitOk {
         response: MarkCommitOkResponse {
-            persisted: annotations.len() as i64,
+            persisted: annotations.len() as u64,
             annotation_ids,
         },
     })

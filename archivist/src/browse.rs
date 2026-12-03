@@ -463,7 +463,7 @@ fn mtime_of(entry: &DirectoryEntry) -> &str {
 
 /// How many annotations an entry's resource has, to sort by: none for a
 /// directory or a file the knowledge base does not track.
-fn annotation_count_of(entry: &DirectoryEntry) -> i64 {
+fn annotation_count_of(entry: &DirectoryEntry) -> u64 {
     match entry {
         DirectoryEntry::FileEntry(file) => file.annotation_count.unwrap_or(0),
         DirectoryEntry::DirEntry(_) => 0,
@@ -481,7 +481,7 @@ fn tracked_entry(mut untracked: FileEntry, view: &Object) -> Result<FileEntry, R
     untracked.tracked = true;
     untracked.resource_id = Some(read_as(resource["@id"].clone(), "a resource's @id")?);
     untracked.entity_types = Some(read_as(entity_types, "a resource's entityTypes")?);
-    untracked.annotation_count = Some(annotations_of(view).len() as i64);
+    untracked.annotation_count = Some(annotations_of(view).len() as u64);
     untracked.creator = resource["wasAttributedTo"]
         .get(0)
         .and_then(|a| a.get("@id"))
@@ -571,8 +571,7 @@ pub async fn directory(
                 mtime,
             }));
         } else if kind.is_file() {
-            let size = i64::try_from(metadata.as_ref().map_or(0, std::fs::Metadata::len))
-                .map_err(|_| refuse("a file is larger than an entry's size can say"))?;
+            let size = metadata.as_ref().map_or(0, std::fs::Metadata::len);
             let file = FileEntry {
                 r#type: FileEntryType::File,
                 name,
