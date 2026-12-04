@@ -59,7 +59,7 @@ RUN uv sync --project smelter --locked --no-dev --no-editable \
       --no-install-package xynolog-service \
       --no-install-package xynolog-vectors && \
     uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl \
+      .local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl \
       .local/shared-python-packages/xynolog_service-*.whl \
       .local/shared-python-packages/xynolog_vectors-*.whl
 
