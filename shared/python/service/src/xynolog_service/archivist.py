@@ -32,6 +32,7 @@ from typing import Final, Protocol, Self, final, override
 import httpx
 from pydantic import ValidationError
 from xynolog.errors import XynologError
+from xynolog.http.archivist_http import CONNECT_SECONDS, READ_SECONDS
 from xynolog.identifiers import ResourceId
 from xynolog.types import (
     ArchivistEventsResponse,
@@ -41,7 +42,6 @@ from xynolog.types import (
     StoredEventResponse,
 )
 
-from xynolog_service._archivist_waits import CONNECT_SECONDS, READ_SECONDS
 from xynolog_service.content import Content, ContentReads, ContentUnread
 from xynolog_service.follower import Record, RecordUnread
 

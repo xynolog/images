@@ -21,20 +21,18 @@ The gateway is a member of the repository's Rust workspace
 
 ## Built against the spec
 
-The spec is compiled into the binary. `make generate` (the SDK's generator,
-at the commit `upstream.lock.json` pins) bundles `protocol/specs/src` into
-[xynolog-core's generated directory](../../packages/rust/core/src/generated):
-the protocol's OpenAPI document, the Archivist's, and the component schemas as
-JSON Schema draft 7 (OpenAPI 3.0's `nullable` made a type). Every schema's
-Rust type, the configuration documents among them, is the SDK's
-(`xynolog::types`). `make check-generated` holds
-the committed files to what it writes. The binary embeds those three documents
-and the bus registry, and takes each channel's attributes from the SDK
-(`xynolog::channels::CHANNEL_ATTRIBUTES`). `xynolog_core::spec` reads them:
-validators by schema name, each channel's schema, the registry's operations,
-and which channels are replies and which write; its tests compile every
-schema, so a malformed spec fails `make test-rust`, never a boot or a
-request. [src/limits.rs](../src/limits.rs) reads what the
+The spec is compiled into the binary. The SDK, at the commit
+`upstream.lock.json` pins, holds the text of each document bundled from
+`protocol/specs/src` (`xynolog::schema_texts`): the protocol's OpenAPI
+document, the Archivist's, and the component schemas as JSON Schema draft 7
+(OpenAPI 3.0's `nullable` made a type). Every schema's Rust type, the
+configuration documents among them, is the SDK's (`xynolog::types`). The
+binary embeds those three documents and the bus registry, and takes each
+channel's attributes from the SDK (`xynolog::channels::CHANNEL_ATTRIBUTES`).
+`xynolog_core::spec` reads them: validators by schema name, each channel's
+schema, the registry's operations, and which channels are replies and which
+write; its tests compile every schema, so a malformed spec fails
+`make test-rust`, never a boot or a request. [src/limits.rs](../src/limits.rs) reads what the
 gateway alone enforces: the limits (`x-xynolog-limits`, `maxItems`), and, for
 an operation that takes JSON, its body's schema and `maxBodyBytes`, which
 [src/http.rs](../src/http.rs)'s `json_body` holds a body to: one its
