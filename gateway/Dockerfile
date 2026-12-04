@@ -33,7 +33,6 @@ WORKDIR /build
 # it was.
 FROM chef AS planner
 COPY version.json ./
-COPY protocol/specs/src protocol/specs/src
 # The workspace (packages/rust/Cargo.toml): cargo loads every member
 # to build any one of them, so each member's crate is copied.
 COPY packages/rust/Cargo.toml packages/rust/Cargo.lock packages/rust/

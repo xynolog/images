@@ -1,18 +1,17 @@
 //! The spec a service is built against, embedded when it is compiled: the
 //! protocol's OpenAPI document, the Archivist's, and their component schemas
 //! as validators, each as the SDK holds its text (`xynolog::schema_texts`), and
-//! the bus registry, with each channel's attributes as the SDK states them
-//! (`xynolog::channels::CHANNEL_ATTRIBUTES`).
+//! each bus channel's schema and attributes as the SDK states them
+//! (`xynolog::channels::{CHANNEL_SCHEMAS, CHANNEL_ATTRIBUTES}`).
 
 use jsonschema::{Draft, Validator, ValidatorMap};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
-use xynolog::channels::{CHANNEL_ATTRIBUTES, ChannelDelivery};
+use xynolog::channels::{CHANNEL_ATTRIBUTES, CHANNEL_SCHEMAS, ChannelDelivery};
 use xynolog::schema_texts::{ARCHIVIST_OPENAPI, GATEWAY_OPENAPI, SERVICE_SCHEMAS};
 
 const RELEASE: &str = include_str!("../../../../version.json");
-const REGISTRY: &str = include_str!("../../../../protocol/specs/src/bus/registry.json");
 
 static VERSION: OnceLock<String> = OnceLock::new();
 
@@ -32,20 +31,12 @@ pub const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
 
-/// A registry operation: the request, and the channels its reply and failure come on.
-#[derive(Debug, Clone)]
-pub struct Operation {
-    pub result: String,
-    pub failure: String,
-}
-
 pub struct Spec {
     pub document: Value,
     pub archivist: Value,
     validators: ValidatorMap,
     /// channel → the schema its payload is validated against (`None`: not validated).
-    channel_schemas: HashMap<String, Option<String>>,
-    operations: HashMap<String, Operation>,
+    channel_schemas: HashMap<&'static str, Option<&'static str>>,
     correlated: HashSet<String>,
     writes: HashSet<String>,
 }
@@ -70,40 +61,7 @@ impl Spec {
             .build_map(&schemas)
             .map_err(|e| e.to_string())?;
 
-        let registry: Value = serde_json::from_str(REGISTRY).map_err(|e| e.to_string())?;
-        let mut channel_schemas = HashMap::new();
-        for entry in registry["channels"]
-            .as_array()
-            .ok_or("the registry lists no channels")?
-        {
-            let channel = entry["channel"]
-                .as_str()
-                .ok_or("a registry channel has no name")?;
-            channel_schemas.insert(
-                channel.to_owned(),
-                entry["validate"].as_str().map(str::to_owned),
-            );
-        }
-        let mut operations = HashMap::new();
-        for op in registry["operations"]
-            .as_array()
-            .ok_or("the registry lists no operations")?
-        {
-            let (Some(request), Some(result), Some(failure)) = (
-                op["request"].as_str(),
-                op["result"].as_str(),
-                op["failure"].as_str(),
-            ) else {
-                return Err(format!("a registry operation is malformed: {op}"));
-            };
-            operations.insert(
-                request.to_owned(),
-                Operation {
-                    result: result.to_owned(),
-                    failure: failure.to_owned(),
-                },
-            );
-        }
+        let channel_schemas = CHANNEL_SCHEMAS.iter().copied().collect();
 
         let correlated = CHANNEL_ATTRIBUTES
             .iter()
@@ -121,7 +79,6 @@ impl Spec {
             archivist,
             validators,
             channel_schemas,
-            operations,
             correlated,
             writes,
         })
@@ -137,12 +94,7 @@ impl Spec {
 
     /// Whether the registry declares `channel`, and if so the schema its payload is held to.
     pub fn channel_schema(&self, channel: &str) -> Option<Option<&str>> {
-        self.channel_schemas.get(channel).map(Option::as_deref)
-    }
-
-    /// The registry operation `channel` is the request of.
-    pub fn operation(&self, channel: &str) -> Option<&Operation> {
-        self.operations.get(channel)
+        self.channel_schemas.get(channel).copied()
     }
 
     /// A reply channel: delivered only to the client whose request it answers.
@@ -277,14 +229,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_bus_registry_declares_operations() {
-        assert!(
-            !spec().operations.is_empty(),
-            "the bus registry declares no operations"
-        );
     }
 
     #[test]

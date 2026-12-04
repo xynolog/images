@@ -1521,8 +1521,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.3.dev20261204062211+g11309c7"
-source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" }
+version = "0.8.3"
+source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.3-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -1530,7 +1530,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl", hash = "sha256:148b687e95918b9441eb3b0862c9e3d8f658e4634231f08dade57096d146cacd" },
+    { filename = "xynolog-0.8.3-py3-none-any.whl", hash = "sha256:d801e35cbfd35accb8f04e1d790ce4d899825ef66d1034ac2fd17fdc11e4a539" },
 ]
 
 [package.metadata]
@@ -1595,7 +1595,7 @@ requires-dist = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "together", marker = "extra == 'together'", specifier = ">=2.40,<3" },
-    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" },
+    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.3-py3-none-any.whl" },
 ]
 provides-extras = ["anthropic", "google", "llamacpp", "openai", "together", "vllm"]
 
