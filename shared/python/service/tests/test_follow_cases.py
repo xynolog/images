@@ -7,8 +7,9 @@ repairs a passing frame, and what it does in each case is stated in the table
 once, and not once for each language.
 
 Every type the table names is first shown to be an event of the record, by the
-bus registry, and every log and place it names to be one its record has. A
-case that names what no record holds shows nothing of what a follower does.
+SDK's list of them (`xynolog.channels.PERSISTED_EVENT_TYPES`), and every log
+and place it names to be one its record has. A case that names what no record
+holds shows nothing of what a follower does.
 """
 
 from collections.abc import Mapping, Sequence
@@ -18,7 +19,8 @@ from typing import Annotated, Final, Literal, final
 import pytest
 from aio import run
 from pydantic import BaseModel, Field, JsonValue
-from spec import SPEC, objects, read, text
+from spec import SPEC
+from xynolog.channels import PERSISTED_EVENT_TYPES
 from xynolog.types import StoredEventResponse
 
 from xynolog_service.follower import SYSTEM, Cursors, Followed, Follower, FromTheFirst, OwnStart, Unfinished, WithNoCursor, log_of
@@ -94,12 +96,8 @@ class Table(BaseModel, frozen=True, extra="forbid", strict=True):
 
 
 TABLE: Final = Table.model_validate_json((SPEC / "follower/follow-cases.json").read_bytes())
-RECORDED: Final = frozenset(
-    text(channel["event"], "a channel's event")
-    for channel in objects(read(SPEC / "bus/registry.json")["channels"], "channels")
-    if "event" in channel
-)
-"""The events of the record: the registry's channels that name an event, as the bus derives them (packages/codegen/bus/delivery.mjs)."""
+RECORDED: Final = frozenset(PERSISTED_EVENT_TYPES)
+"""The events of the record."""
 
 
 def stored(log: str, sequence: int, event_type: str) -> StoredEventResponse:
