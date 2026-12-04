@@ -38,7 +38,7 @@ help:
 build: shared
 	@./scripts/build-session.sh all
 
-## shared: The shared Python distributions the Python images install, under the XDG cache's xynolog-images/local/python/packages
+## shared: The shared Python distributions the Python images install, built under the XDG cache's xynolog-images/local/python/packages and staged at .local/shared-python-packages
 shared:
 	@./scripts/build-shared-python.sh
 

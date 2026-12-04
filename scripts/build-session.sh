@@ -44,11 +44,6 @@ done
 languages_csv="$(printf '%s\n' "${languages[@]}" | sort -u | paste -sd, -)"
 if [[ ",$languages_csv," == *,python,* ]]; then
   bash "$REPO_ROOT/scripts/build-shared-python.sh" --ensure
-  shared_output="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/local/python/packages"
-  shared_staging="$REPO_ROOT/.local/shared-python-packages"
-  rm -rf "$shared_staging"
-  mkdir -p "$shared_staging"
-  cp "$shared_output"/*.whl "$shared_staging/"
 fi
 IFS=, read -r -a selected_languages <<< "$languages_csv"
 bundle="$(bash "$REPO_ROOT/build-tools/prepare-sdk-artifacts.sh" "${selected_languages[@]}")"

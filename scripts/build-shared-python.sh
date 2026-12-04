@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# build-shared-python.sh [--ensure] — the shared Python distributions
+# (shared/python/*), built in a container into the XDG cache and staged at
+# .local/shared-python-packages, where the Python images' Dockerfiles copy them
+# from. The local build and the image publish workflow both run it. --ensure
+# builds only when the shared sources changed since the last build.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -7,6 +12,7 @@ RUNTIME="$(detect_container_runtime)"
 STATE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/local"
 OUTPUT="$STATE_ROOT/python/packages"
 MANIFEST="$STATE_ROOT/python/source.sha256"
+STAGING="$ROOT/.local/shared-python-packages"
 PACKAGES=(graph vectors inference service)
 
 source_hash() {
@@ -15,6 +21,13 @@ source_hash() {
     sort -z |
     xargs -0 shasum -a 256 |
     shasum -a 256 | awk '{print $1}'
+}
+
+stage() {
+  rm -rf "$STAGING"
+  mkdir -p "$STAGING"
+  cp "$OUTPUT"/*.whl "$STAGING/"
+  printf 'Staged for the Python images under:\n  %s\n' "$STAGING"
 }
 
 current_hash="$(source_hash)"
@@ -28,6 +41,7 @@ if [[ "${1:-}" == --ensure ]]; then
   done
   if [[ "$fresh" == true ]]; then
     printf 'Shared Python distributions are current:\n  %s\n' "$OUTPUT"
+    stage
     exit 0
   fi
 elif [[ $# -ne 0 ]]; then
@@ -35,8 +49,6 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 
-# Remove artifacts from the previous checkout-local location.
-rm -rf "$ROOT/.local/shared-python-packages"
 mkdir -p "$OUTPUT"
 for package in "${PACKAGES[@]}"; do
   rm -f "$OUTPUT/xynolog_${package}-"*.tar.gz "$OUTPUT/xynolog_${package}-"*.whl
@@ -58,3 +70,4 @@ printf '==> Building shared Python distributions with uv 0.13.7\n'
 
 printf '\nShared Python distributions are under:\n  %s\n' "$OUTPUT"
 printf '%s\n' "$current_hash" > "$MANIFEST"
+stage
