@@ -1450,8 +1450,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.2.dev20261204022929+gd9df3cf"
-source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl" }
+version = "0.8.2.dev20261204030515+g7fd29af"
+source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -1459,7 +1459,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl", hash = "sha256:5399724f83bff39dd41bf517985c44d25fa2772d2f6d3b2c576a33c091d45358" },
+    { filename = "xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl", hash = "sha256:2b5a61ea74ad677f6cd85948bd2a7a1f204f5c695003997659fce9226ba07bb8" },
 ]
 
 [package.metadata]
@@ -1507,7 +1507,7 @@ requires-dist = [
     { name = "gremlinpython", marker = "extra == 'neptune'", specifier = ">=3.8,<4" },
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=6.4,<7" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl" },
+    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" },
 ]
 provides-extras = ["janusgraph", "neo4j", "neptune"]
 

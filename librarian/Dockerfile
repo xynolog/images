@@ -66,7 +66,7 @@ RUN uv sync --project librarian --locked --no-dev --no-editable --all-extras \
       --no-install-package xynolog-service \
       --no-install-package xynolog-vectors && \
     uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl \
+      .local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl \
       .local/shared-python-packages/xynolog_graph-*.whl \
       .local/shared-python-packages/xynolog_inference-*.whl \
       .local/shared-python-packages/xynolog_service-*.whl \

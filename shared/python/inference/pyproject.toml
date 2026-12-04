@@ -59,7 +59,7 @@ Issues = "https://github.com/xynolog/images/issues"
 
 # The pinned SDK artifact supplies this package's public types.
 [tool.uv.sources]
-xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl" }
+xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" }
 
 # The checkers and the formatter are the SDK's, at the SDK's versions:
 # tests/test_census.py holds these pins, and the strictness below, to
