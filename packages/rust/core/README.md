@@ -12,7 +12,7 @@ crate you want is [`xynolog`](https://github.com/xynolog/sdk/tree/main/rust/sdk)
 | Module | What it holds |
 |---|---|
 | `spec` | The spec each service is built against, embedded when it compiles from the texts the SDK holds (`xynolog::schema_texts`): validators for every component schema, the bus registry with each channel's attributes as the SDK states them, and the route-table comparison. |
-| `types`, `config` | The service-only types generated from the spec (the configuration documents, the job record), and reading a configuration document from `--config`, validated before it is used. |
+| `config` | Reading a configuration document from `--config`, validated against its schema before it is used, into its type, which is the SDK's (`xynolog::types`). |
 | `nats` (feature `nats`) | Reaching the messaging broker. Only a crate that implements a broker-backed interface enables it, and CI holds the crates that must not. |
 
 It is separate from the SDK so that a client links none of this: no
