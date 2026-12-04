@@ -8,9 +8,11 @@ vulnerabilities:
     purls:
       - pkg:pypi/filelock
     statement: >-
-      Fixed in filelock 4.2.1. The images take filelock only through the
-      together library, and every together release (3.0.0 included) requires
-      filelock<4. The flaw is in ReadWriteLock and AsyncReadWriteLock, the
-      SQLite-backed locks; together uses only FileLock, in its command-line
-      tool and its file transfers, and the Together driver calls neither.
-    expired_at: 2026-11-30
+      Fixed in filelock 4.2.1; 3.32.7, the last 3.x release, has no fix. The
+      images take filelock only through the together library, and every
+      together release (3.6.0, the newest, included) requires filelock<4. The
+      flaw is in ReadWriteLock and AsyncReadWriteLock, the SQLite-backed locks;
+      together uses only FileLock, in its command-line tool and its file
+      transfers, and the Together driver calls neither: it asks only for the
+      model list and chat completions.
+    expired_at: 2027-01-04
