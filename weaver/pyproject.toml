@@ -43,7 +43,7 @@ neptune = ["xynolog-graph[neptune]"]
 # the tree's spec generates. Each is named, because a source another package
 # states for the SDK is read only where that package is the project.
 [tool.uv.sources]
-xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" }
+xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" }
 xynolog-graph = { path = "../shared/python/graph", editable = true }
 xynolog-service = { path = "../shared/python/service", editable = true }
 
