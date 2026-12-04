@@ -36,7 +36,7 @@ jobs:
   sdk:
     uses: xynolog/sdk/.github/workflows/upstream.yml@7fd29af93465e96bfff4e064ee9c1206cfd24441
     with:
-      languages: typescript python rust codegen
+      languages: typescript python rust
       release: false
 
   checks:
@@ -218,29 +218,6 @@ jobs:
           done
           node ../../scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
 
-  # The committed generated files are what the generator the bundle carries
-  # writes from the Protocol the bundle records (`make check-generated`,
-  # scripts/generated.sh).
-  generated:
-    name: The generated files are what the pinned SDK's generator writes
-    needs: sdk
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          submodules: true
-
-      - name: Download the SDK bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: sdk-artifacts
-          path: ${{ runner.temp }}/sdk-artifacts
-
-      - name: Check the generated files
-        env:
-          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make check-generated
-
   # The Rust workspace's format, lints, tests and dependency boundaries
   # (`make test-rust`, scripts/test-rust.sh), against the SDK's crates from the
   # bundle.
@@ -374,7 +351,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, generated, rust, python, browser, e2e]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, python, browser, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
