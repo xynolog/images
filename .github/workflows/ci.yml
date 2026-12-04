@@ -83,6 +83,18 @@ jobs:
       - name: Every service image is supervision-capable
         run: bash scripts/audit-supervision.sh
 
+      # What is generated from Protocol is the SDK's, and images takes it from
+      # the SDK's packages (R12). A file here that says it is generated, or
+      # lies in a generated directory, is a copy of it. git grep exits 1 when
+      # it finds nothing; 0 is a copy, and anything else a failure to look.
+      - name: No file here is generated
+        run: |
+          found=0
+          git grep -n -E '^(//|#) Generated from .*; do not edit\.$' || found=$?
+          test "$found" -eq 1
+          in_generated="$(git ls-files ':(glob)**/generated/**')"
+          test -z "$in_generated" || { echo "$in_generated"; exit 1; }
+
   model-catalogue:
     name: Model catalogue matches its pin
     runs-on: ubuntu-latest
