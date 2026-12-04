@@ -47,7 +47,7 @@ vllm = ["xynolog-inference[vllm]"]
 # the types the tree's spec generates. Each is named, because a source another
 # package states for the SDK is read only where that package is the project.
 [tool.uv.sources]
-xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261203214647+g0af1237-py3-none-any.whl" }
+xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204022929+gd9df3cf-py3-none-any.whl" }
 xynolog-inference = { path = "../shared/python/inference", editable = true }
 xynolog-service = { path = "../shared/python/service", editable = true }
 
