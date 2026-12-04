@@ -34,7 +34,7 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@ef6903279fb622ef6bf4b4890961555901e75ad2
+    uses: xynolog/sdk/.github/workflows/upstream.yml@0af123796e777d517ed2a0534ac597cf48df2152
     with:
       languages: typescript python rust codegen
       release: false
@@ -197,6 +197,9 @@ jobs:
         working-directory: packages/rust
         run: cargo deny --locked check bans sources
 
+      - name: Check Protocol out at the commit the SDK bundle was built from
+        run: bash build-tools/checkout-protocol.sh "$RUNNER_TEMP/sdk-artifacts" protocol
+
       - name: Each Rust service reads exactly the environment protocol's table lists
         run: node scripts/check-service-environment.mjs /sdk/cargo-local
 
@@ -216,7 +219,7 @@ jobs:
           node ../../scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
 
   # The committed generated files are what the generator the bundle carries
-  # writes from the pinned Protocol (`make check-generated`,
+  # writes from the Protocol the bundle records (`make check-generated`,
   # scripts/generated.sh).
   generated:
     name: The generated files are what the pinned SDK's generator writes

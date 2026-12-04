@@ -28,6 +28,7 @@ from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig, WorkerKnowledgeBaseHealth, WorkerKnowledgeBaseHealthState
 from xynolog_inference.interface import InferenceClient
 from xynolog_service.config import Refused
+from xynolog_service.knowledge_base import log_confirmed
 
 from xynolog_worker.agent import AgentWorker, KnowledgeBaseRefused, KnowledgeBaseTrouble, engine_of
 from xynolog_worker.log import LOG
@@ -104,7 +105,7 @@ class KnowledgeBase:
                 async with agent:
                     if not await agent.open(told_to_stop):
                         return
-                    LOG.info("Knowledge base confirmed", extra={"domain": entry.domain, "did": agent.did})
+                    log_confirmed(LOG, entry.domain, agent.did)
                     self._agent, self._state = agent, "working"
                     wait_ms = reconnect_ms
                     self._confirmed()

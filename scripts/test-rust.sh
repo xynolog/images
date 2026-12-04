@@ -22,6 +22,7 @@ RT="$(detect_container_runtime)"
 RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
+bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
 cargo_local="$(mktemp -d "${TMPDIR:-/tmp}/xynolog-rust-sdk.XXXXXX")"
 trap 'rm -rf "$cargo_local"' EXIT
 python3 "$ROOT/scripts/prepare-rust-sdk-artifacts.py" "$bundle" "$cargo_local"

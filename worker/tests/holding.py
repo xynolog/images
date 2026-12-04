@@ -26,7 +26,6 @@ from xynolog.testing import FaultyTransport, create_test_client, refuse_unscript
 from xynolog.timing import ClientTiming
 from xynolog.transport import Frame
 from xynolog.types import (
-    Binary,
     ClaimOptions,
     ClaimRefusal,
     JobFilter,
@@ -115,7 +114,7 @@ class Parties:
     def text_resource(self, text: str = TEXT, media_type: str = "text/markdown") -> None:
         """Give the record and the gateway a resource `SOURCE` of `text`."""
         self.describe(SOURCE, media_type)
-        self.content.seed(ResourceId(SOURCE), ResourceRepresentation(data=Binary(text.encode("utf-8")), content_type=media_type))
+        self.content.seed(ResourceId(SOURCE), ResourceRepresentation(data=text.encode("utf-8"), content_type=media_type))
 
     def describe(self, resource_id: str, media_type: str) -> None:
         self.descriptors[resource_id] = {

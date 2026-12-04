@@ -35,6 +35,7 @@ from xynolog import service_texts
 from xynolog.errors import SignInError
 from xynolog.http import KeyCredential
 from xynolog.model import written
+from xynolog.service_tables import SERVICE_TELEMETRY_MESSAGES
 from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.transport import Frame
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig
@@ -417,7 +418,7 @@ def said_of(caplog: pytest.LogCaptureFixture, message: str, *facts: str) -> list
     return [(record.levelname, *(vars(record)[fact] for fact in facts)) for record in records(caplog, message)]
 
 
-CONFIRMED: Final = "Knowledge base confirmed"
+CONFIRMED: Final = next(row.message for row in SERVICE_TELEMETRY_MESSAGES.logged if row.name == "confirmed")
 REFUSED: Final = "Knowledge base refused the worker"
 TROUBLE: Final = "Knowledge base in trouble \N{EM DASH} starting it again"
 

@@ -27,14 +27,14 @@ from typing import Final, assert_never, final, override
 from opentelemetry import trace
 from xynolog.types import LogFormat, LogLevel
 
-__all__ = ["configure"]
+__all__ = ["configure", "python_level"]
 
 _OF_EVERY_RECORD: Final = frozenset({*vars(logging.LogRecord("", 0, "", 0, "", None, None)), "message", "asctime"})
 """What every record carries. Whatever else one carries is the facts its event was logged with."""
 
 
-def _threshold(level: LogLevel) -> int:
-    """The least severe of Python's levels that `level` writes."""
+def python_level(level: LogLevel) -> int:
+    """Python's level for `level`: the least severe that a threshold of `level` writes."""
     match level:
         case "error":
             return logging.ERROR
@@ -150,7 +150,7 @@ def configure(service: str, level: LogLevel, log_format: LogFormat, *, own: Sequ
     written.setFormatter(_formatter(service, log_format))
     everything = logging.getLogger()
     everything.addHandler(written)
-    least = _threshold(level)
+    least = python_level(level)
     everything.setLevel(max(least, logging.WARNING))
     for name in own:
         logging.getLogger(name).setLevel(least)

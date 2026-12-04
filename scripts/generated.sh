@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # generated.sh generate|check: images' generated files, written by the
 # generator the SDK bundle carries (sdk's codegen, at the commit upstream.lock.json
-# pins) from the Protocol this checkout pins. generate writes them into the
-# checkout; check writes them into a copy and fails naming each file that
+# pins) from the Protocol that bundle records (build-tools/checkout-protocol.sh).
+# generate writes them into the checkout; check writes them into a copy and
+# fails naming each file that
 # differs from the committed one, and each committed file that says it is
 # generated, or lies in a generated directory, and that no run writes.
 set -euo pipefail
@@ -12,6 +13,7 @@ cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
 [[ $# -eq 1 && ( "$1" == generate || "$1" == check ) ]] || { echo "Usage: $0 generate|check" >&2; exit 2; }
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" codegen)"
+bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
 RT="$(detect_container_runtime)"
 RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
 work="$(mktemp -d)"

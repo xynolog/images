@@ -457,12 +457,12 @@ def test_a_request_that_is_not_its_channels_is_logged_and_failed_where_it_states
             assert gather.payload["annotationId"] == CROSSING
             message = gather.payload["message"]
             assert isinstance(message, str)
-            assert message.startswith("The request on gather:requested is not what that channel carries: ")
+            assert message.startswith("a frame on gather:requested is not that channel's: ")
 
             (search,) = world.answered("match:resources-failed")
             assert search.correlation_id == "c-3"
             assert dict(search.payload) == {
-                "message": "The request on match:resources-requested is not what that channel carries: it has no `payload.search`"
+                "message": "a frame on match:resources-requested is not that channel's: it has no `payload.search`"
             }
 
             (reference,) = world.answered("match:search-failed")
@@ -471,7 +471,7 @@ def test_a_request_that_is_not_its_channels_is_logged_and_failed_where_it_states
             assert reference.payload["referenceId"] == REFERENCE
             said = reference.payload["message"]
             assert isinstance(said, str)
-            assert said.startswith("The request on match:search-requested is not what that channel carries: ")
+            assert said.startswith("a frame on match:search-requested is not that channel's: ")
 
             assert world.answered("gather:summary-failed") == []
             assert world.answered("gather:complete") == []

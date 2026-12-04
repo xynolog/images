@@ -3,28 +3,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$ROOT"
-bundle="${SDK_ARTIFACTS:-}"
-[[ -n "$bundle" && -f "$bundle/artifacts.json" ]] || {
+[[ -n "${SDK_ARTIFACTS:-}" && -f "$SDK_ARTIFACTS/artifacts.json" ]] || {
   echo 'Set SDK_ARTIFACTS to a verified SDK artifact bundle.' >&2
   exit 2
 }
 [[ $# -gt 0 ]] || { echo 'Usage: stage-sdk-artifacts.sh <language>...' >&2; exit 2; }
 
-expected_protocol="$(git ls-tree HEAD protocol | awk '{print $3}')"
-actual_protocol="$(git -C protocol rev-parse HEAD 2>/dev/null || true)"
-[[ -n "$expected_protocol" && "$actual_protocol" == "$expected_protocol" ]] || {
-  echo "Protocol submodule does not match the Images pin (${expected_protocol:-missing})." >&2
-  exit 2
-}
-[[ -z "$(git -C protocol status --porcelain --untracked-files=all)" ]] || {
-  echo 'Protocol submodule has local changes; pin the intended Protocol revision before building.' >&2
-  exit 2
-}
-
-sdk_commit="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sdk"]["commit"])' upstream.lock.json)"
-verify_args=(--sdk-commit "$sdk_commit" --protocol-commit "$expected_protocol")
-for language in "$@"; do verify_args+=(--language "$language"); done
-python3 "$bundle/tools/verify-artifact-bundle.py" "$bundle" "${verify_args[@]}" >/dev/null
+# Verified against the SDK commit upstream.lock.json names, and the Protocol that SDK pins.
+bundle="$(bash build-tools/prepare-sdk-artifacts.sh "$@")"
+bash build-tools/checkout-protocol.sh "$bundle" protocol
 
 bundle_id="$(basename "$bundle")"
 bundle_dir=".local/sdk-artifacts/$bundle_id"

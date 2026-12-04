@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::service_texts::{
     archivist_messages_refusals_annotation_not_found, archivist_messages_refusals_path_escapes,
-    archivist_messages_refusals_path_not_found, archivist_messages_refusals_resource_not_found,
+    archivist_messages_refusals_path_not_found,
 };
 use xynolog::types::{
     Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
@@ -17,11 +17,11 @@ use xynolog::types::{
     BrowseDirectoryResultResponse, BrowseEnginesResult, BrowseEnginesResultResponse,
     BrowseEntityTypesResult, BrowseEventsResult, BrowseKbResult, BrowseProfilesResult,
     BrowseProfilesResultResponse, BrowseResourceResult, BrowseResourceResultResponse,
-    BrowseResourcesResult, BrowseTagSchemasResult, CommandErrorCode, DirEntry, DirEntryType,
-    DirectoryEntry, Engine, EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse,
-    GetAnnotationResponse, GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse,
-    GetResourceResponse, GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse,
-    MarkJobFilter, MarkJobFilterParams, ResourceId, YieldJobFilter,
+    BrowseResourcesResult, BrowseTagSchemasResult, DirEntry, DirEntryType, DirectoryEntry, Engine,
+    EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse, GetAnnotationResponse,
+    GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse, GetResourceResponse,
+    GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse, MarkJobFilter,
+    MarkJobFilterParams, ResourceId, YieldJobFilter,
 };
 use xynolog_archivist_record::agents::did_to_agent;
 use xynolog_archivist_record::{Object, dictionary_order, kb};
@@ -109,10 +109,7 @@ pub async fn resource(
     let resource_id = required(request, "resourceId")?;
     let view = tokio::task::block_in_place(|| archivist.record().view(resource_id))?;
     let Some(mut view) = view else {
-        return Err(Refusal {
-            message: archivist_messages_refusals_resource_not_found(),
-            code: Some(CommandErrorCode::NotFound),
-        });
+        return Err(Refusal::resource_not_found());
     };
     Ok(BrowseResourceResult {
         response: BrowseResourceResultResponse {
@@ -466,7 +463,7 @@ fn mtime_of(entry: &DirectoryEntry) -> &str {
 
 /// How many annotations an entry's resource has, to sort by: none for a
 /// directory or a file the knowledge base does not track.
-fn annotation_count_of(entry: &DirectoryEntry) -> i64 {
+fn annotation_count_of(entry: &DirectoryEntry) -> u64 {
     match entry {
         DirectoryEntry::FileEntry(file) => file.annotation_count.unwrap_or(0),
         DirectoryEntry::DirEntry(_) => 0,
@@ -484,7 +481,7 @@ fn tracked_entry(mut untracked: FileEntry, view: &Object) -> Result<FileEntry, R
     untracked.tracked = true;
     untracked.resource_id = Some(read_as(resource["@id"].clone(), "a resource's @id")?);
     untracked.entity_types = Some(read_as(entity_types, "a resource's entityTypes")?);
-    untracked.annotation_count = Some(annotations_of(view).len() as i64);
+    untracked.annotation_count = Some(annotations_of(view).len() as u64);
     untracked.creator = resource["wasAttributedTo"]
         .get(0)
         .and_then(|a| a.get("@id"))
@@ -574,8 +571,7 @@ pub async fn directory(
                 mtime,
             }));
         } else if kind.is_file() {
-            let size = i64::try_from(metadata.as_ref().map_or(0, std::fs::Metadata::len))
-                .map_err(|_| refuse("a file is larger than an entry's size can say"))?;
+            let size = metadata.as_ref().map_or(0, std::fs::Metadata::len);
             let file = FileEntry {
                 r#type: FileEntryType::File,
                 name,

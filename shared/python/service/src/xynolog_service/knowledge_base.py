@@ -18,19 +18,23 @@ that knowledge base again later.
 """
 
 import asyncio
+import logging
 from typing import Final, final
 
+from xynolog import service_texts
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.errors import BusRequestError, XynologError
 from xynolog.identity import kb_did
 from xynolog.operations import BROWSE_KB_REQUESTED
 from xynolog.retry import retry_with_backoff
+from xynolog.service_tables import SERVICE_TELEMETRY_MESSAGES
 from xynolog.types import BrowseKbRequest, BrowseKbResult
 
 from xynolog_service.config import Refused
+from xynolog_service.log import python_level
 from xynolog_service.until_answered import UNTIL_THE_ARCHIVIST_ANSWERS, nobody_answers
 
-__all__ = ["CONFIRMING_CHANNELS", "Unanswered", "confirmed"]
+__all__ = ["CONFIRMING_CHANNELS", "Unanswered", "confirmed", "log_confirmed"]
 
 CONFIRMING_CHANNELS: Final = reply_channels_for(BROWSE_KB_REQUESTED)
 """What the stream a service confirms its knowledge base on names: the answer's replies, and nothing the service answers.
@@ -70,3 +74,21 @@ async def confirmed(bus: Bus, domain: str, stopping: asyncio.Event) -> bool:
     if answered.domain != domain:
         raise Refused(f"The knowledge base at the gateway is {kb_did(answered.domain)}, and the document names {kb_did(domain)}")
     return True
+
+
+_CONFIRMED: Final = next(row for row in SERVICE_TELEMETRY_MESSAGES.logged if row.name == "confirmed")
+
+
+def log_confirmed(log: logging.Logger, domain: str, did: str) -> None:
+    """Log that the knowledge base of `domain` is the one served, and `did` its name for the service's agent.
+
+    The line is service-telemetry/messages.json's `confirmed` row, at its level and in its words.
+    """
+    log.log(
+        python_level(_CONFIRMED.level),
+        _CONFIRMED.message,
+        extra={
+            "domain": service_texts.service_telemetry_messages_logged_confirmed_fields_domain(domain=domain),
+            "did": service_texts.service_telemetry_messages_logged_confirmed_fields_did(did=did),
+        },
+    )

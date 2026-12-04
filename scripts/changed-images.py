@@ -8,8 +8,9 @@ An image is affected when a changed path is one of its inputs:
   (the repository root);
 - its language's shared root, the Makefile group it belongs to naming the
   language;
-- what scripts/build-session.sh stages into .local/ for it, by where that is
-  built from;
+- what scripts/build-session.sh stages into .local/ for it, and the Protocol
+  build-tools/checkout-protocol.sh checks out at protocol/, by where each is built
+  from;
 - what every build reads: the Makefile, scripts/, build-tools/, upstream.lock.json,
   .dockerignore and this workflow.
 
@@ -39,9 +40,11 @@ SHARED_ROOT = {
     "TYPESCRIPT_IMAGES": [],
 }
 
-# What build-session.sh stages into the build context, by what it is built from.
+# What build-session.sh stages into the build context, by what it is built from. Protocol is the commit
+# the SDK bundle of upstream.lock.json records.
 STAGED = {
     ".local/sdk-artifacts/": ["upstream.lock.json"],
+    "protocol/": ["upstream.lock.json"],
     ".local/shared-python-packages/": ["shared/python"],
     "${BROWSER_PACKAGE_DIR}": ["browser", "brand"],
 }
