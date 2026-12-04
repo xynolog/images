@@ -3,10 +3,20 @@
 
 use serde_json::Value;
 use std::path::Path;
+use xynolog::schema_texts::{STACK_KIND_SCHEMAS, STACK_SCHEMAS};
 
-/// The project file's schema. The launcher holds the file to it too.
-const PROJECT_CONFIG_SCHEMA: &str =
-    include_str!("../../../protocol/specs/src/kb-identity/ProjectConfig.json");
+/// The project file's schema, as the SDK holds its text: the stack schema of
+/// the kind `ProjectConfig`. The launcher holds the file to it too.
+fn project_config_schema() -> Result<&'static str, String> {
+    let id = STACK_KIND_SCHEMAS
+        .iter()
+        .find_map(|(kind, id)| (*kind == "ProjectConfig").then_some(*id))
+        .ok_or("the SDK names no ProjectConfig schema")?;
+    STACK_SCHEMAS
+        .iter()
+        .find_map(|(schema_id, text)| (*schema_id == id).then_some(*text))
+        .ok_or_else(|| format!("the SDK holds no schema {id}"))
+}
 
 /// The keys of the committed project file the Archivist reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +54,7 @@ fn from_yaml(path: &Path, text: &str) -> Result<Committed, String> {
     let where_ = path.display();
     let document: Value =
         serde_saphyr::from_str(text).map_err(|e| format!("{where_} is not YAML: {e}"))?;
-    let schema: Value = serde_json::from_str(PROJECT_CONFIG_SCHEMA)
+    let schema: Value = serde_json::from_str(project_config_schema()?)
         .map_err(|e| format!("ProjectConfig.json is not JSON: {e}"))?;
     let validator = jsonschema::options()
         .with_draft(jsonschema::Draft::Draft202012)

@@ -174,7 +174,7 @@ async fn carry_out(
         publish_profile(plane, principal).await?;
     }
 
-    let operation = spec().operation(&channel).cloned();
+    let operation = xynolog::bus::operation(&channel);
     let mut claimed = None;
     if let (Some(_), Some(cid)) = (&operation, &correlation_id) {
         let Some(client) = &client_id else {
@@ -246,7 +246,7 @@ async fn carry_out(
                 bus(json!({ "channel": channel, "scope": scope, "hint": "Nothing on this gateway subscribes to that channel. For a UI signal meant to cross to a participant, check that a client subscribed to it." })),
             );
             if let (Some(operation), Some(cid)) = (&operation, &correlation_id) {
-                answer_unanswerable(plane, &channel, &operation.failure, cid, echo).await?;
+                answer_unanswerable(plane, &channel, operation.failure, cid, echo).await?;
             }
         }
         Ok::<_, Unavailable>(receipt.observers)
