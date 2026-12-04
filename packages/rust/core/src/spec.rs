@@ -1,7 +1,7 @@
 //! The spec a service is built against, embedded when it is compiled: the
 //! protocol's OpenAPI document, the Archivist's, and their component schemas
-//! as validators, each as make generate bundles them (src/generated/), and the
-//! bus registry, with each channel's attributes as the SDK states them
+//! as validators, each as the SDK holds its text (`xynolog::schema_texts`), and
+//! the bus registry, with each channel's attributes as the SDK states them
 //! (`xynolog::channels::CHANNEL_ATTRIBUTES`).
 
 use jsonschema::{Draft, Validator, ValidatorMap};
@@ -9,11 +9,9 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 use xynolog::channels::{CHANNEL_ATTRIBUTES, ChannelDelivery};
+use xynolog::schema_texts::{ARCHIVIST_OPENAPI, GATEWAY_OPENAPI, SERVICE_SCHEMAS};
 
 const RELEASE: &str = include_str!("../../../../version.json");
-const OPENAPI: &str = include_str!("generated/openapi.json");
-const ARCHIVIST_OPENAPI: &str = include_str!("generated/archivist.openapi.json");
-const SCHEMAS: &str = include_str!("generated/schemas.json");
 const REGISTRY: &str = include_str!("../../../../protocol/specs/src/bus/registry.json");
 
 static VERSION: OnceLock<String> = OnceLock::new();
@@ -62,10 +60,10 @@ pub fn spec() -> &'static Spec {
 
 impl Spec {
     fn parse() -> Result<Spec, String> {
-        let document: Value = serde_json::from_str(OPENAPI).map_err(|e| e.to_string())?;
+        let document: Value = serde_json::from_str(GATEWAY_OPENAPI).map_err(|e| e.to_string())?;
         let archivist: Value =
             serde_json::from_str(ARCHIVIST_OPENAPI).map_err(|e| e.to_string())?;
-        let schemas: Value = serde_json::from_str(SCHEMAS).map_err(|e| e.to_string())?;
+        let schemas: Value = serde_json::from_str(SERVICE_SCHEMAS).map_err(|e| e.to_string())?;
         let validators = jsonschema::options()
             .with_draft(Draft::Draft7)
             .should_validate_formats(true)
@@ -258,10 +256,11 @@ mod tests {
     // request.
     #[test]
     fn every_component_schema_compiles() {
-        let definitions: Value = serde_json::from_str(SCHEMAS).expect("schemas.json is JSON");
+        let definitions: Value =
+            serde_json::from_str(SERVICE_SCHEMAS).expect("SERVICE_SCHEMAS is JSON");
         let names: Vec<&String> = definitions["definitions"]
             .as_object()
-            .expect("schemas.json has definitions")
+            .expect("SERVICE_SCHEMAS has definitions")
             .keys()
             .collect();
         assert!(!names.is_empty(), "the spec declares no component schemas");

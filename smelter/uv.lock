@@ -1268,8 +1268,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.2.dev20261204030515+g7fd29af"
-source = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" }
+version = "0.8.3.dev20261204062211+g11309c7"
+source = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -1277,7 +1277,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl", hash = "sha256:2b5a61ea74ad677f6cd85948bd2a7a1f204f5c695003997659fce9226ba07bb8" },
+    { filename = "xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl", hash = "sha256:148b687e95918b9441eb3b0862c9e3d8f658e4634231f08dade57096d146cacd" },
 ]
 
 [package.metadata]
@@ -1309,7 +1309,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30,<2" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]
@@ -1348,7 +1348,7 @@ requires-dist = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pypdfium2", specifier = ">=5.14,<6" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" },
     { name = "xynolog-service", editable = "../shared/python/service" },
     { name = "xynolog-vectors", editable = "../shared/python/vectors" },
 ]
@@ -1376,7 +1376,7 @@ dependencies = [
 requires-dist = [
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.2.dev20261204030515+g7fd29af-py3-none-any.whl" },
+    { name = "xynolog", path = "../.local/sdk-artifacts/current/python/xynolog-0.8.3.dev20261204062211+g11309c7-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]

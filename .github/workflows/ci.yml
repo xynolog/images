@@ -34,9 +34,9 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@7fd29af93465e96bfff4e064ee9c1206cfd24441
+    uses: xynolog/sdk/.github/workflows/upstream.yml@11309c78636642d41e0ebb7a9b8caf2eb74f9623
     with:
-      languages: typescript python rust codegen
+      languages: typescript python rust
       release: false
 
   checks:
@@ -82,6 +82,18 @@ jobs:
 
       - name: Every service image is supervision-capable
         run: bash scripts/audit-supervision.sh
+
+      # What is generated from Protocol is the SDK's, and images takes it from
+      # the SDK's packages (R12). A file here that says it is generated, or
+      # lies in a generated directory, is a copy of it. git grep exits 1 when
+      # it finds nothing; 0 is a copy, and anything else a failure to look.
+      - name: No file here is generated
+        run: |
+          found=0
+          git grep -n -E '^(//|#) Generated from .*; do not edit\.$' || found=$?
+          test "$found" -eq 1
+          in_generated="$(git ls-files ':(glob)**/generated/**')"
+          test -z "$in_generated" || { echo "$in_generated"; exit 1; }
 
   model-catalogue:
     name: Model catalogue matches its pin
@@ -218,29 +230,6 @@ jobs:
           done
           node ../../scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
 
-  # The committed generated files are what the generator the bundle carries
-  # writes from the Protocol the bundle records (`make check-generated`,
-  # scripts/generated.sh).
-  generated:
-    name: The generated files are what the pinned SDK's generator writes
-    needs: sdk
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          submodules: true
-
-      - name: Download the SDK bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: sdk-artifacts
-          path: ${{ runner.temp }}/sdk-artifacts
-
-      - name: Check the generated files
-        env:
-          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make check-generated
-
   # The Rust workspace's format, lints, tests and dependency boundaries
   # (`make test-rust`, scripts/test-rust.sh), against the SDK's crates from the
   # bundle.
@@ -374,7 +363,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, generated, rust, python, browser, e2e]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, python, browser, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
