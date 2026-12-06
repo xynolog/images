@@ -1,4 +1,4 @@
-"""The PDFium reader, with the real PDFium under it, over the fixtures in `protocol/specs/src/smelter/fixtures`.
+"""The PDFium reader, with the real PDFium under it, over the fixtures in the directory the extraction table names.
 
 What is held here is what PDFium hands over of a real file, which no
 scripted reader can say: the words it finds and where a line ends, where a
@@ -20,12 +20,10 @@ from typing import Final
 
 import pytest
 from aio import run
-from spec import ROOT
+from spec import ENCRYPTED, FIXTURES, LEGIBLE_SCAN
 
 from xynolog_smelter.pdf_reader import Matrix, PdfDocument, PdfEncrypted, PdfUnreadable, Pixels, PlacedImage, Run
 from xynolog_smelter.pdfium import PdfiumReader
-
-FIXTURES: Final = ROOT / "protocol/specs/src/smelter/fixtures"
 
 DRAWN: Final[dict[str, list[list[str]]]] = {
     "single-line.pdf": [["known", "phrase", "from", "fixture"]],
@@ -38,7 +36,7 @@ DRAWN: Final[dict[str, list[list[str]]]] = {
     "scanned-jpeg.pdf": [[]],
     "scanned-placed.pdf": [[]],
     "shared-image.pdf": [[], []],
-    "legible-scan.pdf": [[]],
+    LEGIBLE_SCAN: [[]],
 }
 """The words drawn on each page of a fixture, in the order they are read. A value of a form's field is not drawn."""
 
@@ -60,7 +58,7 @@ PAINTED: Final[dict[str, list[list[tuple[int, int, Matrix]]]]] = {
     "scanned-jpeg.pdf": [[(8, 8, WHOLE_PAGE)]],
     "mixed.pdf": [[], [(240, 140, WHOLE_PAGE)]],
     "shared-image.pdf": [[(240, 140, WHOLE_PAGE)], [(240, 140, WHOLE_PAGE)]],
-    "legible-scan.pdf": [[(1600, 560, (552.0, 0.0, 0.0, 193.0, 30.0, 480.0))]],
+    LEGIBLE_SCAN: [[(1600, 560, (552.0, 0.0, 0.0, 193.0, 30.0, 480.0))]],
 }
 """The images each page of a fixture paints: the width and the height of each in pixels, and the matrix that places it."""
 
@@ -249,7 +247,7 @@ def test_a_pixel_is_red_then_green_then_blue_and_a_row_has_no_bytes_after_its_pi
 
 def test_a_document_that_asks_for_a_password_is_encrypted() -> None:
     with pytest.raises(PdfEncrypted):
-        run(PdfiumReader().open(fixture("encrypted.pdf")))
+        run(PdfiumReader().open(fixture(ENCRYPTED)))
 
 
 def test_bytes_that_are_no_pdf_are_unreadable() -> None:

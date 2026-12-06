@@ -17,21 +17,21 @@ from typing import Final
 
 import pytest
 from aio import run
-from spec import ROOT
+from spec import FIXTURES, LEGIBLE_SCAN
 
 from xynolog_smelter.ocr_engine import Box, OcrLine, OcrParagraph, OcrRead, OcrWord
 from xynolog_smelter.pdf_reader import Pixels
 from xynolog_smelter.pdfium import PdfiumReader
 from xynolog_smelter.tesseract import TesseractEngine
 
-SCAN: Final = ROOT / "protocol/specs/src/smelter/fixtures/legible-scan.pdf"
+SCAN: Final = FIXTURES / LEGIBLE_SCAN
 
 COLUMNS: Final = "level|page_num|block_num|par_num|line_num|word_num|left|top|width|height|conf|text"
 """The first row the program prints, with `|` where it prints a tab."""
 
 
 def legible() -> Pixels:
-    """The image `legible-scan.pdf` paints, whose pixels say RECOVERED FROM on one line and THE PIXELS on the next."""
+    """The image the legible scan paints, whose pixels say RECOVERED FROM on one line and THE PIXELS on the next."""
     content = SCAN.read_bytes()
 
     async def decoded() -> Pixels:
@@ -41,7 +41,7 @@ def legible() -> Pixels:
             pixels = await document.decode(1, image)
         finally:
             await document.close()
-        assert pixels is not None, "PDFium did not decode the image of legible-scan.pdf"
+        assert pixels is not None, f"PDFium did not decode the image of {LEGIBLE_SCAN}"
         return pixels
 
     return run(decoded())
