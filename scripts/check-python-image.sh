@@ -20,11 +20,13 @@
 #      read.
 #   4. The smelter's alone. It has the `tesseract` program, with its English
 #      data. And with no network, the Smelter's own reader and engine read a
-#      scanned page there: the words that are in the pixels of
-#      protocol/specs/src/smelter/fixtures/legible-scan.pdf, a document with no text
-#      of its own. The reader is PDFium, which comes in a wheel, and the
-#      engine is the program. A Smelter loads the one and runs the other
-#      once it has read its document, which no check above gives it.
+#      scanned page there: the words that are in the pixels of the scan
+#      Protocol's extraction table
+#      (protocol/specs/src/smelter/extraction-cases.json) names as
+#      heldBeside.legibleScan, a document with no text of its own. The
+#      reader is PDFium, which comes in a wheel, and the engine is the
+#      program. A Smelter loads the one and runs the other once it has read
+#      its document, which no check above gives it.
 #
 # Run by the local-build session after it builds such an image, and by the image
 # publish workflow before it pushes.
@@ -174,12 +176,16 @@ async def read(scan):
 
 print(asyncio.run(read(Path(sys.argv[1]).read_bytes())))
 '
+# The scan and the directory it is in, as the extraction table names them.
+TABLE="$REPOSITORY/protocol/specs/src/smelter/extraction-cases.json"
+FIXTURES="$REPOSITORY/protocol/$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["fixtures"])' "$TABLE")"
+SCAN="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["heldBeside"]["legibleScan"])' "$TABLE")"
 # The container has no network, and the fixtures as the repository holds them.
 # The script runs, and expands, inside the container.
 # shellcheck disable=SC2016
-if ! stamp=$("$RT" run --rm --network none --entrypoint /bin/sh -e READ="$READ" \
-  -v "$REPOSITORY/protocol/specs/src/smelter/fixtures:/fixtures:ro" \
-  "$IMAGE" -c 'python -c "$READ" /fixtures/legible-scan.pdf' 2>&1); then
+if ! stamp=$("$RT" run --rm --network none --entrypoint /bin/sh -e READ="$READ" -e SCAN="$SCAN" \
+  -v "$FIXTURES:/fixtures:ro" \
+  "$IMAGE" -c 'python -c "$READ" "/fixtures/$SCAN"' 2>&1); then
   echo "✗ $IMAGE does not read a scanned page with no network:"
   echo "$stamp"
   exit 1

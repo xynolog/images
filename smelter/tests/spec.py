@@ -49,3 +49,15 @@ def thing(value: JsonValue, what: str) -> JsonObject:
     """`value`, which is an object."""
     assert isinstance(value, dict), f"{what} is not an object"
     return value
+
+
+EXTRACTION_TABLE = read(SPEC / "smelter/extraction-cases.json")
+"""What deriving a PDF's text comes to, and where the documents it is held to are."""
+FIXTURES = ROOT / "protocol" / text(EXTRACTION_TABLE["fixtures"], "fixtures")
+"""The directory of the documents the extraction table's cases are of, and of the two it holds beside them."""
+HELD_BESIDE = thing(EXTRACTION_TABLE["heldBeside"], "heldBeside")
+"""The two documents the extraction table has no case of, by what each is."""
+ENCRYPTED = text(HELD_BESIDE["encrypted"], "heldBeside.encrypted")
+"""The document that asks for a password."""
+LEGIBLE_SCAN = text(HELD_BESIDE["legibleScan"], "heldBeside.legibleScan")
+"""The scan whose pixels are words."""

@@ -11,8 +11,9 @@ not installed.
 The documents are the files in the directory the table's `fixtures` member
 names.
 
-Two documents are held beside the table, which has no case of either: one
-that asks for a password, and a scan whose pixels have words in them.
+The table's `heldBeside` names two documents it has no case of: one that asks
+for a password, and a scan whose pixels have words in them. Each has a test
+here of its own.
 
 A member of the table or of a case that nothing here reads fails: a table
 that grows a way of stating a document is not passed over.
@@ -23,26 +24,32 @@ from collections.abc import Iterable
 import pytest
 from aio import run, soon
 from pydantic import JsonValue
-from spec import ROOT, JsonObject, objects, read, strings, text, thing
+from spec import (
+    ENCRYPTED,
+    EXTRACTION_TABLE,
+    FIXTURES,
+    HELD_BESIDE,
+    LEGIBLE_SCAN,
+    JsonObject,
+    objects,
+    strings,
+    text,
+    thing,
+)
 from xynolog.types import ExtractedText, ExtractionDeclined, ExtractionOutcome
 
 from xynolog_smelter.extraction import LARGEST_PDF_BYTES, PdfExtractor
 from xynolog_smelter.pdfium import PdfiumReader
 from xynolog_smelter.tesseract import TesseractEngine
 
-TABLE = read(ROOT / "protocol/specs/src/smelter/extraction-cases.json")
-CASES = objects(TABLE["cases"], "cases")
-FIXTURES = ROOT / "protocol" / text(TABLE["fixtures"], "fixtures")
-
-ENCRYPTED = "encrypted.pdf"
-LEGIBLE_SCAN = "legible-scan.pdf"
-"""The two fixtures the table has no case of."""
+CASES = objects(EXTRACTION_TABLE["cases"], "cases")
 
 SECONDS = 60.0
 """How long deriving one document may take: long enough for the engine to start and to read a page's images."""
 
 # Every member each thing the table states may have. A member that is none of these is one nothing here would read.
-TABLE_MEMBERS = ("$comment", "cases", "fixtures", "largestPdfBytes")
+TABLE_MEMBERS = ("$comment", "cases", "fixtures", "heldBeside", "largestPdfBytes")
+HELD_BESIDE_MEMBERS = ("encrypted", "legibleScan")
 READ_MEMBERS = ("why", "fixture", "pdfClass", "method", "unreadPages", "pagesWithItems", "words", "onPage", "absent", "rows")
 DECLINED_MEMBERS = ("why", "fixture", "bytes", "declined")
 BYTES_MEMBERS = ("utf8", "length")
@@ -135,8 +142,10 @@ def cases() -> list[object]:
 
 
 def test_the_table_has_cases_each_of_one_document_that_is_read_or_declined_and_no_member_nothing_here_reads() -> None:
-    only(TABLE, TABLE_MEMBERS, "the table")
-    assert sorted(TABLE) == sorted(TABLE_MEMBERS)
+    only(EXTRACTION_TABLE, TABLE_MEMBERS, "the table")
+    assert sorted(EXTRACTION_TABLE) == sorted(TABLE_MEMBERS)
+    only(HELD_BESIDE, HELD_BESIDE_MEMBERS, "heldBeside")
+    assert sorted(HELD_BESIDE) == sorted(HELD_BESIDE_MEMBERS)
     assert len(CASES) > 0
     for case in CASES:
         why = text(case["why"], "why")
@@ -166,7 +175,7 @@ def test_the_table_names_a_directory_of_fixtures_and_every_committed_fixture_has
 
 
 def test_the_largest_pdf_that_is_opened_is_the_tables() -> None:
-    assert integer(TABLE["largestPdfBytes"], "largestPdfBytes") == LARGEST_PDF_BYTES
+    assert integer(EXTRACTION_TABLE["largestPdfBytes"], "largestPdfBytes") == LARGEST_PDF_BYTES
 
 
 @pytest.mark.parametrize("case", cases())

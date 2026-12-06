@@ -122,7 +122,9 @@ def build_pdf(raster: bytes) -> bytes:
 
 
 def main() -> None:
-    dest = sys.argv[1] if len(sys.argv) > 1 else "legible-scan.pdf"
+    if len(sys.argv) != 2:
+        sys.exit("usage: make-legible-scan.py <destination>")
+    dest = sys.argv[1]
     pdf = build_pdf(render_raster())
     with open(dest, "wb") as handle:
         handle.write(pdf)

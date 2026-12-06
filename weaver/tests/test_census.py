@@ -143,7 +143,7 @@ def test_what_the_manifest_requires_is_what_the_source_imports() -> None:
 def test_the_sdk_the_graph_stores_and_the_service_package_are_the_ones_in_this_repository() -> None:
     sources = table(table(table(MANIFEST["tool"], "tool")["uv"], "uv")["sources"], "sources")
     assert sources == {
-        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.3-py3-none-any.whl"},
+        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261206212820+g5af6f23-py3-none-any.whl"},
         "xynolog-graph": {"path": "../shared/python/graph", "editable": True},
         "xynolog-service": {"path": "../shared/python/service", "editable": True},
     }

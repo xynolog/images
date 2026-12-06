@@ -226,7 +226,7 @@ client when it stops ends that response unfinished. The waits nest:
 `readSeconds` is longer than the Archivist holds a read of anchored text for
 the Smelter, and `connectSeconds` and `readSeconds` together are shorter than
 a client's `httpRequestTimeoutMs`, so the gateway has answered a read the
-Archivist did not before its client stops waiting. Protocol's reader holds
+Archivist did not before its client stops waiting. Protocol's compiler holds
 the order.
 
 Reads and uploads go on clients of their own. A read (`GET`) that gets no

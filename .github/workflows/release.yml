@@ -41,7 +41,7 @@ jobs:
     needs: tag
     permissions:
       contents: read
-    uses: xynolog/sdk/.github/workflows/upstream.yml@3df75c476f116dbddb0006d166ae815eae5392b6
+    uses: xynolog/sdk/.github/workflows/upstream.yml@5af6f23fb630980f44cd8c08bd0e626dd2921f04
     with:
       languages: typescript python rust
       release: true
