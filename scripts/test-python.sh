@@ -39,22 +39,8 @@ for project in "${projects[@]}"; do
   }
 done
 
-# The one image the Dockerfiles after `what` and `pattern` take `what` from, by
-# the line `pattern` matches.
-one_image() {
-  local what="$1" pattern="$2" found
-  shift 2
-  found="$(sed -n "s|$pattern|\1|p" "$@" | sort -u)"
-  [[ -n "$found" && "$found" != *$'\n'* ]] || {
-    echo "test-python.sh: $* do not take $what from one image: ${found:-none}" >&2
-    exit 2
-  }
-  printf '%s\n' "$found"
-}
-dockerfiles=()
-for image in $(scripts/image-groups.sh PYTHON_IMAGES); do dockerfiles+=("$image/Dockerfile"); done
-uv_image="$(one_image uv '^FROM \(ghcr.io/astral-sh/uv:[^ ]*\) AS uv$' "${dockerfiles[@]}")"
-typst_image="$(one_image typst '^COPY --from=\([^ ]*typst[^ ]*\) .*$' worker/Dockerfile)"
+uv_image="$(scripts/tool-image.sh uv)"
+typst_image="$(scripts/tool-image.sh typst)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" python)"
 # Staged as the Python images stage it: the wheel, and the SDK's manifest

@@ -49,24 +49,32 @@ elif [[ $# -ne 0 ]]; then
   exit 2
 fi
 
+# The uv release the Python images build with: their uv image's tag.
+uv_image="$("$ROOT/scripts/tool-image.sh" uv)"
+uv_version="${uv_image##*:}"
+[[ "$uv_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "build-shared-python.sh: $uv_image is tagged with no uv release" >&2
+  exit 1
+}
+
 mkdir -p "$OUTPUT"
 for package in "${PACKAGES[@]}"; do
   rm -f "$OUTPUT/xynolog_${package}-"*.tar.gz "$OUTPUT/xynolog_${package}-"*.whl
 done
 
-printf '==> Building shared Python distributions with uv 0.13.7\n'
+printf '==> Building shared Python distributions with uv %s\n' "$uv_version"
 "$RUNTIME" run --rm \
   --volume "$ROOT:/workspace:ro" \
   --volume "$OUTPUT:/artifacts" \
   --workdir /workspace \
   python:3.12-slim sh -euc '
-    python -m pip install --disable-pip-version-check --no-cache-dir --root-user-action=ignore uv==0.13.7
+    python -m pip install --disable-pip-version-check --no-cache-dir --root-user-action=ignore "uv==$1"
     for package in graph vectors inference service; do
       echo "==> Building shared Python package: $package"
       cd "/workspace/shared/python/$package"
       uv build --out-dir /artifacts
     done
-  '
+  ' sh "$uv_version"
 
 printf '\nShared Python distributions are under:\n  %s\n' "$OUTPUT"
 printf '%s\n' "$current_hash" > "$MANIFEST"
