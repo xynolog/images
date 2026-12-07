@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the PDF fixtures of the Smelter's extraction cases into protocol/specs/src/smelter/fixtures/.
+"""Write the PDF fixtures of the Smelter's extraction cases into the directory their table names as its `fixtures`.
 
     python3 smelter/tools/fixtures/scripts/make-pdf-fixtures.py
 
@@ -29,6 +29,7 @@ smelter/tools/fixtures/scripts/make-legible-scan.py makes it.
 from __future__ import annotations
 
 import hashlib
+import json
 import struct
 import zlib
 from collections.abc import Callable, Sequence
@@ -37,7 +38,7 @@ from typing import Final
 
 __all__ = ["fixtures"]
 
-_DIRECTORY: Final = Path(__file__).resolve().parents[5] / "protocol" / "specs" / "src" / "smelter" / "fixtures"
+_PROTOCOL: Final = Path(__file__).resolve().parents[4] / "protocol"
 
 # ── A document ───────────────────────────────────────────────────────────────
 
@@ -419,9 +420,11 @@ def fixtures() -> dict[str, bytes]:
 
 
 def main() -> None:
-    _DIRECTORY.mkdir(parents=True, exist_ok=True)
+    table = json.loads((_PROTOCOL / "specs/src/smelter/extraction-cases.json").read_bytes())
+    directory = _PROTOCOL / table["fixtures"]
+    directory.mkdir(parents=True, exist_ok=True)
     for name, content in fixtures().items():
-        (_DIRECTORY / name).write_bytes(content)
+        (directory / name).write_bytes(content)
         print(f"wrote {name}: {len(content)} bytes")
 
 
