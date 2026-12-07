@@ -233,8 +233,8 @@ without either variable.
 
 [xynolog]: https://github.com/xynolog/images
 [sdk-python]: https://github.com/xynolog/sdk/tree/main/python
-[payload-cases]: https://github.com/xynolog/protocol/blob/main/specs/src/vectors/payload-cases.json
-[store-cases]: https://github.com/xynolog/protocol/blob/main/specs/src/vectors/store-cases.json
-[token-cases]: https://github.com/xynolog/protocol/blob/main/specs/src/vectors/token-cases.json
-[vectors-config]: https://github.com/xynolog/protocol/blob/main/specs/src/vectors/VectorsConfig.json
-[embedding-config]: https://github.com/xynolog/protocol/blob/main/specs/src/embedding/EmbeddingConfig.json
+[payload-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/payload_cases.ml
+[store-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/store_cases.ml
+[token-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/token_cases.ml
+[vectors-config]: https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml
+[embedding-config]: https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml

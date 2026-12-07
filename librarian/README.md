@@ -91,20 +91,20 @@ a status other than 0.
 ## Configuration
 
 It reads one document, the protocol's
-[`LibrarianConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/librarian/LibrarianConfig.json), at the path
+[`LibrarianConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/librarian/librarian_config.ml), at the path
 `--config` names. Whoever starts a Librarian writes it, resolved, and mounts it where the
 image's command looks: `/etc/xynolog/librarian.json`. The Librarian defaults nothing in it.
 
 | Member | |
 | --- | --- |
-| `kb` | the knowledge base it serves ([`KbIdentity`](https://github.com/xynolog/protocol/blob/main/specs/src/components/schemas/KbIdentity.json)): its name and its domain |
+| `kb` | the knowledge base it serves ([`KbIdentity`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/components/schemas/kb_identity.ml)): its name and its domain |
 | `gatewayUrl` | the gateway: its route to the bus |
 | `identity.issuer` | where its service account signs in |
 | `archivist` | the Archivist's host and port |
-| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/graph/GraphConfig.json)): its kind, where it is reached, and the name of the variable that holds its password |
-| `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/vectors/VectorsConfig.json)): its kind, where it is, and, for a Qdrant, the name of the variable that holds the token the Librarian presents to it |
-| `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/embedding/EmbeddingConfig.json)): its kind, its model, and where it is reached |
-| `matcher`, `gatherer` | each actor's engine ([`LibrarianEngineConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/librarian/LibrarianEngineConfig.json)): a provider and a model, the provider's address, and the name of the variable that holds its key, where it takes one |
+| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/graph/graph_config.ml)): its kind, where it is reached, and the name of the variable that holds its password |
+| `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml)): its kind, where it is, and, for a Qdrant, the name of the variable that holds the token the Librarian presents to it |
+| `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml)): its kind, its model, and where it is reached |
+| `matcher`, `gatherer` | each actor's engine ([`LibrarianEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/librarian/librarian_engine_config.ml)): a provider and a model, the provider's address, and the name of the variable that holds its key, where it takes one |
 | `modelCatalogue` | the path of the model catalogue: what each model of `google`, `openai` and `together` can take, which those providers' APIs do not say. It is read only where an actor's model is one of theirs |
 | `gather.settleTimeoutMs` | how long a gather around a resource waits for the Smelter |
 | `search.semanticFloor` | the least similarity a hit by meaning must have |
@@ -120,7 +120,7 @@ the key of each actor's model. It signs in as itself, and the gateway names it b
 **Its token only reads its own index.** The token it presents to its Qdrant may read its
 knowledge base's three collections and nothing else: Qdrant refuses it every write, and every
 request of another knowledge base's collections.
-[The token cases](https://github.com/xynolog/protocol/blob/main/specs/src/vectors/token-cases.json) state what it says. The
+[The token cases](https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/token_cases.ml) state what it says. The
 launcher mints it from the key it keeps for a Qdrant it runs, and for one somebody else runs
 is handed it in the variable the stack's `KnowledgeIndex` names
 (`spec.vectors.external.librarianToken`).

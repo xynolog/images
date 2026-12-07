@@ -51,7 +51,7 @@ Three things, and nothing else:
   resource's stream), and for `job:queued`, the queue's own broadcast that wakes parked
   workers.
 - **The messaging broker (NATS JetStream), directly**, for the queue itself. Job state lives
-  in JetStream, in the layout [protocol/specs/src/jobs/storage.json](https://github.com/xynolog/protocol/blob/main/specs/src/jobs/storage.json)
+  in JetStream, in the layout [protocol/specs/src/jobs/storage.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/jobs/storage.ml)
   states, so the dispatcher holds no state tree and mounts nothing.
 - **The Archivist, over the bus**, for the two validations `job:create` makes: the knowledge
   base's registered entity types (`browse:entity-types-requested`) and tag schemas
@@ -95,7 +95,7 @@ concurrent workers never share a job.
 
 ## Configuration
 
-One document, `DispatcherConfig` in [protocol/specs/](https://github.com/xynolog/protocol/blob/main/specs/src/dispatcher/DispatcherConfig.json),
+One document, `DispatcherConfig` in [protocol/specs/](https://github.com/xynolog/protocol/blob/main/definitions/schemas/dispatcher/dispatcher_config.ml),
 at the path `--config` names. The launcher writes it, resolved, and mounts it where the image's
 `CMD` passes it: `/etc/xynolog/dispatcher.json`. Started without `--config`, or with a path that
 names no file, the dispatcher refuses to start and says which; a document that does not validate
@@ -103,7 +103,7 @@ is refused naming each failing field. **Secrets are never values in it:** a fiel
 names the environment variable holding it.
 
 Every other variable it reads, what sets it and what it changes, is in
-[`protocol/specs/src/service-environment/variables.json`](https://github.com/xynolog/protocol/blob/main/specs/src/service-environment/variables.json).
+[`protocol/specs/src/service-environment/variables.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_environment/variables.ml).
 Among them:
 
 - **`XYNOLOG_OIDC_CLIENT_ID`** / **`XYNOLOG_OIDC_CLIENT_SECRET`** — this process's own service

@@ -1,7 +1,7 @@
 # xynolog-gateway
 
 **The HTTP entry point to a Xynolog knowledge base**: the one address clients and sidecar
-services dial. It is a Rust binary built against [`protocol/specs/`](https://github.com/xynolog/protocol/blob/main/specs/src/openapi.json),
+services dial. It is a Rust binary built against [`protocol/specs/`](https://github.com/xynolog/protocol/blob/main/definitions/gateway/openapi.ml),
 which is compiled into it, and it serves on port 4000. The launcher starts it, as the
 `xynolog-<kb>-gateway` container, with the rest of the stack (`xynolog start`). `<kb>` is the
 knowledge base's did:web domain made safe for a name
@@ -13,7 +13,7 @@ knowledge base's did:web domain made safe for a name
 | Port | 4000 |
 | Command | `/usr/local/bin/xynolog-gateway --config /etc/xynolog/gateway.json` |
 | Code | Rust, in this directory: [src](src) |
-| Specification | the OpenAPI spec, [protocol/specs/src/openapi.json](https://github.com/xynolog/protocol/blob/main/specs/src/openapi.json) |
+| Specification | the OpenAPI spec, [protocol/specs/src/openapi.json](https://github.com/xynolog/protocol/blob/main/definitions/gateway/openapi.ml) |
 | Judged by | [protocol/conformance/gateway](https://github.com/xynolog/protocol/blob/main/conformance/gateway/README.md) |
 | Published | to no package index: the image only |
 
@@ -47,7 +47,7 @@ container mounts the KB, and it is the Archivist.
 
 ## HTTP surface
 
-The OpenAPI document in [protocol/specs/src](https://github.com/xynolog/protocol/blob/main/specs/src/openapi.json) is the contract:
+The OpenAPI document in [protocol/specs/src](https://github.com/xynolog/protocol/blob/main/definitions/gateway/openapi.ml) is the contract:
 every route, every status each can answer and its body, the headers, the bus
 stream's messages and id formats, the limits, and the claims a token must carry.
 [TRANSPORT-HTTP.md](https://github.com/xynolog/protocol/blob/main/contract/TRANSPORT-HTTP.md) states the semantics a
@@ -116,7 +116,7 @@ frames reach the broker, export what telemetry is buffered, and exit.
 ## Configuration
 
 One document: a JSON `GatewayConfig`
-([schema](https://github.com/xynolog/protocol/blob/main/specs/src/gateway/GatewayConfig.json)) at the path its `--config`
+([schema](https://github.com/xynolog/protocol/blob/main/definitions/schemas/gateway/gateway_config.ml)) at the path its `--config`
 flag names, bind-mounted read-only. Without `--config`, the gateway refuses to start; the
 image passes `/etc/xynolog/gateway.json`, where the launcher mounts the document. The
 launcher writes it from the knowledge base's stack documents and its committed identity:
@@ -158,7 +158,7 @@ connection.
 A broker credential is named by the variable holding it (`signal.userEnv`,
 `signal.passwordEnv`). Every environment variable the gateway reads, what sets it and what it
 changes, is in
-[`protocol/specs/src/service-environment/variables.json`](https://github.com/xynolog/protocol/blob/main/specs/src/service-environment/variables.json).
+[`protocol/specs/src/service-environment/variables.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_environment/variables.ml).
 
 It runs one worker thread per CPU it may use — its container's CPU limit and affinity — so
 that limit is what sizes it. No variable does: not even `TOKIO_WORKER_THREADS`, which its
