@@ -12,7 +12,7 @@ the gateway's [bus](https://github.com/xynolog/protocol/blob/main/contract/EVENT
 | Command | `/usr/local/bin/xynolog-dispatcher --config /etc/xynolog/dispatcher.json` |
 | Code | Rust, in this directory: [src](src), and its crates [handlers](handlers) and [jetstream](jetstream) |
 | Specification | [protocol/contract/JOBS.md](https://github.com/xynolog/protocol/blob/main/contract/JOBS.md) |
-| Judged by | [protocol/conformance/dispatcher](https://github.com/xynolog/protocol/blob/main/conformance/dispatcher/README.md) |
+| Judged by | [protocol/conformance/ocaml/dispatcher](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/dispatcher/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
@@ -121,7 +121,7 @@ installs or fetches nothing at start.
 ## Working on it
 
 The judge of all three crates is the black-box suite in
-[`protocol/conformance/dispatcher`](https://github.com/xynolog/protocol/tree/main/conformance/dispatcher), which drives the binary as
+[`protocol/conformance/ocaml/dispatcher`](https://github.com/xynolog/protocol/tree/main/conformance/ocaml/dispatcher), which drives the binary as
 a process on the wire.
 
 The suite reaches the dispatcher through a gateway, which refuses a payload that is not its

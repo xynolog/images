@@ -1,7 +1,7 @@
 # Gateway Testing
 
 The gateway's behavioural contract is one suite, and it lives outside this
-crate: [`protocol/conformance/gateway`](https://github.com/xynolog/protocol/blob/main/conformance/gateway/README.md).
+crate: [`protocol/conformance/ocaml/gateway`](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md).
 It is black-box. It starts gateway processes, talks to them over HTTP and SSE,
 and checks what they answer against the protocol as `protocol/specs/` states it — the
 OpenAPI document and the bus registry — and as
@@ -20,7 +20,7 @@ on the plane.
 | Protocol's compiler (`make validate` in protocol) | The spec states the whole protocol: every operation says whether it is public; every response has a body schema, every error body is an `ErrorResponse`, every 401 a challenge; the stream's messages, frame and id formats are schemas; every JSON body has a `maxBodyBytes` and a 413; the limits are positive integers; the gateway's waits for the Archivist end inside a client's deadline |
 | Protocol's compiler, its identifier rules (`make validate` in protocol) | The spec names its ids: every property named for an id refers to its kind's schema, and every string [`protocol/specs/src/identifiers/kinds.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/identifiers/kinds.ml) says a kind accepts or refuses agrees with that kind's pattern |
 | `xynolog-core`'s spec tests (`make test-rust`) | Every component schema compiles, and the bus registry names only schemas the spec declares |
-| `protocol/conformance/gateway` | A running gateway conforms: spec-derived probes of every operation, every response and stream message validated against the spec, and hand-written cases for credentials, content, emitting, the stream, the connection bounds, the limits on one principal (a person and an agent alike) and on one process, replicas, readiness, boot refusals, the headers on every response, the environment, and the telemetry census |
+| `protocol/conformance/ocaml/gateway` | A running gateway conforms: spec-derived probes of every operation, every response and stream message validated against the spec, and hand-written cases for credentials, content, emitting, the stream, the connection bounds, the limits on one principal (a person and an agent alike) and on one process, replicas, readiness, boot refusals, the headers on every response, the environment, and the telemetry census |
 | The gateway's boot | Its route table is exactly the spec's operations — no undeclared route, no declared operation unserved ([src/routes/mod.rs](../src/routes/mod.rs)) — and every Archivist operation it calls is in the Archivist's spec; every suite run boots gateways, so a route added without a spec entry fails CI |
 | `cargo test` (`make test-rust`; CI's rust job, on every run) | The tests of the crates the gateway is built from, and the gateway's own unit tests, which run on the in-process plane: among them an emit's key (its digest, which outcomes it holds, its lifetime) and a request whose publish failed being published when sent again. Beside them it relies on the runners for the shared case tables ([Rust SDK test tables](https://github.com/xynolog/sdk/blob/main/rust/sdk/tests/tables.rs)), against the SDK it names its principals with: the principals and the knowledge base's resource identifier, as core and the launcher compute them |
 | The crates' dependency boundaries ([check-dependency-boundaries.sh](../../packages/rust/scripts/check-dependency-boundaries.sh); `make test-rust`) | No NATS client in `xynolog-core` (but through its `nats` feature), `xynolog-http-service`, `xynolog-observability` or `xynolog-dispatcher-handlers`; no HTTP, git or NATS crate in `xynolog-archivist-record` |
@@ -45,7 +45,7 @@ whole workspace, as CI does. It runs in the toolchain's image, on a copy of the 
 the SDK's crates from the SDK artifact bundle (`SDK_REPO` or `SDK_ARTIFACTS`; `make help`).
 
 The conformance suite is protocol's: it runs against a built gateway, named in an implementation
-manifest, as [its README](https://github.com/xynolog/protocol/blob/main/conformance/gateway/README.md#running-it) says. The suite
+manifest, as [its README](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md#running-it) says. The suite
 needs `nats-server` 2.10 or later on `PATH`.
 
 ## Load

@@ -12,7 +12,7 @@ service that serves HTTP on port 24103, and the launcher starts it with `xynolog
 | Command | `/usr/local/bin/xynolog-archivist --config /etc/xynolog/archivist.json` |
 | Code | Rust, in this directory: [src](src), and its crates [record](record) and [staging](staging) |
 | Specification | [protocol/contract/ARCHIVIST.md](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md) |
-| Judged by | [protocol/conformance/archivist](https://github.com/xynolog/protocol/blob/main/conformance/archivist/README.md) |
+| Judged by | [protocol/conformance/ocaml/archivist](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/archivist/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
@@ -159,7 +159,7 @@ Its three crates, `xynolog-archivist`, `xynolog-archivist-record` and
 cargo test -p xynolog-archivist -p xynolog-archivist-record -p xynolog-archivist-staging
 ```
 
-runs their tests. The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/archivist/README.md) holds a
+runs their tests. The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/archivist/README.md) holds a
 built Archivist to [ARCHIVIST.md](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md).
 
 ## Building it
