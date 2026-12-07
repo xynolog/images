@@ -11,9 +11,10 @@ It is deliberately NOT the fixture `22-pdf-scanned-decline.spec.ts` uses: that
 one is unreadable bars, so extraction declines. Two scans, two checksums, two
 opposite jobs.
 
-The same file is kept as legible-scan.pdf, in the directory the extraction table
-(protocol/specs/src/smelter/extraction-cases.json) names as its `fixtures`, which the
-Python Smelter's tests read: it is written there by giving that path.
+Protocol keeps the same file as legible-scan.pdf, in the directory its extraction table
+(specs/src/smelter/extraction-cases.json) names as its `fixtures`, which the Python
+Smelter's tests read: it is written there by giving that path in the Protocol checkout
+you will commit it in.
 
 From the repository root, run it in a container with Pillow and DejaVu:
 
