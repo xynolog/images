@@ -14,7 +14,7 @@ knowledge base's did:web domain made safe for a name
 | Command | `/usr/local/bin/xynolog-gateway --config /etc/xynolog/gateway.json` |
 | Code | Rust, in this directory: [src](src) |
 | Specification | the OpenAPI spec, [protocol/specs/src/openapi.json](https://github.com/xynolog/protocol/blob/main/definitions/gateway/openapi.ml) |
-| Judged by | [protocol/conformance/gateway](https://github.com/xynolog/protocol/blob/main/conformance/gateway/README.md) |
+| Judged by | [protocol/conformance/ocaml/gateway](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md) |
 | Published | to no package index: the image only |
 
 ## What it does
@@ -187,7 +187,7 @@ copy of the checkout, against the SDK's crates from the SDK artifact bundle (`SD
 `SDK_ARTIFACTS`; `make help`). [TESTING.md](docs/TESTING.md) says what each check covers.
 
 The gateway's behavioural contract is the black-box
-[conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/gateway/README.md), run against the built binary
+[conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md), run against the built binary
 on both signal planes; see [TESTING.md](docs/TESTING.md). To run one by hand, write a
 `GatewayConfig` to a file, pass its path to `--config`, and set the three variables under
 [Configuration](#configuration).
