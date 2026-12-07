@@ -1,7 +1,7 @@
 # Gateway Architecture
 
 How the gateway is put together. What it serves is the spec's
-([protocol/specs/src/openapi.json](https://github.com/xynolog/protocol/blob/main/specs/src/openapi.json)); this is the code
+([protocol/specs/src/openapi.json](https://github.com/xynolog/protocol/blob/main/definitions/gateway/openapi.ml)); this is the code
 that serves it.
 
 ## The crates it is built from
@@ -252,7 +252,7 @@ relays. The gateway makes no bus request of its own.
 ## Telemetry
 
 `xynolog_observability::telemetry` exports over OTLP/HTTP (protobuf) the spans and
-metrics [protocol/specs/src/service-telemetry/telemetry.json](https://github.com/xynolog/protocol/blob/main/specs/src/service-telemetry/telemetry.json)
+metrics [protocol/specs/src/service-telemetry/telemetry.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml)
 lists for the gateway, and nothing else, under the resource the table lists for
 it: its name, its version and `xynolog.kb`, the DID of the knowledge base its
 document's `kb` names. They are the process's own readings, the gateway's

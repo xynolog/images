@@ -116,7 +116,7 @@ When a job does fail, the service classes the failure:
 ## What it reports
 
 With `OTEL_EXPORTER_OTLP_ENDPOINT` set it exports, as `xynolog-worker`, the rows
-[`protocol/specs/src/service-telemetry/telemetry.json`](https://github.com/xynolog/protocol/blob/main/specs/src/service-telemetry/telemetry.json)
+[`protocol/specs/src/service-telemetry/telemetry.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml)
 lists for the worker: a span and an outcome for every job, every generation, and every
 detection call with its items, tokens and anchoring outcomes (the `xynolog.detection.*`
 metrics), so a run's cost, yield and precision can be queried. Its own spans and metrics
@@ -128,7 +128,7 @@ inventory and where the metrics flow.
 ## Configuration
 
 A JSON document, named by `--config` (the image passes `/etc/xynolog/worker.json`), whose
-schema is [`WorkerConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/worker/WorkerConfig.json). The worker
+schema is [`WorkerConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/worker/worker_config.ml). The worker
 defaults nothing in it.
 
 | Member | |
@@ -161,7 +161,7 @@ anything: one line on stderr that begins `[fatal] ` and says which, and exit sta
 services.
 
 `GET /health` answers once a knowledge base is confirmed, with a
-[`WorkerHealth`](https://github.com/xynolog/protocol/blob/main/specs/src/worker/WorkerHealth.json):
+[`WorkerHealth`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/worker/worker_health.ml):
 `{"status": "ok", "knowledgeBases": [...]}`, each knowledge base in the document's order with
 its `domain` and `state` (`starting`, `working` or `refused`), and, while it is `working`, the
 agent's `did` there and its `engines`. Each engine is its `engine` (`provider` and `model`),
@@ -189,7 +189,7 @@ image is built with every extra, so it is not rebuilt to be pointed at another p
 
 **The service can be configured for any of the seven providers the protocol names:**
 `anthropic`, `google`, `llamacpp`, `ollama`, `openai`, `together` and `vllm`. An engine of its
-document ([`WorkerEngineConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/worker/WorkerEngineConfig.json))
+document ([`WorkerEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/worker/worker_engine_config.ml))
 names one of them, and a document that names another is refused when the service starts. A
 model of `google`, `openai` or `together` is asked with what the model catalogue says of it,
 which the image carries at `/usr/share/xynolog/model-catalogue.json` and the document names

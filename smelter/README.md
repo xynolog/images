@@ -120,18 +120,18 @@ minute ends the start.
 ## Configuration
 
 It reads one document, the protocol's
-[`SmelterConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/smelter/SmelterConfig.json), at the path
+[`SmelterConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/smelter/smelter_config.ml), at the path
 `--config` names. The launcher writes it for the Smelter it starts, resolved, and mounts it at
 `/etc/xynolog/smelter.json`. Whoever starts a Smelter another way writes the same document.
 
 | Member | |
 | --- | --- |
-| `kb` | the knowledge base it serves ([`KbIdentity`](https://github.com/xynolog/protocol/blob/main/specs/src/components/schemas/KbIdentity.json)): its name and its domain |
+| `kb` | the knowledge base it serves ([`KbIdentity`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/components/schemas/kb_identity.ml)): its name and its domain |
 | `gatewayUrl` | the gateway: its route to the bus |
 | `identity.issuer` | where its service account signs in |
 | `archivist` | where the Archivist listens: the host and the port it reads bytes from, and keeps the anchored-text store at |
-| `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/embedding/EmbeddingConfig.json)): its kind, its model, where it is reached, and, for a provider that takes a key, the name of the variable that holds it |
-| `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/specs/src/vectors/VectorsConfig.json)): its kind, where it is reached, and, for a Qdrant, the name of the variable that holds the token the Smelter presents to it |
+| `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml)): its kind, its model, where it is reached, and, for a provider that takes a key, the name of the variable that holds it |
+| `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml)): its kind, where it is reached, and, for a Qdrant, the name of the variable that holds the token the Smelter presents to it |
 | `chunking` | the two numbers a text is cut by: a chunk's size, and how much of it the next repeats |
 | `pdfsAtOnce` | how many PDFs it works on at once |
 | `cursorsPath` | the file its cursors are kept in, on the container's own disk |
@@ -172,7 +172,7 @@ that a token of global manage alone, so the Smelter's token reaches every knowle
 collections on the Qdrant it is asked of. The launcher mints it from the key it keeps for a
 Qdrant it runs, and for one somebody else runs is handed it in the variable the stack's
 `KnowledgeIndex` names (`spec.vectors.external.smelterToken`).
-[The token cases](https://github.com/xynolog/protocol/blob/main/specs/src/vectors/token-cases.json) state what it says.
+[The token cases](https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/token_cases.ml) state what it says.
 
 ## What the image carries
 
@@ -206,14 +206,14 @@ The code is in [`src/xynolog_smelter`](src/xynolog_smelter).
 | --- | --- |
 | `service.py`, `config.py` | The process: what it is started with, what it refuses to start on, the order it starts in, how it stops |
 | `smelter.py` | The Smelter: how it takes a run of a resource's events, what each does to the index, the one place a resource is declined, the decision it signals, reconcile, the rebuild command |
-| `reconcile.py` | The work a start plans, as [`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/specs/src/smelter/reconcile-cases.json) states it |
+| `reconcile.py` | The work a start plans, as [`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/reconcile_cases.ml) states it |
 | `index_stamp.py` | What made the index, which the index states: an index made by another model, or cut another way, is made again when the Smelter starts |
 | `telemetry.py` | The number of points the index holds, as the gauge of it reads it |
 | `record.py` | What it reads of the record over the bus: the catalog and a resource's description |
-| `chunking.py` | How a text is cut, as [`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/specs/src/text/chunk-cases.json) states it |
-| `extraction.py`, `anchoring.py`, `tables.py`, `ocr_text.py` | A PDF's text by its class, as [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/specs/src/smelter/extraction-cases.json) states it |
+| `chunking.py` | How a text is cut, as [`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/text/chunk_cases.ml) states it |
+| `extraction.py`, `anchoring.py`, `tables.py`, `ocr_text.py` | A PDF's text by its class, as [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml) states it |
 | `pdf_reader.py`, `pdfium.py`; `ocr_engine.py`, `tesseract.py`; `scripted.py` | What reads a PDF and what reads a scanned page, each behind a protocol whose second implementation answers what a test states |
-| `anchored_text_store.py`, `stamp.py` | The Archivist's anchored-text store as the Smelter keeps it, each entry as its [schema](https://github.com/xynolog/protocol/blob/main/specs/src/archivist/AnchoredTextEntry.json) states it |
+| `anchored_text_store.py`, `stamp.py` | The Archivist's anchored-text store as the Smelter keeps it, each entry as its [schema](https://github.com/xynolog/protocol/blob/main/definitions/schemas/archivist/anchored_text_entry.ml) states it |
 
 How it follows the record, what reads a resource's bytes and its annotations, the reader that
 asks the Archivist for them and for the record by position, and what white space is are every
