@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Write the PDF fixtures of the Smelter's extraction cases into protocol/specs/src/smelter/fixtures/.
+"""Write the PDF fixtures of the Smelter's extraction cases into a Protocol checkout, in the directory its table names as `fixtures`.
 
-    python3 smelter/tools/fixtures/scripts/make-pdf-fixtures.py
+    python3 smelter/tools/fixtures/scripts/make-pdf-fixtures.py <Protocol checkout>
+
+Name the Protocol checkout you will commit the fixtures in.
 
 Each fixture is written object by object with the standard library alone, and is the same bytes on every run and on
 every machine: no date, no random identifier, and no compression but the deflate written here, so that no build of
-zlib decides a byte. protocol/specs/src/smelter/extraction-cases.json states what a reader must find in each. Text is drawn in
+zlib decides a byte. The checkout's specs/src/smelter/extraction-cases.json states what a reader must find in each. Text is drawn in
 Helvetica, a standard font that needs no font file, and every page is US Letter (612 by 792 points).
 
     single-line.pdf     one line of text on one page
@@ -29,15 +31,15 @@ smelter/tools/fixtures/scripts/make-legible-scan.py makes it.
 from __future__ import annotations
 
 import hashlib
+import json
 import struct
+import sys
 import zlib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
 __all__ = ["fixtures"]
-
-_DIRECTORY: Final = Path(__file__).resolve().parents[5] / "protocol" / "specs" / "src" / "smelter" / "fixtures"
 
 # ── A document ───────────────────────────────────────────────────────────────
 
@@ -418,12 +420,20 @@ def fixtures() -> dict[str, bytes]:
     return {name: make() for name, make in _FIXTURES.items()}
 
 
-def main() -> None:
-    _DIRECTORY.mkdir(parents=True, exist_ok=True)
+def main(arguments: Sequence[str]) -> None:
+    """Write every fixture into the Protocol checkout the arguments name, in the directory its extraction table names."""
+    if len(arguments) != 1:
+        sys.exit("usage: make-pdf-fixtures.py <Protocol checkout>")
+    protocol = Path(arguments[0])
+    table = protocol / "specs/src/smelter/extraction-cases.json"
+    if not table.is_file():
+        sys.exit(f"There is no extraction table at {table}: name a Protocol checkout")
+    directory = protocol / json.loads(table.read_bytes())["fixtures"]
+    directory.mkdir(parents=True, exist_ok=True)
     for name, content in fixtures().items():
-        (_DIRECTORY / name).write_bytes(content)
+        (directory / name).write_bytes(content)
         print(f"wrote {name}: {len(content)} bytes")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

@@ -6,7 +6,8 @@ from pydantic import JsonValue, TypeAdapter
 
 PACKAGE = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE.parent
-SPEC = ROOT / "protocol/specs/src"
+PROTOCOL = ROOT / "protocol"
+SPEC = PROTOCOL / "specs/src"
 SDK = ROOT / ".local/sdk-artifacts/current/python/sdk-manifest"
 
 type JsonObject = dict[str, JsonValue]
@@ -51,9 +52,10 @@ def thing(value: JsonValue, what: str) -> JsonObject:
     return value
 
 
-EXTRACTION_TABLE = read(SPEC / "smelter/extraction-cases.json")
+EXTRACTION_TABLE_FILE = SPEC / "smelter/extraction-cases.json"
+EXTRACTION_TABLE = read(EXTRACTION_TABLE_FILE)
 """What deriving a PDF's text comes to, and where the documents it is held to are."""
-FIXTURES = ROOT / "protocol" / text(EXTRACTION_TABLE["fixtures"], "fixtures")
+FIXTURES = PROTOCOL / text(EXTRACTION_TABLE["fixtures"], "fixtures")
 """The directory of the documents the extraction table's cases are of, and of the two it holds beside them."""
 HELD_BESIDE = thing(EXTRACTION_TABLE["heldBeside"], "heldBeside")
 """The two documents the extraction table has no case of, by what each is."""

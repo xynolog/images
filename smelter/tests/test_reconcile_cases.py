@@ -28,7 +28,7 @@ from typing import Annotated, Final, assert_never
 
 import pytest
 from pydantic import BaseModel, Field
-from spec import ROOT, SPEC
+from spec import PROTOCOL, SPEC
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.model import written
 from xynolog.types import Annotation, ResourceDescriptor
@@ -416,7 +416,7 @@ def test_a_reconcile_s_summary_is_said_in_the_twelve_members_the_protocol_names_
     # Nothing skipped is an object with no member, and not a member left out.
     assert written(replace(summary, resources_skipped={}).said())["resourcesSkipped"] == {}
     # The names are the page's: its rule of what a reconcile reports gives each in brackets.
-    page = (ROOT / "protocol/contract/SMELTER.md").read_text(encoding="utf-8")
+    page = (PROTOCOL / "contract/SMELTER.md").read_text(encoding="utf-8")
     rule = re.search(r"\*\*It reports\*\*(.*?)\*Held by", page, re.DOTALL)
     assert rule is not None, "protocol/contract/SMELTER.md no longer says what a reconcile reports"
     named = re.findall(r"\(`(\w+)`\)", rule.group(1))

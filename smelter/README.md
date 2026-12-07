@@ -225,8 +225,8 @@ uv sync --locked
 uv run pytest        # needs the `tesseract` program, with its English data
 ```
 
-The tests read the PDFs in [`protocol/specs/src/smelter/fixtures`](https://github.com/xynolog/protocol/tree/main/specs/src/smelter/fixtures),
-which [`make-pdf-fixtures.py`](tools/fixtures/scripts/make-pdf-fixtures.py) writes.
+The tests read the PDFs in the directory [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml)
+names as its `fixtures`, which [`make-pdf-fixtures.py`](tools/fixtures/scripts/make-pdf-fixtures.py) writes.
 
 ## Building it
 
