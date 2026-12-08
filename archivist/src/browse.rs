@@ -274,7 +274,8 @@ fn attributed(events: Vec<Object>, names: &Object) -> Result<Vec<AttributedEvent
             let Some(sender) = event.get("userId").and_then(Value::as_str) else {
                 return Err(Refusal::from("a stored event names no userId"));
             };
-            let mut agent = Value::Object(did_to_agent(sender));
+            let mut agent =
+                serde_json::to_value(did_to_agent(sender)).expect("an agent serializes");
             naming::name(&mut agent, names);
             event.insert("agent".into(), agent);
             read_as(Value::Object(event), "a stored event")

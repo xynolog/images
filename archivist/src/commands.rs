@@ -2,9 +2,12 @@
 //! what it stands for, and answers what its reply carries.
 
 use crate::archivist::{
-    Archivist, CloneToken, Refusal, event, locked, primary_representation, read_as, text,
+    Archivist, CloneToken, Refusal, event, event_payload, locked, primary_representation, read_as,
+    recorded, text,
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use xynolog::Held;
 use xynolog::channels::{
     Channel, Empty, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded,
     FrameTagSchemaAdded, JobAssign, JobAssigned, JobComplete, JobCompleted, JobFailed, JobStart,
@@ -31,10 +34,12 @@ use xynolog::service_texts::{
     archivist_messages_refusals_uncited_worker,
 };
 use xynolog::types::{
-    AnnotationId, CloneResourceWithTokenResponse, GetResourceByTokenResponse, MarkCommitOk,
-    MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse,
-    ResourceId, YieldCloneCreated, YieldClonePersistOk, YieldCreateOk, YieldUpdateOk,
-    YieldedResource,
+    Agent, Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
+    CloneResourceWithTokenResponse, CreateAnnotationRequest, GetResourceByTokenResponse, JobId,
+    MarkCommitOk, MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk,
+    MarkDeleteOkResponse, OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
+    ResourceCreatedPayloadGeneratedFrom, ResourceId, ResourceUpdatedPayload, YieldCloneCreated,
+    YieldClonePersistOk, YieldCreateOk, YieldUpdateOk, YieldedResource,
 };
 use xynolog_archivist_record::agents::{Attribution, Unattributable, attribution};
 use xynolog_archivist_record::{Object, ids, log};
@@ -56,13 +61,38 @@ fn required<'a>(channel: &str, command: &'a Object, key: &str) -> Result<&'a str
     text(command, key).ok_or_else(|| Refusal::from(format!("{channel} missing {key}")))
 }
 
+/// The member `key` of what was sent on `channel`, read as the type Protocol
+/// states it is, or none where it is absent or null.
+fn member<T: Held + DeserializeOwned>(
+    channel: &str,
+    sent: &Object,
+    key: &str,
+) -> Result<Option<T>, Refusal> {
+    sent.get(key)
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            xynolog::read_as(value.clone())
+                .map_err(|fault| Refusal::from(format!("{channel} {key} is refused: {fault}")))
+        })
+        .transpose()
+}
+
+/// The member `key` of what was sent on `channel`, which Protocol requires.
+fn member_required<T: Held + DeserializeOwned>(
+    channel: &str,
+    sent: &Object,
+    key: &str,
+) -> Result<T, Refusal> {
+    member(channel, sent, key)?.ok_or_else(|| Refusal::from(format!("{channel} missing {key}")))
+}
+
 /// The attribution of what `requester` asked for on `channel` and
 /// `executor` sent, or the refusal of its supplied generator.
 fn attributed(
     channel: &str,
     requester: &str,
     executor: &str,
-    supplied: Option<&Object>,
+    supplied: Option<&Agent>,
 ) -> Result<Attribution, Refusal> {
     attribution(requester, executor, supplied).map_err(|unattributable| {
         Refusal::from(match unattributable {
@@ -81,14 +111,6 @@ fn carry(into: &mut Object, key: &str, from: Option<&Value>) {
     if let Some(value) = from.filter(|v| !v.is_null()) {
         into.insert(key.into(), value.clone());
     }
-}
-
-fn entity_types(command: &Object) -> Value {
-    command
-        .get("entityTypes")
-        .filter(|types| types.is_array())
-        .cloned()
-        .unwrap_or_else(|| json!([]))
 }
 
 /// Who a job was done for, read from the record of the resource written on:
@@ -181,7 +203,7 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
         CHANNEL,
         &requester,
         user,
-        command.get("generator").and_then(Value::as_object),
+        member(CHANNEL, command, "generator")?.as_ref(),
     )?;
     Ok(Creating {
         user,
@@ -195,7 +217,12 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
 
 /// What `yield:created` records of `command`, whose content's checksum is
 /// `checksum`.
-fn created(command: &Object, creating: Creating, checksum: &str) -> Object {
+fn created(
+    command: &Object,
+    creating: Creating,
+    checksum: &str,
+) -> Result<ResourceCreatedPayload, Refusal> {
+    const CHANNEL: &str = YieldCreate::NAME;
     let Creating {
         uri,
         job_id,
@@ -204,50 +231,29 @@ fn created(command: &Object, creating: Creating, checksum: &str) -> Object {
         derived,
         ..
     } = creating;
-    let mut payload = Object::new();
-    carry(&mut payload, "name", command.get("name"));
-    carry(&mut payload, "format", command.get("format"));
-    payload.insert("contentChecksum".into(), json!(checksum));
-    carry(&mut payload, "contentByteSize", command.get("byteSize"));
-    payload.insert("storageUri".into(), json!(uri));
-    payload.insert("entityTypes".into(), entity_types(command));
-    if let Some(language) = text(command, "language") {
-        payload.insert("language".into(), json!(language));
-    }
-    payload.insert(
-        "isDraft".into(),
-        json!(
-            command
-                .get("isDraft")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        ),
-    );
-    if let Some(job_id) = job_id {
-        payload.insert("jobId".into(), json!(job_id));
-    }
-    if let Some(resource) = source_resource {
-        let mut from = Object::new();
-        from.insert("resourceId".into(), json!(resource));
-        if let Some(annotation) = source_annotation {
-            from.insert("annotationId".into(), json!(annotation));
-        }
-        payload.insert("generatedFrom".into(), Value::Object(from));
-    }
-    carry(
-        &mut payload,
-        "generationPrompt",
-        command.get("generationPrompt"),
-    );
-    if let Some(generator) = derived.generator {
-        payload.insert("generator".into(), Value::Object(generator));
-    }
-    payload.insert("creator".into(), Value::Object(derived.creator));
-    payload.insert(
-        "wasAttributedTo".into(),
-        Value::Array(derived.was_attributed_to),
-    );
-    payload
+    let generated_from = match source_resource {
+        Some(resource) => Some(ResourceCreatedPayloadGeneratedFrom {
+            resource_id: ResourceId::new(resource)?,
+            annotation_id: source_annotation.map(AnnotationId::new).transpose()?,
+        }),
+        None => None,
+    };
+    Ok(ResourceCreatedPayload {
+        name: member_required(CHANNEL, command, "name")?,
+        format: member_required(CHANNEL, command, "format")?,
+        content_checksum: checksum.to_owned(),
+        content_byte_size: member(CHANNEL, command, "byteSize")?,
+        entity_types: Some(member(CHANNEL, command, "entityTypes")?.unwrap_or_default()),
+        storage_uri: Some(uri.to_owned()),
+        language: text(command, "language").map(str::to_owned),
+        is_draft: Some(member(CHANNEL, command, "isDraft")?.unwrap_or(false)),
+        job_id: job_id.map(JobId::new).transpose()?,
+        generated_from,
+        generation_prompt: member(CHANNEL, command, "generationPrompt")?,
+        generator: derived.generator.map(OneOrMoreAgents::Agent),
+        creator: Some(derived.creator),
+        was_attributed_to: Some(OneOrMoreAgents::List(derived.was_attributed_to)),
+    })
 }
 
 /// `yield:create`: record, as `resource_id`, a resource whose content is in
@@ -268,8 +274,8 @@ pub async fn yield_create(
         creating.source_resource,
         creating.source_annotation,
     );
-    let payload = created(command, creating, &checksum);
-    archivist.append(event(YieldCreated::NAME, Some(resource_id), user, payload))?;
+    let payload = created(command, creating, &checksum)?;
+    archivist.append(recorded::<YieldCreated>(Some(resource_id), user, &payload))?;
 
     // The new resource is linked from the annotation it was generated for.
     if let Some((resource, annotation)) = source_resource.zip(source_annotation) {
@@ -301,29 +307,23 @@ fn cloned(
     channel: &str,
     command: &Object,
     parent: &str,
-    types: Value,
+    types: Vec<String>,
     checksum: &str,
-) -> Result<Object, Refusal> {
+) -> Result<ResourceClonedPayload, Refusal> {
     let user = sender(channel, command)?;
     let derived = attributed(channel, user, user, None)?;
-    let uri = required(channel, command, "storageUri")?;
-    let mut payload = Object::new();
-    carry(&mut payload, "name", command.get("name"));
-    carry(&mut payload, "format", command.get("format"));
-    payload.insert("contentChecksum".into(), json!(checksum));
-    carry(&mut payload, "contentByteSize", command.get("byteSize"));
-    payload.insert("storageUri".into(), json!(uri));
-    payload.insert("parentResourceId".into(), json!(parent));
-    payload.insert("entityTypes".into(), types);
-    if let Some(language) = text(command, "language") {
-        payload.insert("language".into(), json!(language));
-    }
-    payload.insert("creator".into(), Value::Object(derived.creator));
-    payload.insert(
-        "wasAttributedTo".into(),
-        Value::Array(derived.was_attributed_to),
-    );
-    Ok(payload)
+    Ok(ResourceClonedPayload {
+        name: member_required(channel, command, "name")?,
+        format: member_required(channel, command, "format")?,
+        content_checksum: checksum.to_owned(),
+        content_byte_size: member(channel, command, "byteSize")?,
+        storage_uri: Some(required(channel, command, "storageUri")?.to_owned()),
+        parent_resource_id: ResourceId::new(parent)?,
+        entity_types: Some(types),
+        language: text(command, "language").map(str::to_owned),
+        creator: Some(derived.creator),
+        was_attributed_to: Some(OneOrMoreAgents::List(derived.was_attributed_to)),
+    })
 }
 
 /// Record, as `resource_id`, a copy of `parent` whose content is at the
@@ -333,7 +333,7 @@ async fn clone_persist_as(
     channel: &str,
     command: &Object,
     parent: &str,
-    types: Value,
+    types: Vec<String>,
     resource_id: &str,
 ) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
@@ -343,7 +343,7 @@ async fn clone_persist_as(
         .register(uri, text(command, "contentChecksum"))
         .await?;
     let payload = cloned(channel, command, parent, types, &checksum)?;
-    archivist.append(event(YieldCloned::NAME, Some(resource_id), user, payload))?;
+    archivist.append(recorded::<YieldCloned>(Some(resource_id), user, &payload))?;
     Ok(())
 }
 
@@ -360,7 +360,7 @@ pub async fn yield_clone_persist(
         CHANNEL,
         command,
         &parent,
-        entity_types(command),
+        member(CHANNEL, command, "entityTypes")?.unwrap_or_default(),
         &resource_id,
     )
     .await?;
@@ -378,18 +378,15 @@ pub async fn yield_update(
     let user = sender(CHANNEL, command)?;
     let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
-    archivist
+    let checksum = archivist
         .content
         .register(uri, text(command, "contentChecksum"))
         .await?;
-    let mut payload = Object::new();
-    carry(
-        &mut payload,
-        "contentChecksum",
-        command.get("contentChecksum"),
-    );
-    carry(&mut payload, "contentByteSize", command.get("byteSize"));
-    archivist.append(event(YieldUpdated::NAME, Some(&resource_id), user, payload))?;
+    let payload = ResourceUpdatedPayload {
+        content_checksum: checksum,
+        content_byte_size: member(CHANNEL, command, "byteSize")?,
+    };
+    archivist.append(recorded::<YieldUpdated>(Some(&resource_id), user, &payload))?;
     Ok(YieldUpdateOk {
         response: YieldedResource { resource_id },
     })
@@ -418,19 +415,20 @@ fn record_annotation(
         channel,
         requester,
         user,
-        annotation.get("generator").and_then(Value::as_object),
+        member(channel, annotation, "generator")?.as_ref(),
     )?;
-    let mut recorded = annotation.clone();
-    recorded.insert("creator".into(), Value::Object(derived.creator));
-    if let Some(generator) = derived.generator {
-        recorded.insert("generator".into(), Value::Object(generator));
+    let agent = |agent: &Agent| serde_json::to_value(agent).expect("an agent serializes");
+    let mut annotation = annotation.clone();
+    annotation.insert("creator".into(), agent(&derived.creator));
+    if let Some(generator) = &derived.generator {
+        annotation.insert("generator".into(), agent(generator));
     }
-    recorded.insert(
+    annotation.insert(
         "wasAttributedTo".into(),
-        Value::Array(derived.was_attributed_to),
+        Value::Array(derived.was_attributed_to.iter().map(agent).collect()),
     );
     let mut payload = Object::new();
-    payload.insert("annotation".into(), Value::Object(recorded));
+    payload.insert("annotation".into(), Value::Object(annotation));
     archivist.append(event(MarkAdded::NAME, Some(resource_id), user, payload))?;
     Ok(())
 }
@@ -445,11 +443,6 @@ pub async fn mark_create_request(
         return Err("_userId is required (injected by bus gateway)".into());
     };
     let resource_id = ids::safe(required(CHANNEL, command, "resourceId")?)?;
-    let none = Object::new();
-    let request = command
-        .get("request")
-        .and_then(Value::as_object)
-        .unwrap_or(&none);
 
     let view = archivist.held_view(resource_id)?;
     let Some(media_type) = view
@@ -465,21 +458,28 @@ pub async fn mark_create_request(
     if !annotatable {
         return Err(archivist_messages_refusals_not_annotatable(media_type).into());
     }
-    if text(request, "motivation").is_none() {
-        return Err("motivation is required".into());
-    }
+    let request: CreateAnnotationRequest = member_required(CHANNEL, command, "request")?;
 
     let annotation_id = AnnotationId::new(ids::mint())?;
     let now = log::now();
-    let mut annotation = Object::new();
-    annotation.insert("@context".into(), json!("http://www.w3.org/ns/anno.jsonld"));
-    annotation.insert("type".into(), json!("Annotation"));
-    annotation.insert("id".into(), json!(annotation_id.as_str()));
-    carry(&mut annotation, "motivation", request.get("motivation"));
-    carry(&mut annotation, "target", request.get("target"));
-    carry(&mut annotation, "body", request.get("body"));
-    annotation.insert("created".into(), json!(now));
-    annotation.insert("modified".into(), json!(now));
+    let annotation = Annotation {
+        context: AnnotationContext::HttpWwwW3OrgNsAnnoJsonld,
+        r#type: AnnotationType::Annotation,
+        id: annotation_id.clone(),
+        motivation: request.motivation,
+        target: AnnotationTargetValue::AnnotationTarget(request.target),
+        body: request.body,
+        creator: None,
+        created: now.clone(),
+        modified: Some(now),
+        generator: None,
+        was_attributed_to: None,
+    };
+    let Value::Object(annotation) =
+        serde_json::to_value(&annotation).expect("an annotation serializes")
+    else {
+        unreachable!("an annotation is an object")
+    };
     record_annotation(archivist, CHANNEL, resource_id, user, user, &annotation)?;
     Ok(MarkCreateOk {
         response: MarkCreateOkResponse { annotation_id },
@@ -890,11 +890,10 @@ pub async fn clone_create(
     let Some(source) = archivist.held_view(&source_id)? else {
         return Err(archivist_messages_refusals_token_source_not_found().into());
     };
-    let types = source["resource"]
-        .get("entityTypes")
-        .filter(|t| t.is_array())
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+    let types = read_as(
+        source["resource"]["entityTypes"].clone(),
+        "a resource's entityTypes",
+    )?;
     clone_persist_as(
         archivist,
         CHANNEL,
@@ -953,15 +952,135 @@ pub fn repeats(
         let Some(types) = recorded.get("entityTypes") else {
             return Err(format!("the {kind} that made a resource holds no entityTypes").into());
         };
-        cloned(
+        event_payload::<YieldCloned>(&cloned(
             YieldCloneCreate::NAME,
             &clone_persisting(command),
             parent,
-            types.clone(),
+            read_as(types.clone(), "a recorded entityTypes")?,
             checksum,
-        )?
+        )?)
     } else {
-        created(command, creating(archivist, command)?, checksum)
+        event_payload::<YieldCreated>(&created(command, creating(archivist, command)?, checksum)?)
     };
     Ok(&would == recorded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Creating, attributed, cloned, created};
+    use crate::archivist::event_payload;
+    use serde_json::{Value, json};
+    use xynolog::channels::{Channel, YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated};
+    use xynolog_archivist_record::Object;
+
+    const PERSON: &str = "did:web:kb.example:users:alice%40kb.example";
+    const SOFTWARE: &str = "did:web:kb.example:agents:xynolog-worker";
+
+    fn object(value: Value) -> Object {
+        let Value::Object(object) = value else {
+            unreachable!("a command is an object")
+        };
+        object
+    }
+
+    /// What `yield:create` recorded before its payload was the SDK's type,
+    /// built by hand from the same command, is what it records now: an
+    /// upload sent again of a resource recorded then still repeats it.
+    #[test]
+    fn a_created_payload_is_what_the_hand_built_one_was() {
+        let command = object(json!({
+            "_userId": SOFTWARE,
+            "name": "Overview",
+            "format": "text/markdown",
+            "storageUri": "file://docs/overview.md",
+            "byteSize": 12,
+            "language": "en",
+            "generatedFrom": { "resourceId": "res-1", "annotationId": "ann-1" },
+            "generationPrompt": "Say it shorter",
+        }));
+        let creating = Creating {
+            user: SOFTWARE,
+            uri: "file://docs/overview.md",
+            job_id: None,
+            source_resource: Some("res-1"),
+            source_annotation: Some("ann-1"),
+            derived: attributed(YieldCreate::NAME, SOFTWARE, SOFTWARE, None).expect("attributed"),
+        };
+        let payload = created(&command, creating, "ab12").expect("created");
+        let worker = json!({ "@type": "Software", "@id": SOFTWARE });
+        assert_eq!(
+            Value::Object(event_payload::<YieldCreated>(&payload)),
+            json!({
+                "name": "Overview",
+                "format": "text/markdown",
+                "contentChecksum": "ab12",
+                "contentByteSize": 12,
+                "storageUri": "file://docs/overview.md",
+                "entityTypes": [],
+                "language": "en",
+                "isDraft": false,
+                "generatedFrom": { "resourceId": "res-1", "annotationId": "ann-1" },
+                "generationPrompt": "Say it shorter",
+                "generator": worker,
+                "creator": worker,
+                "wasAttributedTo": [worker],
+            })
+        );
+    }
+
+    #[test]
+    fn a_cloned_payload_is_what_the_hand_built_one_was() {
+        let command = object(json!({
+            "_userId": PERSON,
+            "name": "Overview (copy)",
+            "format": "text/markdown",
+            "storageUri": "file://docs/overview-copy.md",
+            "byteSize": 12,
+        }));
+        let payload = cloned(
+            YieldCloneCreate::NAME,
+            &command,
+            "res-1",
+            vec!["Person".to_owned()],
+            "ab12",
+        )
+        .expect("cloned");
+        let alice = json!({ "@type": "Person", "@id": PERSON });
+        assert_eq!(
+            Value::Object(event_payload::<YieldCloned>(&payload)),
+            json!({
+                "name": "Overview (copy)",
+                "format": "text/markdown",
+                "contentChecksum": "ab12",
+                "contentByteSize": 12,
+                "storageUri": "file://docs/overview-copy.md",
+                "parentResourceId": "res-1",
+                "entityTypes": ["Person"],
+                "creator": alice,
+                "wasAttributedTo": [alice],
+            })
+        );
+    }
+
+    /// A command that leaves out what Protocol requires of it is refused,
+    /// never recorded without it.
+    #[test]
+    fn a_create_without_its_name_is_refused() {
+        let command = object(json!({
+            "_userId": PERSON,
+            "format": "text/markdown",
+            "storageUri": "file://docs/overview.md",
+            "byteSize": 12,
+        }));
+        let creating = Creating {
+            user: PERSON,
+            uri: "file://docs/overview.md",
+            job_id: None,
+            source_resource: None,
+            source_annotation: None,
+            derived: attributed(YieldCreate::NAME, PERSON, PERSON, None).expect("attributed"),
+        };
+        let refusal = created(&command, creating, "ab12").expect_err("refused");
+        assert_eq!(refusal.message, "yield:create missing name");
+    }
 }

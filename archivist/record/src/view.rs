@@ -141,7 +141,9 @@ fn attribute(resource: &mut Object, event: &Object, payload: &Object) {
         .unwrap_or_else(|| {
             let sender = text(event, "userId").unwrap_or_default();
             match attribution(sender, sender, None) {
-                Ok(attribution) => Value::Array(attribution.was_attributed_to),
+                Ok(attribution) => {
+                    serde_json::to_value(attribution.was_attributed_to).expect("agents serialize")
+                }
                 Err(_) => json!([]),
             }
         });
