@@ -4,6 +4,7 @@
 
 use crate::anchored::SmeltProgress;
 use crate::content::Content;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
-use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated};
+use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, Recorded};
 use xynolog::service_texts::archivist_messages_refusals_resource_not_found;
 use xynolog::types::ArchivistConfig;
 use xynolog::types::{CommandErrorCode, InvalidIdentifier};
@@ -97,6 +98,27 @@ pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// `payload` as the object an event of `C` holds as its own payload.
+pub fn event_payload<C: Recorded>(payload: &C::Event) -> Object
+where
+    C::Event: Serialize,
+{
+    let Value::Object(payload) =
+        serde_json::to_value(payload).expect("an event's payload serializes")
+    else {
+        unreachable!("an event's payload is an object")
+    };
+    payload
+}
+
+/// An event of `C`, whose own payload is `payload`, as a command builds one.
+pub fn recorded<C: Recorded>(resource_id: Option<&str>, user: &str, payload: &C::Event) -> Object
+where
+    C::Event: Serialize,
+{
+    event(C::NAME, resource_id, user, event_payload::<C>(payload))
 }
 
 /// An event as a command builds one: its type, the resource it is about when

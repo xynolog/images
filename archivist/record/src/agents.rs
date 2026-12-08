@@ -2,8 +2,8 @@
 //! the attribution of something asked for by one and sent by another.
 
 use crate::Object;
-use serde_json::{Value, json};
 use xynolog::identity::{Kind, kind_of};
+use xynolog::types::{Agent, AgentPerson, AgentPersonType, AgentSoftware, AgentSoftwareType};
 
 /// Whether `value` reads as a URI: a scheme, a colon, and something after it.
 fn uri_shaped(value: &str) -> bool {
@@ -21,19 +21,38 @@ fn uri_shaped(value: &str) -> bool {
 /// Nothing else is read from a DID: a person's name is filled in when a record
 /// is read, and what an agent calls itself, and what it runs, are its own to
 /// say.
-pub fn did_to_agent(did: &str) -> Object {
-    let mut agent = Object::new();
-    agent.insert(
-        "@type".into(),
-        json!(match kind_of(did) {
-            Kind::Software => "Software",
-            Kind::Person => "Person",
+pub fn did_to_agent(did: &str) -> Agent {
+    let id = uri_shaped(did).then(|| did.to_owned());
+    match kind_of(did) {
+        Kind::Software => Agent::AgentSoftware(AgentSoftware {
+            r#type: AgentSoftwareType::Software,
+            id,
+            name: None,
+            provider: None,
+            model: None,
+            parameters: None,
+            rest: Object::new(),
         }),
-    );
-    if uri_shaped(did) {
-        agent.insert("@id".into(), json!(did));
+        Kind::Person => Agent::AgentPerson(AgentPerson {
+            r#type: AgentPersonType::Person,
+            id,
+            name: None,
+            nickname: None,
+            email: None,
+            email_sha1: None,
+            homepage: None,
+            rest: Object::new(),
+        }),
     }
-    agent
+}
+
+/// The DID `agent` is identified by, if it names one.
+fn id_of(agent: &Agent) -> Option<&str> {
+    match agent {
+        Agent::AgentPerson(person) => person.id.as_deref(),
+        Agent::AgentOrganization(organization) => organization.id.as_deref(),
+        Agent::AgentSoftware(software) => software.id.as_deref(),
+    }
 }
 
 /// Why a supplied generator is not attributed.
@@ -47,9 +66,9 @@ pub enum Unattributable {
 
 /// Who a recorded thing is attributed to.
 pub struct Attribution {
-    pub creator: Object,
-    pub generator: Option<Object>,
-    pub was_attributed_to: Vec<Value>,
+    pub creator: Agent,
+    pub generator: Option<Agent>,
+    pub was_attributed_to: Vec<Agent>,
 }
 
 /// The attribution of something `requester` asked for and `executor` sent.
@@ -57,33 +76,27 @@ pub struct Attribution {
 pub fn attribution(
     requester: &str,
     executor: &str,
-    supplied: Option<&Object>,
+    supplied: Option<&Agent>,
 ) -> Result<Attribution, Unattributable> {
     let creator = did_to_agent(requester);
     let executing = did_to_agent(executor);
-    let is_software = executing["@type"] == "Software";
+    let is_software = matches!(executing, Agent::AgentSoftware(_));
     let generator = match supplied {
         Some(_) if !is_software => return Err(Unattributable::NotSoftware),
-        Some(generator) if generator.get("@id") != executing.get("@id") => {
-            let named = match generator.get("@id") {
-                Some(Value::String(id)) => id.clone(),
-                Some(other) => other.to_string(),
-                None => "undefined".to_owned(),
-            };
-            return Err(Unattributable::NotTheExecutor { generator: named });
+        Some(generator) if id_of(generator) != id_of(&executing) => {
+            return Err(Unattributable::NotTheExecutor {
+                generator: id_of(generator).unwrap_or("undefined").to_owned(),
+            });
         }
         Some(generator) => Some(generator.clone()),
         None if is_software => Some(executing.clone()),
         None => None,
     };
     let executor_agent = generator.clone().unwrap_or(executing);
-    let was_attributed_to = if creator.get("@id") == executor_agent.get("@id") {
-        vec![Value::Object(executor_agent)]
+    let was_attributed_to = if id_of(&creator) == id_of(&executor_agent) {
+        vec![executor_agent]
     } else {
-        vec![
-            Value::Object(creator.clone()),
-            Value::Object(executor_agent),
-        ]
+        vec![creator.clone(), executor_agent]
     };
     Ok(Attribution {
         creator,
@@ -107,14 +120,14 @@ mod tests {
             ("did:web:kb.example:alice", "Person"),
         ] {
             assert_eq!(
-                Value::Object(did_to_agent(did)),
+                serde_json::to_value(did_to_agent(did)).expect("an agent serializes"),
                 json!({ "@type": kind, "@id": did }),
                 "{did}"
             );
         }
         for sender in ["alice", ""] {
             assert_eq!(
-                Value::Object(did_to_agent(sender)),
+                serde_json::to_value(did_to_agent(sender)).expect("an agent serializes"),
                 json!({ "@type": "Person" }),
                 "a sender that is no URI, or none, has no @id and no name: {sender:?}"
             );
@@ -143,7 +156,8 @@ mod tests {
                 Some("software") => "Software",
                 other => panic!("{why}: a case names no kind the rule has: {other:?}"),
             };
-            assert_eq!(did_to_agent(did)["@type"], want, "{why}");
+            let agent = serde_json::to_value(did_to_agent(did)).expect("an agent serializes");
+            assert_eq!(agent["@type"], want, "{why}");
         }
     }
 }
