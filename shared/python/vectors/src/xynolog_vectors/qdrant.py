@@ -189,6 +189,7 @@ from typing import Final, final, override
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter
 from xynolog.identifiers import AnnotationId, ResourceId, UserId
+from xynolog.model import json_value
 
 from xynolog_vectors._dimensions import resolve_dimensions
 from xynolog_vectors.merge import merge_by_resource
@@ -386,7 +387,7 @@ def _result(response: httpx.Response) -> JsonValue:
     asked = f"{response.request.method} {response.request.url.path}"
     if not response.is_success:
         raise RuntimeError(f"Qdrant answered {response.status_code} to {asked}: {response.text}")
-    answered = _OBJECT.validate_json(response.content)
+    answered = _OBJECT.validate_python(json_value(response.content))
     if "result" not in answered:
         raise RuntimeError(f"Qdrant's answer to {asked} has no result: {response.text}")
     return answered["result"]

@@ -44,8 +44,9 @@ from typing import Final, Literal, final
 
 from openai import APIStatusError, Omit, Timeout, omit
 from openai.types.shared_params import ResponseFormatJSONSchema
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 from xynolog.types import InferenceProvider
 
 from xynolog_inference._log import LOG
@@ -142,8 +143,8 @@ class ChatCompletions:
         except Exception as unlearned:
             raise RuntimeError(learning) from unlearned
         try:
-            entries = _OBJECT.validate_json(listed).get("data")
-        except ValidationError:
+            entries = _OBJECT.validate_python(json_value(listed)).get("data")
+        except ValueError:
             entries = None
         if not isinstance(entries, list):
             raise RuntimeError(f"Failed to discover model limits for '{self._model}': the server's answer is not a model list")
@@ -280,8 +281,8 @@ class ChatCompletions:
                 extra_headers=request_headers(library, api_key=self._api_key, with_a_body=True),
             )
             try:
-                return _OBJECT.validate_json(response.parse(to=str))
-            except ValidationError as not_an_object:
+                return _OBJECT.validate_python(json_value(response.parse(to=str)))
+            except ValueError as not_an_object:
                 raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:

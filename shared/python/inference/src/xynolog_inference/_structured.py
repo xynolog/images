@@ -1,17 +1,10 @@
 """Reading a model's reply as the JSON it was asked for. Every driver, and the mock, reads one this way."""
 
-import json
-from typing import NoReturn
-
 from pydantic import JsonValue
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference.interface import StructuredReadError
-
-
-def _refuse(constant: str) -> NoReturn:
-    # `NaN` and the infinities are not JSON, and the standard library's parser takes them unless told not to.
-    raise ValueError(f"{constant} is not JSON")
 
 
 def kind(value: JsonValue) -> str:
@@ -36,7 +29,7 @@ def read_json(text: str, stop_reason: str) -> JsonValue:
     and its stop reason says so.
     """
     try:
-        parsed: JsonValue = json.loads(text, parse_constant=_refuse)
+        parsed = json_value(text)
     except ValueError as error:
         raise StructuredReadError(service_texts.worker_messages_details_not_json(), stop_reason) from error
     return parsed

@@ -20,12 +20,11 @@ such a value.
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import ValidationError
 from xynolog import service_environment, service_texts
 from xynolog.http import KeyCredential, NotAnRsaKey, SecretCredential, UnreadableKey, private_key_from_pem
-from xynolog.model import WireModel
+from xynolog.model import WireModel, json_value
 from xynolog.required import UNDECODED, as_read
 from xynolog.types import Fault
 
@@ -54,9 +53,6 @@ def config_path_of(service: str, arguments: Sequence[str]) -> str:
     raise Refused(service_texts.service_environment_boot_refusals_refusals_unnamed(service=service))
 
 
-_JSON: Final = TypeAdapter[JsonValue](JsonValue)
-
-
 def _reason(fault: Fault) -> str:
     """The fault, as the line an operator reads: a member the document lacks by its own name, any other by the way to it."""
     if fault.reason == "lacks":
@@ -80,14 +76,9 @@ def read_config[C: WireModel](service: str, shape: type[C], path: str) -> C:
             )
         ) from unread
     try:
-        value = _JSON.validate_json(written)
-    except ValidationError as unparsed:
-        (refusal,) = unparsed.errors(include_url=False, include_input=False)
-        raise Refused(
-            service_texts.service_environment_boot_refusals_refusals_not_json(
-                path=path, reason=refusal["msg"].removeprefix("Invalid JSON: ")
-            )
-        ) from None
+        value = json_value(written)
+    except ValueError as unparsed:
+        raise Refused(service_texts.service_environment_boot_refusals_refusals_not_json(path=path, reason=str(unparsed))) from None
     read = as_read(shape, value)
     if not isinstance(read, Fault):
         try:

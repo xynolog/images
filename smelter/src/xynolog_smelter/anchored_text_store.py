@@ -46,10 +46,10 @@ from types import TracebackType
 from typing import Final, Protocol, Self, final, override
 
 import httpx
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog.errors import XynologError
 from xynolog.identifiers import ResourceId
-from xynolog.model import written
+from xynolog.model import json_value, written
 from xynolog.required import as_read, read_as
 from xynolog.types import (
     AnchoredTextDeclinedEntry,
@@ -203,7 +203,7 @@ def _outcome_read(value: JsonValue) -> ExtractionOutcome:
 def _said(answer: httpx.Response) -> str:
     """What an answer that is not the one asked for says: its status, and its body's `error` where it states one."""
     try:
-        said: JsonValue = json.loads(answer.content)
+        said = json_value(answer.content)
     except ValueError:
         said = None
     error = said.get("error") if isinstance(said, dict) else None
@@ -326,6 +326,6 @@ class AnchoredTextStore(AnchoredTexts):
         if answer.status_code != _OK:
             raise StoreFailed(f"the Archivist did not list the anchored-text store: {_said(answer)}")
         try:
-            return sorted(AnchoredTextEntries.model_validate_json(answer.content).checksums)
-        except ValidationError as failure:
+            return sorted(AnchoredTextEntries.model_validate(json_value(answer.content)).checksums)
+        except ValueError as failure:
             raise StoreFailed(f"the Archivist's listing of the anchored-text store is no listing: {failure}") from failure

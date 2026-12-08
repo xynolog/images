@@ -30,10 +30,10 @@ from types import TracebackType
 from typing import Final, Protocol, Self, final, override
 
 import httpx
-from pydantic import ValidationError
 from xynolog.errors import XynologError
 from xynolog.http.archivist_http import CONNECT_SECONDS, READ_SECONDS
 from xynolog.identifiers import ResourceId
+from xynolog.model import json_value
 from xynolog.types import (
     ArchivistEventsResponse,
     ArchivistStreamsResponse,
@@ -62,8 +62,8 @@ _OK: Final = 200
 def _missing(answer: bytes) -> str:
     """Which half of the lookup an Archivist's 404 says failed."""
     try:
-        code = RepresentationNotFound.model_validate_json(answer).code
-    except ValidationError:
+        code = RepresentationNotFound.model_validate(json_value(answer)).code
+    except ValueError:
         return "the Archivist answered 404, and did not say whether the resource or its bytes are missing"
     return "the record holds no such resource" if code == "resource" else "the record holds the resource and not its bytes"
 
@@ -146,8 +146,8 @@ class Archivist(ContentReads, AnnotationReads, Record):
         if answer.status_code == _NOT_FOUND:
             raise AnnotationsUnread(f"the Archivist has no annotations of {resource_id}: the record holds no such resource")
         try:
-            return GetAnnotationsResponse.model_validate_json(answer.content)
-        except ValidationError as failure:
+            return GetAnnotationsResponse.model_validate(json_value(answer.content))
+        except ValueError as failure:
             raise AnnotationsUnread(f"the Archivist's answer for {what} is no list of annotations: {failure}") from failure
 
     async def _record(self, path: str, what: str) -> bytes:
@@ -162,8 +162,8 @@ class Archivist(ContentReads, AnnotationReads, Record):
         what = "the streams of the record"
         answer = await self._record("/events", what)
         try:
-            listed = ArchivistStreamsResponse.model_validate_json(answer)
-        except ValidationError as failure:
+            listed = ArchivistStreamsResponse.model_validate(json_value(answer))
+        except ValueError as failure:
             raise RecordUnread(f"the Archivist's answer for {what} is no list of streams: {failure}") from failure
         return {stream.resource_id: stream.last_sequence for stream in listed.streams}
 
@@ -173,6 +173,6 @@ class Archivist(ContentReads, AnnotationReads, Record):
         what = f"the events of {log}"
         answer = await self._record(f"/events/{log}?fromSequence={sequence + 1}", what)
         try:
-            return ArchivistEventsResponse.model_validate_json(answer).events
-        except ValidationError as failure:
+            return ArchivistEventsResponse.model_validate(json_value(answer)).events
+        except ValueError as failure:
             raise RecordUnread(f"the Archivist's answer for {what} is no page of events: {failure}") from failure

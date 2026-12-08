@@ -43,8 +43,9 @@ of the vLLM and llama.cpp drivers. What of that is this driver's own:
 import time
 from typing import Final, Literal, final
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
@@ -375,8 +376,8 @@ class OpenAIInferenceClient:
                 extra_headers=request_headers(library, api_key=self._api_key, with_a_body=True),
             )
             try:
-                return _OBJECT.validate_json(response.parse(to=str)), response.request_id
-            except ValidationError as not_an_object:
+                return _OBJECT.validate_python(json_value(response.parse(to=str))), response.request_id
+            except ValueError as not_an_object:
                 raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:

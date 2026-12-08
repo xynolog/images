@@ -12,7 +12,8 @@ from collections.abc import Sequence
 from typing import Final, final
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
+from xynolog.model import json_value
 
 from xynolog_vectors._dimensions import Width
 from xynolog_vectors._slices import CONNECT_SECONDS, Batches
@@ -50,8 +51,8 @@ def _vectors(answer: bytes, texts: int) -> list[list[float]]:
     Raises `ValueError`, which says what is wrong, for an answer that does not hold them.
     """
     try:
-        vectors = _Answer.model_validate_json(answer, strict=True).embeddings
-    except ValidationError as unread:
+        vectors = _Answer.model_validate(json_value(answer), strict=True).embeddings
+    except ValueError as unread:
         raise ValueError("the answer is not an object whose `embeddings` is a list of vectors") from unread
     if len(vectors) != texts:
         raise ValueError(f"the answer's vectors number {len(vectors)}, and the texts sent {texts}")

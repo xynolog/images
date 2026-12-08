@@ -49,7 +49,7 @@ from typing import Final, final, override
 from pydantic import JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import written
+from xynolog.model import json_value, written
 from xynolog.resources import primary_representation
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
@@ -122,7 +122,7 @@ def _resource(vertex: _Vertex) -> ResourceDescriptor:
     properties: dict[str, object] = {**_first(vertex)}
     held = properties.get("entityTypes")
     if isinstance(held, str):
-        properties["entityTypes"] = json.loads(held)
+        properties["entityTypes"] = json_value(held)
     if "archived" in properties:
         archived = properties["archived"]
         properties["archived"] = archived is True or archived == "true"

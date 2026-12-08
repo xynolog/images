@@ -56,7 +56,7 @@ from typing import Final, final, override
 from pydantic import BaseModel, JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types, target_source
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import written
+from xynolog.model import json_value, written
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
 from xynolog_graph._gremlin import GremlinClient, answered, gremlin_client
@@ -136,7 +136,7 @@ def _resource(vertex: _Vertex) -> ResourceDescriptor:
     properties: dict[str, object] = {**_first(vertex)}
     held = properties.get("entityTypes")
     if isinstance(held, str):
-        properties["entityTypes"] = json.loads(held)
+        properties["entityTypes"] = json_value(held)
     if "archived" in properties:
         archived = properties["archived"]
         properties["archived"] = archived is True or archived == "true"
@@ -388,7 +388,7 @@ class NeptuneGraphDatabase(GraphDatabase):
         # Counted here and not by the server: the entity types of a resource are one JSON string to it.
         counts: dict[str, int] = {}
         for held in _NAMES.validate_python(await self._ask("g.V().hasLabel('Resource').values('entityTypes')")):
-            for entity_type in _NAMES.validate_json(held):
+            for entity_type in _NAMES.validate_python(json_value(held)):
                 counts[entity_type] = counts.get(entity_type, 0) + 1
         return [EntityTypeCount(type=entity_type, count=count) for entity_type, count in counts.items()]
 
