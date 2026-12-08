@@ -5,8 +5,9 @@ import time
 from typing import Final, Literal, final
 
 import httpx
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference._estimate import estimate_that_fits
 from xynolog_inference._log import LOG
@@ -59,8 +60,8 @@ def _context_length(body: bytes) -> int | None:
     metadata names no architecture has it under some `*.context_length`.
     """
     try:
-        model_info = _OBJECT.validate_json(body).get("model_info")
-    except ValidationError:
+        model_info = _OBJECT.validate_python(json_value(body)).get("model_info")
+    except ValueError:
         return None
     if not isinstance(model_info, dict):
         return None
@@ -206,8 +207,8 @@ class OllamaInferenceClient:
             )
 
         try:
-            said = _OBJECT.validate_json(response.content)
-        except ValidationError as not_an_object:
+            said = _OBJECT.validate_python(json_value(response.content))
+        except ValueError as not_an_object:
             self._record(started, "error", None, None)
             raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
 

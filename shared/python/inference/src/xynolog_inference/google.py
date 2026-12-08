@@ -152,8 +152,9 @@ from contextlib import asynccontextmanager
 from typing import Final, Literal, Protocol, assert_never, final
 
 import httpx
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
@@ -676,8 +677,8 @@ class GoogleInferenceClient:
         if answered is None or answered.body is None:
             raise RuntimeError("Google's library answered a generation without the HTTP response it was asked to return")
         try:
-            return _OBJECT.validate_json(answered.body)
-        except ValidationError as not_an_object:
+            return _OBJECT.validate_python(json_value(answered.body))
+        except ValueError as not_an_object:
             raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:

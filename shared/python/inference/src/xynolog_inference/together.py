@@ -140,8 +140,9 @@ that was cancelled, and catches no cancellation.
 import time
 from typing import Final, Literal, final
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
@@ -433,8 +434,8 @@ class TogetherInferenceClient:
             except Exception as unlearned:
                 raise RuntimeError(learning) from unlearned
         try:
-            models = _ARRAY.validate_json(listed)
-        except ValidationError as not_an_array:
+            models = _ARRAY.validate_python(json_value(listed))
+        except ValueError as not_an_array:
             raise RuntimeError(f"Together's model list is not a JSON array, so it states nothing of '{self.model_id}'") from not_an_array
         entry = next((model for model in models if isinstance(model, dict) and model.get("id") == self.model_id), None)
         if entry is None:
@@ -503,8 +504,8 @@ class TogetherInferenceClient:
                 extra_body=effort,
             )
             try:
-                return _OBJECT.validate_json(await response.parse(to=str))
-            except ValidationError as not_an_object:
+                return _OBJECT.validate_python(json_value(await response.parse(to=str)))
+            except ValueError as not_an_object:
                 raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:

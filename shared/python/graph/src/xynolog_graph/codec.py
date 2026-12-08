@@ -26,7 +26,7 @@ from typing import Final, NotRequired, TypedDict
 from pydantic import JsonValue
 from xynolog.annotations import body_source, entity_types, exact_text, target_selector, target_source
 from xynolog.identifiers import ResourceId
-from xynolog.model import written
+from xynolog.model import json_value, written
 from xynolog.resources import primary_representation
 from xynolog.types import (
     Agent,
@@ -142,7 +142,7 @@ def _selector(stored: str | None) -> JsonValue:
     """
     if not stored:
         return None
-    selector: JsonValue = json.loads(stored)
+    selector = json_value(stored)
     return selector or None
 
 
@@ -170,7 +170,7 @@ def decode_annotation(properties: Mapping[str, str], tags: Iterable[str]) -> Ann
         return value
 
     target: dict[str, JsonValue] = {"source": required("resourceId")}
-    creator: JsonValue = json.loads(required("creator"))
+    creator = json_value(required("creator"))
     annotation: dict[str, JsonValue] = {
         "@context": "http://www.w3.org/ns/anno.jsonld",
         "type": "Annotation",
@@ -197,8 +197,8 @@ def decode_annotation(properties: Mapping[str, str], tags: Iterable[str]) -> Ann
     generator = properties.get("generator")
     if generator:
         # What made an annotation is advisory: a row whose generator is not JSON is still that annotation.
-        with contextlib.suppress(json.JSONDecodeError):
-            annotation["generator"] = json.loads(generator)
+        with contextlib.suppress(ValueError):
+            annotation["generator"] = json_value(generator)
     return Annotation.model_validate(annotation)
 
 
@@ -342,7 +342,7 @@ def decode_resource(properties: Mapping[str, object]) -> ResourceDescriptor:
     storage_uri = properties.get("storageUri")
     if storage_uri:
         representation["storageUri"] = storage_uri
-    attributed: JsonValue = json.loads(text("creator"))
+    attributed = json_value(text("creator"))
     return ResourceDescriptor.model_validate(
         {
             "@context": "https://schema.org/",

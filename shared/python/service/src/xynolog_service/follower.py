@@ -40,8 +40,9 @@ from functools import partial
 from pathlib import Path
 from typing import Final, Literal, Protocol, final
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter
 from xynolog.channels import CHANNELS, PERSISTED_EVENT_TYPES
+from xynolog.model import json_value
 from xynolog.transport import ConnectionState, Frame
 from xynolog.types import FollowerFollowing, FollowerFollowingSweep, StoredEventResponse
 from xynolog.watched import Watched
@@ -190,8 +191,8 @@ class Cursors:
     def held(self) -> dict[str, int]:
         """Each log's cursor, as the file holds it. None where there is no file, or nothing in it is readable as cursors."""
         try:
-            held = _HELD.validate_json(self._path.read_bytes())
-        except (OSError, ValidationError):
+            held = _HELD.validate_python(json_value(self._path.read_bytes()))
+        except (OSError, ValueError):
             return {}
         return {log: sequence for log, sequence in held.items() if isinstance(sequence, int) and not isinstance(sequence, bool)}
 

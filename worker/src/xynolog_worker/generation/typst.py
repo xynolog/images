@@ -15,7 +15,6 @@ A claim's words in the PDF are its source's with their escapes read.
 The compile is not awaited: it holds its caller until the compiler exits.
 """
 
-import json
 import re
 import string
 import subprocess
@@ -25,7 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
+from xynolog.model import json_value
 
 PINNED_CREATION_TIMESTAMP: Final = 1_700_000_000
 """The creation time every compile states, in seconds since the start of 1970.
@@ -171,6 +171,9 @@ class _Point(BaseModel, frozen=True, extra="forbid", strict=True):
     """The page's height, or None where it is `auto`, which is no length."""
 
 
+_POINTS: Final = TypeAdapter[list[_Point]](list[_Point])
+
+
 def compile_typst_landing(source: str, ends: Sequence[int]) -> LandedCompile | NotCompiled:
     """The PDF `source` compiles to with each of `ends` marked, and where each mark landed; or what the compiler said.
 
@@ -214,7 +217,7 @@ def compile_typst_landing(source: str, ends: Sequence[int]) -> LandedCompile | N
         )
         if asked.returncode != 0:
             return _refused(asked)
-        points = {point.citation: point for point in (_Point.model_validate(each) for each in json.loads(asked.stdout))}
+        points = {point.citation: point for point in _POINTS.validate_python(json_value(asked.stdout))}
         return LandedCompile(pdf=out_file.read_bytes(), landed=[_turned_over(points.get(citation)) for citation in range(len(ends))])
 
 
