@@ -13,15 +13,16 @@ base, which is the client that knowledge base's `identity` names holding the
 key's public half, and a client of each engine's provider and model, one for
 each distinct engine, which every knowledge base that names it shares. So a
 service that cannot start says so while an operator is watching it boot: one
-line on stderr that begins `[fatal] `, and status 1. Once it has started,
-everything it writes is its log, on stdout.
+line on stderr, the boot refusal's `line`
+(`service_texts.service_environment_boot_refusals_line`), and status 1. Once it
+has started, everything it writes is its log, on stdout.
 
 It is an agent at each knowledge base of its document, and works at every
 one at once, apart from every other (`xynolog_worker.knowledge_base`). It
 answers `GET /health` once a knowledge base is confirmed. Told to stop, each
 engine at each knowledge base fails the job it holds, and the process exits
 with status 0. Every knowledge base refused, it exits with status 1: with a
-`[fatal] ` line where none was confirmed first, and with only the refusals in
+boot refusal's line where none was confirmed first, and with only the refusals in
 its log where one was.
 """
 

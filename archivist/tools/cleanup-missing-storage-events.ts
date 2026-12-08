@@ -17,9 +17,13 @@
  * Archived resources are preserved: they're opaque to rebuild, so they don't
  * crash the Smelter, and keeping them preserves history.
  *
+ * Where the streams are filed is read from Protocol's tables in the checkout
+ * named first: `layout.json` (the streams' directory, the system stream, the
+ * event files' names) and `shard-cases.json` (how many levels a shard is).
+ *
  * Usage:
- *   npx tsx archivist/tools/cleanup-missing-storage-events.ts /path/to/kb
- *   npx tsx archivist/tools/cleanup-missing-storage-events.ts /path/to/kb --confirm
+ *   npx tsx archivist/tools/cleanup-missing-storage-events.ts <Protocol checkout> /path/to/kb
+ *   npx tsx archivist/tools/cleanup-missing-storage-events.ts <Protocol checkout> /path/to/kb --confirm
  */
 
 import { promises as fs } from 'fs';
@@ -30,40 +34,96 @@ interface ParsedEvent {
   payload?: Record<string, unknown>;
 }
 
-async function listResourceDirs(eventsRoot: string): Promise<string[]> {
-  // Structure: events/<ab>/<cd>/<resourceId>/events-*.jsonl
-  // Skip: events/__system__/, where the Archivist files the knowledge base's
-  // own events. This walks the disk, so it reads a DIRECTORY NAME.
-  const out: string[] = [];
-  let level1: string[];
-  try {
-    level1 = await fs.readdir(eventsRoot);
-  } catch {
-    return out;
+/** What this tool reads of `archivist/layout.json`. */
+interface Layout {
+  eventStream: { path: string };
+  systemStream: { path: string };
+  eventFile: { name: string; digits: number };
+}
+
+/** What this tool reads of `archivist/shard-cases.json`. */
+interface ShardCases {
+  cases: { shard: string }[];
+}
+
+/** Where the Archivist files its streams, under the knowledge base's root. */
+interface Streams {
+  /** The directory every stream is filed under. */
+  dir: string;
+  /** The system stream's directory, within `dir`. */
+  system: string;
+  /** How many directories a shard is. */
+  shardLevels: number;
+  /** An event file's name. */
+  eventFile: RegExp;
+}
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The streams' layout, as the Protocol checkout at `protocol` states it. */
+async function streams(protocol: string): Promise<Streams> {
+  const tables = join(protocol, 'specs', 'src', 'archivist');
+  const layout = JSON.parse(await fs.readFile(join(tables, 'layout.json'), 'utf-8')) as Layout;
+  const shards = JSON.parse(await fs.readFile(join(tables, 'shard-cases.json'), 'utf-8')) as ShardCases;
+
+  const [dir, filed, ...more] = layout.eventStream.path.split('/{shard}/');
+  if (filed !== '{resourceId}' || more.length > 0) {
+    throw new Error(`layout.json's eventStream.path is not <directory>/{shard}/{resourceId}: ${layout.eventStream.path}`);
   }
-  for (const a of level1) {
-    if (a === '__system__') continue;
-    const p1 = join(eventsRoot, a);
-    const st1 = await fs.stat(p1).catch(() => null);
-    if (!st1?.isDirectory()) continue;
-    for (const b of await fs.readdir(p1)) {
-      const p2 = join(p1, b);
-      const st2 = await fs.stat(p2).catch(() => null);
-      if (!st2?.isDirectory()) continue;
-      for (const rid of await fs.readdir(p2)) {
-        const p3 = join(p2, rid);
-        const st3 = await fs.stat(p3).catch(() => null);
-        if (st3?.isDirectory()) out.push(p3);
-      }
-    }
+  const system = layout.systemStream.path.slice(dir.length + 1);
+  if (!layout.systemStream.path.startsWith(`${dir}/`) || system.includes('/')) {
+    throw new Error(`layout.json's systemStream.path is not a directory of ${dir}: ${layout.systemStream.path}`);
+  }
+  const levels = new Set(shards.cases.map(c => c.shard.split('/').length));
+  if (levels.size !== 1) {
+    throw new Error(`shard-cases.json's shards are not all of one depth: ${[...levels].join(', ')}`);
+  }
+  const [before, after, ...others] = layout.eventFile.name.split('{number}');
+  if (after === undefined || others.length > 0) {
+    throw new Error(`layout.json's eventFile.name does not hold {number} once: ${layout.eventFile.name}`);
+  }
+  return {
+    dir,
+    system,
+    shardLevels: [...levels][0],
+    eventFile: new RegExp(`^${escaped(before)}\\d{${layout.eventFile.digits}}${escaped(after)}$`),
+  };
+}
+
+async function directories(path: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const name of await fs.readdir(path)) {
+    const st = await fs.stat(join(path, name)).catch(() => null);
+    if (st?.isDirectory()) out.push(name);
   }
   return out;
 }
 
-async function readEvents(resourceDir: string): Promise<ParsedEvent[]> {
+async function listResourceDirs(eventsRoot: string, layout: Streams): Promise<string[]> {
+  // Each resource's stream is filed under its shard's directories; the system
+  // stream, where the Archivist files the knowledge base's own events, is
+  // skipped. This walks the disk, so it reads a DIRECTORY NAME.
+  let level: string[];
+  try {
+    level = (await directories(eventsRoot)).filter(name => name !== layout.system).map(name => join(eventsRoot, name));
+  } catch {
+    return [];
+  }
+  for (let depth = 1; depth <= layout.shardLevels; depth++) {
+    const next: string[] = [];
+    for (const dir of level) next.push(...(await directories(dir)).map(name => join(dir, name)));
+    level = next;
+  }
+  return level;
+}
+
+async function readEvents(resourceDir: string, layout: Streams): Promise<ParsedEvent[]> {
   const events: ParsedEvent[] = [];
+  // An event file's number has a fixed count of digits, so names sort as numbers do.
   const files = (await fs.readdir(resourceDir))
-    .filter(f => f.startsWith('events-') && f.endsWith('.jsonl'))
+    .filter(f => layout.eventFile.test(f))
     .sort();
   for (const f of files) {
     const content = await fs.readFile(join(resourceDir, f), 'utf-8');
@@ -98,23 +158,24 @@ interface ResourceSummary {
 }
 
 async function main() {
-  const kbRoot = process.argv[2];
+  const [protocol, kbRoot] = process.argv.slice(2);
   const confirm = process.argv.includes('--confirm');
 
-  if (!kbRoot) {
-    console.error('Usage: npx tsx archivist/tools/cleanup-missing-storage-events.ts /path/to/kb [--confirm]');
+  if (!protocol || !kbRoot || kbRoot === '--confirm') {
+    console.error('Usage: npx tsx archivist/tools/cleanup-missing-storage-events.ts <Protocol checkout> /path/to/kb [--confirm]');
     process.exit(1);
   }
 
-  const eventsRoot = join(kbRoot, '.xynolog', 'events');
+  const layout = await streams(protocol);
+  const eventsRoot = join(kbRoot, layout.dir);
   try {
     await fs.access(eventsRoot);
   } catch {
-    console.error(`No .xynolog/events directory at ${eventsRoot}`);
+    console.error(`No ${layout.dir} directory at ${eventsRoot}`);
     process.exit(1);
   }
 
-  const resourceDirs = await listResourceDirs(eventsRoot);
+  const resourceDirs = await listResourceDirs(eventsRoot, layout);
   console.log(`Scanning ${resourceDirs.length} resource event streams under ${eventsRoot}`);
 
   const toDelete: ResourceSummary[] = [];
@@ -126,7 +187,7 @@ async function main() {
   for (const resourceDir of resourceDirs) {
     scanned++;
     const resourceId = resourceDir.split('/').pop()!;
-    const events = await readEvents(resourceDir);
+    const events = await readEvents(resourceDir, layout);
 
     let storageUri: string | null = null;
     let isArchived = false;

@@ -90,8 +90,9 @@ credential.
 
 **Every caller holds `xynolog-service`.** Everything but `/health` requires a bearer token from
 the knowledge base's identity provider carrying the `xynolog-service` role. Each caller gets one
-with its own service account. Every refusal is **401**, with the challenge `Bearer`, or
-`Bearer error="invalid_token"` when a token was presented and refused.
+with its own service account. Every refusal is answered as the `unauthorized` row of
+[archivist/messages.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/messages.ml) states: its status, with its `absent`
+challenge where no token was presented, and its `presented` challenge where one was and was refused.
 
 The principal headers on `POST /resources` are believed because the caller holds the
 `xynolog-service` role: only the stack's own services call this surface, and the gateway is the one
@@ -112,7 +113,8 @@ therefore holds a credential that can write here, and only network access keeps 
 
 **It is the only container that mounts the knowledge base**, pinned by
 `TestExactlyOneContainerMountsTheKB` in the launcher. `/kb` is the working tree (the document's
-`root`): the resources, and the event log under `.xynolog/events/`. The views it derives from the
+`root`): the resources, and the event log, where the `eventStream` and `systemStream` rows of
+[archivist/layout.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/layout.ml) place it. The views it derives from the
 log go to the state volume (the document's `stateHome`), at its top; the Librarian reads what it
 needs of them over the bus. The anchored-text store (`/anchored-text`) holds the text the Smelter
 derives from a PDF, with where each piece of it sits on its page; the Smelter stores each entry
