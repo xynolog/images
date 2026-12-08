@@ -240,8 +240,9 @@ wait counts from the first send, the retry inside it. An answer is never asked
 again, whatever its status, and an upload is never sent again: the uploads
 client retries nothing, and an upload's body is streamed, which cannot be sent
 twice. When a read's second attempt gets no answer either, or its answer does
-not begin in time, a content route answers 503, `Content store unavailable`,
-as it does an upload that got none, and a replay sends the stream a
+not begin in time, a content route answers as the `content-store-unavailable`
+row of [gateway/messages.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/gateway/messages.ml)
+states, as it does an upload that got none, and a replay sends the stream a
 `bus:resume-gap` with reason `query-error` for that scope alone. The service
 account's token is asked of the issuer on another client, which retries
 nothing.

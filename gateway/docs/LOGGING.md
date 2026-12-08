@@ -6,12 +6,13 @@ the same. Its code is `xynolog-observability`'s [logging.rs](../../packages/rust
 
 ## Level and format
 
-- **Level** — `logLevel` in the gateway's configuration document (`error`,
-  `warn`, `info`, `http` or `debug`). The launcher writes it from the selected
+- **Level** — `logLevel` in the gateway's configuration document, one of the
+  levels [gateway_config.ml](https://github.com/xynolog/protocol/blob/main/definitions/schemas/gateway/gateway_config.ml) names. The launcher writes it from the selected
   environment's `logLevel`, `info` when the environment names none.
 - **Format** — `logFormat` in the same document: `json` (one JSON object per
-  line) or `simple` (`<timestamp> [LEVEL] message {fields}`, for reading at a
-  terminal). The launcher writes `json`.
+  line) or `simple` (the `logger` row's `simple` line of
+  [service_telemetry/log_lines.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/log_lines.ml), with the
+  fields after it, for reading at a terminal). The launcher writes `json`.
 
 `XYNOLOG_BUS_LOG` lines (`[bus EMIT] …`) and a fatal error's `[fatal] …` go to
 stderr, so stdout stays one format. A `XYNOLOG_BUS_LOG` line shows the payload
@@ -49,7 +50,8 @@ One line as a request arrives and one as its response leaves:
 { "level": "warn", "message": "Authentication failed: Invalid token", "type": "auth_failed", "reason": "invalid_token", "path": "/api/status", "method": "GET", "error": "…", "requestId": "…" }
 ```
 
-`reason` is `missing_token`, `invalid_token` or `invalid_media_token`. A
+`reason` is one of the values [service_telemetry/telemetry.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml)
+states for `xynolog.gateway.unauthenticated`'s `unauthenticated.reason`. A
 successful authentication is logged at `debug`.
 
 A refused request is three lines: this one between its two request lines,

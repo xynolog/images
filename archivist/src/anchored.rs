@@ -273,14 +273,19 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     const STAMP: &str = "reader-1+engine-1";
+
+    /// How many stores this process's tests have made, so no two share a
+    /// directory, however close in time they are made.
+    static STORES: AtomicU64 = AtomicU64::new(0);
 
     fn stored(entry: Value) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "archivist-anchored-{}-{}",
             std::process::id(),
-            jiff::Timestamp::now().as_nanosecond()
+            STORES.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).expect("a temporary directory");
         anchored_text::state_stamp(&dir, STAMP).expect("stated");

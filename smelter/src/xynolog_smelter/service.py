@@ -10,8 +10,9 @@ everything else is handed what it needs.
 
 Everything it is started with is read before anything is dialled, so a
 service that cannot start says so while an operator is watching it boot: one
-line on stderr that begins `[fatal] `, and status 1. Once it has started,
-everything it writes is its log, on stdout.
+line on stderr, the boot refusal's `line`
+(`service_texts.service_environment_boot_refusals_line`), and status 1. Once it
+has started, everything it writes is its log, on stdout.
 
 It starts in the order `protocol/contract/SMELTER.md` § Boot states: it signs in
 as its account, asks the knowledge base which it is on a stream that names

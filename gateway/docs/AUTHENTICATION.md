@@ -40,8 +40,9 @@ before its body is read, so an unauthenticated request never reaches a parser.
 
 ## What a request goes through
 
-1. **The token** — from the `Authorization` header; none is a 401 with a
-   `WWW-Authenticate: Bearer resource_metadata="…"` challenge and a `hint`
+1. **The token** — from the `Authorization` header; none is a 401 with the
+   `WWW-Authenticate` challenge that `challenges.noCredential` of
+   [gateway/messages.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/gateway/messages.ml) states, and a `hint`
    naming the header.
 2. **Its signature and times** — against the key its `kid` names in the
    issuer's set (see *The issuer's keys*, below), with `iss` equal to the
@@ -56,8 +57,9 @@ before its body is read, so an unauthenticated request never reaches a parser.
    ([protocol/specs/src/identifiers/kinds.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/identifiers/kinds.ml)):
    a token whose claims do not make one names no principal.
 
-Any failure is `401 {"error":"Invalid token"}` with the `invalid_token`
-challenge; the reason goes to the log (`auth_failed`), never to the caller.
+Any failure is answered as the `refused-token` row of gateway/messages.ml
+states, with its `challenges.refused` challenge; the reason goes to the log
+(`auth_failed`), never to the caller.
 
 ## The issuer's keys
 
@@ -122,7 +124,8 @@ access token in hand lapses minutes later.
 ## Debugging
 
 - **Every 401 is logged** at `warn` with `type: "auth_failed"`, a `reason`
-  (`missing_token`, `invalid_token`, `invalid_media_token`) and the verifier's
+  (one of the values [service_telemetry/telemetry.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml)
+  states for `xynolog.gateway.unauthenticated`'s `unauthenticated.reason`) and the verifier's
   error, and counted by that reason in `xynolog.gateway.unauthenticated`;
   `logLevel: debug` also logs each success with the DID it resolved.
 - **`JWT_SECRET` is a ring**: the first key signs, every key verifies, and each
