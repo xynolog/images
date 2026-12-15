@@ -291,11 +291,14 @@ impl Drop for Held {
 }
 
 /// Whether another attempt would get this outcome again: an acceptance, or a
-/// refusal other than 401 and 429. Any other, 5xx included, clears the key.
+/// refusal other than 401, 403 and 429. Any other, 5xx included, clears the
+/// key: a 403 too, since once the principal holds the role, the same emit
+/// under the same key is carried out.
 fn is_final(status: StatusCode) -> bool {
     status.is_success()
         || (status.is_client_error()
             && status != StatusCode::UNAUTHORIZED
+            && status != StatusCode::FORBIDDEN
             && status != StatusCode::TOO_MANY_REQUESTS)
 }
 
@@ -373,7 +376,7 @@ mod tests {
 
     #[test]
     fn an_acceptance_and_a_refusal_another_attempt_would_get_again_are_held() {
-        for status in [200, 202, 400, 403, 404, 409, 413, 422] {
+        for status in [200, 202, 400, 404, 409, 413, 422] {
             assert!(
                 is_final(StatusCode::from_u16(status).expect("a status")),
                 "{status} is held"
@@ -383,7 +386,7 @@ mod tests {
 
     #[test]
     fn a_refusal_another_attempt_may_not_get_clears_the_key() {
-        for status in [401, 429, 500, 502, 503, 504] {
+        for status in [401, 403, 429, 500, 502, 503, 504] {
             assert!(
                 !is_final(StatusCode::from_u16(status).expect("a status")),
                 "{status} clears the key"

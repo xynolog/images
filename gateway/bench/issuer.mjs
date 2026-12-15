@@ -27,7 +27,8 @@ const documents = {
 };
 
 // An agent's account, as the realm grants one: the kind it stamps on every
-// agent's, and xynolog-worker, whose coefficients are unlimited
+// agent's, and xynolog-service, which the bus registry's mayEmit requires of
+// the 8 KiB scenario's `mark:added` and whose coefficients are unlimited
 // (x-xynolog-limits), so the benchmark measures the gateway rather than a
 // principal's bucket. No `name`: the gateway publishes no profile for it.
 const now = Math.floor(Date.now() / 1000);
@@ -37,7 +38,7 @@ const claims = {
   sub: 'service-account-load',
   azp: 'load',
   [declared('kind')]: declared('agent'),
-  [declared('roles')]: [declared('xynolog-worker')],
+  [declared('roles')]: [declared('xynolog-service')],
   iat: now,
   exp: now + 36000,
 };

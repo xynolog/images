@@ -134,6 +134,14 @@ conformance suite's harness. It is done when the whole suite passes on that
 plane. No second broker is planned; the in-process plane is the interface's
 second implementation.
 
+Who may emit a channel is Protocol's: the bus registry's `mayEmit`, which the
+Rust SDK states on each channel's attributes (`CHANNEL_ATTRIBUTES`'s
+`may_emit`). Before an emit's payload is read,
+[routes/bus.rs](../src/routes/bus.rs) refuses it 403 by a principal whose token
+does not carry the channel's role, and 400 on a channel no principal emits
+through the gateway. The gateway's own publishes go to the plane directly and
+are not emits.
+
 Entitlement is gateway policy, above the plane, in the **ledger**
 ([src/ledger.rs](../src/ledger.rs)): an emit on a request claims its
 correlation id for (client, principal) in a table every replica shares, before
@@ -150,7 +158,7 @@ An emit's `Idempotency-Key` is held in `emit_keys`, a table every replica
 shares ([src/emit_keys.rs](../src/emit_keys.rs)), keyed by a hash of the
 principal's DID and the key. Before an emit is carried out its entry is
 created in hand, with a lease of `emitTimeoutMs`; once its outcome is one
-another attempt would get again (a 2xx, or a 4xx other than 401 and 429) the
+another attempt would get again (a 2xx, or a 4xx other than 401, 403 and 429) the
 outcome is held there for `idempotencySeconds`, written only over the attempt's
 own entry in hand, and any other outcome deletes the entry. A repeat with the
 same body, its fields in any order, is answered with the held status and body;

@@ -1,6 +1,7 @@
-//! `POST /bus/emit`: answer a repeat by its key, validate a frame, stamp who
-//! sent it, name a principal on the record when it writes, claim a request's
-//! reply for its client, and publish it on the plane.
+//! `POST /bus/emit`: answer a repeat by its key, admit only an emitter the
+//! channel's `mayEmit` admits, validate a frame, stamp who sent it, name a
+//! principal on the record when it writes, claim a request's reply for its
+//! client, and publish it on the plane.
 
 use crate::app::App;
 use crate::composition::Composition;
@@ -17,11 +18,12 @@ use opentelemetry::trace::SpanKind;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
-use xynolog::channels::{Channel, PrincipalProfile};
+use xynolog::channels::{Channel, MayEmit, PrincipalProfile};
 use xynolog::service_texts::{
     gateway_messages_failures_peer_unavailable, gateway_messages_messages_correlation_claimed,
-    gateway_messages_messages_correlation_without_client, gateway_messages_messages_emit_rate,
-    gateway_messages_messages_invalid_payload, gateway_messages_messages_unanswered_requests,
+    gateway_messages_messages_correlation_without_client, gateway_messages_messages_emit_forbidden,
+    gateway_messages_messages_emit_rate, gateway_messages_messages_invalid_payload,
+    gateway_messages_messages_not_emitted, gateway_messages_messages_unanswered_requests,
     gateway_messages_messages_unknown_channel,
 };
 use xynolog::types::TraceCarrier;
@@ -136,12 +138,13 @@ async fn carry_out(
     // An empty clientId is no clientId.
     let client_id = client_id.filter(|c| !c.is_empty());
 
-    let Some(schema) = spec().channel_schema(&channel) else {
+    let Some(declared) = spec().channel(&channel) else {
         return Err(ApiError::bad_request(
             gateway_messages_messages_unknown_channel(&channel),
         ));
     };
-    if let Some(schema) = schema {
+    admit(principal, &channel, declared.may_emit)?;
+    if let Some(schema) = declared.schema {
         let candidate = Value::Object(payload.clone());
         if let Some(problems) = xynolog_core::spec::problems(schema, &candidate) {
             logging::warn(
@@ -272,6 +275,23 @@ async fn carry_out(
     }
 }
 
+/// Refuses an emit by a principal the channel does not admit, before its
+/// payload is read: 400 on a channel nobody emits through the gateway, 403
+/// by a principal whose token does not carry the channel's role.
+fn admit(principal: &Principal, channel: &str, may_emit: MayEmit) -> Result<(), ApiError> {
+    match may_emit {
+        MayEmit::Anyone => Ok(()),
+        MayEmit::Role(role) if principal.holds(role) => Ok(()),
+        MayEmit::Role(role) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            gateway_messages_messages_emit_forbidden(role, channel),
+        )),
+        MayEmit::Nobody => Err(ApiError::bad_request(
+            gateway_messages_messages_not_emitted(channel),
+        )),
+    }
+}
+
 /// A request nobody subscribes to can never be answered: its operation's
 /// failure is published at once, echoing the request's fields, so the caller
 /// learns in milliseconds that the service that answers it is not connected.
@@ -324,10 +344,12 @@ mod tests {
     use crate::signal::{ClientSubscription, IngestReceipt, SharedTable, Subscription};
     use futures::FutureExt;
     use futures::future::BoxFuture;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
-    use xynolog::identity::person_did;
+    use xynolog::identity::{agent_did, person_did};
+    use xynolog::protocol_data::{BusRegistry, bus_registry, principals_roles};
     use xynolog::types::UserId;
 
     /// The in-process plane, which refuses its next publish as a plane whose
@@ -394,23 +416,19 @@ mod tests {
         }
     }
 
-    /// An emit as `emit` answers it once its body is read, under one key.
+    /// An emit as `emit` answers it once its body is read, under `key`.
     async fn send(
         composition: &Arc<Composition>,
         principal: &Principal,
+        key: &str,
         request: Value,
     ) -> Response {
         let (owner, emitter) = (composition.clone(), principal.clone());
         composition
             .keys
-            .answer(
-                &principal.did,
-                "key-1",
-                request,
-                move |request| async move {
-                    carry_out(&owner, &emitter, request, opentelemetry::Context::new()).await
-                },
-            )
+            .answer(&principal.did, key, request, move |request| async move {
+                carry_out(&owner, &emitter, request, opentelemetry::Context::new()).await
+            })
             .await
     }
 
@@ -437,22 +455,15 @@ mod tests {
             })
             .await
             .expect("subscribed");
-        let principal = Principal {
-            did: UserId::new(person_did("example.org", "alice")).expect("a person's DID"),
-            email: None,
-            name: None,
-            image: None,
-            domain: "example.org".to_owned(),
-            roles: None,
-        };
+        let principal = holding(person_did(DOMAIN, "alice"), &[]);
         let request = json!({ "channel": channel, "payload": {}, "correlationId": "c-1", "clientId": "client-1" });
 
         plane.refuse.store(true, Ordering::SeqCst);
-        let refused = send(&composition, &principal, request.clone()).await;
+        let refused = send(&composition, &principal, "key-1", request.clone()).await;
         assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(heard.lock().expect("not poisoned").is_empty());
 
-        let accepted = send(&composition, &principal, request).await;
+        let accepted = send(&composition, &principal, "key-1", request).await;
         assert_eq!(
             accepted.status(),
             StatusCode::ACCEPTED,
@@ -461,6 +472,233 @@ mod tests {
         assert_eq!(
             *heard.lock().expect("not poisoned"),
             vec![Some("c-1".to_owned())]
+        );
+    }
+
+    const DOMAIN: &str = "example.org";
+
+    /// A principal of `did` whose token carries `roles`: none is a token with
+    /// no `roles` claim, as `roles_of` reads one.
+    fn holding(did: String, roles: &[String]) -> Principal {
+        Principal {
+            did: UserId::new(did).expect("a DID"),
+            email: None,
+            name: None,
+            image: None,
+            domain: DOMAIN.to_owned(),
+            roles: (!roles.is_empty()).then(|| roles.to_vec()),
+        }
+    }
+
+    /// Protocol's printed tree, which `make test-rust` lays over images' `protocol/`.
+    fn protocol() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../protocol")
+    }
+
+    fn registry() -> BusRegistry {
+        bus_registry(&protocol()).expect("bus/registry.json is read as its type")
+    }
+
+    /// Who may emit a channel through `POST /bus/emit`, as the registry's
+    /// table states it: read apart from the SDK's `MayEmit`, which the
+    /// gateway reads.
+    enum Stated {
+        Anyone,
+        Role(String),
+        Nobody,
+    }
+
+    /// Every channel, with who may emit it as the registry's `mayEmit` says:
+    /// each channel its lists name, each operation's result and failure (the
+    /// role `mayEmit.replies` names), and each in-process channel (nobody).
+    fn decided(registry: &BusRegistry) -> Vec<(String, Stated)> {
+        let may_emit = &registry.may_emit;
+        let mut decided: Vec<(String, Stated)> = Vec::new();
+        decided.extend(may_emit.anyone.iter().map(|c| (c.clone(), Stated::Anyone)));
+        for listed in &may_emit.roles {
+            decided.extend(
+                listed
+                    .channels
+                    .iter()
+                    .map(|c| (c.clone(), Stated::Role(listed.role.clone()))),
+            );
+        }
+        decided.extend(may_emit.nobody.iter().map(|c| (c.clone(), Stated::Nobody)));
+        for operation in &registry.operations {
+            for reply in [&operation.result, &operation.failure] {
+                decided.push((reply.clone(), Stated::Role(may_emit.replies.clone())));
+            }
+        }
+        decided.extend(
+            registry
+                .in_process
+                .channels
+                .iter()
+                .map(|c| (c.clone(), Stated::Nobody)),
+        );
+        decided
+    }
+
+    async fn answered(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("the answer's body is read");
+        (
+            status,
+            serde_json::from_slice(&body).expect("the answer is JSON"),
+        )
+    }
+
+    /// `principal`'s emit of an empty payload on `channel`, under a key of its
+    /// own. Who may emit is decided before the payload is read, so a channel
+    /// that admits its emitter publishes it or refuses the payload.
+    async fn emit_on(
+        composition: &Arc<Composition>,
+        principal: &Principal,
+        channel: &str,
+    ) -> (StatusCode, Value) {
+        let key = uuid::Uuid::new_v4().to_string();
+        let request = json!({ "channel": channel, "payload": {} });
+        answered(send(composition, principal, &key, request).await).await
+    }
+
+    /// Not refused for who sent it: published, or refused for its payload.
+    fn admitted(what: &str, channel: &str, (status, body): &(StatusCode, Value)) {
+        let payload_refused = gateway_messages_messages_invalid_payload(channel, "");
+        let for_its_payload = *status == StatusCode::BAD_REQUEST
+            && body["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with(&payload_refused));
+        assert!(
+            *status == StatusCode::ACCEPTED || for_its_payload,
+            "{what}: refused for who sent it: {status} {body}"
+        );
+    }
+
+    fn forbidden(what: &str, channel: &str, role: &str, (status, body): &(StatusCode, Value)) {
+        assert_eq!(*status, StatusCode::FORBIDDEN, "{what}: {body}");
+        assert_eq!(
+            body["error"],
+            json!(gateway_messages_messages_emit_forbidden(role, channel)),
+            "{what}"
+        );
+    }
+
+    fn not_emitted(what: &str, channel: &str, (status, body): &(StatusCode, Value)) {
+        assert_eq!(*status, StatusCode::BAD_REQUEST, "{what}: {body}");
+        assert_eq!(
+            body["error"],
+            json!(gateway_messages_messages_not_emitted(channel)),
+            "{what}"
+        );
+    }
+
+    /// RBAC.md § Who may emit a channel: an emit by a principal its channel
+    /// does not admit is refused before its payload is read, 403 without the
+    /// channel's role and 400 on a channel nobody may emit; a principal the
+    /// channel admits is not refused for who it is.
+    #[tokio::test]
+    async fn an_emit_is_refused_by_a_principal_its_channel_does_not_admit() {
+        let composition = Arc::new(
+            compose(Arc::new(InProcessPlane::new()))
+                .await
+                .expect("the plane composes"),
+        );
+        let every_role: Vec<String> = principals_roles(&protocol())
+            .expect("principals/roles.json is read as its type")
+            .roles
+            .into_iter()
+            .map(|r| r.role)
+            .collect();
+        let person = holding(person_did(DOMAIN, "emitter"), &[]);
+        let unroled = holding(agent_did(DOMAIN, "holds-no-role"), &[]);
+        let every = holding(agent_did(DOMAIN, "holds-every-role"), &every_role);
+        let decided = decided(&registry());
+        assert!(
+            !decided.is_empty(),
+            "bus/registry.json's mayEmit decides no channel"
+        );
+        for (channel, stated) in decided {
+            match stated {
+                Stated::Anyone => admitted(
+                    &format!("{channel}, by a person"),
+                    &channel,
+                    &emit_on(&composition, &person, &channel).await,
+                ),
+                Stated::Role(role) => {
+                    forbidden(
+                        &format!("{channel}, by a person"),
+                        &channel,
+                        &role,
+                        &emit_on(&composition, &person, &channel).await,
+                    );
+                    forbidden(
+                        &format!("{channel}, by an agent holding no role"),
+                        &channel,
+                        &role,
+                        &emit_on(&composition, &unroled, &channel).await,
+                    );
+                    let holder = holding(
+                        agent_did(DOMAIN, &format!("holds-{role}")),
+                        std::slice::from_ref(&role),
+                    );
+                    admitted(
+                        &format!("{channel}, by an agent holding {role}"),
+                        &channel,
+                        &emit_on(&composition, &holder, &channel).await,
+                    );
+                }
+                Stated::Nobody => {
+                    not_emitted(
+                        &format!("{channel}, by a person"),
+                        &channel,
+                        &emit_on(&composition, &person, &channel).await,
+                    );
+                    not_emitted(
+                        &format!("{channel}, by an agent holding every role"),
+                        &channel,
+                        &emit_on(&composition, &every, &channel).await,
+                    );
+                }
+            }
+        }
+    }
+
+    /// RBAC.md § Who may emit a channel: a 403 holds no `Idempotency-Key`, so
+    /// once its principal holds the role, the same emit under the same key is
+    /// carried out afresh, not refused again for who sent it.
+    #[tokio::test]
+    async fn a_403_holds_no_key() {
+        let composition = Arc::new(
+            compose(Arc::new(InProcessPlane::new()))
+                .await
+                .expect("the plane composes"),
+        );
+        let (role, channel) = registry()
+            .may_emit
+            .roles
+            .into_iter()
+            .find_map(|listed| {
+                let channel = listed.channels.into_iter().next()?;
+                Some((listed.role, channel))
+            })
+            .expect("bus/registry.json's mayEmit names no role with a channel");
+        let request = json!({ "channel": channel, "payload": {} });
+        let did = agent_did(DOMAIN, "granted-later");
+
+        let before = holding(did.clone(), &[]);
+        forbidden(
+            "the emit before the grant",
+            &channel,
+            &role,
+            &answered(send(&composition, &before, "key-1", request.clone()).await).await,
+        );
+        let after = holding(did, std::slice::from_ref(&role));
+        admitted(
+            "the same emit under the same key, after the grant",
+            &channel,
+            &answered(send(&composition, &after, "key-1", request).await).await,
         );
     }
 }
