@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use xynolog::channels::CHANNEL_ATTRIBUTES;
+use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::read_as;
 use xynolog::transport::Frame;
 use xynolog::types::{
@@ -88,10 +88,8 @@ pub fn log_of(event: &StoredEventResponse) -> &str {
 /// that carries none, and the fault of one on such a channel that carries no
 /// stored event.
 pub fn recorded(frame: &Frame) -> Option<Result<StoredEventResponse, String>> {
-    let channel = frame.bus_frame.channel.as_str();
-    CHANNEL_ATTRIBUTES
-        .iter()
-        .any(|(named, attributes)| *named == channel && attributes.recorded)
+    PERSISTED_EVENT_TYPES
+        .contains(&frame.bus_frame.channel.as_str())
         .then(|| read_as(serde_json::Value::Object(frame.bus_frame.payload.clone())))
 }
 

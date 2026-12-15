@@ -8,15 +8,15 @@
 //! it too (shared/python/service/tests/test_follow_cases.py).
 //!
 //! Every type the table names is first shown to be an event of the record,
-//! by the SDK's attributes of its channels, and every log and place it names
-//! to be one its record has. A case that names what no record holds shows
-//! nothing of what a follower does.
+//! by the SDK's list of them (`PERSISTED_EVENT_TYPES`), and every log and
+//! place it names to be one its record has. A case that names what no record
+//! holds shows nothing of what a follower does.
 
 use futures::FutureExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use xynolog::channels::CHANNEL_ATTRIBUTES;
+use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::protocol_data::{
     FollowerFollowCases, FollowerFollowCasesCasesItem, FollowerFollowCasesFold,
     FollowerFollowCasesFollowsItem, FollowerFollowCasesHow, FollowerFollowCasesStepsItem,
@@ -49,13 +49,9 @@ fn sequence(stated: i64) -> u64 {
     u64::try_from(stated).expect("the table states no sequence below zero")
 }
 
-/// The events of the record, by the SDK's attributes of their channels.
+/// The events of the record, by the SDK's list of them.
 fn recorded() -> BTreeSet<&'static str> {
-    CHANNEL_ATTRIBUTES
-        .iter()
-        .filter(|(_, attributes)| attributes.recorded)
-        .map(|(channel, _)| *channel)
-        .collect()
+    PERSISTED_EVENT_TYPES.iter().copied().collect()
 }
 
 /// What a case says a follower follows, as the follower names it.
