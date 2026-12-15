@@ -1,0 +1,18 @@
+[package]
+name = "xynolog-smelter"
+workspace = "../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The Xynolog Smelter: it indexes the knowledge base's text and derives its anchored text, as protocol/contract/SMELTER.md states it. The binary: it reads its configuration, makes its drivers and serves its health."
+
+[[bin]]
+name = "xynolog-smelter"
+path = "src/main.rs"
+
+[dependencies]
+xynolog-smelter-follow.workspace = true
+xynolog-smelter-pdfium.workspace = true
+xynolog-smelter-tesseract.workspace = true
+# Every vendor's driver: an image serves whichever its configuration names.
+xynolog-vectors-drivers = { workspace = true, features = ["qdrant", "ollama", "voyage"] }

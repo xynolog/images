@@ -17,7 +17,9 @@ members = [
     "../../dispatcher/handlers",
     "../../dispatcher/jetstream",
     "../../gateway",
+    "../../smelter",
     "../../smelter/extraction",
+    "../../smelter/follow",
     "../../smelter/pdfium",
     "../../smelter/tesseract",
 ]
@@ -35,10 +37,12 @@ xynolog-http-service = { path = "http-service" }
 xynolog-http-transport = "=0.8.4-dev.20261215125524.gfeff6e0"
 xynolog-observability = { path = "observability" }
 xynolog-smelter-extraction = { path = "../../smelter/extraction" }
+xynolog-smelter-follow = { path = "../../smelter/follow" }
 xynolog-smelter-pdfium = { path = "../../smelter/pdfium" }
 xynolog-smelter-tesseract = { path = "../../smelter/tesseract" }
 xynolog-telemetry = "=0.8.4-dev.20261215125524.gfeff6e0"
 xynolog-vectors = { path = "vectors" }
+xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

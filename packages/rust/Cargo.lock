@@ -3457,12 +3457,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-smelter"
+version = "0.0.0"
+dependencies = [
+ "xynolog-smelter-follow",
+ "xynolog-smelter-pdfium",
+ "xynolog-smelter-tesseract",
+ "xynolog-vectors-drivers",
+]
+
+[[package]]
 name = "xynolog-smelter-extraction"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide",
  "tokio",
  "xynolog",
+]
+
+[[package]]
+name = "xynolog-smelter-follow"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "xynolog",
+ "xynolog-vectors",
 ]
 
 [[package]]

@@ -50,8 +50,12 @@ COPY dispatcher/handlers/Cargo.toml dispatcher/handlers/
 COPY dispatcher/handlers/src dispatcher/handlers/src
 COPY dispatcher/jetstream/Cargo.toml dispatcher/jetstream/
 COPY dispatcher/jetstream/src dispatcher/jetstream/src
+COPY smelter/Cargo.toml smelter/
+COPY smelter/src smelter/src
 COPY smelter/extraction/Cargo.toml smelter/extraction/
 COPY smelter/extraction/src smelter/extraction/src
+COPY smelter/follow/Cargo.toml smelter/follow/
+COPY smelter/follow/src smelter/follow/src
 COPY smelter/pdfium/Cargo.toml smelter/pdfium/
 COPY smelter/pdfium/src smelter/pdfium/src
 COPY smelter/tesseract/Cargo.toml smelter/tesseract/

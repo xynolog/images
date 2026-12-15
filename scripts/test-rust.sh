@@ -41,7 +41,7 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target" "$cache/target-alpine" "$cache/pdfium"
 
 # The crates tested only in the second container.
-drivers=(xynolog-smelter-pdfium xynolog-smelter-tesseract)
+drivers=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract)
 
 status=0
 "$RT" run --rm --memory 6g \
