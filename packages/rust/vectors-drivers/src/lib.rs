@@ -20,5 +20,7 @@ pub mod mock;
 pub mod ollama;
 #[cfg(feature = "qdrant")]
 pub mod qdrant;
+#[cfg(any(feature = "ollama", feature = "voyage"))]
+mod requests;
 #[cfg(feature = "voyage")]
 pub mod voyage;

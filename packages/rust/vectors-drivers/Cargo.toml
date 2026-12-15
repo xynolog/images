@@ -11,8 +11,8 @@ description = "The implementations of xynolog-vectors' traits: the index in memo
 [features]
 default = ["qdrant", "ollama", "voyage"]
 qdrant = ["dep:futures", "dep:reqwest", "dep:ring", "dep:serde"]
-ollama = ["dep:futures", "dep:reqwest", "dep:serde"]
-voyage = ["dep:futures", "dep:reqwest", "dep:serde"]
+ollama = ["dep:futures", "dep:reqwest"]
+voyage = ["dep:futures", "dep:reqwest"]
 
 [dependencies]
 futures = { workspace = true, optional = true }

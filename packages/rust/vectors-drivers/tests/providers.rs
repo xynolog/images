@@ -71,11 +71,12 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 }
 
-/// A clock moved by hand, 250 times real time. Every case that waits out a
-/// request's time or a busy provider's wait runs on it: real requests to
-/// the stand-in, and a clock that does not run ahead of them to the next
+/// A clock moved by hand, about ten times real time. Every case that waits
+/// out a request's time or a busy provider's wait runs on it: real requests
+/// to the stand-in, and a clock that does not run ahead of them to the next
 /// deadline while they are on their way, which a paused clock left to
-/// itself does whenever the runtime waits on a socket.
+/// itself does whenever the runtime waits on a socket. Slow enough that a
+/// request's way there and back costs a few hundredths of a second of it.
 struct Quick(tokio::task::JoinHandle<()>);
 
 impl Quick {
@@ -86,7 +87,7 @@ impl Quick {
                 tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(1)))
                     .await
                     .expect("a millisecond passes");
-                tokio::time::advance(Duration::from_millis(250)).await;
+                tokio::time::advance(Duration::from_millis(10)).await;
             }
         }))
     }
