@@ -25,6 +25,10 @@ xynolog.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]
+# The stand-in Qdrant and providers the offline tests ask.
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
 futures.workspace = true
+# What a binary that links these drivers installs, so that reqwest has a TLS provider.
+rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "rt"] }

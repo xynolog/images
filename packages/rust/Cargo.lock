@@ -147,6 +147,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "serde_core",
+ "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
  "sync_wrapper",
@@ -3390,10 +3391,12 @@ dependencies = [
 name = "xynolog-vectors-drivers"
 version = "0.0.0"
 dependencies = [
+ "axum",
  "futures",
  "indexmap",
  "reqwest",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",
