@@ -17,3 +17,8 @@ drivers.
 | `payload` | What a point is: the key and the Qdrant id it is kept under, the payload it carries, and the stamp and the search result read back from one. Protocol's `vectors/payload-cases.json` states each, and `tests/payload_cases.rs` runs every case. |
 | `merge` | The results of several searches as one, the best of each resource. |
 | `embedding` | `EmbeddingProvider`, what a text is for, a provider's failure, and how a provider is asked: Protocol's `embedding/requests.json`, read through the SDK as `policy()`. `resolve_dimensions` asks a provider that may not be ready yet how wide its vectors are, as often as the table's `startAgain`. |
+
+The waits of a start, which no table of Protocol owns, are held to its
+Python twin's, [`shared/python/vectors`](../../../shared/python/vectors/README.md),
+by a census (`src/python_census.rs`) that reads them from the Python
+source. It goes when the Python twin does.

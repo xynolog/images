@@ -36,6 +36,13 @@ through one place that reads it.
   each kind whose feature is off. CI also runs the tests with no vendor
   feature on.
 
+The values the drivers restate from their Python twin,
+[`shared/python/vectors`](../../../shared/python/vectors/README.md), which no table
+of Protocol owns (the Qdrant store's times, pages, searches at once and
+what it says with a write, and the providers' probe and time to connect),
+are held to the twin's by a census (`src/python_census.rs`) that reads
+them from the Python source. It goes when the Python twin does.
+
 The Qdrant store's live leg is run by hand against a real Qdrant, one run
 with an API key and its JWT access control on. It deletes every collection
 of that Qdrant:
