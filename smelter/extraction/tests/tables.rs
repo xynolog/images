@@ -270,6 +270,24 @@ fn a_page_with_no_word_is_no_grid() {
 }
 
 #[test]
+fn a_cells_white_space_is_unicodes_property_which_takes_no_information_separator() {
+    // A no-break space is taken from a cell's end; U+001F, which Python's `strip` takes too, is
+    // kept.
+    let runs = [
+        word_at("\u{1f}Arm\u{a0}", 72.0, 700.0),
+        word_at("Dose", 200.0, 700.0),
+        word_at("A", 72.0, 680.0),
+        word_at("5mg", 200.0, 680.0),
+        word_at("B", 72.0, 660.0),
+        word_at("7mg", 200.0, 660.0),
+    ];
+    assert_eq!(
+        grid_texts(&runs),
+        [["\u{1f}Arm", "Dose"], ["A", "5mg"], ["B", "7mg"]]
+    );
+}
+
+#[test]
 fn each_cell_is_read_at_its_words_offsets_after_characters_outside_the_basic_plane() {
     let text = "\u{1f600} Arm Dose\n\u{1d538}x 5mg\nB 7mg\n";
 

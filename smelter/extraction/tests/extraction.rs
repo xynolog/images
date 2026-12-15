@@ -599,6 +599,16 @@ async fn the_texts_of_one_pages_images_are_a_line_feed_apart_and_two_pages_an_em
 }
 
 #[tokio::test]
+async fn a_scan_whose_only_word_is_an_information_separator_is_read_and_not_declined() {
+    // U+001C is no white space, so the engine read a word. Python's `strip` took it, and declined
+    // the document as no-text-layer.
+    let out = extracted(scanned(vec![scan(1)]), &[(1, read_of(&["\u{1c}"]))]).await;
+    assert_eq!(out.text, "\u{1c}");
+    assert_eq!(out.pdf_class, Some(PdfClass::B));
+    assert_eq!(quoted(&out), ["\u{1c}"]);
+}
+
+#[tokio::test]
 async fn how_sure_the_engine_was_is_summed_up_over_every_word_it_read() {
     let out = extracted(
         scanned(vec![scan(1)]),
