@@ -9,23 +9,29 @@
 
 /// How many code points a text is.
 pub fn code_points(text: &str) -> u64 {
-    text.len() as u64
+    text.chars().count() as u64
 }
 
 /// A text, read at its offsets.
 pub struct Offsets<'t> {
     text: &'t str,
+    /// The index each code point of the text starts at, and after them the
+    /// text's length in bytes: the index of each offset, in the offsets' order.
+    starts: Vec<usize>,
 }
 
 impl<'t> Offsets<'t> {
+    /// The text's offsets, worked out once and read as often as it has words.
     pub fn of(text: &'t str) -> Offsets<'t> {
-        Offsets { text }
+        let mut starts: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
+        starts.push(text.len());
+        Offsets { text, starts }
     }
 
     /// The text from one offset up to another. `None` unless they are two
     /// offsets of the text, the first no greater than the second.
     pub fn between(&self, start: u64, end: u64) -> Option<&'t str> {
-        self.text
-            .get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)
+        let index = |offset: u64| self.starts.get(usize::try_from(offset).ok()?).copied();
+        self.text.get(index(start)?..index(end)?)
     }
 }
