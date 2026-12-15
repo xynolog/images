@@ -14,6 +14,7 @@ members = [
     "../../dispatcher/handlers",
     "../../dispatcher/jetstream",
     "../../gateway",
+    "../../smelter/extraction",
 ]
 
 # Every crate a member uses, by version, once: a member names the ones it uses
@@ -40,6 +41,7 @@ hyper-util = "0.1.21"
 jiff = { version = "1.0.1", default-features = false }
 jsonschema = { version = "0.60.0", default-features = false }
 jsonwebtoken = { version = "12.0.0", default-features = false }
+miniz_oxide = "0.9.1"
 opentelemetry = { version = "0.33.0", default-features = false }
 opentelemetry_sdk = { version = "0.33.0", default-features = false }
 opentelemetry-otlp = { version = "0.33.0", default-features = false }
