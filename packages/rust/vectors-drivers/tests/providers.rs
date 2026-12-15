@@ -13,7 +13,7 @@
 #![cfg(all(feature = "ollama", feature = "voyage"))]
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -831,12 +831,14 @@ async fn a_request_keeps_its_turn_while_it_waits_to_ask_a_busy_provider_again() 
     for vendor in BOTH {
         let (size, at_once) = vendor.policy();
         let status = busy_statuses()[0];
-        let played = Played::start(vendor, move |asked, before| {
-            match (first(&asked.texts), before) {
-                (0, 0) => Reply::Refuse(status, "busy", Duration::ZERO),
-                (0, _) => Reply::Echo(Duration::ZERO),
-                _ => Reply::Hold,
+        // The first texts are refused once, whichever of the requests made at once arrives first.
+        let refused = AtomicBool::new(false);
+        let played = Played::start(vendor, move |asked, _| match first(&asked.texts) {
+            0 if !refused.swap(true, Ordering::SeqCst) => {
+                Reply::Refuse(status, "busy", Duration::ZERO)
             }
+            0 => Reply::Echo(Duration::ZERO),
+            _ => Reply::Hold,
         })
         .await;
         let driver = played.driver();
