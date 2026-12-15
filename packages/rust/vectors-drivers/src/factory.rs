@@ -92,8 +92,29 @@ pub async fn create_vector_store(
     token: Option<&str>,
     dimensions: Dimensions,
 ) -> Result<VectorStoreDriver, FactoryError> {
-    let _ = dimensions;
-    todo!("{config:?} {kb} {token:?}")
+    match config {
+        VectorsConfig::MemoryVectorsConfig(_) => {
+            Ok(VectorStoreDriver::Memory(MemoryVectorStore::new()))
+        }
+        #[cfg(feature = "qdrant")]
+        VectorsConfig::QdrantVectorsConfig(qdrant) => {
+            let token = token
+                .filter(|token| !token.is_empty())
+                .ok_or(FactoryError::Missing(
+                    "a token is required for the qdrant store",
+                ))?;
+            let store =
+                QdrantVectorStore::connect(&qdrant.host, qdrant.port, kb, token, dimensions)
+                    .await
+                    .map_err(FactoryError::Store)?;
+            Ok(VectorStoreDriver::Qdrant(store))
+        }
+        #[cfg(not(feature = "qdrant"))]
+        VectorsConfig::QdrantVectorsConfig(_) => {
+            let _ = (kb, token, dimensions);
+            Err(FactoryError::FeatureOff("qdrant"))
+        }
+    }
 }
 
 /// The provider `config` names, for the model it names. Nothing is asked of
@@ -103,7 +124,33 @@ pub fn create_embedding_provider(
     config: &EmbeddingConfig,
     api_key: Option<&str>,
 ) -> Result<EmbeddingDriver, FactoryError> {
-    todo!("{config:?} {api_key:?}")
+    match config {
+        #[cfg(feature = "ollama")]
+        EmbeddingConfig::OllamaEmbeddingConfig(ollama) => {
+            let provider = OllamaEmbeddingProvider::new(&ollama.model, &ollama.base_url)
+                .map_err(FactoryError::Embedding)?;
+            Ok(EmbeddingDriver::Ollama(provider))
+        }
+        #[cfg(not(feature = "ollama"))]
+        EmbeddingConfig::OllamaEmbeddingConfig(_) => Err(FactoryError::FeatureOff("ollama")),
+        #[cfg(feature = "voyage")]
+        EmbeddingConfig::VoyageEmbeddingConfig(voyage) => {
+            let api_key =
+                api_key
+                    .filter(|api_key| !api_key.is_empty())
+                    .ok_or(FactoryError::Missing(
+                        "an API key is required for the voyage provider",
+                    ))?;
+            let provider = VoyageEmbeddingProvider::new(&voyage.model, &voyage.endpoint, api_key)
+                .map_err(FactoryError::Embedding)?;
+            Ok(EmbeddingDriver::Voyage(provider))
+        }
+        #[cfg(not(feature = "voyage"))]
+        EmbeddingConfig::VoyageEmbeddingConfig(_) => {
+            let _ = api_key;
+            Err(FactoryError::FeatureOff("voyage"))
+        }
+    }
 }
 
 /// Ask whichever store it is.
