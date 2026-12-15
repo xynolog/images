@@ -82,17 +82,28 @@ const DECLINED: Kind = Kind {
 /// How long a request may take. A write is answered only once Qdrant has
 /// applied it, and the longest of them, indexing a payload member of a
 /// collection that already holds points, reads every one of them first.
-const ANSWER_WITHIN: Duration = Duration::from_secs(300);
-const REACH_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(300);
+pub(crate) const REACH_WITHIN: Duration = Duration::from_secs(10);
+
+/// The vector of every point of the declined. It says nothing: Qdrant keeps
+/// a point by a vector, and nothing searches these.
+pub(crate) const NOTHING: [f64; 1] = [0.0];
+
+/// Said with every write: Qdrant answers once the change is made, and not before.
+pub(crate) const WAIT: &str = "wait=true";
+
+/// The status Qdrant answers when asked what a collection is that it does
+/// not have, or asked to read one.
+pub(crate) const NOT_THERE: StatusCode = StatusCode::NOT_FOUND;
 
 /// How many chunks of a resource ask at once for the resources nearest
 /// them: each is a request of its own.
-const ALIKE_AT_ONCE: usize = 8;
+pub(crate) const ALIKE_AT_ONCE: usize = 8;
 
 /// How many points one page of a scroll asks for: of payloads, and of
 /// vectors, which are the larger.
-const PAYLOAD_PAGE: usize = 1000;
-const VECTOR_PAGE: usize = 256;
+pub(crate) const PAYLOAD_PAGE: usize = 1000;
+pub(crate) const VECTOR_PAGE: usize = 256;
 
 /// The names of one knowledge base's three collections.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,7 +310,7 @@ fn remembered(resource_id: &ResourceId, declined: &Declined) -> Value {
     payload.insert("contentChecksum".into(), json!(declined.content_checksum));
     payload.insert("mediaType".into(), json!(declined.media_type));
     payload.insert("reason".into(), json!(declined.reason));
-    point(resource_id.as_str(), &[0.0], payload)
+    point(resource_id.as_str(), &NOTHING, payload)
 }
 
 /// The resource a point of the declined is of, and what it remembers of
@@ -418,8 +429,11 @@ impl QdrantVectorStore {
         body: Option<&Value>,
         wait: bool,
     ) -> Result<(StatusCode, String), StoreError> {
-        // Said with every write: Qdrant answers once the change is made, and not before.
-        let applied = if wait { "?wait=true" } else { "" };
+        let applied = if wait {
+            format!("?{WAIT}")
+        } else {
+            String::new()
+        };
         let mut request = self
             .client
             .request(method.clone(), format!("{}{path}{applied}", self.origin));
@@ -468,9 +482,10 @@ impl QdrantVectorStore {
     /// the failure says so: no store has made it yet.
     async fn read(&self, path: &str, body: &Value) -> Result<Value, StoreError> {
         let (status, text) = self.ask(Method::POST, path, Some(body), false).await?;
-        if status == StatusCode::NOT_FOUND {
+        if status == NOT_THERE {
             return Err(StoreError::CollectionAbsent(format!(
-                "Qdrant has no such collection (it answered 404 to POST {path}): no store has made it yet"
+                "Qdrant has no such collection (it answered {} to POST {path}): no store has made it yet",
+                status.as_u16()
             )));
         }
         Self::result(&Method::POST, path, status, &text)
@@ -494,7 +509,7 @@ impl QdrantVectorStore {
     async fn there(&self, collection: &Collection) -> Result<bool, StoreError> {
         let path = collection.at("");
         let (status, text) = self.ask(Method::GET, &path, None, false).await?;
-        if status == StatusCode::NOT_FOUND {
+        if status == NOT_THERE {
             return Ok(false);
         }
         Self::result(&Method::GET, &path, status, &text)?;
@@ -580,9 +595,10 @@ impl QdrantVectorStore {
     ) -> Result<Option<BTreeMap<String, Value>>, StoreError> {
         let path = collection.at("");
         let (status, text) = self.ask(Method::GET, &path, None, false).await?;
-        if status == StatusCode::NOT_FOUND {
+        if status == NOT_THERE {
             return Err(StoreError::CollectionAbsent(format!(
-                "Qdrant has no such collection (it answered 404 to GET {path}): no store has made it yet"
+                "Qdrant has no such collection (it answered {} to GET {path}): no store has made it yet",
+                status.as_u16()
             )));
         }
         let answered = Self::result(&Method::GET, &path, status, &text)?;

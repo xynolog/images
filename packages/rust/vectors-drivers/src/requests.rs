@@ -22,14 +22,14 @@ use tokio::time::Instant;
 use xynolog_vectors::embedding::{EmbeddingError, ProviderError, SliceRef, TextKind, policy};
 
 /// The text a provider is asked to embed when its vectors are measured.
-const PROBE: &str = "dimension probe";
+pub(crate) const PROBE: &str = "dimension probe";
 
 /// How long making the connection for one request may take: less than a
 /// request's whole time, so that a provider that cannot be reached is known
 /// for that before the time runs out. A provider that was not reached is
 /// asked again when a service starts, and one that was reached and did not
 /// answer is not.
-const REACH_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const REACH_WITHIN: Duration = Duration::from_secs(10);
 
 /// One provider's call: the vector of each of these texts, in their order,
 /// told what the texts are for. Its failure names the provider and the

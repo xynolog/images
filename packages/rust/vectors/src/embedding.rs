@@ -163,6 +163,16 @@ const FIRST_WAIT_MS: u64 = 1_000;
 /// The longest a start waits between two attempts.
 const LONGEST_WAIT_MS: u64 = 15_000;
 
+/// The attempts and the waits of a start: the table's `startAgain` attempts,
+/// with waits from `FIRST_WAIT_MS` up to `LONGEST_WAIT_MS`.
+pub(crate) fn start_budget() -> RetryBudget {
+    RetryBudget {
+        attempts: policy().start_again,
+        initial_delay_ms: FIRST_WAIT_MS,
+        max_delay_ms: LONGEST_WAIT_MS,
+    }
+}
+
 /// What `dimensions` answers, asked of a provider that may not be ready yet.
 ///
 /// A provider is not ready when it answers 404, which is taken to mean its
@@ -176,11 +186,7 @@ const LONGEST_WAIT_MS: u64 = 15_000;
 /// it is. Attempts spent on a 404 answer `ModelUnavailable`, which names
 /// both things a 404 can mean.
 pub async fn resolve_dimensions(dimensions: &Dimensions) -> Result<usize, EmbeddingError> {
-    let budget = RetryBudget {
-        attempts: policy().start_again,
-        initial_delay_ms: FIRST_WAIT_MS,
-        max_delay_ms: LONGEST_WAIT_MS,
-    };
+    let budget = start_budget();
     let answered = retry_with_backoff(&budget, None, || dimensions(), not_ready, |_| None).await;
     match answered {
         Err(EmbeddingError::Provider(last)) if last.status == Some(404) => {
