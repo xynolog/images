@@ -1,0 +1,15 @@
+{
+  "$comment": "The PDFium the Smelter's reader is linked against: bblanchon/pdfium-binaries' musl build of chromium/<build>, one archive for each architecture the images are built for, fetched from https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F<build>/<archive> and held to its sha256. `api` is pdfium-render's feature for the PDFium API this build has: the newest pdfium_<n> with no n above the build, which check-pdfium-api.sh holds Cargo.toml to. A bump of the build is a change to what the Smelter reads, and tests/python_reader.rs fails on any text it changes.",
+  "build": 8076,
+  "api": "pdfium_7881",
+  "archives": {
+    "amd64": {
+      "name": "pdfium-linux-musl-x64.tgz",
+      "sha256": "312d2a7d66aecbf3b8f5965af6aa458cc433a35190f4a1ec69b5560683ca91b4"
+    },
+    "arm64": {
+      "name": "pdfium-linux-musl-arm64.tgz",
+      "sha256": "8a87d594a6c3d3c9bc04fabbe2c5809e344eb49f21ba1c59e2cbfd6a41bd3db1"
+    }
+  }
+}

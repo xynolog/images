@@ -1,0 +1,19 @@
+[package]
+name = "xynolog-smelter-tesseract"
+workspace = "../../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The Smelter's OCR engine: the `tesseract` program, run once for each image. The only Smelter crate that starts a process. No unsafe code, and no library of Tesseract's is linked."
+
+[dependencies]
+# The digest of the language data, which the stamp names.
+sha2.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "rt"] }
+xynolog-smelter-extraction.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "sync"] }
+xynolog.workspace = true
+# The legible scan's image, decoded as the Smelter decodes it.
+xynolog-smelter-pdfium.workspace = true
