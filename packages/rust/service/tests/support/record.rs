@@ -1,5 +1,4 @@
-//! What the tests of the follower share: the record's events, and a
-//! directory of a test's own for its cursors.
+//! The record's events, and a directory of a test's own for its cursors.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

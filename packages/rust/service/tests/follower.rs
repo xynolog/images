@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
-use tokio::task::yield_now;
 use xynolog::types::{
     ConnectionState, FollowerFollowing, FollowerFollowingSweep, StoredEventResponse,
 };
@@ -25,8 +24,15 @@ use xynolog_service::follower::{
     Unfinished, WithNoCursor, log_of,
 };
 
-mod support;
-use support::{directory, stored};
+#[path = "support/pass_time.rs"]
+mod pass_time;
+#[path = "support/record.rs"]
+mod record;
+#[path = "support/turns.rs"]
+mod turns;
+use pass_time::pass_time;
+use record::{directory, stored};
+use turns::turns;
 
 /// A record of each log's events, by sequence. While `unanswered` it is not
 /// there; every listing is counted.
@@ -161,13 +167,6 @@ fn following(
     )
 }
 
-/// What the runtime had already been handed gets its turn.
-async fn turns() {
-    for _ in 0..20 {
-        yield_now().await;
-    }
-}
-
 fn taken(logs: &[(&str, &[u64])]) -> BTreeMap<String, Vec<u64>> {
     logs.iter()
         .map(|(log, taken)| ((*log).to_owned(), taken.to_vec()))
@@ -235,7 +234,7 @@ async fn a_sweep_the_record_does_not_answer_is_tried_again() {
     assert_eq!(projector.taken(), BTreeMap::new());
 
     record.unanswered.store(false, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    pass_time(Duration::from_secs(2), Duration::from_millis(500)).await;
     follower.settled().await;
     assert_eq!(projector.taken(), taken(&[("res-1", &[1, 2])]));
     assert_eq!(follower.said().sweep, FollowerFollowingSweep::Done);
@@ -378,7 +377,7 @@ async fn an_own_start_that_fails_is_started_again_by_the_next_sweep() {
     turns().await;
     assert_eq!(follower.said().sweep, FollowerFollowingSweep::Due);
 
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    pass_time(Duration::from_secs(2), Duration::from_millis(500)).await;
     follower.settled().await;
     let res_1 = BTreeSet::from(["res-1".to_owned()]);
     assert_eq!(

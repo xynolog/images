@@ -3340,6 +3340,7 @@ dependencies = [
  "futures",
  "serde_json",
  "tokio",
+ "tokio-util",
  "xynolog",
  "xynolog-observability",
 ]

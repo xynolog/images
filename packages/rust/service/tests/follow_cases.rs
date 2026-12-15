@@ -28,8 +28,9 @@ use xynolog_service::follower::{
     WithNoCursor, log_of,
 };
 
-mod support;
-use support::{directory, stored};
+#[path = "support/record.rs"]
+mod record;
+use record::{directory, stored};
 
 fn table() -> FollowerFollowCases {
     let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");

@@ -4,8 +4,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use tokio::task::yield_now;
 use xynolog_service::lanes::{Lanes, Stopping};
+
+#[path = "support/turns.rs"]
+mod turns;
+use turns::turns;
 
 /// A gate that is shut until it is opened, and then stays open.
 #[derive(Clone)]
@@ -25,13 +28,6 @@ impl Gate {
         open.wait_for(|open| *open)
             .await
             .expect("the gate is held while it is waited on");
-    }
-}
-
-/// What the runtime had already been handed gets its turn.
-async fn turns(how_many: usize) {
-    for _ in 0..how_many {
-        yield_now().await;
     }
 }
 
@@ -58,7 +54,7 @@ async fn a_lane_s_work_is_done_one_at_a_time_in_order_and_lanes_work_beside_each
         work("a", name);
     }
     work("b", "b1");
-    turns(2).await;
+    turns().await;
     // Each lane is in the middle of its first piece: the two work beside each other.
     assert_eq!(
         *inside.lock().expect("inside"),
@@ -105,7 +101,7 @@ async fn work_done_alone_waits_for_every_lane_and_no_lane_starts_until_it_is_ove
             said.lock().expect("said").push("first ends");
         }
     });
-    turns(2).await;
+    turns().await;
     let working_alone = tokio::spawn({
         let (lanes, said, alone_may_end) = (lanes.clone(), said.clone(), alone_may_end.clone());
         async move {
@@ -115,16 +111,16 @@ async fn work_done_alone_waits_for_every_lane_and_no_lane_starts_until_it_is_ove
             said.lock().expect("said").push("alone ends");
         }
     });
-    turns(1).await;
+    turns().await;
     lanes.put("b", {
         let said = said.clone();
         async move { said.lock().expect("said").push("second") }
     });
-    turns(5).await;
+    turns().await;
     assert_eq!(heard(), ["first begins"]);
 
     first_may_end.open();
-    turns(5).await;
+    turns().await;
     assert_eq!(heard(), ["first begins", "first ends", "alone begins"]);
 
     alone_may_end.open();
@@ -161,7 +157,7 @@ async fn closed_lanes_give_up_what_they_were_doing_and_nobody_is_left_waiting() 
         let (lanes, work) = (lanes.clone(), waits());
         async move { lanes.run("a", work).await }
     });
-    turns(2).await;
+    turns().await;
     lanes.aclose().await;
     assert_eq!(waiting.await.expect("the wait ends"), Err(Stopping));
     assert_eq!(lanes.run("a", waits()).await, Err(Stopping));

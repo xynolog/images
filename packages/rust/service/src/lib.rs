@@ -2,10 +2,17 @@
 //!
 //! A service that keeps a projection of the record follows it by one rule
 //! (`follower`), and does each resource's work in a lane of its own
-//! (`lanes`).
+//! (`lanes`). Before it touches anything it keeps, it asks the knowledge base
+//! which it is (`knowledge_base`), and connects to what it cannot start
+//! without (`connect`). It reads the catalog over the bus (`catalog`), asking
+//! again while the Archivist does not answer yet.
 
 #![forbid(unsafe_code)]
 
+pub mod catalog;
+pub mod connect;
 pub mod follower;
 mod guarded;
+pub mod knowledge_base;
 pub mod lanes;
+mod until_answered;
