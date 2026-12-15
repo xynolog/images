@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Final, final
 from opentelemetry import metrics, trace
 from opentelemetry.metrics import CallbackOptions, Meter, Observation
 from xynolog import service_environment, service_texts
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid
 
 from xynolog_service.config import set_in
 
@@ -268,7 +268,7 @@ def report_the_process(meter: Meter, lag: Lag, environment: Mapping[str, str]) -
         )
 
 
-def resource_of(service: str, environment: Mapping[str, str], *, kb: UserId | None) -> "Resource":
+def resource_of(service: str, environment: Mapping[str, str], *, kb: KbDid | None) -> "Resource":
     """What every span and metric of the process is exported under: the service's name and version, and the knowledge base it serves.
 
     `service` is the service's word for itself: its telemetry is exported
@@ -288,7 +288,7 @@ def resource_of(service: str, environment: Mapping[str, str], *, kb: UserId | No
     return Resource(named if kb is None else {**named, "xynolog.kb": kb})
 
 
-def install(service: str, environment: Mapping[str, str], *, kb: UserId | None) -> Exporting | None:
+def install(service: str, environment: Mapping[str, str], *, kb: KbDid | None) -> Exporting | None:
     """Start exporting the process's telemetry as `environment` says, or do nothing where it says to export none.
 
     Called once, before anything the process does is to be told. Everything

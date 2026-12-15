@@ -23,11 +23,11 @@ from pydantic import JsonValue
 from test_config import DOCUMENT, ENGINE, VOYAGE, written
 from xynolog import service_texts
 from xynolog.http import SecretCredential, ServiceToken
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid, UserId
 from xynolog.identity import kb_did
 from xynolog.testing import FaultyTransport
 from xynolog.timing import TransportTiming
-from xynolog.types import GraphConfig, KbDid, LibrarianHealth, LibrarianHealthActorsItem, VectorsConfig
+from xynolog.types import GraphConfig, LibrarianHealth, LibrarianHealthActorsItem, VectorsConfig
 from xynolog.watched import Variable, Watched
 from xynolog_graph.neo4j import Neo4jGraphReader
 from xynolog_inference.ollama import OllamaInferenceClient
@@ -110,7 +110,7 @@ def test_its_stream_names_the_eight_requests_it_answers_the_two_signals_it_follo
 def test_its_health_says_it_is_up_names_the_knowledge_base_it_serves_and_names_its_two_actors() -> None:
     kb = kb_did("example.github.io:plain-kb")
     # Every actor LibrarianHealth names, which are the two it makes a client for.
-    assert health(kb) == LibrarianHealth(status="ok", kb=KbDid(kb), actors=list(get_args(LibrarianHealthActorsItem.__value__)))
+    assert health(kb) == LibrarianHealth(status="ok", kb=kb, actors=list(get_args(LibrarianHealthActorsItem.__value__)))
 
 
 def test_the_document_is_named_by_a_flag_and_never_guessed(tmp_path: Path) -> None:
@@ -353,7 +353,7 @@ def started_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, knowledge_base: 
     def read_graph(config: GraphConfig, *, password: str | None) -> Graph:
         return graph
 
-    def read_index(config: VectorsConfig, *, kb: UserId, token: str | None) -> Index:
+    def read_index(config: VectorsConfig, *, kb: KbDid, token: str | None) -> Index:
         return index
 
     monkeypatch.setattr(service, "AgentToken", SignedIn)

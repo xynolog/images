@@ -63,7 +63,7 @@ from aio import run
 from pydantic import JsonValue, TypeAdapter
 from spec import SPEC, JsonObject, objects, read, text, thing
 from store_contract import StoreContract, decline_resource, only, part, put_annotation, put_resource, width_of
-from xynolog.identifiers import AnnotationId, ResourceId, UserId
+from xynolog.identifiers import AnnotationId, KbDid, ResourceId
 
 from xynolog_vectors.qdrant import QdrantVectorReader, QdrantVectorStore
 from xynolog_vectors.store import (
@@ -89,11 +89,11 @@ NAMED: Final = [
 ]
 """Each knowledge base the table names the collections of, with their names. The first two are the knowledge bases of these cases."""
 
-KB: Final = UserId(text(NAMED[0]["kb"], "kb"))
+KB: Final = KbDid(text(NAMED[0]["kb"], "kb"))
 NAMES: Final = {word: text(name, word) for word, name in thing(NAMED[0]["names"], "names").items()}
 """The knowledge base every store and reader here is of, and the names of its collections, by their words."""
 
-OTHER_KB: Final = UserId(text(NAMED[1]["kb"], "kb"))
+OTHER_KB: Final = KbDid(text(NAMED[1]["kb"], "kb"))
 OTHER_NAMES: Final = {word: text(name, word) for word, name in thing(NAMED[1]["names"], "names").items()}
 """Another knowledge base, on the same Qdrant, and the names of its collections."""
 
@@ -136,7 +136,7 @@ def key() -> str:
 # ── Tokens ─────────────────────────────────────────────────────────────
 
 
-def claims_for(kb: UserId) -> JsonObject:
+def claims_for(kb: KbDid) -> JsonObject:
     """The claims of the token each service presents for the knowledge base whose DID is `kb`, by the service.
 
     The Smelter's may do anything: it makes and deletes collections, which
@@ -171,7 +171,7 @@ def minted(claims: JsonValue, signer: str) -> str:
     return f"{signed}.{encoded(signature)}"
 
 
-def token(service: Service, kb: UserId) -> str:
+def token(service: Service, kb: KbDid) -> str:
     """The token `service` presents for the knowledge base whose DID is `kb`, signed with the Qdrant's key."""
     return minted(claims_for(kb)[service], key())
 
@@ -236,7 +236,7 @@ async def never_asked() -> int:
     raise AssertionError("the collections are there: nobody is asked how wide a vector is")
 
 
-def store_of(kb: UserId, dimensions: Callable[[], Awaitable[int]]) -> QdrantVectorStore:
+def store_of(kb: KbDid, dimensions: Callable[[], Awaitable[int]]) -> QdrantVectorStore:
     """A store of the index of `kb`, presenting the Smelter's token, not yet connected."""
     return QdrantVectorStore(host=host(), port=PORT, kb=kb, token=token("smelter", kb), dimensions=dimensions)
 
@@ -471,7 +471,7 @@ def test_a_knowledge_bases_collections_are_named_as_the_table_states(given: Json
 
     async def whole() -> None:
         await cleared()
-        store = store_of(UserId(text(given["kb"], "kb")), answering(2))
+        store = store_of(KbDid(text(given["kb"], "kb")), answering(2))
         await store.connect()
         try:
             assert await collections() == sorted(text(name, "name") for name in names.values())
@@ -691,17 +691,17 @@ def test_the_tokens_minted_for_a_knowledge_base_state_what_the_table_states(case
     only(case, CASE, "a case of the token table")
     stated = thing(case["claims"], "claims")
     assert sorted(stated) == sorted(SERVICES), "a case states the claims of a token for each service, and of no other"
-    assert claims_for(UserId(text(case["kb"], "kb"))) == stated
+    assert claims_for(KbDid(text(case["kb"], "kb"))) == stated
     # A token says what it is and its claims, and nothing beside them, as Qdrant reads it.
     for service in SERVICES:
-        header, claims, _ = token(service, UserId(text(case["kb"], "kb"))).split(".")
+        header, claims, _ = token(service, KbDid(text(case["kb"], "kb"))).split(".")
         assert decoded(header) == HEADER
         assert decoded(claims) == stated[service]
 
 
 @pytest.mark.parametrize(("case", "other"), neighbours())
 def test_a_librarians_token_reads_its_own_collections_and_is_refused_every_other(case: JsonObject, other: JsonObject) -> None:
-    kb, other_kb = UserId(text(case["kb"], "kb")), UserId(text(other["kb"], "kb"))
+    kb, other_kb = KbDid(text(case["kb"], "kb")), KbDid(text(other["kb"], "kb"))
     own, others = readable_by(case), readable_by(other)
     chunk = EmbeddingChunk(chunk_index=0, text="some words", embedding=[1.0, 0.0])
 
@@ -753,7 +753,7 @@ def test_a_librarians_token_reads_its_own_collections_and_is_refused_every_other
 
 @pytest.mark.parametrize("case", token_cases())
 def test_a_librarians_token_is_refused_every_write_and_a_store_that_presents_it_cannot_connect(case: JsonObject) -> None:
-    kb = UserId(text(case["kb"], "kb"))
+    kb = KbDid(text(case["kb"], "kb"))
     own = readable_by(case)
 
     def writes(width: int) -> list[tuple[str, str, JsonObject]]:

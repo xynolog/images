@@ -399,38 +399,37 @@ mod tests {
     use super::resource;
     use opentelemetry::Key;
     use opentelemetry_sdk::Resource;
-    use serde_json::Value;
     use std::collections::BTreeSet;
+    use std::path::Path;
     use xynolog::identity::kb_did;
+    use xynolog::protocol_data::service_telemetry_telemetry;
     use xynolog::service_texts::service_telemetry_telemetry_resource_service_name;
+    use xynolog::types::ServiceTelemetryTelemetrySpansItemServicesItem;
 
     /// The services built on this crate.
-    const SERVICES: [&str; 3] = ["gateway", "dispatcher", "archivist"];
+    const SERVICES: [ServiceTelemetryTelemetrySpansItemServicesItem; 3] = [
+        ServiceTelemetryTelemetrySpansItemServicesItem::Gateway,
+        ServiceTelemetryTelemetrySpansItemServicesItem::Dispatcher,
+        ServiceTelemetryTelemetrySpansItemServicesItem::Archivist,
+    ];
 
     /// The resource keys protocol/specs/src/service-telemetry/telemetry.json lists for `service`.
-    fn listed(service: &str) -> BTreeSet<String> {
-        let table: Value = serde_json::from_str(include_str!(
-            "../../../../protocol/specs/src/service-telemetry/telemetry.json"
-        ))
-        .expect("the telemetry table is JSON");
-        table["resource"]
-            .as_array()
-            .expect("the telemetry table lists the resource")
-            .iter()
-            .filter(|row| {
-                row["services"]
-                    .as_array()
-                    .expect("a resource row lists its services")
-                    .iter()
-                    .any(|listed| listed == service)
-            })
-            .map(|row| {
-                row["key"]
-                    .as_str()
-                    .expect("a resource row has a key")
-                    .to_owned()
-            })
-            .collect()
+    fn listed(service: ServiceTelemetryTelemetrySpansItemServicesItem) -> BTreeSet<String> {
+        let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
+        let table = service_telemetry_telemetry(&protocol)
+            .expect("the telemetry table is read as its type");
+        let listed: BTreeSet<String> = table
+            .resource
+            .into_iter()
+            .filter(|row| row.services.contains(&service))
+            .map(|row| row.key)
+            .collect();
+        assert!(
+            !listed.is_empty(),
+            "the telemetry table lists no resource attribute for {}: a gate that runs nothing passes on silence",
+            service.as_str()
+        );
+        listed
     }
 
     fn keys(resource: &Resource) -> BTreeSet<String> {
@@ -443,20 +442,21 @@ mod tests {
     #[test]
     fn a_service_names_its_knowledge_base_and_nothing_its_table_does_not_list() {
         // What OTEL_RESOURCE_ATTRIBUTES would split or decode, a DID passes through.
-        let kb = kb_did("example.org%2Cone=two,three:kb");
+        let kb = kb_did("example.org%2Cone=two,three:kb").expect("a DID holds the domain");
         for service in SERVICES {
             let resource = resource(
-                service_telemetry_telemetry_resource_service_name(service),
+                service_telemetry_telemetry_resource_service_name(service.as_str()),
                 "1.2.3",
-                Some(&kb),
+                Some(kb.as_str()),
             );
-            assert_eq!(keys(&resource), listed(service), "{service}");
+            assert_eq!(keys(&resource), listed(service), "{}", service.as_str());
             assert_eq!(
                 resource.get(&Key::from_static_str("xynolog.kb")),
                 Some(opentelemetry::Value::from(
                     "did:web:example.org%2Cone=two,three:kb"
                 )),
-                "{service}"
+                "{}",
+                service.as_str()
             );
         }
     }
@@ -468,6 +468,9 @@ mod tests {
             "1.2.3",
             None,
         );
-        assert_eq!(keys(&resource), listed("worker"));
+        assert_eq!(
+            keys(&resource),
+            listed(ServiceTelemetryTelemetrySpansItemServicesItem::Worker)
+        );
     }
 }

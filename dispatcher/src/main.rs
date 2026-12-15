@@ -84,10 +84,11 @@ fn boot() -> Result<(), String> {
         progress_write_interval: Duration::from_millis(document.timing.progress_write_interval_ms),
     };
     logging::initialize(document.log_level, document.log_format);
+    let kb = kb_did(&document.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         DOCUMENT.service,
         xynolog_core::spec::version(),
-        Some(&kb_did(&document.kb.domain)),
+        Some(kb.as_str()),
     )?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

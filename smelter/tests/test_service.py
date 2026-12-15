@@ -22,7 +22,7 @@ from pydantic import JsonValue
 from xynolog import service_texts
 from xynolog.channels import PERSISTED_EVENT_TYPES
 from xynolog.http import SecretCredential, ServiceToken
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid, UserId
 from xynolog.testing import FaultyTransport
 from xynolog.timing import TransportTiming
 from xynolog.types import SmelterConfig, VectorsConfig
@@ -348,7 +348,7 @@ def started_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, knowledge_base: 
 
     index = Index()
 
-    def made(config: VectorsConfig, *, kb: UserId, token: str | None, dimensions: Callable[[], Awaitable[int]]) -> Index:
+    def made(config: VectorsConfig, *, kb: KbDid, token: str | None, dimensions: Callable[[], Awaitable[int]]) -> Index:
         return index
 
     async def stamp(reader: object, engine: object) -> str:
