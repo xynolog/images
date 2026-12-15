@@ -40,28 +40,32 @@ pub(crate) fn name(value: &mut Value, profiles: &Object) {
 #[cfg(test)]
 mod tests {
     use super::name;
-    use serde_json::Value;
+    use std::path::Path;
+    use xynolog::protocol_data::principals_naming_cases;
+    use xynolog_archivist_record::Object;
 
     /// A reply is named as protocol/specs/src/principals/naming-cases.json states it.
     #[test]
     fn naming_cases() {
-        let table: Value = serde_json::from_str(include_str!(
-            "../../protocol/specs/src/principals/naming-cases.json"
-        ))
-        .expect("principals/naming-cases.json is JSON");
-        let cases = table["cases"]
-            .as_array()
-            .expect("principals/naming-cases.json has cases");
+        let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../protocol");
+        let table = principals_naming_cases(&protocol)
+            .expect("principals/naming-cases.json is read as its type");
         assert!(
-            !cases.is_empty(),
+            !table.cases.is_empty(),
             "principals/naming-cases.json has no case"
         );
-        for case in cases {
-            let why = case["why"].as_str().expect("a case says why");
-            let profiles = case["profiles"].as_object().expect("a case has profiles");
-            let mut reply = case["reply"].clone();
-            name(&mut reply, profiles);
-            assert_eq!(reply, case["named"], "{why}");
+        for case in table.cases {
+            let profiles: Object = case
+                .profiles
+                .iter()
+                .map(|(did, profile)| {
+                    let profile = serde_json::to_value(profile).expect("a profile serializes");
+                    (did.clone(), profile)
+                })
+                .collect();
+            let mut reply = case.reply;
+            name(&mut reply, &profiles);
+            assert_eq!(reply, case.named, "{}", case.why);
         }
     }
 }

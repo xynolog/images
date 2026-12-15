@@ -30,7 +30,7 @@ from opentelemetry.util.types import AttributeValue
 from spec import ROOT
 from telemetry_rows import metrics_named, resource_keys
 from xynolog import service_texts
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid
 from xynolog.identity import kb_did
 from xynolog.types import ServiceTelemetryTelemetryMetricsItem
 
@@ -68,7 +68,7 @@ def exported(environment: Mapping[str, str], lag: Lag) -> dict[str, Metric]:
     return {metric.name: metric for resource in data.resource_metrics for scope in resource.scope_metrics for metric in scope.metrics}
 
 
-def exported_under(environment: Mapping[str, str], kb: UserId | None) -> dict[str, AttributeValue]:
+def exported_under(environment: Mapping[str, str], kb: KbDid | None) -> dict[str, AttributeValue]:
     """The attributes of the resource a process is exported under, built under this package's word for itself.
 
     Of the distributions a resource could name, only this package's own is

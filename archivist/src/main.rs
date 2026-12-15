@@ -32,7 +32,7 @@ use xynolog::service_texts::{
 };
 use xynolog::timing::TransportTiming;
 use xynolog::transport::{GatewayOperations, Transport};
-use xynolog::types::ArchivistConfig;
+use xynolog::types::{ArchivistConfig, KbDid};
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::{Object, kb};
 use xynolog_archivist_staging::{Bounds, staging_for};
@@ -95,10 +95,11 @@ fn boot() -> Result<(), String> {
     let Some(domain) = committed.domain.clone() else {
         return Err(archivist_messages_boot_no_project_file());
     };
+    let kb = kb_did(&domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         DOCUMENT.service,
         xynolog_core::spec::version(),
-        Some(&kb_did(&domain)),
+        Some(kb.as_str()),
     )?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -109,7 +110,7 @@ fn boot() -> Result<(), String> {
         client_id,
         client_secret,
     };
-    let outcome = runtime.block_on(serve(document, credential, root, committed, domain));
+    let outcome = runtime.block_on(serve(document, credential, root, committed, domain, kb));
     runtime.shutdown_timeout(Duration::from_secs(1));
     telemetry::shutdown(Duration::from_secs(2));
     outcome
@@ -121,6 +122,7 @@ async fn serve(
     root: PathBuf,
     committed: kb::Committed,
     domain: String,
+    kb: KbDid,
 ) -> Result<(), String> {
     telemetry::register_supervisor_restarts();
     telemetry::sample_lag();
@@ -139,7 +141,7 @@ async fn serve(
     .map_err(|e| format!("cannot sign in: {e}"))?;
     logging::info("Authenticated", json!({ "component": "archivist" }));
     // Nothing of the tree is touched before the gateway says it serves the knowledge base the tree is.
-    confirm_gateway(agent.gateway(), &http, &timing, &root, &domain).await?;
+    confirm_gateway(agent.gateway(), &http, &timing, &root, &domain, &kb).await?;
 
     let staging = staging_for(
         &root,
@@ -207,7 +209,7 @@ async fn serve(
         }
         let mut command = Object::new();
         command.insert("tag".into(), json!(entity_type));
-        command.insert("_userId".into(), json!(kb_did(&domain)));
+        command.insert("_userId".into(), json!(kb));
         commands::frame_add_entity_type(&archivist, &command)
             .await
             .map_err(|e| format!("cannot seed the vocabulary: {}", e.message))?;
@@ -327,6 +329,7 @@ async fn confirm_gateway(
     timing: &TransportTiming,
     root: &Path,
     domain: &str,
+    kb: &KbDid,
 ) -> Result<(), String> {
     let served = served_at(gateway, http, timing).await?;
     let tree = kb_resource(domain);
@@ -336,7 +339,7 @@ async fn confirm_gateway(
             &served,
             &root.display().to_string(),
             &tree,
-            &kb_did(domain),
+            kb.as_str(),
         ));
     }
     logging::info(
@@ -379,13 +382,19 @@ mod tests {
     use axum::http::header;
     use axum::routing::get;
     use std::path::Path;
+    use xynolog::identity::kb_did;
     use xynolog::service_texts::{
         archivist_messages_boot_gateway_elsewhere, archivist_messages_boot_gateway_silent,
     };
     use xynolog::timing::TransportTiming;
     use xynolog::types::{
-        ProtectedResourceMetadata, ProtectedResourceMetadataBearerMethodsSupportedItem,
+        KbDid, ProtectedResourceMetadata, ProtectedResourceMetadataBearerMethodsSupportedItem,
     };
+
+    /// The knowledge base the tests' tree is.
+    fn my_kb() -> KbDid {
+        kb_did("example.github.io:my-kb").expect("a DID holds the domain")
+    }
 
     /// A gateway on a port of its own, answering what `app` routes; its origin.
     async fn gateway(app: Router) -> String {
@@ -431,6 +440,7 @@ mod tests {
             &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
+            &my_kb(),
         )
         .await;
         assert_eq!(confirmed, Ok(()));
@@ -445,6 +455,7 @@ mod tests {
             &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
+            &my_kb(),
         )
         .await;
         assert_eq!(
@@ -468,6 +479,7 @@ mod tests {
             &TransportTiming::default(),
             Path::new("/kb"),
             "example.github.io:my-kb",
+            &my_kb(),
         )
         .await;
         let why = refused.unwrap_err();

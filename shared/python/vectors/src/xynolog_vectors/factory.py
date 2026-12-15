@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from typing import assert_never
 
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid
 from xynolog.types import (
     EmbeddingConfig,
     MemoryVectorsConfig,
@@ -23,7 +23,7 @@ from xynolog_vectors.voyage import VoyageEmbeddingProvider
 __all__ = ["create_embedding_provider", "create_vector_reader", "create_vector_store"]
 
 
-def create_vector_store(config: VectorsConfig, *, kb: UserId, token: str | None, dimensions: Callable[[], Awaitable[int]]) -> VectorStore:
+def create_vector_store(config: VectorsConfig, *, kb: KbDid, token: str | None, dimensions: Callable[[], Awaitable[int]]) -> VectorStore:
     """The store of the vector index `config` names, of the knowledge base whose DID is `kb`. Nothing is dialled until it is connected.
 
     `config` is the protocol's `VectorsConfig`, as a service's configuration
@@ -51,7 +51,7 @@ def create_vector_store(config: VectorsConfig, *, kb: UserId, token: str | None,
             assert_never(config)
 
 
-def create_vector_reader(config: VectorsConfig, *, kb: UserId, token: str | None) -> VectorReader:
+def create_vector_reader(config: VectorsConfig, *, kb: KbDid, token: str | None) -> VectorReader:
     """The reader of the vector index `config` names, of the knowledge base whose DID is `kb`. Nothing is dialled until it is connected.
 
     `config` is the protocol's `VectorsConfig`, as a service's configuration

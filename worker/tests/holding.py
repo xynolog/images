@@ -20,7 +20,7 @@ from pydantic import JsonValue
 from standing_in import GENERATOR
 from xynolog.claims import Claims, HeldJob
 from xynolog.client import XynologClient
-from xynolog.identifiers import ResourceId, UserId
+from xynolog.identifiers import KbDid, ResourceId
 from xynolog.identity import kb_did
 from xynolog.testing import FaultyTransport, create_test_client, refuse_unscripted_operation
 from xynolog.timing import ClientTiming
@@ -52,7 +52,7 @@ EVERY_JOB: Final[list[JobFilter]] = [
 DOMAIN: Final = "test.local"
 """The domain the knowledge base says it is, unless a test says another."""
 
-KB: Final[UserId] = kb_did(DOMAIN)
+KB: Final[KbDid] = kb_did(DOMAIN)
 """The knowledge base's DID: what everything a test records names, unless the test runs another's claims (`conftest.served`)."""
 
 TEXT: Final = "Ada Lovelace published the first program in 1843. Charles Babbage designed the engine in London.\n"

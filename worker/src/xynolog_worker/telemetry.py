@@ -20,7 +20,7 @@ from typing import Final, Literal
 from opentelemetry import metrics, trace
 from opentelemetry.trace import SpanKind
 from xynolog.annotations import AnchorMethod
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid
 from xynolog.types import JobType, Motivation
 from xynolog_inference.interface import TokenUsage
 
@@ -46,7 +46,7 @@ _DETECTION_ANCHORS: Final = _METER.create_counter(
 _JOB_OUTCOME: Final = _METER.create_counter("xynolog.job.outcome", description="The jobs a worker concluded, by how")
 _JOB_DURATION: Final = _METER.create_histogram("xynolog.job.duration", unit="ms", description="How long a worker held a job")
 
-_SERVED: Final[ContextVar[UserId]] = ContextVar("xynolog.kb")
+_SERVED: Final[ContextVar[KbDid]] = ContextVar("xynolog.kb")
 """The DID of the knowledge base whose claims are being run, while `serving` holds it."""
 
 type JobOutcome = Literal["completed", "failed", "cancelled"]
@@ -69,7 +69,7 @@ one is a reply that overflowed, and the other a silent under-report.
 
 
 @contextmanager
-def serving(kb: UserId) -> Generator[None]:
+def serving(kb: KbDid) -> Generator[None]:
     """Run claims of the knowledge base whose DID is `kb`: every span and data point recorded within names it, as `xynolog.kb`.
 
     It holds for the task it is entered in, and for every task started there

@@ -472,9 +472,9 @@ dependencies = [
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest",
@@ -3098,7 +3098,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261206212820.g5af6f23"
+version = "0.8.4-dev.20261214130130.g9244909"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3152,7 +3152,6 @@ dependencies = [
  "jiff",
  "jsonschema",
  "ring",
- "serde",
  "serde-saphyr",
  "serde_json",
  "unicode-normalization",
@@ -3288,7 +3287,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261206212820.g5af6f23"
+version = "0.8.4-dev.20261214130130.g9244909"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3321,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261206212820.g5af6f23"
+version = "0.8.4-dev.20261214130130.g9244909"
 dependencies = [
  "opentelemetry",
  "xynolog",
