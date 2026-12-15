@@ -3,31 +3,14 @@
 //! and the Smelter read and write the same files with, runs the same table
 //! (shared/python/service/tests/test_shard_cases.py).
 
-use serde::Deserialize;
+use std::path::Path;
+use xynolog::protocol_data::archivist_shard_cases;
 use xynolog_archivist_record::shard::shard_path;
-
-#[derive(Deserialize)]
-struct Table {
-    cases: Vec<Case>,
-}
-
-#[derive(Deserialize)]
-struct Case {
-    why: String,
-    key: String,
-    shard: String,
-}
 
 #[test]
 fn every_key_is_filed_where_the_shared_table_says() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../protocol/specs/src/archivist/shard-cases.json"
-    );
-    let table: Table = serde_json::from_str(
-        &std::fs::read_to_string(path).expect("the shard table is in protocol/specs/"),
-    )
-    .expect("the shard table is JSON of cases");
+    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol");
+    let table = archivist_shard_cases(&protocol).expect("the shard table is read as its type");
     assert!(
         !table.cases.is_empty(),
         "the shard table has no cases: a gate that runs nothing passes on silence"

@@ -94,6 +94,7 @@ fn from_yaml(path: &Path, text: &str) -> Result<Committed, String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use xynolog::protocol_data::kb_identity_cases;
 
     fn tree(dir: &str, config: Option<&str>) -> PathBuf {
         let root = std::env::temp_dir()
@@ -111,22 +112,15 @@ mod tests {
     /// yields the name and domain the case states.
     #[test]
     fn every_identity_case_is_read_as_it_says() {
-        let table: Value = serde_json::from_str(include_str!(
-            "../../../protocol/specs/src/kb-identity/cases.json"
-        ))
-        .unwrap();
+        let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol");
+        let table =
+            kb_identity_cases(&protocol).expect("kb-identity/cases.json is read as its type");
         let (mut refused, mut read) = (0, 0);
-        for case in table["cases"].as_array().expect("the table has cases") {
-            let why = case["why"].as_str().expect("a case says why");
-            let root = tree(
-                case["dir"].as_str().expect("a case names its directory"),
-                case["config"].as_str(),
-            );
+        for case in table.cases {
+            let why = case.why;
+            let root = tree(&case.dir, case.config.as_deref());
             let got = committed(&root);
-            if case["refused"]
-                .as_bool()
-                .expect("a case says whether it is refused")
-            {
+            if case.refused {
                 refused += 1;
                 assert!(
                     got.is_err(),
@@ -137,8 +131,8 @@ mod tests {
             read += 1;
             let got =
                 got.unwrap_or_else(|e| panic!("{why}: refused a project file the case reads: {e}"));
-            assert_eq!(Some(got.name.as_str()), case["name"].as_str(), "{why}");
-            assert_eq!(got.domain.as_deref(), case["domain"].as_str(), "{why}");
+            assert_eq!(Some(got.name.as_str()), case.name.as_deref(), "{why}");
+            assert_eq!(got.domain.as_deref(), case.domain.as_deref(), "{why}");
         }
         assert!(
             refused > 0 && read > 0,

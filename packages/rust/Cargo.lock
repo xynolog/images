@@ -3152,7 +3152,6 @@ dependencies = [
  "jiff",
  "jsonschema",
  "ring",
- "serde",
  "serde-saphyr",
  "serde_json",
  "unicode-normalization",

@@ -108,7 +108,9 @@ pub fn attribution(
 #[cfg(test)]
 mod tests {
     use super::did_to_agent;
-    use serde_json::{Value, json};
+    use serde_json::json;
+    use std::path::Path;
+    use xynolog::protocol_data::{PrincipalsKindCasesKind, principals_kind_cases};
 
     /// A DID says who someone is and nothing else: no name, provider or model
     /// is read from it.
@@ -138,26 +140,20 @@ mod tests {
     /// states it.
     #[test]
     fn kind_cases() {
-        let table: Value = serde_json::from_str(include_str!(
-            "../../../protocol/specs/src/principals/kind-cases.json"
-        ))
-        .expect("principals/kind-cases.json is JSON");
-        let cases = table["cases"]
-            .as_array()
-            .expect("principals/kind-cases.json has cases");
-        assert!(!cases.is_empty(), "principals/kind-cases.json has no case");
-        for case in cases {
-            let (did, why) = (
-                case["did"].as_str().expect("a case has a did"),
-                case["why"].as_str().expect("a case says why"),
-            );
-            let want = match case["kind"].as_str() {
-                Some("person") => "Person",
-                Some("software") => "Software",
-                other => panic!("{why}: a case names no kind the rule has: {other:?}"),
+        let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol");
+        let table = principals_kind_cases(&protocol)
+            .expect("principals/kind-cases.json is read as its type");
+        assert!(
+            !table.cases.is_empty(),
+            "principals/kind-cases.json has no case"
+        );
+        for case in table.cases {
+            let want = match case.kind {
+                PrincipalsKindCasesKind::Person => "Person",
+                PrincipalsKindCasesKind::Software => "Software",
             };
-            let agent = serde_json::to_value(did_to_agent(did)).expect("an agent serializes");
-            assert_eq!(agent["@type"], want, "{why}");
+            let agent = serde_json::to_value(did_to_agent(&case.did)).expect("an agent serializes");
+            assert_eq!(agent["@type"], want, "{}", case.why);
         }
     }
 }
