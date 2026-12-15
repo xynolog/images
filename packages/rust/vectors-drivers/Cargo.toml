@@ -10,15 +10,16 @@ description = "The implementations of xynolog-vectors' traits: the index in memo
 # whose feature is off is refused, with the feature's name.
 [features]
 default = ["qdrant", "ollama", "voyage"]
-qdrant = ["dep:futures", "dep:reqwest", "dep:ring"]
-ollama = ["dep:futures", "dep:reqwest"]
-voyage = ["dep:futures", "dep:reqwest"]
+qdrant = ["dep:futures", "dep:reqwest", "dep:ring", "dep:serde"]
+ollama = ["dep:futures", "dep:reqwest", "dep:serde"]
+voyage = ["dep:futures", "dep:reqwest", "dep:serde"]
 
 [dependencies]
 futures = { workspace = true, optional = true }
 indexmap.workspace = true
 reqwest = { workspace = true, optional = true, features = ["rustls-no-provider", "json"] }
 ring = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 xynolog.workspace = true

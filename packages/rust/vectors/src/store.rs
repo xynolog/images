@@ -124,6 +124,9 @@ pub enum StoreError {
     Answered(String),
     /// The index's server could not be reached, or broke off.
     Unreached(String),
+    /// The store could not be made ready to ask its server: a token no
+    /// request can carry, or no client to carry it.
+    Setup(String),
     /// How wide the provider's vectors are could not be measured, for a
     /// collection the store was to make.
     Width(EmbeddingError),
@@ -139,7 +142,8 @@ impl fmt::Display for StoreError {
             ),
             StoreError::Payload(said)
             | StoreError::Answered(said)
-            | StoreError::Unreached(said) => f.write_str(said),
+            | StoreError::Unreached(said)
+            | StoreError::Setup(said) => f.write_str(said),
             StoreError::Width(failed) => {
                 write!(f, "the provider's vectors were not measured: {failed}")
             }
