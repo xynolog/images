@@ -1148,8 +1148,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.4.dev20261214130130+g9244909"
-source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261214130130+g9244909-py3-none-any.whl" }
+version = "0.8.4.dev20261215052020+g4d47af1"
+source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261215052020+g4d47af1-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -1157,7 +1157,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.4.dev20261214130130+g9244909-py3-none-any.whl", hash = "sha256:55dfc77f93946eb9f67eaa952cb3c849f3da8e4c80cfb63906e17daf9ad70d61" },
+    { filename = "xynolog-0.8.4.dev20261215052020+g4d47af1-py3-none-any.whl", hash = "sha256:37dd084397d6b291708bf40fadd5726935f366ddad71e4485484af09385ea786" },
 ]
 
 [package.metadata]
@@ -1198,7 +1198,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30,<2" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261214130130+g9244909-py3-none-any.whl" },
+    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261215052020+g4d47af1-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]
