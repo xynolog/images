@@ -39,7 +39,10 @@ executionEnvironments = [
   { root = "e2e/scripts", pythonVersion = "3.9" },
   { root = "scripts/changed-images.py", pythonVersion = "3.9" },
   { root = "scripts/image-signature.py", pythonVersion = "3.9" },
+  { root = "scripts/image_command.py", pythonVersion = "3.9" },
   { root = "scripts/prepare-rust-sdk-artifacts.py", pythonVersion = "3.9" },
+  # It imports image_command, beside it, from the directory python3 puts first on its path.
+  { root = "scripts/smelter-suite-implementations.py", pythonVersion = "3.9", extraPaths = ["scripts"] },
 ]
 
 [tool.pytest.ini_options]

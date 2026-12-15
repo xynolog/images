@@ -125,6 +125,7 @@ JSON_READERS: Final[dict[str, tuple[int, str]]] = {
     "librarian/tests/spec.py": (1, _TABLE),
     "librarian/tests/test_census.py": (1, _TABLE),
     "scripts/image-signature.py": (1, _HOST),
+    "scripts/image_command.py": (1, _HOST),
     "scripts/prepare-rust-sdk-artifacts.py": (1, _HOST),
     "shared/python/graph/tests/spec.py": (1, _TABLE),
     "shared/python/graph/tests/test_codec_cases.py": (1, _STORED),

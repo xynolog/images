@@ -20,12 +20,7 @@ set -eu
 SERVICE="${1:?usage: check-document-image.sh <service> <image> [runtime]}"
 IMAGE="${2:?usage: check-document-image.sh <service> <image> [runtime]}"
 RT="${3:-docker}"
-DOCKERFILE="$(cd "$(dirname "$0")/.." && pwd)/$SERVICE/Dockerfile"
-COMMAND=$(sed -n 's/^CMD \[\(.*\)\]$/\1/p' "$DOCKERFILE" | sed 's/", "/ /g; s/"//g')
-if [ -z "$COMMAND" ]; then
-  echo "✗ $DOCKERFILE declares no exec-form CMD"
-  exit 1
-fi
+COMMAND=$(python3 "$(dirname "$0")/image_command.py" command "$SERVICE")
 
 # The gateway image's start bound, read from check-gateway-image.sh, which
 # states it and why: a refusal reads one file and exits, and takes no longer

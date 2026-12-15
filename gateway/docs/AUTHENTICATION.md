@@ -17,8 +17,11 @@ first; the `bearerAuth` and `mediaToken` schemes in
   the issuer publishes. Any other is refused: the one token the gateway signs
   itself is a media token, which is no bearer.
 - **No admission of its own.** A token the issuer signed, for this knowledge
-  base, within its times, is admitted. Nothing reads a role to decide access and
-  no route answers 403; a refusal is always a 401.
+  base, within its times, is admitted, and a refused credential is always a
+  401. A role is read in one place, `POST /bus/emit`, and there for what a
+  channel is: the bus registry's `mayEmit` says who may emit each channel, and
+  an emit by a principal without the channel's role is refused 403
+  ([src/routes/bus.rs](../src/routes/bus.rs)). No other route answers 403.
 - **The spec decides what is public.** Four operations are: `GET /api/health`,
   `GET /`, `GET /api/openapi.json`, `GET /.well-known/oauth-protected-resource`.
   The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md) probes

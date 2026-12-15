@@ -26,11 +26,7 @@ if [ -z "$HEALTHCHECK" ]; then
   echo "✗ $DOCKERFILE declares no HEALTHCHECK CMD"
   exit 1
 fi
-DOCUMENT=$(sed -n 's/^CMD \[.*"--config", "\([^"]*\)".*$/\1/p' "$DOCKERFILE")
-if [ -z "$DOCUMENT" ]; then
-  echo "✗ $DOCKERFILE's CMD passes no --config"
-  exit 1
-fi
+DOCUMENT=$(python3 "$(dirname "$0")/image_command.py" document gateway)
 
 # Set from the start times the conformance harness measured for both gateways
 # before the cutover: the Rust gateway served within 68 ms of spawning, the

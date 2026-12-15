@@ -72,7 +72,7 @@ for service in "$@"; do
       args=(--build-arg "XYNOLOG_BROWSER_VERSION=$VERSION" --build-arg "BROWSER_PACKAGE_DIR=.local/browser-package")
       ;;
   esac
-  tag="ghcr.io/xynolog/xynolog-$service:local"
+  tag="$(scripts/local-image.sh "$service")"
   echo "Building $tag using $RT"
   "$RT" build "${args[@]}" --file "$service/Dockerfile" --tag "$tag" .
 done
