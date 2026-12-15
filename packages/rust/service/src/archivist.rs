@@ -104,6 +104,10 @@ impl<A: Authorizes> Archivist<A> {
     /// `readSeconds` for each part of an answer. No bound is put on a whole
     /// answer: a large document takes as long as it takes, as long as it
     /// keeps coming.
+    ///
+    /// The process installs rustls's crypto provider first, as each
+    /// service's binary does at its start: reqwest is built with none of its
+    /// own, and making a client without one panics.
     pub fn new(service: &str, host: &str, port: u16, account: A) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(CONNECT_SECONDS))

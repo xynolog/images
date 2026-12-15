@@ -17,5 +17,6 @@ xynolog-http-transport.workspace = true
 xynolog-observability.workspace = true
 
 [dev-dependencies]
+rustls = { workspace = true, features = ["ring", "std"] }
 tokio = { workspace = true, features = ["test-util"] }
 xynolog = { workspace = true, features = ["testing"] }

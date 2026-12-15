@@ -223,6 +223,9 @@ impl Authorizes for Account {
 }
 
 fn reader(service: &str, port: u16, account: Account) -> Archivist<Account> {
+    // As a service's binary does before it makes any client. Already
+    // installed by another test of this process: one is enough.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     Archivist::new(service, "127.0.0.1", port, account).expect("an HTTP client")
 }
 
