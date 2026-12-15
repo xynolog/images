@@ -24,14 +24,17 @@ use xynolog_service::follower::{
     Unfinished, WithNoCursor, log_of,
 };
 
+#[path = "support/directory.rs"]
+mod directory;
 #[path = "support/pass_time.rs"]
 mod pass_time;
 #[path = "support/record.rs"]
 mod record;
 #[path = "support/turns.rs"]
 mod turns;
+use directory::directory;
 use pass_time::pass_time;
-use record::{directory, stored};
+use record::stored;
 use turns::turns;
 
 /// A record of each log's events, by sequence. While `unanswered` it is not

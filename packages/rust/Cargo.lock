@@ -3338,10 +3338,13 @@ name = "xynolog-service"
 version = "0.0.0"
 dependencies = [
  "futures",
+ "reqwest",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-http-transport",
  "xynolog-observability",
 ]
 

@@ -7,10 +7,13 @@ description = "What a Rust service of a knowledge base does beside the Archivist
 
 [dependencies]
 futures.workspace = true
+reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "io-util"] }
 tokio-util.workspace = true
 xynolog.workspace = true
+xynolog-http-transport.workspace = true
 xynolog-observability.workspace = true
 
 [dev-dependencies]
