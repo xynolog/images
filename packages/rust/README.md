@@ -1,6 +1,6 @@
 # Rust
 
-The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The last four are what the Rust services share, and are built into their binaries. A service's own crates are beside its binary in [images/](../../README.md).
+The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The rest are what the Rust services share, and are built into their binaries. A service's own crates are beside its binary in [images/](../../README.md).
 
 | Crate | Published | What it is |
 |---|---|---|
@@ -11,6 +11,8 @@ The first three are the Rust SDK's crates, which live in the [SDK repository](ht
 | [xynolog-http-service](./http-service/README.md) | Not published | What the Rust services that serve HTTP share: connections a service can close from its side, the bearer credential, and the verifier of tokens from the trusted issuer |
 | [xynolog-observability](./observability/README.md) | Not published | What a Rust service writes about itself: telemetry exported over OTLP, and log lines |
 | [xynolog-service](./service/README.md) | Not published | What a Rust service of a knowledge base does beside the Archivist: it follows the record, works in lanes, reads the catalog and the Archivist's own surface, confirms its knowledge base, and answers for its health |
+| [xynolog-vectors](./vectors/README.md) | Not published | What a service asks of a vector index and an embedding provider, with no vendor in it: the traits, what a point is, and how a provider is asked |
+| [xynolog-vectors-drivers](./vectors-drivers/README.md) | Not published | The index in memory and in a Qdrant, the providers Ollama and Voyage and a mock, each vendor behind a feature of its name, and the factory that makes the one a configuration names |
 
 ## Where things are
 

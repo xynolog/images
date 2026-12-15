@@ -6,7 +6,9 @@ permission path it carries.
 ## What a knowledge base decides
 
 A gateway makes one decision about a request: its token is good, or the answer is 401. It reads
-no role to decide access and answers no 403 ([RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md)). Accounts,
+a role only to decide who may emit a channel, which follows from what the channel is, not from
+what a person may do: any principal may send a request, and only a service may announce what the
+record keeps ([RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md)). Accounts,
 and any roles they hold, live at the knowledge base's identity provider.
 
 So the Browser has nothing to check before it acts. A component attempts the action and handles
@@ -44,8 +46,9 @@ function MyComponent() {
 
 ## The permission-denied path
 
-The Browser handles a 403 from end to end, and no gateway sends one. The path is tested and
-dormant: it is where a refusal would arrive if a knowledge base ever made one.
+The Browser handles a 403 from end to end. A gateway sends one only to an emit on a channel the
+principal may not emit ([RBAC § Who may emit a channel](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md#who-may-emit-a-channel));
+every other refusal is a 401. The path is tested, and it is where that refusal arrives.
 
 ```mermaid
 flowchart TD
@@ -121,8 +124,8 @@ describe('Authorization', () => {
 
 ## When the modal does not appear
 
-- **Was there a 403?** Against a Xynolog gateway there is not: every refusal is a 401, and the
-  modal is expected never to show.
+- **Was there a 403?** A Xynolog gateway answers 403 only to an emit on a channel the principal
+  may not emit. Every other refusal is a 401, which does not show the modal.
 - **Is the page inside the protected layout?** `AuthShell` mounts only around `know/` and
   `moderate/`. Outside it the modal is not mounted.
 - **Did the error reach `session.errors$`?** That stream is what drives the signal.

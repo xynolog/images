@@ -4,3 +4,6 @@
 [submodule "brand"]
 	path = brand
 	url = https://github.com/xynolog/brand.git
+[submodule "cli"]
+	path = cli
+	url = https://github.com/xynolog/cli.git

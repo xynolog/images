@@ -28,9 +28,10 @@ from rig import DIMENSIONS, AnnotationPoint, Held, Rig, checksum_of, drawn, scan
 from spec import JsonObject
 from xynolog import service_texts
 from xynolog.errors import BusRequestError, TransportError
-from xynolog.identifiers import AnnotationId, ResourceId
+from xynolog.identifiers import AnnotationId, KbDid, ResourceId
+from xynolog.model import written
 from xynolog.transport import ConnectionState, Frame
-from xynolog.types import ExtractedText, ExtractionDeclined, SmelterHealthReconcile, SmeltSettledReason
+from xynolog.types import ExtractedText, ExtractionDeclined, SmelterHealth, SmelterHealthIndex, SmeltSettledReason
 from xynolog_service.content import Content
 from xynolog_vectors.mock import deterministic_vector
 from xynolog_vectors.store import AnnotationPayload, AnnotationStamp, Declined, EmbeddingChunk, ResourceStamp, SearchFilter, SearchOptions
@@ -2636,8 +2637,10 @@ def test_a_start_whose_reconcile_fails_is_said_and_begun_again(tmp_path: Path) -
         rig.failing.add("browse:resources-requested")
         async with rig:
             await until(lambda: rig.smelter.following.sweep == "due")
-            # Read as the health answers it: a check of `.phase` here would hold it to "failed" for a type checker after the wait.
-            assert rig.smelter.reconcile_state.said().phase == "failed"
+            failed = reported(rig)
+            assert isinstance(failed, dict)
+            assert sorted(failed) == ["error", "phase"]
+            assert failed["phase"] == "failed"
 
             # The Archivist answers again. The start is begun again by the loop's clock, and is a reconcile again.
             rig.failing.clear()
@@ -2651,12 +2654,34 @@ def test_a_start_whose_reconcile_fails_is_said_and_begun_again(tmp_path: Path) -
     run(scenario())
 
 
+def reported(rig: Rig) -> JsonValue:
+    """The reconcile of `rig`'s Smelter as its health reply carries it, written inside the reply as the reply is written.
+
+    The reply's other members are any the schema takes.
+    """
+    health = SmelterHealth(
+        status="ok",
+        kb=KbDid("did:web:example.org:kb"),
+        stream="open",
+        following=rig.smelter.following,
+        events_processed=rig.smelter.events_processed,
+        reconcile=rig.smelter.reconcile_state.said(),
+        index=SmelterHealthIndex.model_validate(
+            {
+                "stamp": {"embedding": {"type": "ollama", "model": "an-embedder"}, "chunking": {"chunkSize": 512, "overlap": 64}},
+                "madeAnew": True,
+            }
+        ),
+    )
+    return written(health)["reconcile"]
+
+
 def test_reconcile_state_says_how_far_the_reconcile_of_this_start_has_got(tmp_path: Path) -> None:
     async def scenario() -> None:
         async with Rig(tmp_path) as rig:
             rig.world.put("res-1", TEXT)
             assert rig.smelter.reconcile_state == ReconcileState(phase="pending")
-            assert rig.smelter.reconcile_state.said() == SmelterHealthReconcile(phase="pending")
+            assert reported(rig) == {"phase": "pending"}
 
             let_go = asyncio.Event()
             rig.provider.held = let_go
@@ -2664,13 +2689,14 @@ def test_reconcile_state_says_how_far_the_reconcile_of_this_start_has_got(tmp_pa
             await until(lambda: len(rig.provider.asked) == 1)
 
             assert rig.smelter.reconcile_state == ReconcileState(phase="running")
+            assert reported(rig) == {"phase": "running"}
 
             let_go.set()
             summary = await reconciling
 
             assert summary == came_to(embedded=1, eligible=1, indexed=1)
             assert rig.smelter.reconcile_state == ReconcileState(phase="done", summary=summary)
-            assert rig.smelter.reconcile_state.said() == SmelterHealthReconcile(phase="done", summary=summary.said())
+            assert reported(rig) == {"phase": "done", "summary": written(summary.said())}
 
     run(scenario())
 

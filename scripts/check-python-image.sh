@@ -36,12 +36,7 @@ SERVICE="${1:?usage: check-python-image.sh <service> <image> [runtime]}"
 IMAGE="${2:?usage: check-python-image.sh <service> <image> [runtime]}"
 RT="${3:-docker}"
 REPOSITORY="$(cd "$(dirname "$0")/.." && pwd)"
-DOCKERFILE="$REPOSITORY/$SERVICE/Dockerfile"
-COMMAND=$(sed -n 's/^CMD \[\(.*\)\]$/\1/p' "$DOCKERFILE" | sed 's/", "/ /g; s/"//g')
-if [ -z "$COMMAND" ]; then
-  echo "✗ $DOCKERFILE declares no exec-form CMD"
-  exit 1
-fi
+COMMAND=$(python3 "$REPOSITORY/scripts/image_command.py" command "$SERVICE")
 
 # The script runs, and expands, inside the container.
 # shellcheck disable=SC2016

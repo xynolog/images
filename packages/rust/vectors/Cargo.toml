@@ -1,0 +1,16 @@
+[package]
+name = "xynolog-vectors"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The vector index and the embedding provider, as the services that index and search ask them: the traits, what a point of the index holds, and the errors. No network crate and no vendor's."
+
+[dependencies]
+md-5.workspace = true
+serde_json.workspace = true
+xynolog.workspace = true
+
+[dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+# The waits of a start, on a paused clock.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
