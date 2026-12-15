@@ -50,6 +50,8 @@ COPY dispatcher/handlers/Cargo.toml dispatcher/handlers/
 COPY dispatcher/handlers/src dispatcher/handlers/src
 COPY dispatcher/jetstream/Cargo.toml dispatcher/jetstream/
 COPY dispatcher/jetstream/src dispatcher/jetstream/src
+COPY smelter/extraction/Cargo.toml smelter/extraction/
+COPY smelter/extraction/src smelter/extraction/src
 COPY packages/rust/core/Cargo.toml packages/rust/core/
 COPY packages/rust/core/src packages/rust/core/src
 COPY packages/rust/http-service/Cargo.toml packages/rust/http-service/

@@ -3319,6 +3319,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-smelter-extraction"
+version = "0.0.0"
+dependencies = [
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-telemetry"
 version = "0.8.4-dev.20261214130130.g9244909"
 dependencies = [
