@@ -79,14 +79,16 @@ mod live {
     }
 
     impl Live {
-        /// A request of this file's own, presenting `token` where there is one.
+        /// A request of this file's own, presenting `token` where there is
+        /// one: the status and the text of the answer, which is no JSON
+        /// where Qdrant refuses a token.
         async fn ask(
             &self,
             method: Method,
             path: &str,
             token: Option<&str>,
             body: Option<Value>,
-        ) -> (u16, Value) {
+        ) -> (u16, String) {
             let mut request = self
                 .http
                 .request(method, format!("http://{}:{}{path}", self.host, self.port));
@@ -98,17 +100,14 @@ mod live {
             }
             let response = request.send().await.expect("the Qdrant is reached");
             let status = response.status().as_u16();
-            let text = response.text().await.expect("the Qdrant answers");
-            (
-                status,
-                serde_json::from_str(&text).unwrap_or(Value::String(text)),
-            )
+            (status, response.text().await.expect("the Qdrant answers"))
         }
 
         /// What Qdrant answered a request asked with the key, out of its envelope.
         async fn result(&self, method: Method, path: &str, body: Option<Value>) -> Value {
             let (status, answered) = self.ask(method, path, Some(&self.key), body).await;
             assert!((200..300).contains(&status), "{path}: {status} {answered}");
+            let answered: Value = serde_json::from_str(&answered).expect("Qdrant answers JSON");
             answered["result"].clone()
         }
 
