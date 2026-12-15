@@ -53,7 +53,7 @@ jobs:
     needs: tag
     permissions:
       contents: read
-    uses: xynolog/sdk/.github/workflows/upstream.yml@affd375fe771ced6daf80db22db7cb9d535cf95f
+    uses: xynolog/sdk/.github/workflows/upstream.yml@feff6e0668096dcd62b33bced11f7a85ee5cd43c
     with:
       languages: typescript
       release: true
