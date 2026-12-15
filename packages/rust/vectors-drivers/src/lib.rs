@@ -5,6 +5,9 @@
 //! |---|---|---|
 //! | `memory` | none | The index in the process's memory: for tests, and for no deployment |
 //! | `mock` | none | An embedding provider that asks nobody: for tests |
+//! | `qdrant` | `qdrant` | The index in a Qdrant, over its HTTP API |
+//! | `ollama` | `ollama` | The embedding provider Ollama, over its HTTP API |
+//! | `voyage` | `voyage` | The embedding provider Voyage, over its HTTP API |
 //!
 //! A service's binary is its only crate that depends on this one: its logic
 //! names `xynolog-vectors`' traits alone.
@@ -13,3 +16,9 @@
 
 pub mod memory;
 pub mod mock;
+#[cfg(feature = "ollama")]
+pub mod ollama;
+#[cfg(feature = "qdrant")]
+pub mod qdrant;
+#[cfg(feature = "voyage")]
+pub mod voyage;

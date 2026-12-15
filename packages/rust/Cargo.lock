@@ -3390,7 +3390,10 @@ dependencies = [
 name = "xynolog-vectors-drivers"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "indexmap",
+ "reqwest",
+ "ring",
  "serde_json",
  "tokio",
  "xynolog",

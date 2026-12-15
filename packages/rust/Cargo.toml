@@ -34,7 +34,6 @@ xynolog-http-transport = "=0.8.4-dev.20261215052020.g4d47af1"
 xynolog-observability = { path = "observability" }
 xynolog-telemetry = "=0.8.4-dev.20261215052020.g4d47af1"
 xynolog-vectors = { path = "vectors" }
-xynolog-vectors-drivers = { path = "vectors-drivers" }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
