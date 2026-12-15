@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { DiscoverEmptyState } from '../layout';
+import { kbDid } from '@xynolog/core';
 
 const translations: Record<string, string> = {
   'DiscoverEmptyState.noKnowledgeBases': 'No knowledge bases',
@@ -59,7 +60,7 @@ vi.mock('@xynolog/react-ui', async () => {
 });
 
 const DISCOVERED = {
-  did: 'did:web:local.example',
+  did: kbDid('local.example'),
   host: 'localhost',
   port: 4001,
   placement: 'local' as const,

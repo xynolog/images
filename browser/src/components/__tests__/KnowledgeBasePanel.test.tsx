@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { KnowledgeBasePanel } from '../KnowledgeBasePanel';
+import { kbDid } from '@xynolog/core';
 import { SignInError, type KnowledgeBase } from '@xynolog/sdk';
 const translations: Record<string, string> = {
   'KnowledgeBasePanel.title': 'Knowledge Bases',
@@ -47,14 +48,14 @@ vi.mock('react-i18next', () => ({
 
 const kb1: KnowledgeBase = {
   id: 'kb-1',
-  did: 'did:web:prod.example',
+  did: kbDid('prod.example'),
   label: 'Production',
   lastRead: { at: '2026-09-20T10:00:00.000Z', gitBranch: 'main' },
   endpoint: { kind: 'http', host: 'prod.example.com', port: 4000, protocol: 'https' },
 };
 const kb2: KnowledgeBase = {
   id: 'kb-2',
-  did: 'did:web:staging.example',
+  did: kbDid('staging.example'),
   label: 'Staging',
   endpoint: { kind: 'http', host: 'staging.example.com', port: 4000, protocol: 'http' },
 };
@@ -164,7 +165,7 @@ describe('KnowledgeBasePanel', () => {
     });
 
     it('says which knowledge base is answering, under its own name, when it is not the connected entry\'s', async () => {
-      mockBrowser.readActiveKb.mockResolvedValue({ kind: 'conflict', observedDid: 'did:web:gutenberg.example', observedName: 'Project Gutenberg' });
+      mockBrowser.readActiveKb.mockResolvedValue({ kind: 'conflict', observedDid: kbDid('gutenberg.example'), observedName: 'Project Gutenberg' });
       render(<KnowledgeBasePanel />);
 
       const notice = await screen.findByText(/Project Gutenberg is answering at this address/);
@@ -176,7 +177,7 @@ describe('KnowledgeBasePanel', () => {
     });
 
     it('names an answering knowledge base that gave no name as unknown, never by the entry\'s label', async () => {
-      mockBrowser.readActiveKb.mockResolvedValue({ kind: 'conflict', observedDid: 'did:web:gutenberg.example', observedName: '' });
+      mockBrowser.readActiveKb.mockResolvedValue({ kind: 'conflict', observedDid: kbDid('gutenberg.example'), observedName: '' });
       render(<KnowledgeBasePanel />);
 
       expect(await screen.findByText(/Unknown is answering at this address/)).toBeInTheDocument();
@@ -334,7 +335,7 @@ describe('KnowledgeBasePanel', () => {
       // kb1 = prod.example.com:4000, did:web:prod.example
       const mine = {
         host: 'prod.example.com', port: 4000, placement: 'local' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:prod.example', repo: 'org/prod-kb',
+        managedBy: 'xynolog-launcher', did: kbDid('prod.example'), repo: 'org/prod-kb',
       };
       discoveryHolder.current = { state: { kind: 'managed', kbs: [mine] }, kbs: [mine] };
       render(<KnowledgeBasePanel />);
@@ -349,7 +350,7 @@ describe('KnowledgeBasePanel', () => {
       // A single entry at my address that is a DIFFERENT knowledge base.
       const notMine = {
         host: 'prod.example.com', port: 4000, placement: 'codespace' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:pingel-org.github.io:synthetic-family',
+        managedBy: 'xynolog-launcher', did: kbDid('pingel-org.github.io:synthetic-family'),
         repo: 'pingel-org/synthetic-family',
       };
       discoveryHolder.current = { state: { kind: 'managed', kbs: [notMine] }, kbs: [notMine] };
@@ -368,7 +369,7 @@ describe('KnowledgeBasePanel', () => {
       // COMMON. Distinct running copies with distinct health.
       const localCopy = {
         host: 'localhost', port: 4000, placement: 'local' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:twin.example', repo: 'org/twin-kb',
+        managedBy: 'xynolog-launcher', did: kbDid('twin.example'), repo: 'org/twin-kb',
       };
       const codespaceCopy = { ...localCopy, port: 4001, placement: 'codespace' as const };
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -398,7 +399,7 @@ describe('KnowledgeBasePanel', () => {
       // The launcher also publishes a codespace copy of the SAME KB elsewhere.
       const mine = {
         host: 'prod.example.com', port: 4000, placement: 'local' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:prod.example', repo: 'org/prod-kb',
+        managedBy: 'xynolog-launcher', did: kbDid('prod.example'), repo: 'org/prod-kb',
         siteName: 'Production',
       };
       const twin = { ...mine, host: 'localhost', port: 4002, placement: 'codespace' as const };
@@ -415,7 +416,7 @@ describe('KnowledgeBasePanel', () => {
     it('does not mark an unrelated discovered KB', () => {
       const stranger = {
         host: 'localhost', port: 4002, placement: 'codespace' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:stranger.example', repo: 'org/stranger',
+        managedBy: 'xynolog-launcher', did: kbDid('stranger.example'), repo: 'org/stranger',
         siteName: 'Stranger KB',
       };
       discoveryHolder.current = { state: { kind: 'managed', kbs: [stranger] }, kbs: [stranger] };
@@ -432,12 +433,12 @@ describe('KnowledgeBasePanel', () => {
   describe('Conflict + verification', () => {
     const claimantA = {
       host: 'localhost', port: 4000, placement: 'local' as const,
-      managedBy: 'xynolog-launcher', did: 'did:web:caselaw.example',
+      managedBy: 'xynolog-launcher', did: kbDid('caselaw.example'),
       siteName: 'Caselaw Knowledge Base', repo: 'org/caselaw',
     };
     const claimantB = {
       host: 'localhost', port: 4000, placement: 'codespace' as const,
-      managedBy: 'xynolog-launcher', did: 'did:web:synthetic.example',
+      managedBy: 'xynolog-launcher', did: kbDid('synthetic.example'),
       siteName: 'Synthetic Family', repo: 'pingel-org/synthetic-family',
     };
 
@@ -502,7 +503,7 @@ describe('KnowledgeBasePanel', () => {
       // KB that answers against this on the way back, and reports.
       expect(mockBrowser.beginSignIn).toHaveBeenCalledWith(expect.objectContaining({
         target: { kind: 'http', host: 'localhost', port: 4000, protocol: 'http' },
-        expectedDid: 'did:web:synthetic.example',
+        expectedDid: kbDid('synthetic.example'),
         expectedName: 'Synthetic Family',
       }));
     });
@@ -514,7 +515,7 @@ describe('KnowledgeBasePanel', () => {
       port: 4001,
       placement: 'local' as const,
       managedBy: 'xynolog-launcher',
-      did: 'did:web:local.example',
+      did: kbDid('local.example'),
       siteName: 'Local KB',
     };
     // Same endpoint as kb1 ('Production', prod.example.com:4000) — the collision.
@@ -523,7 +524,7 @@ describe('KnowledgeBasePanel', () => {
       port: 4000,
       placement: 'codespace' as const,
       managedBy: 'xynolog-launcher',
-      did: 'did:web:prod.example',
+      did: kbDid('prod.example'),
       siteName: 'Production KB',
       repo: 'org/prod-kb',
     };
@@ -548,7 +549,7 @@ describe('KnowledgeBasePanel', () => {
     });
 
     it('renders a placeholder name for a discovered KB without a siteName — never a duplicated line', () => {
-      const nameless = { host: 'localhost', port: 4002, placement: 'local' as const, managedBy: 'xynolog-launcher', did: 'did:web:nameless.example', repo: 'org/other-kb' };
+      const nameless = { host: 'localhost', port: 4002, placement: 'local' as const, managedBy: 'xynolog-launcher', did: kbDid('nameless.example'), repo: 'org/other-kb' };
       discoveryHolder.current = { state: { kind: 'managed', kbs: [nameless] }, kbs: [nameless] };
       render(<KnowledgeBasePanel />);
 
@@ -598,11 +599,11 @@ describe('KnowledgeBasePanel', () => {
       // stale launcher record is surfaced instead of silently swallowed.
       const dupLocal = {
         host: 'prod.example.com', port: 4000, placement: 'local' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:real', repo: 'org/real-kb',
+        managedBy: 'xynolog-launcher', did: kbDid('real'), repo: 'org/real-kb',
       };
       const dupStale = {
         host: 'prod.example.com', port: 4000, placement: 'codespace' as const,
-        managedBy: 'xynolog-launcher', did: 'did:web:stale', repo: 'org/stale-kb',
+        managedBy: 'xynolog-launcher', did: kbDid('stale'), repo: 'org/stale-kb',
       };
       discoveryHolder.current = {
         state: { kind: 'managed', kbs: [dupLocal, dupStale] },

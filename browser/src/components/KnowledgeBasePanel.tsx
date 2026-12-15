@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next';
 import { CheckIcon, PlusIcon, ArrowRightStartOnRectangleIcon, XMarkIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { defaultProtocol, isValidHostname, type KbRead, type KbReadVerdict, type KnowledgeBase, type KbSessionStatus } from '@xynolog/sdk';
 import { usePathname } from '@/i18n/routing';
-import { DEFAULT_TRANSPORT_TIMING, type DiscoveredKB } from '@xynolog/core';
+import { DEFAULT_TRANSPORT_TIMING, type DiscoveredKB, type KbDid } from '@xynolog/core';
 import {
   useXynolog,
   useObservable,
@@ -206,7 +206,7 @@ export function KnowledgeBasePanel() {
   // row. `expected*` records WHAT THE USER BELIEVED they were connecting to, so
   // the outcome can be verified against the KB that actually answers.
   const [addForm, setAddForm] = useState<
-    { host?: string; port?: number; expectedDid?: string; expectedName?: string } | null
+    { host?: string; port?: number; expectedDid?: KbDid; expectedName?: string } | null
   >(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [addSubmitting, setAddSubmitting] = useState(false);
@@ -303,7 +303,7 @@ export function KnowledgeBasePanel() {
     return () => clearInterval(interval);
   }, []);
 
-  const openAddForm = (prefill: { host?: string; port?: number; expectedDid?: string; expectedName?: string } = {}) => {
+  const openAddForm = (prefill: { host?: string; port?: number; expectedDid?: KbDid; expectedName?: string } = {}) => {
     setAddForm(prefill);
     setReauthKbId(null);
     setAddError(null);
