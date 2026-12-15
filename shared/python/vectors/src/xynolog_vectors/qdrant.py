@@ -188,7 +188,7 @@ from typing import Final, final, override
 
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter
-from xynolog.identifiers import AnnotationId, ResourceId, UserId
+from xynolog.identifiers import AnnotationId, KbDid, ResourceId
 from xynolog.model import json_value
 
 from xynolog_vectors._dimensions import resolve_dimensions
@@ -284,7 +284,7 @@ class _Index:
         return tuple(collection for collection in self.collections if collection.kind.size is None)
 
 
-def _index_of(kb: UserId) -> _Index:
+def _index_of(kb: KbDid) -> _Index:
     """The collections of the knowledge base whose DID is `kb`.
 
     Each is named by the SHA-256 of the DID's UTF-8 bytes, in lower-case hex, a hyphen and its word.
@@ -633,7 +633,7 @@ class _QdrantSearches(VectorReader):
     `token` what every request presents to the Qdrant.
     """
 
-    def __init__(self, *, host: str, port: int, kb: UserId, token: str) -> None:
+    def __init__(self, *, host: str, port: int, kb: KbDid, token: str) -> None:
         self._origin: Final = f"http://{host}:{port}"
         self._index: Final = _index_of(kb)
         self._token: Final = token
@@ -723,7 +723,7 @@ class QdrantVectorStore(_QdrantSearches, VectorStore):
     and deletes collections.
     """
 
-    def __init__(self, *, host: str, port: int, kb: UserId, token: str, dimensions: Callable[[], Awaitable[int]]) -> None:
+    def __init__(self, *, host: str, port: int, kb: KbDid, token: str, dimensions: Callable[[], Awaitable[int]]) -> None:
         super().__init__(host=host, port=port, kb=kb, token=token)
         self._dimensions: Final = dimensions
 

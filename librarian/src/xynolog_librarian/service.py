@@ -40,7 +40,7 @@ from xynolog import service_texts
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import SMELT_SETTLED, WEAVE_APPLIED
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
-from xynolog.identifiers import ResourceId, UserId
+from xynolog.identifiers import KbDid, ResourceId
 from xynolog.identity import kb_did
 from xynolog.model import written
 from xynolog.operations import (
@@ -55,7 +55,7 @@ from xynolog.operations import (
 )
 from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.transport import ContentTransport
-from xynolog.types import AnchoredTextAnswer, KbDid, LibrarianConfig, LibrarianEngineConfig, LibrarianHealth, LibrarianHealthActorsItem
+from xynolog.types import AnchoredTextAnswer, LibrarianConfig, LibrarianEngineConfig, LibrarianHealth, LibrarianHealthActorsItem
 from xynolog_graph.factory import create_graph_reader
 from xynolog_graph.interface import GraphReader
 from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
@@ -104,9 +104,9 @@ CHANNELS: Final[tuple[str, ...]] = (
 """What the Librarian's stream names: the eight requests it answers, the two signals it follows, and the replies of what it asks."""
 
 
-def health(kb: UserId) -> LibrarianHealth:
+def health(kb: KbDid) -> LibrarianHealth:
     """What `GET /health` answers: that it is up, the DID of the knowledge base it serves, and every actor LibrarianHealth names."""
-    return LibrarianHealth(status="ok", kb=KbDid(kb), actors=list(get_args(LibrarianHealthActorsItem.__value__)))
+    return LibrarianHealth(status="ok", kb=kb, actors=list(get_args(LibrarianHealthActorsItem.__value__)))
 
 
 @final
@@ -182,7 +182,7 @@ def boot(arguments: Sequence[str], environment: Mapping[str, str]) -> _Started:
     )
 
 
-async def _listening(port: int, kb: UserId) -> asyncio.Server:
+async def _listening(port: int, kb: KbDid) -> asyncio.Server:
     """The health endpoint, holding its port and answering nothing yet. Refused where the port cannot be taken."""
     try:
         return await bind_health(port, lambda: written(health(kb)))

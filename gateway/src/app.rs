@@ -80,10 +80,11 @@ fn boot() -> Result<i32, String> {
     let (client_id, client_secret) =
         config::service_account(&crate::config::DOCUMENT).map_err(|e| e.to_string())?;
     logging::initialize(config.log_level, config.log_format);
+    let kb = identity::kb_did(&config.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         crate::config::DOCUMENT.service,
         xynolog_core::spec::version(),
-        Some(&identity::kb_did(&config.kb.domain)),
+        Some(kb.as_str()),
     )?;
     // One worker per CPU the process may use (its cgroup quota and affinity),
     // stated here so tokio never reads TOKIO_WORKER_THREADS: the container's

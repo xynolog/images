@@ -44,11 +44,11 @@ from xynolog import service_texts
 from xynolog.bus import Bus, reply_channels_for
 from xynolog.channels import PERSISTED_EVENT_TYPES, SMELT_REBUILD_ANCHORS
 from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
-from xynolog.identifiers import UserId
+from xynolog.identifiers import KbDid
 from xynolog.identity import kb_did
 from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
-from xynolog.types import KbDid, SmelterConfig, SmelterHealth, SmelterHealthIndex, SmelterHealthIndexStamp
+from xynolog.types import SmelterConfig, SmelterHealth, SmelterHealthIndex, SmelterHealthIndexStamp
 from xynolog_service.archivist import Archivist
 from xynolog_service.config import Refused, config_path_of, service_account_of
 from xynolog_service.connect import connected
@@ -119,7 +119,7 @@ async def _reached(index: VectorStore, stamp: IndexStamp) -> bool:
     return await hold_to(index, stamp)
 
 
-def _health_of(smelter: Smelter, transport: HttpTransport, *, kb: UserId, stamp: IndexStamp, made_anew: bool) -> dict[str, JsonValue]:
+def _health_of(smelter: Smelter, transport: HttpTransport, *, kb: KbDid, stamp: IndexStamp, made_anew: bool) -> dict[str, JsonValue]:
     """What the health endpoint answers (`protocol/contract/SMELTER.md` § Health).
 
     It answers for this Smelter alone, from what the Smelter holds: nothing
@@ -129,7 +129,7 @@ def _health_of(smelter: Smelter, transport: HttpTransport, *, kb: UserId, stamp:
     return written(
         SmelterHealth(
             status="ok",
-            kb=KbDid(kb),
+            kb=kb,
             stream=transport.state.value,
             following=smelter.following,
             events_processed=smelter.events_processed,

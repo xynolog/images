@@ -43,7 +43,7 @@ from xynolog.http import AgentToken, Credential, HttpTransport, ServiceToken
 from xynolog.identity import kb_did
 from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
-from xynolog.types import KbDid, WeaverConfig, WeaverHealth, WeaverHealthReconcile, WeaverHealthReconcileSummary
+from xynolog.types import WeaverConfig, WeaverHealth, WeaverHealthReconcile, WeaverHealthReconcileSummary
 from xynolog_graph.factory import create_graph_database
 from xynolog_graph.interface import GraphDatabase
 from xynolog_service.archivist import Archivist
@@ -158,7 +158,7 @@ async def _serve(started: _Started, exporting: Exporting | None) -> None:
                 LOG.info("Following the record")
                 health = await _listening(
                     config.port,
-                    lambda: written(WeaverHealth(status="ok", kb=KbDid(kb), following=weaver.follower.said(), reconcile=reconcile.now)),
+                    lambda: written(WeaverHealth(status="ok", kb=kb, following=weaver.follower.said(), reconcile=reconcile.now)),
                 )
                 try:
                     await health.start_serving()
