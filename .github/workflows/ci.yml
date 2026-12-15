@@ -34,7 +34,7 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@4d47af1655c40674ae719eca5e927db712ab9bad
+    uses: xynolog/sdk/.github/workflows/upstream.yml@affd375fe771ced6daf80db22db7cb9d535cf95f
     with:
       languages: typescript python rust
       release: false
@@ -137,7 +137,7 @@ jobs:
       - uses: docker/setup-buildx-action@v4.4.1
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for build-session.sh's buildx to reach GitHub's cache.
-      - uses: crazy-max/ghaction-github-runtime@v4.0.0
+      - uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Build the group's images
         env:
           IMAGES: ${{ matrix.group.images }}
