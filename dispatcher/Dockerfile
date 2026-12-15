@@ -91,7 +91,7 @@ RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dis
     cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway / && \
     rm -rf target
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk upgrade --no-cache && apk add --no-cache tini
 
 # The uid the launcher's state mount is written as, as in every service image.
