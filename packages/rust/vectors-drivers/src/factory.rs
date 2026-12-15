@@ -1,0 +1,278 @@
+//! The store and the provider a service's configuration names.
+//!
+//! A configuration states which index and which provider, as Protocol's
+//! `VectorsConfig` and `EmbeddingConfig`. A secret is never in it: the
+//! document names the environment variable that holds one, and whoever reads
+//! the environment hands the secret here. A kind of driver this build was
+//! made without, by turning its feature off, is refused with the feature's
+//! name.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde_json::Value;
+use xynolog::types::{AnnotationId, EmbeddingConfig, KbDid, ResourceId, VectorsConfig};
+use xynolog_vectors::embedding::EmbeddingError;
+#[cfg(any(feature = "ollama", feature = "voyage"))]
+use xynolog_vectors::embedding::EmbeddingProvider;
+use xynolog_vectors::store::{
+    AnnotationPayload, AnnotationStamp, Declined, Dimensions, EmbeddingChunk, ResourceStamp,
+    SearchOptions, StoreError, VectorReader, VectorSearchResult, VectorStore,
+};
+
+use crate::memory::MemoryVectorStore;
+#[cfg(feature = "ollama")]
+use crate::ollama::OllamaEmbeddingProvider;
+#[cfg(feature = "qdrant")]
+use crate::qdrant::QdrantVectorStore;
+#[cfg(feature = "voyage")]
+use crate::voyage::VoyageEmbeddingProvider;
+
+/// Why no driver was made of a configuration.
+#[derive(Debug)]
+pub enum FactoryError {
+    /// The configuration names a kind of driver this build was made
+    /// without: the feature of that name is off.
+    FeatureOff(&'static str),
+    /// A driver that takes a secret was handed none.
+    Missing(&'static str),
+    /// The index could not be reached, or refused what connecting asked.
+    Store(StoreError),
+    /// The provider could not be made ready to ask.
+    Embedding(EmbeddingError),
+}
+
+impl fmt::Display for FactoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FactoryError::FeatureOff(feature) => write!(
+                f,
+                "the configuration names the {feature} driver, and this build was made without the `{feature}` feature"
+            ),
+            FactoryError::Missing(said) => f.write_str(said),
+            FactoryError::Store(failed) => failed.fmt(f),
+            FactoryError::Embedding(failed) => failed.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for FactoryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FactoryError::Store(failed) => Some(failed),
+            FactoryError::Embedding(failed) => Some(failed),
+            FactoryError::FeatureOff(_) | FactoryError::Missing(_) => None,
+        }
+    }
+}
+
+/// The store a configuration names.
+pub enum VectorStoreDriver {
+    Memory(MemoryVectorStore),
+    #[cfg(feature = "qdrant")]
+    Qdrant(QdrantVectorStore),
+}
+
+/// The provider a configuration names.
+pub enum EmbeddingDriver {
+    #[cfg(feature = "ollama")]
+    Ollama(OllamaEmbeddingProvider),
+    #[cfg(feature = "voyage")]
+    Voyage(VoyageEmbeddingProvider),
+}
+
+/// The store of the index `config` names, of the knowledge base whose DID
+/// is `kb`, connected. `token` is what the index takes, and `None` for one
+/// that takes none: a Qdrant takes one, and is refused without it.
+/// `dimensions` answers how wide the provider's vectors are: a store that
+/// has to make its index asks it, and one in memory never does.
+pub async fn create_vector_store(
+    config: &VectorsConfig,
+    kb: &KbDid,
+    token: Option<&str>,
+    dimensions: Dimensions,
+) -> Result<VectorStoreDriver, FactoryError> {
+    let _ = dimensions;
+    todo!("{config:?} {kb} {token:?}")
+}
+
+/// The provider `config` names, for the model it names. Nothing is asked of
+/// it until a text is embedded. `api_key` is `None` for a provider that
+/// takes none: Voyage takes one, and is refused without it.
+pub fn create_embedding_provider(
+    config: &EmbeddingConfig,
+    api_key: Option<&str>,
+) -> Result<EmbeddingDriver, FactoryError> {
+    todo!("{config:?} {api_key:?}")
+}
+
+/// Ask whichever store it is.
+macro_rules! each_store {
+    ($driver:expr, $store:ident => $asked:expr) => {
+        match $driver {
+            VectorStoreDriver::Memory($store) => $asked,
+            #[cfg(feature = "qdrant")]
+            VectorStoreDriver::Qdrant($store) => $asked,
+        }
+    };
+}
+
+impl VectorReader for VectorStoreDriver {
+    async fn search_resources(
+        &self,
+        embedding: &[f64],
+        options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        each_store!(self, store => store.search_resources(embedding, options).await)
+    }
+
+    async fn search_annotations(
+        &self,
+        embedding: &[f64],
+        options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        each_store!(self, store => store.search_annotations(embedding, options).await)
+    }
+
+    async fn search_by_resource(
+        &self,
+        resource_id: &ResourceId,
+        options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        each_store!(self, store => store.search_by_resource(resource_id, options).await)
+    }
+
+    async fn get_resource_stamp(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<Option<ResourceStamp>, StoreError> {
+        each_store!(self, store => store.get_resource_stamp(resource_id).await)
+    }
+}
+
+impl VectorStore for VectorStoreDriver {
+    async fn upsert_resource_vectors(
+        &self,
+        resource_id: &ResourceId,
+        chunks: &[EmbeddingChunk],
+        content_checksum: &str,
+        media_type: &str,
+        entity_types: &[String],
+        machine_read: bool,
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => {
+            store
+                .upsert_resource_vectors(resource_id, chunks, content_checksum, media_type, entity_types, machine_read)
+                .await
+        })
+    }
+
+    async fn update_resource_entity_types(
+        &self,
+        resource_id: &ResourceId,
+        entity_types: &[String],
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.update_resource_entity_types(resource_id, entity_types).await)
+    }
+
+    async fn upsert_annotation_vector(
+        &self,
+        embedding: &[f64],
+        payload: &AnnotationPayload,
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.upsert_annotation_vector(embedding, payload).await)
+    }
+
+    async fn update_annotation_entity_types(
+        &self,
+        annotation_id: &AnnotationId,
+        entity_types: &[String],
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.update_annotation_entity_types(annotation_id, entity_types).await)
+    }
+
+    async fn delete_resource_vectors(&self, resource_id: &ResourceId) -> Result<(), StoreError> {
+        each_store!(self, store => store.delete_resource_vectors(resource_id).await)
+    }
+
+    async fn delete_annotation_vector(
+        &self,
+        annotation_id: &AnnotationId,
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.delete_annotation_vector(annotation_id).await)
+    }
+
+    async fn delete_annotation_vectors_for_resource(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.delete_annotation_vectors_for_resource(resource_id).await)
+    }
+
+    async fn decline_resource(
+        &self,
+        resource_id: &ResourceId,
+        declined: &Declined,
+    ) -> Result<(), StoreError> {
+        each_store!(self, store => store.decline_resource(resource_id, declined).await)
+    }
+
+    async fn make_anew(&self, stamp: &BTreeMap<String, Value>) -> Result<(), StoreError> {
+        each_store!(self, store => store.make_anew(stamp).await)
+    }
+
+    async fn count(&self) -> Result<u64, StoreError> {
+        each_store!(self, store => store.count().await)
+    }
+
+    async fn list_resource_stamps(
+        &self,
+    ) -> Result<BTreeMap<ResourceId, ResourceStamp>, StoreError> {
+        each_store!(self, store => store.list_resource_stamps().await)
+    }
+
+    async fn list_annotation_stamps(
+        &self,
+    ) -> Result<BTreeMap<AnnotationId, AnnotationStamp>, StoreError> {
+        each_store!(self, store => store.list_annotation_stamps().await)
+    }
+
+    async fn list_declined(&self) -> Result<BTreeMap<ResourceId, Declined>, StoreError> {
+        each_store!(self, store => store.list_declined().await)
+    }
+
+    async fn index_stamp(&self) -> Result<Option<BTreeMap<String, Value>>, StoreError> {
+        each_store!(self, store => store.index_stamp().await)
+    }
+}
+
+// A build without either provider has none to ask.
+#[cfg(any(feature = "ollama", feature = "voyage"))]
+impl EmbeddingProvider for EmbeddingDriver {
+    async fn embed_query(&self, text: &str) -> Result<Vec<f64>, EmbeddingError> {
+        match self {
+            #[cfg(feature = "ollama")]
+            EmbeddingDriver::Ollama(provider) => provider.embed_query(text).await,
+            #[cfg(feature = "voyage")]
+            EmbeddingDriver::Voyage(provider) => provider.embed_query(text).await,
+        }
+    }
+
+    async fn embed_documents(&self, texts: &[String]) -> Result<Vec<Vec<f64>>, EmbeddingError> {
+        match self {
+            #[cfg(feature = "ollama")]
+            EmbeddingDriver::Ollama(provider) => provider.embed_documents(texts).await,
+            #[cfg(feature = "voyage")]
+            EmbeddingDriver::Voyage(provider) => provider.embed_documents(texts).await,
+        }
+    }
+
+    async fn dimensions(&self) -> Result<usize, EmbeddingError> {
+        match self {
+            #[cfg(feature = "ollama")]
+            EmbeddingDriver::Ollama(provider) => provider.dimensions().await,
+            #[cfg(feature = "voyage")]
+            EmbeddingDriver::Voyage(provider) => provider.dimensions().await,
+        }
+    }
+}

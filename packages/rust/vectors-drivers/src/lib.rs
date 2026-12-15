@@ -8,12 +8,14 @@
 //! | `qdrant` | `qdrant` | The index in a Qdrant, over its HTTP API |
 //! | `ollama` | `ollama` | The embedding provider Ollama, over its HTTP API |
 //! | `voyage` | `voyage` | The embedding provider Voyage, over its HTTP API |
+//! | `factory` | none | The store and the provider a service's configuration names |
 //!
 //! A service's binary is its only crate that depends on this one: its logic
 //! names `xynolog-vectors`' traits alone.
 
 #![forbid(unsafe_code)]
 
+pub mod factory;
 pub mod memory;
 pub mod mock;
 #[cfg(feature = "ollama")]
