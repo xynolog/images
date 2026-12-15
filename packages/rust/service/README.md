@@ -24,6 +24,11 @@ module's tests.
 | `archivist` | `Archivist`: a resource's bytes, its annotations (`AnnotationReads`) and the record by position, read from the Archivist's own surface as the service's own account (`Authorizes`; the SDK's `ServiceToken` is one). It is a `Record`. |
 | `health` | `bind_health`: the service's `GET /health`, its port taken first and answered once told to serve, what it says asked afresh for each request. |
 
+The timings and the one name it restates from its Python twin, which no
+table of Protocol owns, are held to the twin's by a census
+(`src/python_census.rs`) that reads them from the Python source. It goes
+when the Python twin does.
+
 It names no driver's crate and no vendor's (NATS's, Qdrant's, PDFium's):
 [`check-dependency-boundaries.sh`](../scripts/check-dependency-boundaries.sh)
 refuses one in its dependencies.

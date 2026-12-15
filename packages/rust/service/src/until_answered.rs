@@ -17,7 +17,7 @@ use xynolog::types::RetryBudget;
 
 /// How long a request is asked again while the Archivist is not there to
 /// answer: about five and a half minutes in all.
-const UNTIL_THE_ARCHIVIST_ANSWERS: RetryBudget = RetryBudget {
+pub(crate) const UNTIL_THE_ARCHIVIST_ANSWERS: RetryBudget = RetryBudget {
     attempts: 17,
     initial_delay_ms: 1_000,
     max_delay_ms: 30_000,

@@ -65,14 +65,15 @@ pub enum Followed {
 
 /// How many logs a sweep takes at a time: each reads the record, and a
 /// start that takes every log takes them a few at a time.
-const SWEEP_AT_ONCE: usize = 8;
+pub(crate) const SWEEP_AT_ONCE: usize = 8;
 
 /// How often the cursors are written, when one has moved.
-const KEEP_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const KEEP_EVERY: Duration = Duration::from_secs(5);
 
 /// How long a sweep the record did not answer waits before it is tried
 /// again: the first wait, and the longest, each twice the last.
-const SWEEP_AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
+pub(crate) const SWEEP_AGAIN: (Duration, Duration) =
+    (Duration::from_secs(1), Duration::from_secs(60));
 
 /// Why something failed, as it was said.
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;

@@ -21,4 +21,6 @@ mod guarded;
 pub mod health;
 pub mod knowledge_base;
 pub mod lanes;
+#[cfg(test)]
+mod python_census;
 mod until_answered;

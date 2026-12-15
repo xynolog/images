@@ -23,7 +23,7 @@ use xynolog_observability::logging;
 type Health = Arc<dyn Fn() -> Value + Send + Sync>;
 
 /// How long a connection is given to send the head of its request.
-const HEAD_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const HEAD_WITHIN: Duration = Duration::from_secs(10);
 
 /// How much of a request is read for the end of its head: past it the
 /// request is owed no answer.

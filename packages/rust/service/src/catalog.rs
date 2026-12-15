@@ -14,7 +14,7 @@ use xynolog::errors::RequestFailure;
 use xynolog::types::{BrowseResourcesRequest, ResourceDescriptor};
 
 /// How many resources of the catalog are asked for at once.
-const PAGE: u64 = 200;
+pub(crate) const PAGE: u64 = 200;
 
 /// Every resource of the catalog, in the order the Archivist lists them.
 ///
