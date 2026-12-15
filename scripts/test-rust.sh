@@ -48,5 +48,8 @@ mkdir -p "$cache/registry" "$cache/target"
     cargo fmt --all --check || status=1
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings || status=1
     cargo test --workspace --all-features --locked --no-fail-fast || status=1
+    # The vector drivers with no vendor feature on: what a build without them compiles, and refuses.
+    cargo clippy -p xynolog-vectors-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
+    cargo test -p xynolog-vectors-drivers --no-default-features --locked --no-fail-fast || status=1
     bash scripts/check-dependency-boundaries.sh || status=1
     exit "$status"'

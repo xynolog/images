@@ -17,6 +17,12 @@
 #     Archivist runs on, names no vendor: it links no -drivers crate and no
 #     vendor's crate (NATS's, Qdrant's, PDFium's). A service reaches a vendor
 #     only through the drivers its binary hands it.
+#   - xynolog-vectors, the vector index's and the embedding provider's
+#     concepts, links no HTTP crate, no vendor's and no drivers' crate. Its
+#     drivers, xynolog-vectors-drivers, reach reqwest through each vendor's
+#     feature, which their default features name, so with those they do:
+#     proof the check sees what the concepts must not link. With no feature
+#     they reach no HTTP crate.
 #
 # Each crate is resolved alone (-p), so no other member's features unify into
 # it. A dependency added anywhere below one of these crates fails here.
@@ -58,5 +64,17 @@ fi
 refuse xynolog-archivist-record 'reqwest|hyper|axum|git2|gix|xynolog-http-[a-z]+|async-nats'
 refuse xynolog-smelter-extraction 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
 refuse xynolog-service 'xynolog-[a-z-]+-drivers|async-nats|qdrant-client|pdfium-render'
+refuse xynolog-vectors 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-vectors-drivers'
+reached="$(linked xynolog-vectors-drivers 'reqwest')"
+if [[ -z "$reached" ]]; then
+  echo "xynolog-vectors-drivers no longer reaches reqwest: the check above can no longer see a vendor's HTTP crate" >&2
+  status=1
+fi
+slim="$(linked xynolog-vectors-drivers 'reqwest|hyper|h2' --no-default-features)"
+if [[ -n "$slim" ]]; then
+  echo "xynolog-vectors-drivers links an HTTP crate with none of its vendors' features:" >&2
+  sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
 
 exit "$status"

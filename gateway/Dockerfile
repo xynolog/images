@@ -60,6 +60,10 @@ COPY packages/rust/observability/Cargo.toml packages/rust/observability/
 COPY packages/rust/observability/src packages/rust/observability/src
 COPY packages/rust/service/Cargo.toml packages/rust/service/
 COPY packages/rust/service/src packages/rust/service/src
+COPY packages/rust/vectors/Cargo.toml packages/rust/vectors/
+COPY packages/rust/vectors/src packages/rust/vectors/src
+COPY packages/rust/vectors-drivers/Cargo.toml packages/rust/vectors-drivers/
+COPY packages/rust/vectors-drivers/src packages/rust/vectors-drivers/src
 WORKDIR /build/packages/rust
 RUN cargo chef prepare --recipe-path /recipe.json
 

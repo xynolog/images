@@ -1,0 +1,38 @@
+[package]
+name = "xynolog-vectors-drivers"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The implementations of xynolog-vectors' traits: the index in memory and in a Qdrant, the embedding providers Ollama and Voyage and a mock, and the factory that makes the one a configuration names. Each vendor's driver is behind a feature of its name."
+
+# Each vendor's driver, by the vendor's name. The images build them all; a
+# slimmer build names the ones it wants. A configuration that names a driver
+# whose feature is off is refused, with the feature's name.
+[features]
+default = ["qdrant", "ollama", "voyage"]
+qdrant = ["dep:futures", "dep:reqwest", "dep:ring", "dep:serde"]
+ollama = ["dep:futures", "dep:reqwest"]
+voyage = ["dep:futures", "dep:reqwest"]
+
+[dependencies]
+futures = { workspace = true, optional = true }
+indexmap.workspace = true
+reqwest = { workspace = true, optional = true, features = ["rustls-no-provider", "json"] }
+ring = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+xynolog.workspace = true
+xynolog-vectors.workspace = true
+
+[dev-dependencies]
+# The stand-in Qdrant and providers the offline tests ask.
+axum = { workspace = true, features = ["http1", "json", "tokio"] }
+futures.workspace = true
+# The tokens the live leg (examples/qdrant_live.rs) mints, as the launcher mints each service's.
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
+# What a binary that links these drivers installs, so that reqwest has a TLS provider.
+rustls = { workspace = true, features = ["ring", "std"] }
+serde.workspace = true
+# A clock moved by hand, under the providers' deadlines and waits.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
