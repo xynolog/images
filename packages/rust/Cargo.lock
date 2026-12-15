@@ -3395,6 +3395,7 @@ dependencies = [
  "axum",
  "futures",
  "indexmap",
+ "jsonwebtoken",
  "reqwest",
  "ring",
  "rustls",

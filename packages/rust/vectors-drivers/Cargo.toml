@@ -29,6 +29,8 @@ xynolog-vectors.workspace = true
 # The stand-in Qdrant and providers the offline tests ask.
 axum = { workspace = true, features = ["http1", "json", "tokio"] }
 futures.workspace = true
+# The tokens the live leg (examples/qdrant_live.rs) mints, as the launcher mints each service's.
+jsonwebtoken = { workspace = true, features = ["rust_crypto"] }
 # What a binary that links these drivers installs, so that reqwest has a TLS provider.
 rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
