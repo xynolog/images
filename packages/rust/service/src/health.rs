@@ -197,14 +197,19 @@ mod tests {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    /// Give every task that can go on its turns.
+    async fn turns() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
     /// Move the paused clock `seconds` ahead, a second at a time, giving
     /// what came due at each its turns.
     async fn pass_seconds(seconds: u64) {
         for _ in 0..seconds {
             tokio::time::advance(Duration::from_secs(1)).await;
-            for _ in 0..20 {
-                tokio::task::yield_now().await;
-            }
+            turns().await;
         }
     }
 
@@ -219,16 +224,17 @@ mod tests {
             .write_all(b"GET /health HTTP/1.1\r\n")
             .await
             .expect("the request is written");
+        // The endpoint has the connection, and its ten seconds start.
+        turns().await;
         let mut read = [0; 64];
         // Short of ten seconds the endpoint is still waiting for the rest.
         pass_seconds(9).await;
         assert!(client.read(&mut read).now_or_never().is_none());
         pass_seconds(2).await;
-        // Then it gives the connection up, having answered nothing.
-        assert_eq!(
-            client.read(&mut read).await.expect("the connection ends"),
-            0
-        );
+        // Then it has given the connection up, having answered nothing. Read
+        // without waiting: a wait would move the paused clock on to whatever
+        // deadline there is.
+        assert!(matches!(client.read(&mut read).now_or_never(), Some(Ok(0))));
         answering.await.expect("the answering ends");
     }
 }

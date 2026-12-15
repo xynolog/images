@@ -20,11 +20,14 @@ use record::stored;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
+use xynolog::archivist_http::GET_RESOURCE_EVENTS;
+use xynolog::protocol_data::archivist_openapi;
 use xynolog::read_as;
 use xynolog::types::{GetAnnotationsResponse, ResourceId};
 use xynolog_http_transport::service_account::SignInError;
@@ -569,6 +572,33 @@ async fn the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_
     );
 }
 
+/// The query a log is read from a sequence number with, as the Archivist's
+/// document names it: the one query parameter of the route that reads a log.
+fn from_sequence() -> String {
+    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
+    let document = archivist_openapi(&protocol).expect("the Archivist's document is read");
+    let file = document["paths"][GET_RESOURCE_EVENTS.path]["$ref"]
+        .as_str()
+        .expect("the route's file");
+    let route: Value = serde_json::from_str(
+        &std::fs::read_to_string(protocol.join("specs/src/archivist").join(file))
+            .expect("the route's file is read"),
+    )
+    .expect("the route's file is JSON");
+    let parameters = route["get"]["parameters"]
+        .as_array()
+        .expect("the route's parameters");
+    let queried: Vec<&str> = parameters
+        .iter()
+        .filter(|parameter| parameter["in"] == "query")
+        .map(|parameter| parameter["name"].as_str().expect("a parameter's name"))
+        .collect();
+    let [name] = queried[..] else {
+        panic!("the route that reads a log has one query parameter: {queried:?}");
+    };
+    name.to_owned()
+}
+
 #[tokio::test]
 async fn a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_handed_over() {
     for log in ["res-1", SYSTEM] {
@@ -583,7 +613,10 @@ async fn a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_h
         };
         assert_eq!(
             (asked.method.as_str(), asked.path.as_str()),
-            ("GET", format!("/events/{log}?fromSequence=4").as_str())
+            (
+                "GET",
+                format!("/events/{log}?{}=4", from_sequence()).as_str()
+            )
         );
         assert_eq!(asked.headers["authorization"], TOKEN);
         assert_eq!(events, Ok(page));
