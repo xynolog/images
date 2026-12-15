@@ -1,6 +1,6 @@
 # Rust
 
-The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The last three are what the Rust services share, and are built into their binaries. A service's own crates are beside its binary in [images/](../../README.md).
+The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The last four are what the Rust services share, and are built into their binaries. A service's own crates are beside its binary in [images/](../../README.md).
 
 | Crate | Published | What it is |
 |---|---|---|
@@ -10,10 +10,11 @@ The first three are the Rust SDK's crates, which live in the [SDK repository](ht
 | [xynolog-core](./core/README.md) | Not published | What the Rust services share and no client needs: the embedded spec and its validators, the configuration documents, the reach to the messaging broker |
 | [xynolog-http-service](./http-service/README.md) | Not published | What the Rust services that serve HTTP share: connections a service can close from its side, the bearer credential, and the verifier of tokens from the trusted issuer |
 | [xynolog-observability](./observability/README.md) | Not published | What a Rust service writes about itself: telemetry exported over OTLP, and log lines |
+| [xynolog-service](./service/README.md) | Not published | What a Rust service of a knowledge base does beside the Archivist: it follows the record, works in lanes, reads the catalog and the Archivist's own surface, confirms its knowledge base, and answers for its health |
 
 ## Where things are
 
 - One Cargo workspace, rooted here: [`Cargo.toml`](./Cargo.toml) names these crates and the Rust images' (`gateway`, `dispatcher`, `archivist`), beside [`Cargo.lock`](./Cargo.lock), cargo-deny's [`deny.toml`](./deny.toml) and the [`rust-toolchain.toml`](./rust-toolchain.toml) every Rust build takes its compiler from. Run `cargo` here; its build output is `target/`.
-- `cargo test --workspace` here runs every crate's tests. The three services, and the crates only they use (`xynolog-core`, `xynolog-http-service` and `xynolog-observability`), are also held to the protocol by its [conformance suites](https://github.com/xynolog/protocol/blob/main/conformance/README.md), which run against the built binaries.
+- `cargo test --workspace` here runs every crate's tests. The three services, and the crates built into them (`xynolog-core`, `xynolog-http-service` and `xynolog-observability`), are also held to the protocol by its [conformance suites](https://github.com/xynolog/protocol/blob/main/conformance/README.md), which run against the built binaries.
 
 The other languages, and which SDK a program installs, are in the [SDK repository](https://github.com/xynolog/sdk/blob/main/README.md).

@@ -51,7 +51,7 @@ fn level_name(level: LogLevel) -> &'static str {
     }
 }
 
-fn log(level: LogLevel, message: &str, fields: Value) {
+pub fn log(level: LogLevel, message: &str, fields: Value) {
     let Some(logger) = LOGGER.get() else { return };
     if level > logger.level {
         return;
