@@ -187,7 +187,15 @@ pub(crate) fn start_budget() -> RetryBudget {
 /// both things a 404 can mean.
 pub async fn resolve_dimensions(dimensions: &Dimensions) -> Result<usize, EmbeddingError> {
     let budget = start_budget();
-    let answered = retry_with_backoff(&budget, None, || dimensions(), not_ready, |_| None).await;
+    let answered = retry_with_backoff(
+        &budget,
+        None,
+        || dimensions(),
+        not_ready,
+        |_| None,
+        std::future::pending(),
+    )
+    .await;
     match answered {
         Err(EmbeddingError::Provider(last)) if last.status == Some(404) => {
             Err(EmbeddingError::ModelUnavailable {
