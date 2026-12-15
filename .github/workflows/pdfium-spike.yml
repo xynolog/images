@@ -1,0 +1,258 @@
+name: P1 PDFium spike (throwaway; never merged)
+
+# rust-smelter.md's P1: a measurement on this branch alone. It answers how a
+# Rust binary built on rust:<toolchain>-alpine is linked, which published musl
+# PDFium build the Smelter can use and what it needs at run time, whether
+# pdfium-render's raw bindings reach every call pdfium.py makes, and whether
+# the Rust and Python readers read the same characters, origins and text.
+
+on:
+  push:
+    branches: [2026-12-14-pdfium_spike]
+
+permissions:
+  contents: read
+
+env:
+  # The Protocol images reads today: sdk 5af6f23's `protocol` submodule.
+  PROTOCOL_COMMIT: 73edfc4056f803ee4c47fedcfb21f915ad9422bb
+  PYTHON_IMAGE: python:3.12-alpine
+  RUNTIME_IMAGE: alpine:3.24
+
+jobs:
+  pdfium:
+    name: PDFium, ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            bb: x64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            bb: arm64
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: The toolchain images pins
+        id: pins
+        run: |
+          echo "rust=$(packages/rust/scripts/rust-toolchain.sh)" >> "$GITHUB_OUTPUT"
+          uname -a
+
+      - name: Every document the extraction table names, at images' Protocol
+        run: |
+          mkdir "$RUNNER_TEMP/protocol"
+          git -C "$RUNNER_TEMP/protocol" init -q
+          git -C "$RUNNER_TEMP/protocol" fetch -q --depth=1 https://github.com/xynolog/protocol.git "$PROTOCOL_COMMIT"
+          git -C "$RUNNER_TEMP/protocol" checkout -q --detach FETCH_HEAD
+          git -C "$RUNNER_TEMP/protocol" log -1 --format='Protocol %H %s'
+          python3 spike/pdfium/documents.py "$RUNNER_TEMP/protocol" "$RUNNER_TEMP/docs"
+
+      - name: bblanchon/pdfium-binaries' musl builds, chromium/8076 and chromium/8206
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BB: ${{ matrix.bb }}
+        run: |
+          for build in 8076 8206; do
+            asset="pdfium-linux-musl-$BB.tgz"
+            url="https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$build/$asset"
+            dir="$RUNNER_TEMP/bb-$build"
+            mkdir -p "$dir"
+            curl -sSfL -o "$dir.tgz" "$url"
+            release="repos/bblanchon/pdfium-binaries/releases/tags/chromium%2F$build"
+            echo "== chromium/$build $asset"
+            echo "url: $url"
+            echo "tgz: $(stat -c %s "$dir.tgz") bytes, sha256 $(sha256sum "$dir.tgz" | cut -d' ' -f1)"
+            echo "the release's own digest: $(gh api "$release" --jq ".assets[] | select(.name == \"$asset\") | .digest")"
+            echo "the release's attestation assets: $(gh api "$release" --jq '[.assets[].name | select(test("attest"))] | join(",")')"
+            tar -xzf "$dir.tgz" -C "$dir"
+            (cd "$dir" && find . -type f | sort | xargs stat -c '%s %n')
+            cat "$dir/VERSION" "$dir/args.gn"
+            lib="$dir/lib/libpdfium.so"
+            echo "libpdfium.so: $(stat -c %s "$lib") bytes, sha256 $(sha256sum "$lib" | cut -d' ' -f1)"
+            file "$lib"
+            readelf -dW "$lib" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
+            echo "undefined dynamic symbols:"
+            readelf --dyn-syms -W "$lib" | awk '$7 == "UND" && $8 != "" {print $8}' | sort -u | tr '\n' ' '
+            echo
+            echo "undefined C++ runtime symbols: $(readelf --dyn-syms -W "$lib" | awk '$7 == "UND" {print $8}' | grep -cE '^(_Z|__cxa_|__gxx_)' || true)"
+            echo "exported symbols that are not FPDF*/FORM_*: $(readelf --dyn-syms -W "$lib" | awk '$7 != "UND" && $8 != "" && $5 == "GLOBAL" {print $8}' | grep -vcE '^(FPDF|FORM_)' || true)"
+            echo "compiler: $(readelf -p .comment "$lib" | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | tr '\n' ';')"
+          done
+
+      - name: The Python reader, at the wheel's PDFium and at bblanchon's 8076
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/smelter/src:/smelter-src:ro" \
+            -v "$GITHUB_WORKSPACE/spike/pdfium:/spike:ro" \
+            -v "$RUNNER_TEMP/docs:/docs:ro" \
+            -v "$RUNNER_TEMP/bb-8076/lib/libpdfium.so:/bb/libpdfium.so:ro" \
+            -v "$RUNNER_TEMP/out:/out" \
+            -e PYTHONPATH=/spike/stub:/smelter-src \
+            "$PYTHON_IMAGE" sh -euc '
+              echo "Alpine $(cat /etc/alpine-release)"; python -VV
+              pip install --quiet --no-cache-dir --root-user-action=ignore --require-hashes -r /spike/requirements.txt
+              site=$(python -c "import sysconfig; print(sysconfig.get_paths()[\"purelib\"])")
+              echo "pypdfium2_raw/version.json: $(tr -d "\n " < "$site/pypdfium2_raw/version.json")"
+              python -P /spike/dump.py /docs /out/python-wheel.json
+              mkdir -p /out/wheel
+              cp -a "$site/pypdfium2_raw" "$site/pypdfium2.libs" /out/wheel/
+              cp /bb/libpdfium.so "$site/pypdfium2_raw/libpdfium.so"
+              python -P /spike/dump.py /docs /out/python-bb8076.json
+            '
+
+      - name: The wheel's PDFium
+        if: ${{ !cancelled() }}
+        run: |
+          lib="$RUNNER_TEMP/out/wheel/pypdfium2_raw/libpdfium.so"
+          echo "libpdfium.so: $(stat -c %s "$lib") bytes, sha256 $(sha256sum "$lib" | cut -d' ' -f1)"
+          echo "bblanchon 8076's: sha256 $(sha256sum "$RUNNER_TEMP/bb-8076/lib/libpdfium.so" | cut -d' ' -f1)"
+          readelf -dW "$lib" | grep -E 'NEEDED|SONAME|RPATH|RUNPATH' || true
+          stat -c '%s %n' "$RUNNER_TEMP/out/wheel/pypdfium2.libs/"*
+          echo "compiler: $(readelf -p .comment "$lib" | sed -n 's/^ *\[ *[0-9a-f]*\] *//p' | sort -u | tr '\n' ';')"
+
+      - name: The Rust reader, built on rust:<toolchain>-alpine five ways
+        if: ${{ !cancelled() }}
+        env:
+          RUST_IMAGE: rust:${{ steps.pins.outputs.rust }}-alpine
+        run: |
+          mkdir -p "$RUNNER_TEMP/rust-out"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/spike/pdfium:/src:ro" \
+            -v "$RUNNER_TEMP/bb-8076/lib:/bb-8076:ro" \
+            -v "$RUNNER_TEMP/rust-out:/rust-out" \
+            -e RUST_IMAGE \
+            "$RUST_IMAGE" sh -euc '
+              echo "$RUST_IMAGE: Alpine $(cat /etc/alpine-release)"; rustc -vV
+              echo "rustc --print cfg, by default:"; rustc --print cfg | grep -E "crt-static|target_env|target_arch" || true
+              echo "rustc --print cfg, with -C target-feature=-crt-static:"; rustc -C target-feature=-crt-static --print cfg | grep -E "crt-static|target_env" || true
+              apk add --no-cache musl-dev gcc > /dev/null
+              cargo install --quiet cargo-auditable --locked --version 0.7.6
+              cp -a /src /build
+              build() {
+                name=$1 rustflags=$2
+                shift 2
+                echo "== $name: RUSTFLAGS=\"$rustflags\" PDFIUM_DYNAMIC_LIB_PATH=\"${PDFIUM_DYNAMIC_LIB_PATH:-}\" cargo auditable build --release $*"
+                if RUSTFLAGS="$rustflags" CARGO_TARGET_DIR="/target/$name" cargo auditable build --quiet --release --manifest-path /build/Cargo.toml "$@"; then
+                  cp "/target/$name/release/pdfium-spike" "/rust-out/$name"
+                  echo "   built"
+                else
+                  echo "   $name did not build"
+                fi
+              }
+              build static-dlopen "" --features api-7881
+              build dynamic-dlopen "-C target-feature=-crt-static" --features api-7881
+              build dynamic-dlopen-8179 "-C target-feature=-crt-static" --features api-8179
+              (export PDFIUM_DYNAMIC_LIB_PATH=/bb-8076; build dynamic-linked "-C target-feature=-crt-static" --features api-7881,linked)
+              (export PDFIUM_DYNAMIC_LIB_PATH=/bb-8076; build static-linked "" --features api-7881,linked)
+              cp /build/Cargo.lock /rust-out/Cargo.lock
+              grep -A1 -E "^name = \"(pdfium-render|libloading)\"" /build/Cargo.lock || true
+            '
+          for binary in "$RUNNER_TEMP/rust-out/"*; do
+            [ "$(basename "$binary")" = Cargo.lock ] && continue
+            echo "== $(basename "$binary"): $(stat -c %s "$binary") bytes"
+            file "$binary"
+            readelf -lW "$binary" | grep -E 'Elf file type|interpreter' || true
+            readelf -dW "$binary" | grep -E 'NEEDED|RPATH|RUNPATH|FLAGS' || echo "   no NEEDED"
+          done
+
+      - name: Each Rust reader run in bare alpine:3.24
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          out="$RUNNER_TEMP/out"
+          mounts=(-v "$RUNNER_TEMP/rust-out:/spike:ro" -v "$RUNNER_TEMP/docs:/docs:ro" -v "$out:/out"
+                  -v "$RUNNER_TEMP/bb-8076/lib:/bb-8076:ro" -v "$RUNNER_TEMP/bb-8206/lib:/bb-8206:ro" -v "$out/wheel:/wheel:ro")
+          echo "== what each needs, as musl's loader lists it in bare $RUNTIME_IMAGE"
+          docker run --rm --network none -e LD_LIBRARY_PATH=/bb-8076 "${mounts[@]}" "$RUNTIME_IMAGE" sh -c '
+            echo "Alpine $(cat /etc/alpine-release)"
+            for file in /spike/static-dlopen /spike/dynamic-dlopen /spike/dynamic-linked /bb-8076/libpdfium.so /bb-8206/libpdfium.so /wheel/pypdfium2_raw/libpdfium.so; do
+              echo "-- $file"
+              /lib/ld-musl-$(uname -m).so.1 --list "$file" 2>&1 || true
+            done'
+          attempt() {
+            name=$1 binary=$2 library=$3
+            shift 3
+            echo "== $name: /spike/$binary $library, in bare $RUNTIME_IMAGE with no network"
+            docker run --rm --network none "${mounts[@]}" "$@" "$RUNTIME_IMAGE" "/spike/$binary" "$library" /docs "/out/$name.json"
+            status=$?
+            echo "   exit $status"
+            if [ "$status" -ne 0 ]; then
+              echo "== $name again, with Alpine's libgcc added"
+              docker run --rm "${mounts[@]}" "$@" "$RUNTIME_IMAGE" sh -c "apk add --no-cache -q libgcc && /spike/$binary $library /docs /out/$name.json"
+              echo "   exit $?"
+            fi
+          }
+          attempt rust-static-dlopen static-dlopen /bb-8076/libpdfium.so
+          attempt rust-bb8076 dynamic-dlopen /bb-8076/libpdfium.so
+          attempt rust-wheel dynamic-dlopen /wheel/pypdfium2_raw/libpdfium.so
+          attempt rust-linked-bb8076 dynamic-linked - -e LD_LIBRARY_PATH=/bb-8076
+          attempt rust-bb8206 dynamic-dlopen-8179 /bb-8206/libpdfium.so
+          exit 0
+
+      - name: The readers compared
+        if: ${{ !cancelled() }}
+        run: python3 spike/pdfium/compare.py "$RUNNER_TEMP/out"
+
+      - name: Keep the dumps
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pdfium-spike-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/out/*.json
+            ${{ runner.temp }}/rust-out/Cargo.lock
+
+  # How a Rust binary is linked in images today: the Archivist, built as
+  # images' CI builds it (without the build cache, which this branch must not
+  # write), read from the image.
+  sdk:
+    uses: xynolog/sdk/.github/workflows/upstream.yml@5af6f23fb630980f44cd8c08bd0e626dd2921f04
+    with:
+      languages: rust
+      release: false
+
+  archivist:
+    name: The Archivist's binary today, ${{ matrix.arch }}
+    needs: sdk
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Build the Archivist's image
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: env -u GITHUB_ACTIONS make archivist
+
+      - name: The Archivist's binary, as its image holds it
+        run: |
+          image=ghcr.io/xynolog/xynolog-archivist:local
+          binary="$RUNNER_TEMP/xynolog-archivist"
+          docker cp "$(docker create "$image"):/usr/local/bin/xynolog-archivist" "$binary"
+          echo "$(stat -c %s "$binary") bytes"
+          file "$binary"
+          readelf -hW "$binary" | grep -E 'Type|Machine'
+          readelf -lW "$binary" | grep -E 'Elf file type|interpreter|INTERP|DYNAMIC' || true
+          readelf -dW "$binary" | grep -E 'NEEDED|FLAGS' || echo "no NEEDED"
+          docker run --rm --entrypoint /bin/sh "$image" -c 'echo "Alpine $(cat /etc/alpine-release)"; ls /lib/ld-musl-* /usr/lib/libgcc_s* 2>&1; /lib/ld-musl-$(uname -m).so.1 --list /usr/local/bin/xynolog-archivist 2>&1 || true'

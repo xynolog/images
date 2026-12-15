@@ -1,0 +1,25 @@
+# P1's PDFium spike (rust-smelter.md): a throwaway measurement, never merged.
+# A port of smelter/src/xynolog_smelter/pdfium.py and anchoring.py's
+# anchor_runs onto pdfium-render's raw bindings, which dumps what it reads so
+# the Python reader's dump can be compared with it byte for byte.
+[package]
+name = "pdfium-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not a member of packages/rust's workspace.
+[workspace]
+
+[features]
+# pdfium-render's FPDF_* API version: one per build, never both.
+api-7881 = ["pdfium-render/pdfium_7881"]
+api-8179 = ["pdfium-render/pdfium_8179"]
+# PDFium linked when the binary is (DT_NEEDED libpdfium.so, through
+# PDFIUM_DYNAMIC_LIB_PATH), not dlopen'd at a path at run time.
+linked = ["pdfium-render/static"]
+
+[dependencies]
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["thread_safe"] }
+serde_json = "1"
+sha2 = "0.10"

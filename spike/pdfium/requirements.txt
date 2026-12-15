@@ -1,0 +1,4 @@
+# smelter/uv.lock's pypdfium2, its two musllinux wheels by their hashes.
+pypdfium2==5.14.0 \
+    --hash=sha256:e70d87cb0577eab38f2106f9c9606b458930beef612a1b5f298772ed259f5ec0 \
+    --hash=sha256:382de7fe20d32c42993a274d7b6c555a5623a97570dfc1d2f5e0a16fe0d5d482
