@@ -219,13 +219,21 @@ impl<P: Post> Asking<P> {
                 .expect("no holder of the width's lock panicked");
             match &*width {
                 Width::Measured(measured) => return Ok(*measured),
-                Width::Measuring(measuring) if !matches!(measuring.peek(), Some(Err(_))) => {
-                    measuring.clone()
-                }
-                Width::Unmeasured | Width::Measuring(_) => {
+                Width::Measuring(measuring) => measuring.clone(),
+                Width::Unmeasured => {
                     let asking = Arc::clone(self);
+                    // The measuring ends in its own task, which keeps what it
+                    // measured or forgets that it measured, whoever waits.
                     let measure = tokio::spawn(async move {
-                        asking.embed_query(PROBE).await.map(|vector| vector.len())
+                        let measured = asking.embed_query(PROBE).await.map(|vector| vector.len());
+                        *asking
+                            .width
+                            .lock()
+                            .expect("no holder of the width's lock panicked") = match measured {
+                            Ok(measured) => Width::Measured(measured),
+                            Err(_) => Width::Unmeasured,
+                        };
+                        measured
                     });
                     let measuring =
                         async move { measure.await.expect("the measuring runs to its end") }
@@ -236,14 +244,7 @@ impl<P: Post> Asking<P> {
                 }
             }
         };
-        let measured = measuring.await;
-        if let Ok(measured) = measured {
-            *self
-                .width
-                .lock()
-                .expect("no holder of the width's lock panicked") = Width::Measured(measured);
-        }
-        measured
+        measuring.await
     }
 
     /// One request, made once it has its turn. Its time, the table's
