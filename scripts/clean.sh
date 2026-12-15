@@ -6,7 +6,7 @@ source "$ROOT/build-tools/container-runtime.sh"
 runtime="$(detect_container_runtime)"
 images="$("$ROOT/scripts/image-groups.sh" IMAGE_NAMES)"
 for name in $images; do
-  "$runtime" image rm "ghcr.io/xynolog/xynolog-$name:local" >/dev/null 2>&1 || true
+  "$runtime" image rm "$("$ROOT/scripts/local-image.sh" "$name")" >/dev/null 2>&1 || true
 done
 STATE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/local"
 rm -rf "$STATE_ROOT/python"

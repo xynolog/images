@@ -83,7 +83,7 @@ from xynolog.channels import (
 from xynolog.errors import XynologError
 from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog.media_types import text_source_of, yields_geometry_of
-from xynolog.model import Empty, written
+from xynolog.model import Empty, stated, written
 from xynolog.required import said
 from xynolog.resources import decode_representation, primary_representation, resource_entity_types
 from xynolog.timing import ClientTiming
@@ -159,8 +159,9 @@ class ReconcileState:
     """What it failed with, where it failed."""
 
     def said(self) -> SmelterHealthReconcile:
-        """This, as the health endpoint reports it."""
-        return SmelterHealthReconcile(phase=self.phase, summary=None if self.summary is None else self.summary.said(), error=self.error)
+        """This, as the health endpoint reports it: saying only what it holds, since the reply writes what it holds as it was made."""
+        summary = None if self.summary is None else self.summary.said()
+        return stated(SmelterHealthReconcile(phase=self.phase, summary=summary, error=self.error))
 
 
 @final

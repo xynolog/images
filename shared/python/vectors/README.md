@@ -223,8 +223,9 @@ uv run pytest tests/qdrant_live.py   # against a real Qdrant
 
 The second run is told where a Qdrant is by `QDRANT_HOST`, and the API key
 it was started with by `QDRANT_API_KEY`. It is a Qdrant started as the
-launcher starts one: the image
-[`qdrant-image.sh`](https://github.com/xynolog/cli/blob/main/internal/launcher/scripts/qdrant-image.sh) prints, with
+launcher starts one: the image the repository's
+`cli/internal/launcher/scripts/qdrant-image.sh` prints, at the cli commit the
+`cli` submodule pins, with
 `QDRANT__SERVICE__API_KEY` set to the key and `QDRANT__SERVICE__JWT_RBAC`
 to `true`. The run mints each service's token from the key, as the launcher
 does, and holds what the Qdrant allows each and refuses it. It deletes every
