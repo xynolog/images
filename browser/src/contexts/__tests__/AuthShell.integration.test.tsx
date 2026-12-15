@@ -42,8 +42,7 @@ const alice = async (): Promise<Response> =>
 const refused = async (): Promise<Response> => new Response(null, { status: 401 });
 
 const TOKEN_ENDPOINT = 'https://issuer.test/realms/xynolog/protocol/openid-connect/token';
-const issuerReply = (json: unknown, status = 200): Response =>
-  ({ ok: status < 300, status, json: async () => json }) as unknown as Response;
+const issuerReply = (json: unknown, status = 200): Response => Response.json(json, { status });
 const refreshCalls = () => fetchMock.mock.calls.filter(([url]) => url === TOKEN_ENDPOINT);
 
 /** What the HeadlessUI stand-ins render: an element's attributes, and children or a render function of the open state. */
