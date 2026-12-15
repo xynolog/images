@@ -25,5 +25,6 @@ xynolog.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
