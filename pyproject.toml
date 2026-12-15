@@ -40,6 +40,7 @@ executionEnvironments = [
   { root = "scripts/changed-images.py", pythonVersion = "3.9" },
   { root = "scripts/image-signature.py", pythonVersion = "3.9" },
   { root = "scripts/prepare-rust-sdk-artifacts.py", pythonVersion = "3.9" },
+  { root = "scripts/smelter-suite-implementations.py", pythonVersion = "3.9" },
 ]
 
 [tool.pytest.ini_options]

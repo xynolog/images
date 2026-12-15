@@ -8,7 +8,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian smelter weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-smelter-suite stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -64,6 +64,10 @@ test-browser:
 ## check-e2e: E2E's specs, fixtures and scripts type-check against the SDK bundle and are in Prettier's format, in a Node container
 check-e2e:
 	@./scripts/check-e2e.sh
+
+## test-smelter-suite: Protocol's Smelter conformance suite against the smelter image, in a test image built FROM it, beside a Qdrant of the run's own (Docker)
+test-smelter-suite:
+	@./scripts/test-smelter-suite.sh
 
 ##@ Stack and E2E
 ## stack-up: Boot and check the SMOKE_TAG images, and leave them up

@@ -357,13 +357,47 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make check-e2e
 
+  # Protocol's Smelter conformance suite against the Smelter image, in a test
+  # image built FROM it, beside a Qdrant of the run's own (`make
+  # test-smelter-suite`, scripts/test-smelter-suite.sh). It runs on every
+  # change: a skipped job passes the gate, and what the Smelter is held to
+  # moves with Protocol, the SDK, the cli's Qdrant and every image the suite
+  # starts. Its builder loads each image it builds into Docker's store, where
+  # the test image is built from them, and keeps the Rust images' layers and
+  # the harness's in GitHub's cache.
+  smelter-suite:
+    name: The Smelter image passes Protocol's Smelter suite
+    needs: sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - uses: docker/setup-buildx-action@v4.4.1
+        with:
+          driver-opts: default-load=true
+      # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
+      # exports them, for buildx to reach GitHub's cache.
+      - uses: crazy-max/ghaction-github-runtime@v4.0.0
+      - name: Run Protocol's Smelter suite against the Smelter image
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-smelter-suite
+
   # What the ruleset requires. It waits for every other job, a census holds
   # that list to the workflow's jobs, and it fails when any of them failed or
   # was cancelled. A job skipped by its own condition passes.
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, python, browser, e2e]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, python, browser, e2e, smelter-suite]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
