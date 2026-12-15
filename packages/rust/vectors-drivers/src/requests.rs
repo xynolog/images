@@ -340,6 +340,67 @@ mod tests {
         }
     }
 
+    /// A provider whose first request fails when the test says, and whose
+    /// later ones answer at once with vectors of three numbers.
+    struct FailingFirst {
+        failing: Notify,
+        made: AtomicUsize,
+    }
+
+    impl Post for FailingFirst {
+        fn provider(&self) -> &'static str {
+            "ollama"
+        }
+
+        fn model(&self) -> &str {
+            "a-model"
+        }
+
+        async fn post(
+            &self,
+            texts: &[String],
+            _kind: TextKind,
+        ) -> Result<Vec<Vec<f64>>, ProviderError> {
+            if self.made.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.failing.notified().await;
+                return Err(self.failed(Some(500), true, "refused".to_owned()));
+            }
+            Ok(texts.iter().map(|_| vec![0.0; 3]).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_measuring_that_failed_while_no_caller_waited_for_it_is_not_kept() {
+        let asking = Asking::new(FailingFirst {
+            failing: Notify::new(),
+            made: AtomicUsize::new(0),
+        });
+        // The one caller leaves once the provider is asked.
+        tokio::select! {
+            biased;
+            () = async {
+                while asking.post.made.load(Ordering::SeqCst) < 1 {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+            measured = asking.dimensions() => panic!("a held measuring was answered: {measured:?}"),
+        }
+        // The measuring fails in its own task, with no caller waiting for it.
+        asking.post.failing.notify_one();
+        for _ in 0..100 {
+            let measuring = matches!(
+                *asking.width.lock().expect("the width's lock"),
+                Width::Measuring(_)
+            );
+            if !measuring {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(asking.dimensions().await, Ok(3));
+        assert_eq!(asking.post.made.load(Ordering::SeqCst), 2);
+    }
+
     #[tokio::test]
     async fn where_two_requests_failed_the_failure_is_that_of_the_earlier_texts() {
         let asking = Asking::new(Failing {
