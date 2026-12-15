@@ -3334,6 +3334,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-service"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "serde_json",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-smelter-extraction"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "xynolog-service"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "What a Rust service of a knowledge base does beside the Archivist: it follows the record by its cursors, works in lanes, reads the catalog, confirms its knowledge base, connects within a minute, asks again while the Archivist does not answer yet, reads the Archivist's own surface, and answers for its health."
+
+[dependencies]
+futures.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+xynolog.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
