@@ -3394,6 +3394,7 @@ dependencies = [
  "indexmap",
  "reqwest",
  "ring",
+ "serde",
  "serde_json",
  "tokio",
  "xynolog",
