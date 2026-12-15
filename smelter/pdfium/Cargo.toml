@@ -18,10 +18,9 @@ tokio = { workspace = true, features = ["sync"] }
 xynolog-smelter-extraction.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
 xynolog.workspace = true
 # The extraction table is run with the real engine as well as this reader.
 xynolog-smelter-tesseract.workspace = true

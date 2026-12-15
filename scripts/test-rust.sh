@@ -106,6 +106,9 @@ status=0
     cd /tmp/images/packages/rust
     picked=""
     for crate in "$@"; do picked="$picked -p $crate"; done
-    cargo test $picked --locked --no-fail-fast' sh "${drivers[@]}" || status=1
+    status=0
+    cargo test $picked --locked --no-fail-fast || status=1
+    sh /tmp/images/smelter/pdfium/check-pdfium-api.sh || status=1
+    exit "$status"' sh "${drivers[@]}" || status=1
 
 exit "$status"

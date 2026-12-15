@@ -3459,7 +3459,6 @@ name = "xynolog-smelter-pdfium"
 version = "0.0.0"
 dependencies = [
  "pdfium-render",
- "serde",
  "serde_json",
  "sha2",
  "tokio",

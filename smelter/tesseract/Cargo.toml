@@ -13,7 +13,7 @@ tokio = { workspace = true, features = ["process", "io-util", "rt"] }
 xynolog-smelter-extraction.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync"] }
 xynolog.workspace = true
 # The legible scan's image, decoded as the Smelter decodes it.
 xynolog-smelter-pdfium.workspace = true
