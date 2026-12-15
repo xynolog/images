@@ -9,9 +9,12 @@
 #    (build-session.sh), which stages the SDK bundle and checks Protocol out
 #    at protocol/.
 # 2. The implementations file, from those images' Dockerfiles
-#    (smelter-suite-implementations.py), and the harness, built on Alpine
-#    (tests/smelter-suite/harness.Dockerfile), both under .local/smelter-suite.
-# 3. The test image, FROM the Smelter's image (tests/smelter-suite/Dockerfile).
+#    (smelter-suite-implementations.py), and the harness, built on the Alpine
+#    release the Smelter's image carries (tests/smelter-suite/harness.Dockerfile),
+#    both under .local/smelter-suite.
+# 3. The test image, FROM the Smelter's image (tests/smelter-suite/Dockerfile),
+#    with each Rust service's binary at the program its image's CMD names
+#    (image_command.py). Each image is the tag local-image.sh gives it.
 # 4. A Qdrant of the run's own, the image cli's qdrant-image.sh prints at the
 #    commit the cli submodule pins, with its API key and its JWT access control
 #    on, as the launcher runs one; and the suite, in the test image, beside it
@@ -45,6 +48,17 @@ mkdir -p "$work"
 python3 scripts/smelter-suite-implementations.py > "$work/implementations.json"
 cat "$work/implementations.json"
 
+smelter_image="$(scripts/local-image.sh smelter)"
+# The release's major and minor version: the branch whose packages, musl
+# among them, the Smelter's image and the harness are both built from.
+alpine_release="$(docker run --rm --entrypoint cat "$smelter_image" /etc/alpine-release)"
+alpine_release="${alpine_release%.*}"
+[[ "$alpine_release" =~ ^[0-9]+\.[0-9]+$ ]] || {
+  echo "$smelter_image's /etc/alpine-release names no Alpine release the harness can be built on: $alpine_release" >&2
+  exit 1
+}
+echo "The Smelter's image is on Alpine $alpine_release"
+
 harness_cache=()
 test_image_builder=()
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -52,14 +66,33 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   test_image_builder=(--builder default)
 fi
 docker build ${harness_cache[@]+"${harness_cache[@]}"} --output "type=local,dest=$work/harness" \
+  --build-arg "ALPINE_RELEASE=$alpine_release" \
   --file tests/smelter-suite/harness.Dockerfile .
+
+# program <service>: the program the service's image runs, the first word of
+# its command, which is where its image keeps the binary.
+program() {
+  local line
+  line="$(python3 scripts/image_command.py command "$1")" || exit 1
+  [[ "${line%% *}" == /* ]] || {
+    echo "$1's image runs ${line%% *}, not a binary at an absolute path the test image can copy it to" >&2
+    exit 1
+  }
+  echo "${line%% *}"
+}
+gateway_program="$(program gateway)"
+archivist_program="$(program archivist)"
+dispatcher_program="$(program dispatcher)"
 
 test_image=xynolog-smelter-suite:local
 docker build ${test_image_builder[@]+"${test_image_builder[@]}"} \
-  --build-arg SMELTER_IMAGE=ghcr.io/xynolog/xynolog-smelter:local \
-  --build-arg GATEWAY_IMAGE=ghcr.io/xynolog/xynolog-gateway:local \
-  --build-arg ARCHIVIST_IMAGE=ghcr.io/xynolog/xynolog-archivist:local \
-  --build-arg DISPATCHER_IMAGE=ghcr.io/xynolog/xynolog-dispatcher:local \
+  --build-arg "SMELTER_IMAGE=$smelter_image" \
+  --build-arg "GATEWAY_IMAGE=$(scripts/local-image.sh gateway)" \
+  --build-arg "ARCHIVIST_IMAGE=$(scripts/local-image.sh archivist)" \
+  --build-arg "DISPATCHER_IMAGE=$(scripts/local-image.sh dispatcher)" \
+  --build-arg "GATEWAY_PROGRAM=$gateway_program" \
+  --build-arg "ARCHIVIST_PROGRAM=$archivist_program" \
+  --build-arg "DISPATCHER_PROGRAM=$dispatcher_program" \
   --file tests/smelter-suite/Dockerfile --tag "$test_image" .
 
 qdrant_image="$(sh "$qdrant_image_script")"

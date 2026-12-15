@@ -5,8 +5,8 @@
 # the four service images are built, and the harness (harness.Dockerfile) is
 # exported to .local/smelter-suite/harness. Nothing publishes it.
 #
-# Each image is the tag build-session.sh gives it, which the test script
-# names. There is no default: without one a FROM names no image.
+# Each image is the tag build-session.sh gives it (scripts/local-image.sh).
+# There is no default: without one a FROM names no image.
 ARG SMELTER_IMAGE
 ARG GATEWAY_IMAGE
 ARG ARCHIVIST_IMAGE
@@ -21,10 +21,14 @@ USER root
 # bases are checkouts of; GMP, which the harness links.
 RUN apk add --no-cache git gmp
 # Each binary is static, so it runs here as in its own image, and is where its
-# own image keeps it: the path its image's CMD names.
-COPY --from=gateway /usr/local/bin/xynolog-gateway /usr/local/bin/
-COPY --from=archivist /usr/local/bin/xynolog-archivist /usr/local/bin/
-COPY --from=dispatcher /usr/local/bin/xynolog-dispatcher /usr/local/bin/
+# own image keeps it: the program its image's CMD names
+# (scripts/image_command.py), from which the implementations file names it too.
+ARG GATEWAY_PROGRAM
+ARG ARCHIVIST_PROGRAM
+ARG DISPATCHER_PROGRAM
+COPY --from=gateway ${GATEWAY_PROGRAM} ${GATEWAY_PROGRAM}
+COPY --from=archivist ${ARCHIVIST_PROGRAM} ${ARCHIVIST_PROGRAM}
+COPY --from=dispatcher ${DISPATCHER_PROGRAM} ${DISPATCHER_PROGRAM}
 COPY .local/smelter-suite/harness/xynolog-conformance /usr/local/bin/
 # A library the harness links that this image lacks fails the build here, by
 # its name, and not the run.
