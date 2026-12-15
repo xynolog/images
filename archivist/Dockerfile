@@ -87,7 +87,7 @@ RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dis
     cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway / && \
     rm -rf target
 
-FROM alpine:3.24
+FROM alpine:3.25
 # git is the Archivist's staging driver's: a knowledge base that syncs git has
 # its changes staged with it, and this is the one image that runs it. The
 # mounted knowledge base is owned by a host uid that need not be this image's
