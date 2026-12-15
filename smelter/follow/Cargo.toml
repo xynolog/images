@@ -9,6 +9,7 @@ description = "What the Smelter does as it follows the record: which events it a
 [dependencies]
 serde_json.workspace = true
 xynolog.workspace = true
+xynolog-observability.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]

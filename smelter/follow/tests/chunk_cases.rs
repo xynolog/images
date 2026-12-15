@@ -102,3 +102,69 @@ fn each_text_is_estimated_cut_whole_and_cut_at_each_offset_as_the_table_says() {
         }
     }
 }
+
+// The table holds every cut of a walk. These hold the two ends of what `at`
+// may be.
+
+fn five_and_one() -> Chunking {
+    Chunking::new(5, 1).expect("a chunking of 5 and 1 is made")
+}
+
+#[test]
+fn a_cut_at_the_end_of_the_text_takes_nothing_and_stays_there() {
+    // Three code points, the last two outside the basic plane.
+    assert_eq!(
+        cut_chunk("a😀😀", 3, &five_and_one()),
+        Ok(Cut {
+            piece: String::new(),
+            next: 3,
+        })
+    );
+}
+
+#[test]
+fn an_at_the_text_does_not_have_is_refused() {
+    // Four is past the end of three code points, though not of the string's
+    // nine bytes. An offset under 0 is no `usize`.
+    let refused = cut_chunk("a😀😀", 4, &five_and_one()).expect_err("4 is no offset of the text");
+    assert_eq!(
+        refused.to_string(),
+        "offset 4 is not in a text of 3 code points"
+    );
+}
+
+// No case of the table rests on a character about which the trimming a
+// language is born with disagrees. These do.
+
+#[test]
+fn a_piece_is_trimmed_of_what_unicode_calls_white_space_and_of_nothing_else() {
+    let cut =
+        |text: &str| cut_chunk(text, 0, &five_and_one()).expect("0 is an offset of every text");
+    // The next line (U+0085) has the property, and JavaScript's own trim
+    // leaves it.
+    assert_eq!(
+        cut("\u{85} abc\u{3000}\u{85}"),
+        Cut {
+            piece: "abc".to_owned(),
+            next: 7,
+        }
+    );
+    // A unit separator (U+001F) does not have it, and Python's own strip
+    // takes it.
+    assert_eq!(
+        cut("\u{1f}abc\u{1f}"),
+        Cut {
+            piece: "\u{1f}abc\u{1f}".to_owned(),
+            next: 5,
+        }
+    );
+    // Neither does the byte order mark (U+FEFF), which JavaScript's own trim
+    // takes.
+    assert_eq!(
+        cut("\u{feff}abc\u{feff}"),
+        Cut {
+            piece: "\u{feff}abc\u{feff}".to_owned(),
+            next: 5,
+        }
+    );
+}

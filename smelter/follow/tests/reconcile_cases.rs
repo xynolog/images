@@ -29,8 +29,12 @@ use xynolog::protocol_data::{
     SmelterReconcileCasesRestampKind, SmelterReconcileCasesWorkItem as Stated,
     smelter_reconcile_cases,
 };
-use xynolog::types::{Annotation, AnnotationId, ResourceDescriptor, ResourceId};
-use xynolog_smelter_follow::reconcile::{Held, Work, classify_embeddable, plan_reconcile};
+use xynolog::types::{
+    Annotation, AnnotationId, ResourceDescriptor, ResourceId, SmelterReconcileSummary,
+};
+use xynolog_smelter_follow::reconcile::{
+    Held, Work, classify_embeddable, plan_reconcile, quotes_text,
+};
 use xynolog_vectors::store::{AnnotationStamp, Declined, ResourceStamp};
 
 fn protocol() -> PathBuf {
@@ -385,4 +389,255 @@ fn a_start_plans_the_work_the_table_states_and_indexes_no_resource_after_an_anno
         differ.is_empty(),
         "the plans that are not the table's (planned, stated): {differ:#?}"
     );
+}
+
+// ── What no case of the table rests on ─────────────────────────────────
+
+const CHECKSUM: &str = "5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f";
+
+fn tags(stated: &[&str]) -> Vec<String> {
+    stated.iter().map(|tag| (*tag).to_owned()).collect()
+}
+
+/// The plan of a resource whose points carry `carried` and whose catalog
+/// entry states `stated`, with nothing else held.
+fn plan_of_points(carried: &[&str], stated: &[&str]) -> Vec<Work> {
+    let held = Held {
+        resources: BTreeMap::from([(
+            resource("res-1"),
+            ResourceStamp {
+                content_checksum: Some(CHECKSUM.to_owned()),
+                media_type: Some("text/markdown".to_owned()),
+                entity_types: tags(carried),
+                machine_read: false,
+            },
+        )]),
+        ..Held::default()
+    };
+    let catalog = [described(
+        "res-1",
+        Some("text/markdown"),
+        Some(CHECKSUM),
+        &tags(stated),
+    )];
+    plan_reconcile(&held, &classify_embeddable(&catalog), &[])
+}
+
+/// The plan for one annotation on a resource whose points are as the
+/// catalog says: whatever is planned is planned of the annotation.
+/// `carrying` is the entity types its point carries, or `None` where it has
+/// no point.
+fn plan_about(annotation: &Annotation, carrying: Option<&[&str]>) -> Vec<Work> {
+    let mut held = Held {
+        resources: BTreeMap::from([(
+            resource("res-1"),
+            ResourceStamp {
+                content_checksum: Some(CHECKSUM.to_owned()),
+                media_type: Some("text/markdown".to_owned()),
+                entity_types: Vec::new(),
+                machine_read: false,
+            },
+        )]),
+        ..Held::default()
+    };
+    if let Some(carried) = carrying {
+        held.annotations.insert(
+            annotation.id.clone(),
+            AnnotationStamp {
+                resource_id: None,
+                entity_types: tags(carried),
+            },
+        );
+    }
+    let catalog = [described(
+        "res-1",
+        Some("text/markdown"),
+        Some(CHECKSUM),
+        &[],
+    )];
+    plan_reconcile(
+        &held,
+        &classify_embeddable(&catalog),
+        &[(resource("res-1"), annotation.clone())],
+    )
+}
+
+// The next line (U+0085) and the ideographic space (U+3000) have Unicode's
+// White_Space property. The byte order mark (U+FEFF) and the unit separator
+// (U+001F) do not have it.
+
+#[test]
+fn an_annotation_quotes_text_when_its_quote_has_a_character_that_is_not_unicode_s_white_space() {
+    for (quote, is_text) in [
+        ("\u{85}", false),
+        ("\u{3000}\u{85}", false),
+        ("\u{feff}", true),
+        ("\u{1f}", true),
+    ] {
+        let annotation = annotation_on("res-1", "ann-1", quote, &[]);
+        assert_eq!(quotes_text(&annotation), is_text, "{quote:?}");
+        // With no point it is indexed only if it quotes text, and with one
+        // its point is taken out only if it quotes none.
+        let without_a_point = if is_text {
+            vec![Work::EmbedAnnotation {
+                resource: resource("res-1"),
+                annotation: Box::new(annotation.clone()),
+            }]
+        } else {
+            Vec::new()
+        };
+        let with_a_point = if is_text {
+            Vec::new()
+        } else {
+            vec![Work::PurgeAnnotation(annotation_id("ann-1"))]
+        };
+        assert_eq!(plan_about(&annotation, None), without_a_point, "{quote:?}");
+        assert_eq!(
+            plan_about(&annotation, Some(&[])),
+            with_a_point,
+            "{quote:?}"
+        );
+    }
+}
+
+#[test]
+fn an_annotation_of_a_resource_as_a_whole_quotes_no_text() {
+    // The table states an annotation that quotes none by a quote that is
+    // empty. One whose target selects nothing quotes none either.
+    let whole: Annotation = serde_json::from_value(json!({
+        "@context": "http://www.w3.org/ns/anno.jsonld",
+        "type": "Annotation",
+        "id": "ann-1",
+        "motivation": "linking",
+        "target": "res-1",
+        "created": "2020-03-04T05:06:07.000Z",
+    }))
+    .expect("an annotation of a resource as a whole is read as one");
+    assert!(!quotes_text(&whole));
+    assert_eq!(plan_about(&whole, None), Vec::new());
+    assert_eq!(
+        plan_about(&whole, Some(&[])),
+        vec![Work::PurgeAnnotation(annotation_id("ann-1"))]
+    );
+}
+
+/// Entity types the same as a set: one stated twice, and another order.
+const SAME_SETS: [(&[&str], &[&str]); 3] = [
+    (&["Person", "Person"], &["Person"]),
+    (&["Person"], &["Person", "Person"]),
+    (&["a", "b"], &["b", "a"]),
+];
+
+#[test]
+fn points_that_carry_the_catalog_s_entity_types_as_a_set_are_not_restamped() {
+    for (carried, stated) in SAME_SETS {
+        assert_eq!(
+            plan_of_points(carried, stated),
+            Vec::new(),
+            "{carried:?} and {stated:?}"
+        );
+    }
+}
+
+#[test]
+fn a_point_that_carries_its_annotation_s_entity_types_as_a_set_is_not_restamped() {
+    let restamped = vec![Work::RestampAnnotation {
+        resource: resource("res-1"),
+        annotation: annotation_id("ann-1"),
+    }];
+    for (carried, stated) in SAME_SETS {
+        let same = annotation_on("res-1", "ann-1", "Black Hawk", &tags(stated));
+        assert_eq!(
+            plan_about(&same, Some(carried)),
+            Vec::new(),
+            "{carried:?} and {stated:?}"
+        );
+        // One type more or one fewer is another set, and the point's are
+        // rewritten.
+        let mut more = tags(stated);
+        more.push("Treaty".to_owned());
+        let more = annotation_on("res-1", "ann-1", "Black Hawk", &more);
+        assert_eq!(
+            plan_about(&more, Some(carried)),
+            restamped,
+            "{carried:?} and one more"
+        );
+        let none = annotation_on("res-1", "ann-1", "Black Hawk", &[]);
+        assert_eq!(
+            plan_about(&none, Some(carried)),
+            restamped,
+            "{carried:?} and none"
+        );
+    }
+}
+
+#[test]
+fn a_reconcile_s_summary_is_said_in_the_twelve_members_the_protocol_names_with_the_skipped_counted_by_reason()
+ {
+    let summary = SmelterReconcileSummary {
+        resources_embedded: 1,
+        resources_skipped: BTreeMap::from([
+            ("empty".to_owned(), 2),
+            ("no-text-layer".to_owned(), 3),
+        ]),
+        resources_unavailable: 4,
+        resources_failed: 5,
+        resources_restamped: 6,
+        resources_reanchored: 7,
+        resource_vectors_deleted: 8,
+        annotations_embedded: 9,
+        annotations_restamped: 10,
+        annotation_vectors_deleted: 11,
+        resources_eligible: 12,
+        resources_indexed: 13,
+    };
+    let said = serde_json::to_value(&summary).expect("a summary writes as JSON");
+    assert_eq!(
+        said,
+        json!({
+            "resourcesEmbedded": 1,
+            "resourcesSkipped": {"empty": 2, "no-text-layer": 3},
+            "resourcesUnavailable": 4,
+            "resourcesFailed": 5,
+            "resourcesRestamped": 6,
+            "resourcesReanchored": 7,
+            "resourceVectorsDeleted": 8,
+            "annotationsEmbedded": 9,
+            "annotationsRestamped": 10,
+            "annotationVectorsDeleted": 11,
+            "resourcesEligible": 12,
+            "resourcesIndexed": 13,
+        })
+    );
+    // Nothing skipped is an object with no member, and not a member left out.
+    let none_skipped = SmelterReconcileSummary {
+        resources_skipped: BTreeMap::new(),
+        ..summary
+    };
+    let said_none = serde_json::to_value(&none_skipped).expect("a summary writes as JSON");
+    assert_eq!(said_none["resourcesSkipped"], json!({}));
+    // The names are the page's: its rule of what a reconcile reports gives
+    // each in brackets.
+    let page = std::fs::read_to_string(protocol().join("contract/SMELTER.md"))
+        .expect("protocol/contract/SMELTER.md is read");
+    let (_, after) = page
+        .split_once("**It reports**")
+        .expect("protocol/contract/SMELTER.md no longer says what a reconcile reports");
+    let (rule, _) = after
+        .split_once("*Held by")
+        .expect("what a reconcile reports is held by nothing the page names");
+    let named: BTreeSet<&str> = rule
+        .split("(`")
+        .skip(1)
+        .filter_map(|after| after.split_once("`)").map(|(name, _)| name))
+        .filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    assert_eq!(named.len(), 12, "{named:?}");
+    let written: BTreeSet<&str> = said
+        .as_object()
+        .expect("a summary is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(written, named);
 }
