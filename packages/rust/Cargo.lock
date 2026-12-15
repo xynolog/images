@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1294,6 +1300,15 @@ name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+]
 
 [[package]]
 name = "mio"
@@ -3098,7 +3113,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261214130130.g9244909"
+version = "0.8.4-dev.20261215052020.g4d47af1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3287,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261214130130.g9244909"
+version = "0.8.4-dev.20261215052020.g4d47af1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3319,8 +3334,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-service"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-http-transport",
+ "xynolog-observability",
+]
+
+[[package]]
+name = "xynolog-smelter-extraction"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261214130130.g9244909"
+version = "0.8.4-dev.20261215052020.g4d47af1"
 dependencies = [
  "opentelemetry",
  "xynolog",

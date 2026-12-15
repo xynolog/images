@@ -9,6 +9,14 @@
 #     scripts/check-broker-boundary.mjs holds the source side.
 #   - xynolog-archivist-record reaches no network and runs no git: it links no
 #     HTTP, git or NATS crate.
+#   - xynolog-smelter-extraction, the Smelter's rules, links no reader's or
+#     engine's library: no PDFium, Tesseract or Leptonica crate, nothing that
+#     loads a library at run time, no HTTP or NATS crate, and no -drivers
+#     crate. Its clippy.toml holds the source side: it starts no process.
+#   - xynolog-service, which every service of a knowledge base beside the
+#     Archivist runs on, names no vendor: it links no -drivers crate and no
+#     vendor's crate (NATS's, Qdrant's, PDFium's). A service reaches a vendor
+#     only through the drivers its binary hands it.
 #
 # Each crate is resolved alone (-p), so no other member's features unify into
 # it. A dependency added anywhere below one of these crates fails here.
@@ -48,5 +56,7 @@ if [[ -z "$reached" ]]; then
   status=1
 fi
 refuse xynolog-archivist-record 'reqwest|hyper|axum|git2|gix|xynolog-http-[a-z]+|async-nats'
+refuse xynolog-smelter-extraction 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
+refuse xynolog-service 'xynolog-[a-z-]+-drivers|async-nats|qdrant-client|pdfium-render'
 
 exit "$status"

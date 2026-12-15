@@ -296,6 +296,16 @@ pub fn sample_lag() {
     });
 }
 
+/// How much of the process is resident now, in bytes, as the kernel states
+/// it. None where it states nothing.
+///
+/// What a service writes beside a line of its log, where the line ends a
+/// piece of work that holds much: memory that is let go of between two such
+/// lines falls back, and memory that is kept climbs, line by line.
+pub fn resident_bytes() -> Option<u64> {
+    process_status("VmRSS:")
+}
+
 /// `name`'s value in /proc/self/status, in bytes.
 fn process_status(name: &str) -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
@@ -358,7 +368,7 @@ fn register_runtime_gauges() {
             if let Some(limit) = memory_limit() {
                 observer.observe(limit, &[KeyValue::new("heap.stat", "limit")]);
             }
-            if let Some(rss) = process_status("VmRSS:") {
+            if let Some(rss) = resident_bytes() {
                 observer.observe(rss, &[KeyValue::new("heap.stat", "rss")]);
             }
         })
@@ -396,7 +406,7 @@ fn install_fatal_hook() {
 
 #[cfg(test)]
 mod tests {
-    use super::resource;
+    use super::{resident_bytes, resource};
     use opentelemetry::Key;
     use opentelemetry_sdk::Resource;
     use std::collections::BTreeSet;
@@ -472,5 +482,16 @@ mod tests {
             keys(&resource),
             listed(ServiceTelemetryTelemetrySpansItemServicesItem::Worker)
         );
+    }
+
+    #[test]
+    fn the_resident_memory_is_what_the_kernel_states_and_nothing_where_it_states_nothing() {
+        let resident = resident_bytes();
+        if Path::new("/proc/self/status").exists() {
+            let resident = resident.expect("the kernel states what is resident");
+            assert!((1_000_000..1 << 40).contains(&resident), "{resident}");
+        } else {
+            assert_eq!(resident, None);
+        }
     }
 }
