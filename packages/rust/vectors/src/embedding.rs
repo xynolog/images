@@ -106,6 +106,9 @@ pub enum EmbeddingError {
     /// Asked as often as a starting service asks, the provider answered 404
     /// every time: its model is not fetched yet, or its name is wrong.
     ModelUnavailable { attempts: u64, last: ProviderError },
+    /// The provider could not be made ready to ask: a key no request can
+    /// carry, or no client to carry it.
+    Setup(String),
 }
 
 impl fmt::Display for EmbeddingError {
@@ -119,6 +122,7 @@ impl fmt::Display for EmbeddingError {
                  the provider answers 404 for both.",
                 last.model, last.provider
             ),
+            EmbeddingError::Setup(said) => f.write_str(said),
         }
     }
 }
@@ -126,7 +130,7 @@ impl fmt::Display for EmbeddingError {
 impl std::error::Error for EmbeddingError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            EmbeddingError::Provider(_) => None,
+            EmbeddingError::Provider(_) | EmbeddingError::Setup(_) => None,
             EmbeddingError::ModelUnavailable { last, .. } => Some(last),
         }
     }
@@ -194,6 +198,6 @@ pub async fn resolve_dimensions(dimensions: &Dimensions) -> Result<usize, Embedd
 fn not_ready(failed: &EmbeddingError) -> bool {
     match failed {
         EmbeddingError::Provider(failed) => failed.status == Some(404) || !failed.reached,
-        EmbeddingError::ModelUnavailable { .. } => false,
+        EmbeddingError::ModelUnavailable { .. } | EmbeddingError::Setup(_) => false,
     }
 }

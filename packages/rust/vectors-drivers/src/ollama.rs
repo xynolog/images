@@ -8,7 +8,7 @@ pub struct OllamaEmbeddingProvider {
 }
 
 impl OllamaEmbeddingProvider {
-    pub fn new(model: &str, base_url: &str) -> Result<Self, reqwest::Error> {
+    pub fn new(model: &str, base_url: &str) -> Result<Self, EmbeddingError> {
         todo!("{model} {base_url}")
     }
 }

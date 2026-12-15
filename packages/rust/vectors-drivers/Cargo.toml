@@ -32,4 +32,5 @@ futures.workspace = true
 # What a binary that links these drivers installs, so that reqwest has a TLS provider.
 rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt"] }
+# A clock moved by hand, under the providers' deadlines and waits.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }

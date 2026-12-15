@@ -8,7 +8,7 @@ pub struct VoyageEmbeddingProvider {
 }
 
 impl VoyageEmbeddingProvider {
-    pub fn new(model: &str, endpoint: &str, api_key: &str) -> Result<Self, reqwest::Error> {
+    pub fn new(model: &str, endpoint: &str, api_key: &str) -> Result<Self, EmbeddingError> {
         todo!("{model} {endpoint} {api_key}")
     }
 }

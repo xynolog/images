@@ -3384,6 +3384,7 @@ dependencies = [
  "md-5",
  "serde",
  "serde_json",
+ "tokio",
  "xynolog",
 ]
 

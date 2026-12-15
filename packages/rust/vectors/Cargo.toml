@@ -12,3 +12,5 @@ xynolog.workspace = true
 
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
+# The waits of a start, on a paused clock.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
