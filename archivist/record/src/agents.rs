@@ -111,6 +111,7 @@ mod tests {
     use serde_json::json;
     use std::path::Path;
     use xynolog::protocol_data::{PrincipalsKindCasesKind, principals_kind_cases};
+    use xynolog::types::{AgentPersonType, AgentSoftwareType};
 
     /// A DID says who someone is and nothing else: no name, provider or model
     /// is read from it.
@@ -149,8 +150,8 @@ mod tests {
         );
         for case in table.cases {
             let want = match case.kind {
-                PrincipalsKindCasesKind::Person => "Person",
-                PrincipalsKindCasesKind::Software => "Software",
+                PrincipalsKindCasesKind::Person => AgentPersonType::Person.as_str(),
+                PrincipalsKindCasesKind::Software => AgentSoftwareType::Software.as_str(),
             };
             let agent = serde_json::to_value(did_to_agent(&case.did)).expect("an agent serializes");
             assert_eq!(agent["@type"], want, "{}", case.why);
