@@ -14,8 +14,7 @@
 
 use futures::FutureExt;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use xynolog::channels::CHANNEL_ATTRIBUTES;
 use xynolog::protocol_data::{
@@ -25,9 +24,12 @@ use xynolog::protocol_data::{
 };
 use xynolog::types::StoredEventResponse;
 use xynolog_service::follower::{
-    Cursors, Failure, Followed, Follower, Projection, Record, RecordUnread, SYSTEM, Unfinished,
+    Cursors, Failure, Followed, Follower, Projection, Record, RecordUnread, Unfinished,
     WithNoCursor, log_of,
 };
+
+mod support;
+use support::{directory, stored};
 
 fn table() -> FollowerFollowCases {
     let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
@@ -58,24 +60,6 @@ fn followed(follows: FollowerFollowCasesFollowsItem) -> Followed {
         FollowerFollowCasesFollowsItem::Resources => Followed::Resources,
         FollowerFollowCasesFollowsItem::System => Followed::System,
     }
-}
-
-/// The event at `sequence` of `log`, as the record holds it. `__system__`'s
-/// events name no resource.
-fn stored(log: &str, sequence: u64, event_type: &str) -> StoredEventResponse {
-    let mut event = serde_json::json!({
-        "id": format!("{log}-{sequence}"),
-        "type": event_type,
-        "timestamp": "2026-10-21T00:00:00Z",
-        "userId": "did:web:example.org:users:someone",
-        "version": 1,
-        "payload": {},
-        "metadata": {"sequenceNumber": sequence},
-    });
-    if log != SYSTEM {
-        event["resourceId"] = serde_json::Value::from(log);
-    }
-    serde_json::from_value(event).expect("a stored event")
 }
 
 /// The record a case states, read as a follower reads it: by position. A
@@ -220,18 +204,6 @@ impl Projection for Projector {
         projected.forgotten.push(log.to_owned());
         Ok(())
     }
-}
-
-/// A directory of the test's own, for a case's cursors.
-fn directory() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let directory = std::env::temp_dir().join(format!(
-        "xynolog-follow-cases-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&directory).expect("a temporary directory");
-    directory
 }
 
 /// What a follower did in `case` that the table does not say it does.
