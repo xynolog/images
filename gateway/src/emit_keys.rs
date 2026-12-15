@@ -291,11 +291,14 @@ impl Drop for Held {
 }
 
 /// Whether another attempt would get this outcome again: an acceptance, or a
-/// refusal other than 401 and 429. Any other, 5xx included, clears the key.
+/// refusal other than 401, 403 and 429. Any other, 5xx included, clears the
+/// key: a 403 too, since once the principal holds the role, the same emit
+/// under the same key is carried out.
 fn is_final(status: StatusCode) -> bool {
     status.is_success()
         || (status.is_client_error()
             && status != StatusCode::UNAUTHORIZED
+            && status != StatusCode::FORBIDDEN
             && status != StatusCode::TOO_MANY_REQUESTS)
 }
 

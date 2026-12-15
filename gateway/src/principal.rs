@@ -23,6 +23,15 @@ pub struct Principal {
     pub roles: Option<Vec<String>>,
 }
 
+impl Principal {
+    /// Whether the token carries `role`.
+    pub fn holds(&self, role: &str) -> bool {
+        self.roles
+            .as_ref()
+            .is_some_and(|roles| roles.iter().any(|held| held == role))
+    }
+}
+
 /// Whom a refused token is counted against, read without verifying it: the
 /// trusted issuer, and the claim the gateway names a holder by,
 /// `subject_claim`. None for a token naming another issuer, or no holder.

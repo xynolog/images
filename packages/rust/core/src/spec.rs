@@ -1,14 +1,14 @@
 //! The spec a service is built against, embedded when it is compiled: the
 //! protocol's OpenAPI document, the Archivist's, and their component schemas
 //! as validators, each as the SDK holds its text (`xynolog::schema_texts`), and
-//! each bus channel's schema and attributes as the SDK states them
-//! (`xynolog::channels::{CHANNEL_SCHEMAS, CHANNEL_ATTRIBUTES}`).
+//! each bus channel's schema and attributes, who may emit it among them, as
+//! the SDK states them (`xynolog::channels::{CHANNEL_SCHEMAS, CHANNEL_ATTRIBUTES}`).
 
 use jsonschema::{Draft, Validator, ValidatorMap};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
-use xynolog::channels::{CHANNEL_ATTRIBUTES, CHANNEL_SCHEMAS, ChannelDelivery};
+use xynolog::channels::{CHANNEL_ATTRIBUTES, CHANNEL_SCHEMAS, ChannelDelivery, MayEmit};
 use xynolog::schema_texts::{ARCHIVIST_OPENAPI, GATEWAY_OPENAPI, SERVICE_SCHEMAS};
 
 const RELEASE: &str = include_str!("../../../../version.json");
@@ -31,12 +31,20 @@ pub const HTTP_METHODS: [&str; 8] = [
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 ];
 
+/// A channel the bus registry declares, as an emit on it is admitted.
+#[derive(Debug, Clone, Copy)]
+pub struct Declared {
+    /// Who may emit it through the gateway.
+    pub may_emit: MayEmit,
+    /// The schema its payload is validated against; none where it is not validated.
+    pub schema: Option<&'static str>,
+}
+
 pub struct Spec {
     pub document: Value,
     pub archivist: Value,
     validators: ValidatorMap,
-    /// channel → the schema its payload is validated against (`None`: not validated).
-    channel_schemas: HashMap<&'static str, Option<&'static str>>,
+    channels: HashMap<&'static str, Declared>,
     correlated: HashSet<String>,
     writes: HashSet<String>,
 }
@@ -61,7 +69,19 @@ impl Spec {
             .build_map(&schemas)
             .map_err(|e| e.to_string())?;
 
-        let channel_schemas = CHANNEL_SCHEMAS.iter().copied().collect();
+        let may_emit: HashMap<&str, MayEmit> = CHANNEL_ATTRIBUTES
+            .iter()
+            .map(|(channel, attrs)| (*channel, attrs.may_emit))
+            .collect();
+        let channels = CHANNEL_SCHEMAS
+            .iter()
+            .map(|&(channel, schema)| {
+                let may_emit = *may_emit
+                    .get(channel)
+                    .ok_or_else(|| format!("the SDK gives {channel} a schema and no attributes"))?;
+                Ok((channel, Declared { may_emit, schema }))
+            })
+            .collect::<Result<_, String>>()?;
 
         let correlated = CHANNEL_ATTRIBUTES
             .iter()
@@ -78,7 +98,7 @@ impl Spec {
             document,
             archivist,
             validators,
-            channel_schemas,
+            channels,
             correlated,
             writes,
         })
@@ -92,9 +112,9 @@ impl Spec {
             .unwrap_or_else(|| panic!("the spec declares no schema {schema}"))
     }
 
-    /// Whether the registry declares `channel`, and if so the schema its payload is held to.
-    pub fn channel_schema(&self, channel: &str) -> Option<Option<&str>> {
-        self.channel_schemas.get(channel).copied()
+    /// The channel, when the registry declares it.
+    pub fn channel(&self, channel: &str) -> Option<Declared> {
+        self.channels.get(channel).copied()
     }
 
     /// A reply channel: delivered only to the client whose request it answers.
@@ -234,8 +254,8 @@ mod tests {
     #[test]
     fn every_channel_is_validated_against_a_schema_the_spec_declares() {
         let spec = spec();
-        for (channel, schema) in &spec.channel_schemas {
-            if let Some(schema) = schema {
+        for (channel, declared) in &spec.channels {
+            if let Some(schema) = declared.schema {
                 assert!(
                     spec.validators
                         .get(&format!("#/definitions/{schema}"))

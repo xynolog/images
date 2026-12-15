@@ -6,7 +6,9 @@ permission path it carries.
 ## What a knowledge base decides
 
 A gateway makes one decision about a request: its token is good, or the answer is 401. It reads
-no role to decide access and answers no 403 ([RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md)). Accounts,
+a role only to decide who may emit a channel, which follows from what the channel is, not from
+what a person may do: any principal may send a request, and only a service may announce what the
+record keeps ([RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md)). Accounts,
 and any roles they hold, live at the knowledge base's identity provider.
 
 So the Browser has nothing to check before it acts. A component attempts the action and handles

@@ -1,6 +1,7 @@
-//! `POST /bus/emit`: answer a repeat by its key, validate a frame, stamp who
-//! sent it, name a principal on the record when it writes, claim a request's
-//! reply for its client, and publish it on the plane.
+//! `POST /bus/emit`: answer a repeat by its key, admit only an emitter the
+//! channel's `mayEmit` admits, validate a frame, stamp who sent it, name a
+//! principal on the record when it writes, claim a request's reply for its
+//! client, and publish it on the plane.
 
 use crate::app::App;
 use crate::composition::Composition;
@@ -17,11 +18,12 @@ use opentelemetry::trace::SpanKind;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
-use xynolog::channels::{Channel, PrincipalProfile};
+use xynolog::channels::{Channel, MayEmit, PrincipalProfile};
 use xynolog::service_texts::{
     gateway_messages_failures_peer_unavailable, gateway_messages_messages_correlation_claimed,
-    gateway_messages_messages_correlation_without_client, gateway_messages_messages_emit_rate,
-    gateway_messages_messages_invalid_payload, gateway_messages_messages_unanswered_requests,
+    gateway_messages_messages_correlation_without_client, gateway_messages_messages_emit_forbidden,
+    gateway_messages_messages_emit_rate, gateway_messages_messages_invalid_payload,
+    gateway_messages_messages_not_emitted, gateway_messages_messages_unanswered_requests,
     gateway_messages_messages_unknown_channel,
 };
 use xynolog::types::TraceCarrier;
@@ -136,12 +138,13 @@ async fn carry_out(
     // An empty clientId is no clientId.
     let client_id = client_id.filter(|c| !c.is_empty());
 
-    let Some(schema) = spec().channel_schema(&channel) else {
+    let Some(declared) = spec().channel(&channel) else {
         return Err(ApiError::bad_request(
             gateway_messages_messages_unknown_channel(&channel),
         ));
     };
-    if let Some(schema) = schema {
+    admit(principal, &channel, declared.may_emit)?;
+    if let Some(schema) = declared.schema {
         let candidate = Value::Object(payload.clone());
         if let Some(problems) = xynolog_core::spec::problems(schema, &candidate) {
             logging::warn(
@@ -272,6 +275,23 @@ async fn carry_out(
     }
 }
 
+/// Refuses an emit by a principal the channel does not admit, before its
+/// payload is read: 400 on a channel nobody emits through the gateway, 403
+/// by a principal whose token does not carry the channel's role.
+fn admit(principal: &Principal, channel: &str, may_emit: MayEmit) -> Result<(), ApiError> {
+    match may_emit {
+        MayEmit::Anyone => Ok(()),
+        MayEmit::Role(role) if principal.holds(role) => Ok(()),
+        MayEmit::Role(role) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            gateway_messages_messages_emit_forbidden(role, channel),
+        )),
+        MayEmit::Nobody => Err(ApiError::bad_request(
+            gateway_messages_messages_not_emitted(channel),
+        )),
+    }
+}
+
 /// A request nobody subscribes to can never be answered: its operation's
 /// failure is published at once, echoing the request's fields, so the caller
 /// learns in milliseconds that the service that answers it is not connected.
@@ -330,9 +350,6 @@ mod tests {
     use std::time::Duration;
     use xynolog::identity::{agent_did, person_did};
     use xynolog::protocol_data::{BusRegistry, bus_registry, principals_roles};
-    use xynolog::service_texts::{
-        gateway_messages_messages_emit_forbidden, gateway_messages_messages_not_emitted,
-    };
     use xynolog::types::UserId;
 
     /// The in-process plane, which refuses its next publish as a plane whose
@@ -482,8 +499,10 @@ mod tests {
         bus_registry(&protocol()).expect("bus/registry.json is read as its type")
     }
 
-    /// Who may emit a channel through `POST /bus/emit`.
-    enum MayEmit {
+    /// Who may emit a channel through `POST /bus/emit`, as the registry's
+    /// table states it: read apart from the SDK's `MayEmit`, which the
+    /// gateway reads.
+    enum Stated {
         Anyone,
         Role(String),
         Nobody,
@@ -492,22 +511,22 @@ mod tests {
     /// Every channel, with who may emit it as the registry's `mayEmit` says:
     /// each channel its lists name, each operation's result and failure (the
     /// role `mayEmit.replies` names), and each in-process channel (nobody).
-    fn decided(registry: &BusRegistry) -> Vec<(String, MayEmit)> {
+    fn decided(registry: &BusRegistry) -> Vec<(String, Stated)> {
         let may_emit = &registry.may_emit;
-        let mut decided: Vec<(String, MayEmit)> = Vec::new();
-        decided.extend(may_emit.anyone.iter().map(|c| (c.clone(), MayEmit::Anyone)));
+        let mut decided: Vec<(String, Stated)> = Vec::new();
+        decided.extend(may_emit.anyone.iter().map(|c| (c.clone(), Stated::Anyone)));
         for listed in &may_emit.roles {
             decided.extend(
                 listed
                     .channels
                     .iter()
-                    .map(|c| (c.clone(), MayEmit::Role(listed.role.clone()))),
+                    .map(|c| (c.clone(), Stated::Role(listed.role.clone()))),
             );
         }
-        decided.extend(may_emit.nobody.iter().map(|c| (c.clone(), MayEmit::Nobody)));
+        decided.extend(may_emit.nobody.iter().map(|c| (c.clone(), Stated::Nobody)));
         for operation in &registry.operations {
             for reply in [&operation.result, &operation.failure] {
-                decided.push((reply.clone(), MayEmit::Role(may_emit.replies.clone())));
+                decided.push((reply.clone(), Stated::Role(may_emit.replies.clone())));
             }
         }
         decided.extend(
@@ -515,7 +534,7 @@ mod tests {
                 .in_process
                 .channels
                 .iter()
-                .map(|c| (c.clone(), MayEmit::Nobody)),
+                .map(|c| (c.clone(), Stated::Nobody)),
         );
         decided
     }
@@ -600,14 +619,14 @@ mod tests {
             !decided.is_empty(),
             "bus/registry.json's mayEmit decides no channel"
         );
-        for (channel, may_emit) in decided {
-            match may_emit {
-                MayEmit::Anyone => admitted(
+        for (channel, stated) in decided {
+            match stated {
+                Stated::Anyone => admitted(
                     &format!("{channel}, by a person"),
                     &channel,
                     &emit_on(&composition, &person, &channel).await,
                 ),
-                MayEmit::Role(role) => {
+                Stated::Role(role) => {
                     forbidden(
                         &format!("{channel}, by a person"),
                         &channel,
@@ -630,7 +649,7 @@ mod tests {
                         &emit_on(&composition, &holder, &channel).await,
                     );
                 }
-                MayEmit::Nobody => {
+                Stated::Nobody => {
                     not_emitted(
                         &format!("{channel}, by a person"),
                         &channel,
