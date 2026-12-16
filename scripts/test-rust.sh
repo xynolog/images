@@ -16,7 +16,9 @@
 #
 # The Smelter's drivers are tested in a second container, rust:<channel>-alpine,
 # where what they drive is installed: Alpine's `tesseract` program and its
-# English data, and the PDFium smelter/pdfium/pdfium.json pins for the
+# English data, `make`, which the Smelter's allocator (jemalloc) is built
+# with as the images' builders build it, and the PDFium
+# smelter/pdfium/pdfium.json pins for the
 # machine's architecture, held to its sha256 and unpacked whole at
 # /opt/pdfium, with its library where musl's loader looks. They are built as
 # the Smelter's image builds them, dynamic against musl, so PDFium is linked
@@ -80,7 +82,7 @@ status=0
   --env CARGO_INCREMENTAL=0 \
   "rust:$RUST_TOOLCHAIN-alpine" \
   sh -euc '
-    apk add --no-cache --quiet curl jq tesseract-ocr tesseract-ocr-data-eng
+    apk add --no-cache --quiet curl jq make tesseract-ocr tesseract-ocr-data-eng
     mkdir /tmp/images
     tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
       | tar -C /tmp/images -xf -

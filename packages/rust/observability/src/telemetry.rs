@@ -18,6 +18,7 @@ use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{BatchSpanProcessor, SdkTracerProvider};
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -34,6 +35,8 @@ struct Telemetry {
     meter: Meter,
     abnormal_exits: Counter<u64>,
     emits: Counter<u64>,
+    /// How long it waits between one export of metrics and the next.
+    interval: Duration,
 }
 
 static TELEMETRY: OnceLock<Option<Telemetry>> = OnceLock::new();
@@ -145,6 +148,7 @@ fn configure(service: &str, version: &str, kb: Option<&str>) -> Result<Option<Te
         meter,
         tracer_provider,
         meter_provider,
+        interval,
     }))
 }
 
@@ -189,6 +193,39 @@ pub fn record_bus_emit(channel: &str, scope: Option<&str>) {
 /// The meter a service makes its own instruments on, when it exports.
 pub fn meter() -> Option<&'static Meter> {
     telemetry().map(|t| &t.meter)
+}
+
+/// A gauge, `name`, of what `ask` last answered, when the process exports:
+/// it is asked once now and again once in each export interval. Where it
+/// answers nothing the gauge says nothing until it answers again: a number
+/// answered before says nothing of now.
+pub fn sample<A, F>(name: &'static str, description: &'static str, ask: A)
+where
+    A: Fn() -> F + Send + 'static,
+    F: Future<Output = Option<u64>> + Send,
+{
+    let Some(t) = telemetry() else { return };
+    let latest: Arc<Mutex<Option<u64>>> = Arc::default();
+    let observed = latest.clone();
+    t.meter
+        .u64_observable_gauge(name)
+        .with_description(description)
+        .with_callback(move |observer| {
+            if let Some(value) = *observed.lock().unwrap_or_else(|p| p.into_inner()) {
+                observer.observe(value, &[]);
+            }
+        })
+        .build();
+    let interval = t.interval;
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(interval);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            every.tick().await;
+            let answered = ask().await;
+            *latest.lock().unwrap_or_else(|p| p.into_inner()) = answered;
+        }
+    });
 }
 
 /// `xynolog.process.restarts`: the lives the supervisor recorded, less one.

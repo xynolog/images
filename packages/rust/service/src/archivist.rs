@@ -33,6 +33,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 use xynolog::archivist_http::{
     CONNECT_SECONDS, GET_RESOURCE_ANNOTATIONS, GET_RESOURCE_CONTENT, GET_RESOURCE_EVENTS,
@@ -78,6 +79,14 @@ pub trait Authorizes: Send + Sync {
 impl Authorizes for ServiceToken {
     async fn authorization(&self) -> Result<String, SignInError> {
         ServiceToken::authorization(self).await
+    }
+}
+
+/// One account, shared by each client that asks as it: one sign-in, and one
+/// token kept fresh, for all of them.
+impl<A: Authorizes> Authorizes for Arc<A> {
+    async fn authorization(&self) -> Result<String, SignInError> {
+        A::authorization(self).await
     }
 }
 

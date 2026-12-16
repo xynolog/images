@@ -11,8 +11,24 @@ name = "xynolog-smelter"
 path = "src/main.rs"
 
 [dependencies]
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rustls = { workspace = true, features = ["ring", "std"] }
+serde_json.workspace = true
+tikv-jemallocator.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio-util.workspace = true
+xynolog.workspace = true
+xynolog-core.workspace = true
+xynolog-http-transport.workspace = true
+xynolog-observability.workspace = true
+xynolog-service.workspace = true
+xynolog-smelter-extraction.workspace = true
 xynolog-smelter-follow.workspace = true
 xynolog-smelter-pdfium.workspace = true
 xynolog-smelter-tesseract.workspace = true
+xynolog-vectors.workspace = true
 # Every vendor's driver: an image serves whichever its configuration names.
 xynolog-vectors-drivers = { workspace = true, features = ["qdrant", "ollama", "voyage"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
