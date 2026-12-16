@@ -22,8 +22,7 @@ const CODE_POINTS_PER_TOKEN: usize = 4;
 /// the break, and how much of the mark the piece keeps. A blank line, and the
 /// cut is where it starts. The end of a sentence, a full stop and a space,
 /// and the cut is after the full stop. A space (U+0020 and no other), and the
-/// cut is where it is. Each mark is ASCII, so its length in code points is
-/// its length in bytes.
+/// cut is where it is.
 const BREAKS: [(&str, usize); 3] = [("\n\n", 0), (". ", 1), (" ", 0)];
 
 /// How a text is cut: the size of a piece and what each cut keeps of the
@@ -108,7 +107,7 @@ impl std::error::Error for NoOffset {}
 /// About how many tokens `text` is: its length in code points, divided by
 /// four and rounded up. It is the one estimate here: a piece is sized by it.
 pub fn estimate_tokens(text: &str) -> usize {
-    text.chars().count().div_ceil(CODE_POINTS_PER_TOKEN)
+    Offsets::of(text).len().div_ceil(CODE_POINTS_PER_TOKEN)
 }
 
 /// One piece, cut from the offset `at`, and where the next one starts.
@@ -143,7 +142,7 @@ fn cut_in(offsets: &Offsets<'_>, at: usize, chunking: &Chunking) -> Result<Cut, 
     if end < length {
         for (mark, kept) in BREAKS {
             // Where the mark last starts at or before the window's end. One that starts there counts.
-            let searched = between(0, (end + mark.len()).min(length));
+            let searched = between(0, (end + Offsets::of(mark).len()).min(length));
             let found = searched.rfind(mark).map(|index| {
                 offsets
                     .offset_at(index)
