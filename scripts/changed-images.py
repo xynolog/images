@@ -21,7 +21,8 @@ Whether a path exists is git's answer, so the check needs no submodule checked
 out.
 
 The output is the build matrix: a JSON list of {"name", "images"} groups, the
-Rust images together, since they share one compile of the workspace.
+Rust images together, since they share the workspace's toolchain and recipe,
+and the images whose builders build the same binaries share one compile.
 """
 
 import json

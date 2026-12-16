@@ -61,7 +61,8 @@ jobs:
 
       # An image builds when this change touches one of its inputs (its Dockerfile's
       # copies, its language's shared code, what every build reads). The Rust images
-      # share one compile of the Rust workspace, so the affected ones build together;
+      # share the workspace's toolchain and recipe, and those whose builders build
+      # the same binaries share one compile, so the affected ones build together;
       # every other image takes seconds, less than a job of its own costs.
       - name: Group the images this change affects
         id: groups
