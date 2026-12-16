@@ -6,9 +6,9 @@
 //! (`anchor_runs`): what holds a cell together, and what keeps prose from being
 //! taken for a grid, is held on the pieces a reader gives.
 
+use xynolog::text_offsets::Offsets;
 use xynolog::types::PdfTextItem;
 use xynolog_smelter_extraction::anchoring::anchor_runs;
-use xynolog_smelter_extraction::offsets::{Offsets, code_points};
 use xynolog_smelter_extraction::pdf_reader::Run;
 use xynolog_smelter_extraction::tables::{TableCell, detect_table, render_table};
 
@@ -57,7 +57,7 @@ fn cell(text: &str, x: f64, y: f64) -> Vec<Run> {
     let mut runs = Vec::new();
     let mut at = x;
     for each in text.split_whitespace() {
-        let width = height / 2.0 * code_points(each) as f64;
+        let width = height / 2.0 * Offsets::of(each).len() as f64;
         runs.push(word(each, at, y, width, height));
         at += width + WORD_SPACE;
     }
@@ -379,8 +379,9 @@ fn each_cell_is_anchored_in_code_points_from_where_the_table_is_put() {
     let quoted: Vec<&str> = items
         .iter()
         .map(|item| {
+            let at = |stated| usize::try_from(stated).expect("a cell's offset fits in a usize");
             offsets
-                .between(item.start - 10, item.end - 10)
+                .between(at(item.start - 10), at(item.end - 10))
                 .expect("a cell's offsets are into the table")
         })
         .collect();

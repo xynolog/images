@@ -6,8 +6,9 @@
 //! page's text is made by this rule, so a rectangle drawn on a page quotes
 //! the same text whoever asks.
 
-use crate::offsets::code_points;
 use crate::pdf_reader::Run;
+use crate::wire;
+use xynolog::text_offsets::Offsets;
 use xynolog::types::{AnchoredText, PdfTextItem};
 
 /// One page's text, with an item for each word: where the word is on the
@@ -26,10 +27,10 @@ pub fn anchor_runs(runs: &[Run], page: u64) -> AnchoredText {
     let mut length = 0;
     for run in runs {
         if !run.text.trim().is_empty() {
-            let end = length + code_points(&run.text);
+            let end = length + Offsets::of(&run.text).len();
             items.push(PdfTextItem {
-                start: length,
-                end,
+                start: wire::stated(length),
+                end: wire::stated(end),
                 page,
                 x: run.x,
                 y: run.y,

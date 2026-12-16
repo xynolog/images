@@ -6,10 +6,10 @@
 //! is made of it. A word's offsets are the part that must not slip: a span is
 //! anchored by them, and one that is a character out selects other text.
 
+use xynolog::text_offsets::Offsets;
 use xynolog::types::PdfTextItem;
 use xynolog_smelter_extraction::ocr_engine::{OcrLine, OcrParagraph, OcrRead, OcrWord, Rect};
 use xynolog_smelter_extraction::ocr_text::{ImageText, ReadWord, assemble, place};
-use xynolog_smelter_extraction::offsets::{Offsets, code_points};
 use xynolog_smelter_extraction::pdf_reader::Matrix;
 
 /// The matrix that places an image over the whole of a US Letter page.
@@ -35,7 +35,7 @@ fn read_word(text: &str, x0: f64) -> OcrWord {
     OcrWord {
         text: text.to_owned(),
         confidence: 90.0,
-        rect: rect(x0, 10.0, x0 + code_points(text) as f64 * 8.0, 26.0),
+        rect: rect(x0, 10.0, x0 + Offsets::of(text).len() as f64 * 8.0, 26.0),
     }
 }
 
@@ -92,9 +92,9 @@ fn boxed(x0: f64, y0: f64, x1: f64, y1: f64) -> ReadWord {
 
 /// A word of an image's text, with the rectangle it has in the image and the
 /// stretch of the text it is.
-fn spanned(x0: f64, y0: f64, x1: f64, y1: f64, start: u64, end: u64) -> ReadWord {
+fn spanned(x0: f64, y0: f64, x1: f64, y1: f64, start: usize, end: usize) -> ReadWord {
     ReadWord {
-        text: "x".repeat((end - start) as usize),
+        text: "x".repeat(end - start),
         start,
         end,
         rect: rect(x0, y0, x1, y1),
@@ -147,7 +147,7 @@ fn every_words_offsets_select_that_word() {
 fn a_words_offsets_count_code_points() {
     let found = assemble(&read_of(&[&[&["\u{1d538}", "bc"], &["\u{1f600}x", "d"]]]));
     assert_eq!(found.text, "\u{1d538} bc\n\u{1f600}x d");
-    let spans: Vec<(u64, u64)> = found
+    let spans: Vec<(usize, usize)> = found
         .words
         .iter()
         .map(|word| (word.start, word.end))

@@ -31,13 +31,14 @@ use crate::anchoring::anchor_runs;
 use crate::floats::sum;
 use crate::ocr_engine::{OcrEngine, OcrFailed};
 use crate::ocr_text::{assemble, place};
-use crate::offsets::{Offsets, code_points};
 use crate::pdf_reader::{
     FormField, Matrix, PdfDocument, PdfReader, PdfUnreadable, Pixels, PlacedImage, Unopened,
 };
 use crate::tables::{detect_table, render_table};
+use crate::wire;
 use std::collections::HashSet;
 use std::fmt;
+use xynolog::text_offsets::Offsets;
 use xynolog::types::{
     ExtractedText, ExtractionDeclined, ExtractionDeclinedReason, ExtractionMethod,
     ExtractionOutcome, OcrConfidence, PdfClass, PdfTextItem,
@@ -111,9 +112,9 @@ impl From<ExtractionFailed> for Stopped {
 /// One page's part of the text a document has of its own.
 struct Page {
     number: u64,
-    start: u64,
+    start: usize,
     /// Past the line feed that ends the page.
-    end: u64,
+    end: usize,
     /// The page's words, their offsets into the document's text. None for a
     /// page that draws no text.
     items: Vec<PdfTextItem>,
@@ -146,10 +147,10 @@ struct Recovered {
 
 /// `item`, whose text began at `from`, in a text where that begins at `to`:
 /// the same word at the same place.
-fn moved(item: &PdfTextItem, from: u64, to: u64) -> PdfTextItem {
+fn moved(item: &PdfTextItem, from: usize, to: usize) -> PdfTextItem {
     PdfTextItem {
-        start: item.start - from + to,
-        end: item.end - from + to,
+        start: wire::stated(wire::offset(item.start) - from + to),
+        end: wire::stated(wire::offset(item.end) - from + to),
         ..item.clone()
     }
 }
@@ -180,7 +181,7 @@ async fn layer(document: &impl PdfDocument) -> Result<Layer, PdfUnreadable> {
         let start = length;
         text.push_str(&anchored.text);
         text.push('\n');
-        length += code_points(&anchored.text) + 1;
+        length += Offsets::of(&anchored.text).len() + 1;
         pages.push(Page {
             number,
             start,
@@ -224,19 +225,19 @@ fn filled(fields: Vec<FormField>) -> Vec<FormField> {
 /// page's own text has the labels and none of the values.
 fn folded(layer: &Layer, fields: &[FormField]) -> ExtractedText {
     let mut text = layer.text.clone();
-    let mut length = code_points(&layer.text);
+    let mut length = Offsets::of(&layer.text).len();
     let mut items = layer.items();
     for field in fields {
         let label = format!("{}: ", field.name);
-        let start = length + code_points(&label);
-        let end = start + code_points(&field.value);
+        let start = length + Offsets::of(&label).len();
+        let end = start + Offsets::of(&field.value).len();
         text.push_str(&label);
         text.push_str(&field.value);
         text.push('\n');
         length = end + 1;
         items.push(PdfTextItem {
-            start,
-            end,
+            start: wire::stated(start),
+            end: wire::stated(end),
             page: field.page,
             x: field.x,
             y: field.y,
@@ -281,7 +282,7 @@ fn as_rows(layer: &Layer) -> Option<ExtractedText> {
             }
             Some(grid) => {
                 let (rows, cells) = render_table(grid, page.number, length);
-                length += code_points(&rows);
+                length += Offsets::of(&rows).len();
                 text.push_str(&rows);
                 items.extend(cells);
             }
@@ -434,7 +435,7 @@ impl<R: PdfReader, E: OcrEngine> PdfExtractor<R, E> {
         // What the engine read follows the document's own text, and is not put
         // between its pages: the items of the pages that have text keep their
         // offsets, and the engine's words are moved past them.
-        let past = code_points(&shaped.text);
+        let past = Offsets::of(&shaped.text).len();
         let mut items = shaped.items;
         items.extend(recovered.items.iter().map(|item| moved(item, 0, past)));
         Ok(ExtractionOutcome::ExtractedText(ExtractedText {
@@ -504,7 +505,7 @@ impl<R: PdfReader, E: OcrEngine> PdfExtractor<R, E> {
                 if let Some(before) = last {
                     let between = if before == page { "\n" } else { "\n\n" };
                     text.push_str(between);
-                    length += code_points(between);
+                    length += Offsets::of(between).len();
                 }
                 items.extend(place(
                     &found.words,
@@ -515,7 +516,7 @@ impl<R: PdfReader, E: OcrEngine> PdfExtractor<R, E> {
                     length,
                 ));
                 confidences.extend(found.words.iter().map(|word| word.confidence));
-                length += code_points(&found.text);
+                length += Offsets::of(&found.text).len();
                 text.push_str(&found.text);
                 last = Some(page);
             }

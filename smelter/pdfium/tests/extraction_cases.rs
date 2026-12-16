@@ -19,11 +19,11 @@ use xynolog::protocol_data::{
     SmelterExtractionCases, SmelterExtractionCasesBytes, SmelterExtractionCasesCasesItem,
     SmelterExtractionCasesRead, smelter_extraction_cases,
 };
+use xynolog::text_offsets::Offsets;
 use xynolog::types::{
     ExtractedText, ExtractionDeclinedReason, ExtractionMethod, ExtractionOutcome, PdfClass,
 };
 use xynolog_smelter_extraction::extraction::PdfExtractor;
-use xynolog_smelter_extraction::offsets::Offsets;
 use xynolog_smelter_pdfium::PdfiumReader;
 use xynolog_smelter_tesseract::TesseractEngine;
 
@@ -74,7 +74,8 @@ fn items_having(outcome: &ExtractedText, word: &str, page: u64) -> usize {
         .iter()
         .filter(|item| item.page == page)
         .filter(|item| {
-            text.between(item.start, item.end)
+            let at = |stated| usize::try_from(stated).expect("an item's offset fits in a usize");
+            text.between(at(item.start), at(item.end))
                 .is_some_and(|stretch| stretch.contains(word))
         })
         .count()
