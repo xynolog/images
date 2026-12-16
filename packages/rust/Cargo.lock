@@ -3239,6 +3239,7 @@ version = "0.8.4-dev.20261215195446.ge7f6d25"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "encoding_rs",
  "futures-core",
  "getrandom 0.4.3",
  "log",
