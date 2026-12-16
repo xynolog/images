@@ -41,17 +41,55 @@ pub struct Counts {
 pub enum Next {
     /// The service is started again after `pause`. `crash_looping` when the
     /// death was a crash loop's, which the supervisor says.
-    Restart { pause: Duration, crash_looping: bool },
+    Restart {
+        pause: Duration,
+        crash_looping: bool,
+    },
     /// [`MAX_RAPID`] refusals to boot in a row: the supervisor gives up.
     GiveUp,
 }
 
 /// The counts after a death `lived` after its start, and what follows it.
-pub fn after_death(counts: Counts, _lived: Duration) -> (Counts, Next) {
+pub fn after_death(counts: Counts, lived: Duration) -> (Counts, Next) {
+    if lived < RAPID {
+        let counts = Counts {
+            rapid: counts.rapid + 1,
+            ..counts
+        };
+        if counts.rapid >= MAX_RAPID {
+            return (counts, Next::GiveUp);
+        }
+        return (
+            counts,
+            Next::Restart {
+                pause: PAUSE,
+                crash_looping: false,
+            },
+        );
+    }
+    if lived < SHORT {
+        let backoff = if counts.backoff.is_zero() {
+            FIRST_WAIT
+        } else {
+            (counts.backoff * 2).min(MAX_WAIT)
+        };
+        let counts = Counts {
+            rapid: 0,
+            short: counts.short + 1,
+            backoff,
+        };
+        return (
+            counts,
+            Next::Restart {
+                pause: backoff,
+                crash_looping: true,
+            },
+        );
+    }
     (
-        counts,
+        Counts::default(),
         Next::Restart {
-            pause: Duration::ZERO,
+            pause: PAUSE,
             crash_looping: false,
         },
     )
@@ -60,8 +98,12 @@ pub fn after_death(counts: Counts, _lived: Duration) -> (Counts, Next) {
 /// How a service died, as a clause of the line that says it is
 /// crash-looping. `status` is as a shell reports it: a death by a signal is
 /// 128 and the signal's number.
-pub fn died_by(_status: i32) -> String {
-    String::new()
+pub fn died_by(status: i32) -> String {
+    match status - 128 {
+        9 => "killed by signal 9, which under a memory ceiling is almost always running out of memory".to_owned(),
+        signal if signal > 0 => format!("killed by signal {signal}"),
+        _ => format!("exited with status {status}"),
+    }
 }
 
 #[cfg(test)]

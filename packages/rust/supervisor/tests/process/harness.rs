@@ -4,6 +4,7 @@
 //! its probe, or stops answering.
 
 use std::any::Any;
+use std::ffi::OsString;
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -48,15 +49,15 @@ impl Program {
         }
     }
 
-    fn command(self) -> Command {
+    /// The command line that runs the program, before the image's CMD.
+    fn line(self) -> Vec<OsString> {
         match self {
             Program::Script => {
-                let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shared/supervise.sh");
-                let mut command = Command::new("sh");
-                command.arg(script);
-                command
+                let script =
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shared/supervise.sh");
+                vec!["sh".into(), script.into()]
             }
-            Program::Binary => Command::new(env!("CARGO_BIN_EXE_xynolog-supervisor")),
+            Program::Binary => vec![env!("CARGO_BIN_EXE_xynolog-supervisor").into()],
         }
     }
 }
@@ -131,13 +132,49 @@ pub struct Supervised {
 impl Supervised {
     /// `program`, under a fresh name, over a child that runs `command` in a shell.
     pub fn start(program: Program, probe: &str, command: &str) -> Supervised {
-        Supervised::spawn(program, Some(&fresh_name()), Some(probe), &["sh", "-c", command])
+        Supervised::spawn(
+            program,
+            Some(&fresh_name()),
+            Some(probe),
+            &["sh", "-c", command],
+        )
     }
 
     /// `program` with `name` and `probe` set where given, and `arguments` as its CMD.
-    pub fn spawn(program: Program, name: Option<&str>, probe: Option<&str>, arguments: &[&str]) -> Supervised {
-        let mut command = program.command();
+    pub fn spawn(
+        program: Program,
+        name: Option<&str>,
+        probe: Option<&str>,
+        arguments: &[&str],
+    ) -> Supervised {
+        Supervised::launch(program, program.line(), name, probe, arguments)
+    }
+
+    /// As [`Supervised::spawn`], started by a shell that ignores `ignored`
+    /// (`HUP QUIT`) and then execs it, so that it starts with them ignored.
+    pub fn spawn_ignoring(
+        program: Program,
+        ignored: &str,
+        name: Option<&str>,
+        probe: Option<&str>,
+        arguments: &[&str],
+    ) -> Supervised {
+        let trap = format!("trap '' {ignored}; exec \"$@\"");
+        let mut line: Vec<OsString> = vec!["sh".into(), "-c".into(), trap.into(), "sh".into()];
+        line.extend(program.line());
+        Supervised::launch(program, line, name, probe, arguments)
+    }
+
+    fn launch(
+        program: Program,
+        line: Vec<OsString>,
+        name: Option<&str>,
+        probe: Option<&str>,
+        arguments: &[&str],
+    ) -> Supervised {
+        let mut command = Command::new(&line[0]);
         command
+            .args(&line[1..])
             .args(arguments)
             .env_remove(SUPERVISE_NAME)
             .env_remove(SUPERVISE_PROBE)
@@ -176,7 +213,14 @@ impl Supervised {
     }
 
     pub fn name(&self) -> &str {
-        self.name.as_deref().expect("this supervisor was given a name")
+        self.name
+            .as_deref()
+            .expect("this supervisor was given a name")
+    }
+
+    /// The supervisor's process.
+    pub fn pid(&self) -> u32 {
+        self.process.id()
     }
 
     /// Every line printed that `holds` accepts, with when it came.
@@ -192,7 +236,10 @@ impl Supervised {
 
     /// Every line printed that `holds` accepts.
     pub fn said(&self, holds: impl Fn(&str) -> bool) -> Vec<String> {
-        self.printed_when(holds).into_iter().map(|(_, line)| line).collect()
+        self.printed_when(holds)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
     }
 
     /// Everything printed so far.
@@ -238,7 +285,11 @@ impl Supervised {
     pub fn ended(&mut self) -> i32 {
         let deadline = Instant::now() + LONGEST_WAIT;
         loop {
-            if let Some(status) = self.process.try_wait().expect("the supervisor can be waited on") {
+            if let Some(status) = self
+                .process
+                .try_wait()
+                .expect("the supervisor can be waited on")
+            {
                 return shell_status(status);
             }
             assert!(
@@ -287,7 +338,10 @@ impl Drop for Supervised {
             let _ = self.process.wait();
         }
         if let Some(name) = &self.name {
-            for written in [Path::new(STATE).join(format!("{name}-supervisor")), fallback_directory(name)] {
+            for written in [
+                Path::new(STATE).join(format!("{name}-supervisor")),
+                fallback_directory(name),
+            ] {
                 let _ = fs::remove_dir_all(&written).or_else(|_| fs::remove_file(&written));
             }
         }
@@ -329,7 +383,9 @@ pub fn a_start(line: &str, name: &str, count: Option<usize>) -> bool {
     let Some((time, said)) = inner.split_once(between) else {
         return false;
     };
-    let timed = time.parse::<Timestamp>().is_ok_and(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string() == time);
+    let timed = time
+        .parse::<Timestamp>()
+        .is_ok_and(|at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string() == time);
     let counted = !said.is_empty() && said.bytes().all(|byte| byte.is_ascii_digit());
     timed && counted && count.is_none_or(|count| said == count.to_string())
 }
@@ -368,7 +424,9 @@ impl Health {
         let counting = Arc::clone(&asked);
         thread::spawn(move || {
             for connection in listener.incoming() {
-                let Ok(mut connection) = connection else { continue };
+                let Ok(mut connection) = connection else {
+                    continue;
+                };
                 let _ = connection.set_read_timeout(Some(Duration::from_secs(5)));
                 let mut head = Vec::new();
                 let mut byte = [0_u8; 1];

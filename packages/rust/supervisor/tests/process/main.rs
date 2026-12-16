@@ -19,8 +19,8 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use harness::{
-    Health, NOBODY, Program, Supervised, a_start, event, fallback_directory, fresh_name, lived, on_both,
-    state_directory, text,
+    Health, NOBODY, Program, Supervised, a_start, event, fallback_directory, fresh_name, lived,
+    on_both, state_directory, text,
 };
 use jiff::Timestamp;
 use xynolog::service_texts::service_telemetry_log_lines_supervisor_counted;
@@ -53,7 +53,8 @@ fn a_name_and_a_probe_are_required_and_so_is_a_command() {
             (None, None, "SUPERVISE_NAME"),
         ];
         for (given_name, probe, missing) in without {
-            let mut refused = Supervised::spawn(program, given_name, probe, &["sh", "-c", "exit 0"]);
+            let mut refused =
+                Supervised::spawn(program, given_name, probe, &["sh", "-c", "exit 0"]);
             assert_eq!(
                 refused.ended(),
                 2,
@@ -64,7 +65,12 @@ fn a_name_and_a_probe_are_required_and_so_is_a_command() {
             refused.when(|line| line.contains(&said), 1);
         }
         let mut refused = Supervised::spawn(program, Some(&name), Some(NOBODY), &[]);
-        assert_eq!(refused.ended(), 1, "with no command:\n{}", refused.printed());
+        assert_eq!(
+            refused.ended(),
+            1,
+            "with no command:\n{}",
+            refused.printed()
+        );
         refused.when(
             |line| line.contains("no command given — expected the image CMD as arguments"),
             1,
@@ -90,7 +96,10 @@ fn the_events_log_is_on_the_state_mount_and_every_life_is_told_where() {
             [told.clone(), told]
         );
         assert!(
-            supervised.logged().iter().any(|line| a_start(line, &name, Some(0))),
+            supervised
+                .logged()
+                .iter()
+                .any(|line| a_start(line, &name, Some(0))),
             "{} holds no start",
             log.display()
         );
@@ -129,7 +138,10 @@ fn each_event_is_a_timed_line_printed_and_logged_and_each_life_starts_with_proto
         supervised.when(exited(&name), 2);
         supervised.signal("TERM");
         assert_eq!(supervised.ended(), 0);
-        supervised.when(|line| text(line).is_some_and(|text| text.starts_with("stopped by TERM")), 1);
+        supervised.when(
+            |line| text(line).is_some_and(|text| text.starts_with("stopped by TERM")),
+            1,
+        );
         let ended = Timestamp::now();
 
         // Every event is printed, and appended to the log, in the order it came.
@@ -138,15 +150,27 @@ fn each_event_is_a_timed_line_printed_and_logged_and_each_life_starts_with_proto
         for line in &printed {
             let (at, _) = event(line).unwrap_or_else(|| panic!("{line:?} is not a timed event"));
             let window = began.as_second() - 1..=ended.as_second() + 1;
-            assert!(window.contains(&at.as_second()), "{line:?} is not timed now");
+            assert!(
+                window.contains(&at.as_second()),
+                "{line:?} is not timed now"
+            );
         }
 
         // Each life starts with Protocol's line, which carries the refusals so
         // far, and the service runs after it.
-        let lives: Vec<String> = supervised.said(|line| line == "a life" || a_start(line, &name, None));
-        assert!(lives.len() >= 4, "two lives were not started:\n{}", supervised.printed());
+        let lives: Vec<String> =
+            supervised.said(|line| line == "a life" || a_start(line, &name, None));
+        assert!(
+            lives.len() >= 4,
+            "two lives were not started:\n{}",
+            supervised.printed()
+        );
         for (count, pair) in lives.chunks(2).enumerate() {
-            assert!(a_start(&pair[0], &name, Some(count)), "{:?} is not start {count}", pair[0]);
+            assert!(
+                a_start(&pair[0], &name, Some(count)),
+                "{:?} is not start {count}",
+                pair[0]
+            );
             if let Some(life) = pair.get(1) {
                 assert_eq!(life, "a life");
             }
@@ -168,7 +192,9 @@ fn filled(name: &str) -> std::path::PathBuf {
     let directory = state_directory(name);
     fs::create_dir_all(&directory).expect("the state mount is writable");
     let log = directory.join("events.log");
-    let lines: String = (0..FILLER_LINES).map(|number| filler(number) + "\n").collect();
+    let lines: String = (0..FILLER_LINES)
+        .map(|number| filler(number) + "\n")
+        .collect();
     fs::write(&log, lines).expect("the events log is writable");
     log
 }
@@ -178,11 +204,15 @@ fn filled(name: &str) -> std::path::PathBuf {
 fn trimmed(program: Program) -> (Supervised, String) {
     let name = fresh_name();
     let log = filled(&name);
-    let mut supervised = Supervised::spawn(program, Some(&name), Some(NOBODY), &["sh", "-c", "exit 3"]);
+    let mut supervised =
+        Supervised::spawn(program, Some(&name), Some(NOBODY), &["sh", "-c", "exit 3"]);
     supervised.when(exited(&name), 1);
     supervised.signal("TERM");
     assert_eq!(supervised.ended(), 0);
-    supervised.when(|line| text(line).is_some_and(|text| text.starts_with("stopped by TERM")), 1);
+    supervised.when(
+        |line| text(line).is_some_and(|text| text.starts_with("stopped by TERM")),
+        1,
+    );
     let kept = fs::read_to_string(&log).expect("the events log is readable");
     (supervised, kept)
 }
@@ -202,10 +232,14 @@ fn a_log_past_its_cap_is_cut_to_its_newest_half() {
             "the newest filler was cut"
         );
         assert!(
-            kept.lines().any(|line| a_start(line, supervised.name(), Some(0))),
+            kept.lines()
+                .any(|line| a_start(line, supervised.name(), Some(0))),
             "the start that put it over its cap was cut"
         );
-        assert!(kept.ends_with(" — not restarting\n"), "the stop was not the last line");
+        assert!(
+            kept.ends_with(" — not restarting\n"),
+            "the stop was not the last line"
+        );
     });
 }
 
@@ -226,7 +260,8 @@ fn a_log_past_its_cap_keeps_whole_lines() {
 }
 
 #[test]
-fn a_service_that_stops_answering_once_it_has_answered_is_killed_and_one_that_never_answered_is_not() {
+fn a_service_that_stops_answering_once_it_has_answered_is_killed_and_one_that_never_answered_is_not()
+ {
     on_both(|program| {
         let answered_once = Health::answering_once();
         let never = Health::never_answering();
@@ -235,7 +270,8 @@ fn a_service_that_stops_answering_once_it_has_answered_is_killed_and_one_that_ne
         let killed = hung.when(exited(hung.name()), 1);
         let death = hung.said(exited(hung.name())).remove(0);
         assert!(
-            text(&death).is_some_and(|text| text.starts_with(&format!("{} exited code=143 ", hung.name()))),
+            text(&death)
+                .is_some_and(|text| text.starts_with(&format!("{} exited code=143 ", hung.name()))),
             "the hung service did not die by the TERM it was sent: {death:?}"
         );
         // Armed by its first answer after ten seconds, then three failures ten seconds apart.
@@ -244,13 +280,21 @@ fn a_service_that_stops_answering_once_it_has_answered_is_killed_and_one_that_ne
             "it was killed {}s after it started",
             lived(&death)
         );
-        assert!(answered_once.asked() >= 4, "it was asked {} times", answered_once.asked());
+        assert!(
+            answered_once.asked() >= 4,
+            "it was asked {} times",
+            answered_once.asked()
+        );
 
         // Past when an armed probe would have killed it, the service that never answered still runs.
         while killed.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(never.asked() >= 3, "the unanswered probe was asked {} times", never.asked());
+        assert!(
+            never.asked() >= 3,
+            "the unanswered probe was asked {} times",
+            never.asked()
+        );
         assert_eq!(
             unready.said(exited(unready.name())),
             Vec::<String>::new(),
@@ -262,12 +306,17 @@ fn a_service_that_stops_answering_once_it_has_answered_is_killed_and_one_that_ne
 #[test]
 fn the_kill_of_a_hung_service_is_a_timed_event_in_the_log() {
     let health = Health::answering_once();
-    let hung = Supervised::start(Program::Binary, &health.url, r#"echo "pid=$$"; exec sleep 1000"#);
+    let hung = Supervised::start(
+        Program::Binary,
+        &health.url,
+        r#"echo "pid=$$"; exec sleep 1000"#,
+    );
     let name = hung.name().to_owned();
     hung.when(|line| line.starts_with("pid="), 1);
     let pid = hung.said(|line| line.starts_with("pid="))[0]["pid=".len()..].to_owned();
     hung.when(exited(&name), 1);
-    let killing = format!("{name}'s health probe failed 3x after arming — killing hung child {pid}");
+    let killing =
+        format!("{name}'s health probe failed 3x after arming — killing hung child {pid}");
     let logged = hung.logged();
     let kill = logged
         .iter()
@@ -280,7 +329,11 @@ fn the_kill_of_a_hung_service_is_a_timed_event_in_the_log() {
         .position(exited(&name))
         .expect("the log holds the death");
     assert!(kill < death, "the kill was logged after the death");
-    assert_eq!(hung.said(the_event(&killing)).len(), 1, "the kill was not printed");
+    assert_eq!(
+        hung.said(the_event(&killing)).len(),
+        1,
+        "the kill was not printed"
+    );
 }
 
 #[test]
@@ -289,13 +342,17 @@ fn five_deaths_within_ten_seconds_of_their_starts_are_given_up_on() {
         let mut supervised = Supervised::start(program, NOBODY, "exit 3");
         let name = supervised.name().to_owned();
         assert_eq!(supervised.ended(), 1);
-        let gave_up = "gave up: 5 rapid failures — a deterministic refusal should be visible, not looped";
+        let gave_up =
+            "gave up: 5 rapid failures — a deterministic refusal should be visible, not looped";
         supervised.when(the_event(gave_up), 1);
 
         let starts = supervised.printed_when(|line| a_start(line, &name, None));
         assert_eq!(starts.len(), 5);
         for (count, (_, line)) in starts.iter().enumerate() {
-            assert!(a_start(line, &name, Some(count)), "{line:?} is not start {count}");
+            assert!(
+                a_start(line, &name, Some(count)),
+                "{line:?} is not start {count}"
+            );
         }
         // Two seconds pass between a refusal and the next start.
         for pair in starts.windows(2) {
@@ -304,22 +361,29 @@ fn five_deaths_within_ten_seconds_of_their_starts_are_given_up_on() {
         let deaths = supervised.said(exited(&name));
         assert_eq!(deaths.len(), 5);
         for death in &deaths {
-            assert!(text(death).is_some_and(|text| text.starts_with(&format!("{name} exited code=3 after "))));
+            assert!(
+                text(death)
+                    .is_some_and(|text| text.starts_with(&format!("{name} exited code=3 after ")))
+            );
             assert!(lived(death) < 10);
         }
         // A refusal to boot is no crash loop: it is not waited out, and it is not called one.
-        assert_eq!(supervised.said(|line| line.contains("crash-looping")), Vec::<String>::new());
+        assert_eq!(
+            supervised.said(|line| line.contains("crash-looping")),
+            Vec::<String>::new()
+        );
     });
 }
 
 #[test]
 fn a_death_within_a_minute_is_crash_looping_waits_longer_each_time_and_a_stop_in_the_wait_is_answered_at_once()
-{
+ {
     on_both(|program| {
         // Past the ten seconds that make a refusal to boot, and then killed as the kernel kills what outgrows its memory.
         let mut supervised = Supervised::start(program, NOBODY, "sleep 11; kill -9 $$");
         let name = supervised.name().to_owned();
-        let crash_looping = |line: &str| text(line).is_some_and(|text| text.contains(" is crash-looping: "));
+        let crash_looping =
+            |line: &str| text(line).is_some_and(|text| text.contains(" is crash-looping: "));
         let first = supervised.when(crash_looping, 1);
         let second = supervised.when(crash_looping, 2);
 
@@ -348,13 +412,19 @@ fn a_death_within_a_minute_is_crash_looping_waits_longer_each_time_and_a_stop_in
         supervised.signal("TERM");
         assert_eq!(supervised.ended(), 0);
         assert!(told.elapsed() < Duration::from_secs(3));
-        supervised.when(the_event("stopped by TERM between lives — not restarting"), 1);
+        supervised.when(
+            the_event("stopped by TERM between lives — not restarting"),
+            1,
+        );
         assert!(second < told);
 
         // The restart count counts the lives alone: no other line names the start of the service.
         let counted = service_telemetry_log_lines_supervisor_counted(&name);
         let named = supervised.said(|line| line.contains(&counted));
-        assert!(named.iter().all(|line| a_start(line, &name, None)), "{named:?}");
+        assert!(
+            named.iter().all(|line| a_start(line, &name, None)),
+            "{named:?}"
+        );
         assert_eq!(named.len(), 2);
     });
 }
@@ -372,7 +442,10 @@ fn an_interrupt_between_lives_is_a_stop_answered_at_once() {
             told.elapsed() < Duration::from_millis(1500),
             "it was answered after the pause of two seconds"
         );
-        supervised.when(the_event("stopped by TERM between lives — not restarting"), 1);
+        supervised.when(
+            the_event("stopped by TERM between lives — not restarting"),
+            1,
+        );
         assert_eq!(supervised.said(|line| a_start(line, &name, None)).len(), 1);
     });
 }
@@ -415,26 +488,59 @@ fn a_stop_during_a_life_waits_for_the_service_and_says_how_it_ended() {
     let stopped = "stopped by TERM (exit 7) — not restarting";
     let done = supervised.when(the_line("done"), 1);
     let said = supervised.when(the_event(stopped), 1);
-    assert!(done <= said, "the stop was said before the service had stopped");
-    assert_eq!(supervised.logged().last().and_then(|line| text(line)), Some(stopped));
+    assert!(
+        done <= said,
+        "the stop was said before the service had stopped"
+    );
+    assert_eq!(
+        supervised.logged().last().and_then(|line| text(line)),
+        Some(stopped)
+    );
 }
 
 #[test]
 fn a_life_reads_nothing_and_takes_every_signal_at_its_default() {
-    let supervised = Supervised::start(
+    // The life is no shell, as an image's CMD is none: a shell sets signals of its own.
+    let masks = |line: &str| line.starts_with("SigIgn:") || line.starts_with("SigBlk:");
+    // Started with HUP and QUIT ignored, as a parent may start it.
+    let measured = Supervised::spawn_ignoring(
         Program::Binary,
-        NOBODY,
-        r#"grep -E '^Sig(Ign|Blk):' /proc/$$/status; echo "stdin=$(readlink /proc/$$/fd/0)"; exec sleep 1000"#,
+        "HUP QUIT",
+        Some(&fresh_name()),
+        Some(NOBODY),
+        &["grep", "-E", "^Sig(Ign|Blk):", "/proc/self/status"],
     );
-    supervised.when(|line| line.starts_with("stdin="), 1);
-    let masks: Vec<Vec<String>> = supervised
-        .said(|line| line.starts_with("SigIgn:") || line.starts_with("SigBlk:"))
+    measured.when(masks, 2);
+    let own = fs::read_to_string(format!("/proc/{}/status", measured.pid()))
+        .expect("the supervisor's status is readable");
+    let own_ignored = own
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .expect("the supervisor's status says what it ignores");
+    assert_eq!(
+        own_ignored & 0b101,
+        0b101,
+        "the supervisor was not started with HUP and QUIT ignored"
+    );
+    let inherited: Vec<Vec<String>> = measured.said(masks)[..2]
         .iter()
         .map(|line| line.split_whitespace().map(str::to_owned).collect())
         .collect();
     assert_eq!(
-        masks,
-        [["SigBlk:", "0000000000000000"], ["SigIgn:", "0000000000000000"]]
+        inherited,
+        [
+            ["SigBlk:", "0000000000000000"],
+            ["SigIgn:", "0000000000000000"]
+        ]
     );
-    assert_eq!(supervised.said(|line| line.starts_with("stdin=")), ["stdin=/dev/null"]);
+
+    let reading = Supervised::spawn(
+        Program::Binary,
+        Some(&fresh_name()),
+        Some(NOBODY),
+        &["readlink", "/proc/self/fd/0"],
+    );
+    reading.when(|line| event(line).is_none(), 1);
+    assert_eq!(reading.said(|line| event(line).is_none())[0], "/dev/null");
 }
