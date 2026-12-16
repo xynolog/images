@@ -1,21 +1,24 @@
-Xynolog contributions
-Copyright 2026 Xynolog.
-
-Xynolog substantially reimplemented the Smelter after August 26, 2026 as a
-standalone Python service, including its event-driven vector-indexing and
-reconciliation pipeline, PDF text extraction, page anchoring and OCR, per-KB
-index isolation, and service identity and integrations.
-
-Upstream attribution
-Copyright 2025-2026 The AI Alliance
+Xynolog
+Copyright 2026 Xynolog
 
 This product is licensed under the Apache License, Version 2.0.
 
-This product includes software developed by The AI Alliance
-(https://thealliance.ai/).
+This product includes software developed by Xynolog. The Smelter in this
+image is Xynolog's, written in Rust in December 2026: its vector indexing
+and reconciliation, PDF text extraction, page anchoring and OCR, the
+isolation of each knowledge base's index, and its service identity and
+integrations.
 
-Upstream source: Semiont, The AI Alliance's monorepo
-(https://github.com/The-AI-Alliance/semiont), as it stood through 2026-08-26.
+Attribution carried forward
+Earlier versions of this image carried the notice below, which is kept here.
+
+  Copyright 2025-2026 The AI Alliance
+
+  This product includes software developed by The AI Alliance
+  (https://thealliance.ai/).
+
+  Source: Semiont, The AI Alliance's monorepo
+  (https://github.com/The-AI-Alliance/semiont), as it stood through 2026-08-26.
 
 This container image (xynolog-smelter) includes the following third-party
 components:
