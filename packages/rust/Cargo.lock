@@ -3496,6 +3496,7 @@ dependencies = [
  "percent-encoding",
  "proptest",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",

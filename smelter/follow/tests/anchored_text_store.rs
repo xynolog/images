@@ -254,6 +254,9 @@ impl PlayedArchivist {
 
     /// A store of this Archivist, under a stamp.
     fn store(&self, stamp: &str, account: Account) -> AnchoredTextStore<Account> {
+        // As a service's binary does before it makes any client. Already
+        // installed by another test of this process: one is enough.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         AnchoredTextStore::new("smelter", "127.0.0.1", self.port, account, stamp.to_owned())
             .expect("a store is made")
     }

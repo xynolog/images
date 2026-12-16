@@ -24,6 +24,7 @@ xynolog-vectors.workspace = true
 [dev-dependencies]
 futures.workspace = true
 proptest.workspace = true
+rustls = { workspace = true, features = ["ring", "std"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 xynolog = { workspace = true, features = ["testing"] }
