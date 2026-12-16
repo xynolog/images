@@ -3551,6 +3551,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-supervisor"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "libc",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-telemetry"
 version = "0.8.4-dev.20261215195446.ge7f6d25"
 dependencies = [
