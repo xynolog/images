@@ -6,8 +6,9 @@
 //! and the binary at once (`on_both`), and fails if it fails on either: that
 //! is the record that the binary carries the rule. Each test of what the
 //! binary does where the script falls short runs against the binary alone
-//! (`Program::Binary`): a stop waits for the service, a hang is a timed event
-//! in the log, the log keeps whole lines, and a life ignores no signal.
+//! (`Program::Binary`): a probe it cannot ask is refused, a stop waits for
+//! the service, a hang is a timed event in the log, the log keeps whole lines,
+//! and a life ignores no signal.
 //!
 //! They run where `scripts/test-rust.sh` runs them, in `rust:<channel>-alpine`
 //! as root: there `sh` and `wget` are busybox's, as the images' are, and
@@ -76,6 +77,27 @@ fn a_name_and_a_probe_are_required_and_so_is_a_command() {
             1,
         );
     });
+}
+
+#[test]
+fn a_probe_that_is_no_http_url_is_refused() {
+    let name = fresh_name();
+    for probe in [
+        "https://localhost:4000/api/health",
+        "localhost:4000/health",
+        "http://:4000/health",
+        "http://localhost:port/health",
+    ] {
+        let mut refused = Supervised::spawn(
+            Program::Binary,
+            Some(&name),
+            Some(probe),
+            &["sh", "-c", "exit 0"],
+        );
+        assert_eq!(refused.ended(), 2, "with {probe}:\n{}", refused.printed());
+        let said = format!("SUPERVISE_PROBE is no http:// URL: {probe}");
+        refused.when(|line| line.contains(&said), 1);
+    }
 }
 
 #[test]

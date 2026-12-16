@@ -13,8 +13,9 @@ images run their services under today when the launcher sets
 ## What it reads, and what it writes
 
 - `SUPERVISE_NAME`, the service's name, and `SUPERVISE_PROBE`, the URL of its
-  health, are required: without either, or with either empty, it exits 2. With
-  no command, it exits 1.
+  health, are required: without either, or with either empty, it exits 2, as
+  it does when the probe is no `http://` URL it can ask. With no command, it
+  exits 1. Each refusal is said on stderr.
 - Its events are one line each, `[supervise <UTC time>] <text>`, printed to
   stdout and appended to `/xynolog-state/<name>-supervisor/events.log`, or to
   `/tmp/<name>-supervisor/events.log` where the first cannot be made. Past
@@ -53,9 +54,10 @@ death, with no clock and no process. `tests/process/` runs the program as an
 image runs it, over `sh -c` services that die on cue, with an endpoint that
 answers the probe or stops answering. Each test of a rule the script keeps
 runs on the script and on the binary at once, and fails if either fails. Where
-the binary does what the script does not (a stop that waits for the service,
-a hang that is an event in the log, a log that keeps whole lines, a life that
-ignores no signal), the test runs on the binary alone.
+the binary does what the script does not (a probe it cannot ask refused, a
+stop that waits for the service, a hang that is an event in the log, a log
+that keeps whole lines, a life that ignores no signal), the test runs on the
+binary alone.
 
 The process tests run where [`scripts/test-rust.sh`](../../../scripts/test-rust.sh)
 runs them, in its Alpine container, as root: there `sh` and `wget` are
