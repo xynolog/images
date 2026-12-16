@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use xynolog::Held;
 use xynolog::service_texts::{
     service_environment_boot_refusals_members_missing,
     service_environment_boot_refusals_members_other,
@@ -20,8 +21,10 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_not_json,
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable,
-    service_environment_boot_refusals_refusals_unset,
+    service_environment_boot_refusals_refusals_unset, worker_messages_reasons_missing,
+    worker_messages_reasons_other,
 };
+use xynolog::types::{Fault, FrameRefusalReason};
 
 /// Which service reads a document, and the schema it answers to: what a
 /// refusal names.
@@ -86,9 +89,8 @@ pub fn path_from_args(
     ))
 }
 
-/// The document at `path`: read, validated against its schema, and only then
-/// deserialized into its generated type.
-pub fn read<T: DeserializeOwned>(path: &Path, document: &Document) -> Result<T, ConfigError> {
+/// The JSON at `path`, refused where the file cannot be read or is not JSON.
+fn json_at(path: &Path, document: &Document) -> Result<Value, ConfigError> {
     let Document { service, schema } = document;
     let where_ = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|e| {
@@ -99,12 +101,19 @@ pub fn read<T: DeserializeOwned>(path: &Path, document: &Document) -> Result<T, 
             schema,
         ))
     })?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| {
+    serde_json::from_str(&text).map_err(|e| {
         ConfigError::NotJson(service_environment_boot_refusals_refusals_not_json(
             &where_,
             &e.to_string(),
         ))
-    })?;
+    })
+}
+
+/// The document at `path`: read, validated against its schema, and only then
+/// deserialized into its generated type.
+pub fn read<T: DeserializeOwned>(path: &Path, document: &Document) -> Result<T, ConfigError> {
+    let Document { schema, .. } = document;
+    let value = json_at(path, document)?;
     let members: Vec<String> = spec()
         .validator(schema)
         .iter_errors(&value)
@@ -125,8 +134,45 @@ pub fn read<T: DeserializeOwned>(path: &Path, document: &Document) -> Result<T, 
     })
 }
 
+/// The document at `path`: read, and held to its type's shape as every SDK
+/// holds a value it reads (`xynolog::Held`), before it is believed. It is
+/// refused for the first fault it has, in the words of the Worker's table's
+/// `reasons`, as the Worker, the Weaver and the Smelter refuse their
+/// documents: a member the document lacks by its own name, and any other
+/// fault by the way to its member. Neither names a value written there, so a
+/// secret written where its variable's name belongs is never said back.
+pub fn read_held<T: Held + DeserializeOwned>(
+    path: &Path,
+    document: &Document,
+) -> Result<T, ConfigError> {
+    let mut value = json_at(path, document)?;
+    let fault = match T::fault_in(&mut value) {
+        Some(fault) => fault,
+        None => match serde_json::from_value(value) {
+            Ok(read) => return Ok(read),
+            // What the table holds and serde will not decode: at fault as a whole.
+            Err(_) => Fault {
+                member: String::new(),
+                reason: FrameRefusalReason::Malformed,
+            },
+        },
+    };
+    let reason = match fault.reason {
+        FrameRefusalReason::Lacks => {
+            let lacked = fault.member.rsplit('.').next().unwrap_or(&fault.member);
+            worker_messages_reasons_missing(lacked)
+        }
+        FrameRefusalReason::Malformed if fault.member.is_empty() => {
+            worker_messages_reasons_other("root")
+        }
+        FrameRefusalReason::Malformed => worker_messages_reasons_other(&fault.member),
+    };
+    Err(refused(path, document, &[reason]))
+}
+
 /// A document the service will not start on, each of `members` (a line of
-/// the boot-refusal table's `members`) on a line of its own.
+/// the boot-refusal table's `members`, or of the Worker's table's `reasons`)
+/// on a line of its own.
 pub fn refused(path: &Path, document: &Document, members: &[String]) -> ConfigError {
     ConfigError::Invalid(service_environment_boot_refusals_refusals_invalid(
         &path.display().to_string(),

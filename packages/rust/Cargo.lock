@@ -3472,12 +3472,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-smelter"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-http-transport",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-smelter-extraction",
+ "xynolog-smelter-follow",
+ "xynolog-smelter-pdfium",
+ "xynolog-smelter-tesseract",
+ "xynolog-vectors",
+ "xynolog-vectors-drivers",
+]
+
+[[package]]
 name = "xynolog-smelter-extraction"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide",
  "tokio",
  "xynolog",
+]
+
+[[package]]
+name = "xynolog-smelter-follow"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "percent-encoding",
+ "proptest",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-http-transport",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-smelter-extraction",
+ "xynolog-vectors",
+ "xynolog-vectors-drivers",
 ]
 
 [[package]]

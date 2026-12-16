@@ -20,6 +20,14 @@
 #     engine's library: no PDFium, Tesseract or Leptonica crate, nothing that
 #     loads a library at run time, no HTTP or NATS crate, and no -drivers
 #     crate. Its clippy.toml holds the source side: it starts no process.
+#   - xynolog-smelter-follow, what the Smelter does as it follows the
+#     record, links no driver: no -drivers crate, neither of the Smelter's
+#     drivers, no reader's or engine's library and nothing that loads one at
+#     run time, and no vendor's crate. The binary, xynolog-smelter, hands it
+#     the ones its configuration names.
+#   - Of the workspace, xynolog-smelter alone links xynolog-vectors-drivers,
+#     xynolog-smelter-pdfium and xynolog-smelter-tesseract: every other crate
+#     that reaches one is refused, by its name.
 #   - xynolog-service, which every service of a knowledge base beside the
 #     Archivist runs on, names no vendor: it links no -drivers crate and no
 #     vendor's crate (NATS's, Qdrant's, PDFium's). A service reaches a vendor
@@ -77,6 +85,17 @@ if [[ -z "$reached" ]]; then
   status=1
 fi
 refuse xynolog-smelter-extraction 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
+refuse xynolog-smelter-follow 'xynolog-[a-z-]+-drivers|xynolog-smelter-pdfium|xynolog-smelter-tesseract|pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|async-nats|qdrant-client'
+for driver in xynolog-vectors-drivers xynolog-smelter-pdfium xynolog-smelter-tesseract; do
+  # The crates of the workspace that name the driver among their normal
+  # dependencies: the first line is the driver itself.
+  linkers="$(cargo tree --locked --workspace -e normal --invert "$driver" --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+  if [[ "$linkers" != "xynolog-smelter" ]]; then
+    echo "$driver is linked by what is not xynolog-smelter, or by nothing:" >&2
+    sed 's/^/    /' <<<"$linkers" >&2
+    status=1
+  fi
+done
 refuse xynolog-service 'xynolog-[a-z-]+-drivers|async-nats|qdrant-client|pdfium-render'
 refuse xynolog-vectors 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-vectors-drivers'
 reached="$(linked xynolog-vectors-drivers 'reqwest')"

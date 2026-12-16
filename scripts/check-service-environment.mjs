@@ -110,10 +110,11 @@ const IMPLICIT = /\bfrom_default_env\b/g;
 /**
  * The workspace's crates by package name: their directories, from the
  * repository's root (packages/rust/Cargo.toml names each from its own). A
- * published crate's entry names its version beside its path.
+ * published crate's entry names its version beside its path, and a crate
+ * whose dependents each choose its features turns its defaults off there.
  */
 const WORKSPACE = new Map(
-  [...read('packages/rust/Cargo.toml').matchAll(/^([a-z][a-z0-9-]*) = \{ path = "([^"]+)"(?:, version = "[^"]+")? \}$/gm)].map(([, name, path]) => [name, posix.normalize(posix.join('packages/rust', path))]),
+  [...read('packages/rust/Cargo.toml').matchAll(/^([a-z][a-z0-9-]*) = \{ path = "([^"]+)"(?:, version = "[^"]+")?(?:, default-features = false)? \}$/gm)].map(([, name, path]) => [name, posix.normalize(posix.join('packages/rust', path))]),
 );
 // An entry written any other way would be a crate whose source is never read,
 // and a variable read there would look like one nothing reads.
