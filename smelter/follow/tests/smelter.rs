@@ -864,6 +864,25 @@ async fn bytes_that_begin_with_utf16s_mark_are_read_as_utf16_whatever_was_stated
 }
 
 #[tokio::test]
+async fn a_text_in_a_charset_no_reader_decodes_is_an_event_that_fails() {
+    // Shift_JIS is one of the standard's legacy multi-byte encodings, which every reader refuses; the other is no
+    // label of the standard. Each is refused whatever the bytes are.
+    for content_type in [
+        "text/plain; charset=shift_jis",
+        "text/plain; charset=x-no-standard-names-it",
+    ] {
+        let rig = Rig::start(Setup::default()).await;
+        rig.happened(&[rig.world.put("res-1", TEXT, content_type)])
+            .await;
+
+        assert!(rig.indexed().await.chunks.is_empty(), "{content_type}");
+        assert!(rig.signals().is_empty(), "{content_type}");
+        assert_eq!(rig.smelter.following().stopped, 1, "{content_type}");
+        rig.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_pdfs_text_is_derived_from_the_document() {
     let rig = Rig::start(reading(&[PDF])).await;
     rig.happened(&[rig.world.put("pdf-1", PDF, A_PDF)]).await;
