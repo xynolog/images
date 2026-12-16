@@ -804,6 +804,66 @@ async fn a_type_whose_bytes_are_its_text_is_decoded() {
 }
 
 #[tokio::test]
+async fn bytes_in_a_charset_the_encoding_standard_reads_are_the_text_it_reads_them_as() {
+    // windows-1252's é and quotation marks, under its own label and under `iso-8859-1`, which the standard reads
+    // as windows-1252: as ISO-8859-1 itself, 0x93 and 0x94 would be control characters.
+    let data: &[u8] = b"\x93Ada Lovelace\x94 wrote the first program in a caf\xe9.";
+    let read = "\u{201c}Ada Lovelace\u{201d} wrote the first program in a caf\u{e9}.";
+    for content_type in [
+        "text/plain; charset=windows-1252",
+        "text/plain; charset=iso-8859-1",
+    ] {
+        let rig = Rig::start(Setup::default()).await;
+        rig.happened(&[rig.world.put("res-1", data, content_type)])
+            .await;
+
+        let held = rig.indexed().await;
+        assert_eq!(
+            held.chunks,
+            by_name(vec![("res-1", vec![read.to_owned()])]),
+            "{content_type}"
+        );
+        assert_eq!(
+            held.stamps,
+            by_name(vec![("res-1", stamp_as(data, &[], false, content_type))]),
+            "{content_type}"
+        );
+        assert_eq!(
+            rig.signals(),
+            vec![indexed("res-1", data)],
+            "{content_type}"
+        );
+        rig.close().await;
+    }
+}
+
+#[tokio::test]
+async fn bytes_that_begin_with_utf16s_mark_are_read_as_utf16_whatever_was_stated() {
+    let read = "Ada Lovelace wrote the first program in a caf\u{e9}.";
+    let mut data = vec![0xFF, 0xFE];
+    for unit in read.encode_utf16() {
+        data.extend(unit.to_le_bytes());
+    }
+    for content_type in ["text/plain", "text/plain; charset=utf-8"] {
+        let rig = Rig::start(Setup::default()).await;
+        rig.happened(&[rig.world.put("res-1", &data, content_type)])
+            .await;
+
+        assert_eq!(
+            rig.indexed().await.chunks,
+            by_name(vec![("res-1", vec![read.to_owned()])]),
+            "{content_type}"
+        );
+        assert_eq!(
+            rig.signals(),
+            vec![indexed("res-1", &data)],
+            "{content_type}"
+        );
+        rig.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_pdfs_text_is_derived_from_the_document() {
     let rig = Rig::start(reading(&[PDF])).await;
     rig.happened(&[rig.world.put("pdf-1", PDF, A_PDF)]).await;
