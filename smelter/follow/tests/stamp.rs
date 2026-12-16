@@ -27,12 +27,12 @@ fn the_stamp_is_the_readers_stamp_and_the_engines_and_names_no_version_of_the_sm
 #[test]
 fn each_part_is_carried_whole_and_the_parts_are_joined_by_a_plus() {
     let stamp = stamp_of(&extractor(
-        "pdfium-156.0.8076+pypdfium2-5.14.0",
+        "pdfium-156.0.8076.0+pdfium-render-0.9.7",
         "tesseract-5.5.2+eng-daa0c97d",
     ));
     assert_eq!(
         stamp,
-        "pdfium-156.0.8076+pypdfium2-5.14.0+tesseract-5.5.2+eng-daa0c97d"
+        "pdfium-156.0.8076.0+pdfium-render-0.9.7+tesseract-5.5.2+eng-daa0c97d"
     );
 }
 
