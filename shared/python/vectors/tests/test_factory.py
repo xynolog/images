@@ -1,9 +1,9 @@
-"""A store, a reader and a provider, made from what a configuration document names.
+"""A reader and a provider, made from what a configuration document names.
 
 The document's two parts are the protocol's `VectorsConfig` and
 `EmbeddingConfig`. Each case here states one as a document does, reads it
-through the SDK's model of it, and is handed the store, the reader or the
-provider of the kind it names. What each then does is held by its own
+through the SDK's model of it, and is handed the reader or the provider of
+the kind it names. What each then does is held by its own
 tests: here, only that the right one is made, of what the document states
 and of the secret it was handed, and that making one dials nothing. A
 secret is never in the document, which names the variable that holds it,
@@ -21,10 +21,10 @@ from xynolog.identity import kb_did
 from xynolog.types import EmbeddingConfig, VectorsConfig
 
 from xynolog_vectors.embedding import ProviderName
-from xynolog_vectors.factory import create_embedding_provider, create_vector_reader, create_vector_store
+from xynolog_vectors.factory import create_embedding_provider, create_vector_reader
 from xynolog_vectors.memory import MemoryVectorStore
 from xynolog_vectors.ollama import OllamaEmbeddingProvider
-from xynolog_vectors.qdrant import QdrantVectorReader, QdrantVectorStore
+from xynolog_vectors.qdrant import QdrantVectorReader
 from xynolog_vectors.store import SearchOptions
 from xynolog_vectors.voyage import VoyageEmbeddingProvider
 
@@ -32,7 +32,7 @@ _VECTORS = TypeAdapter[VectorsConfig](VectorsConfig)
 _EMBEDDING = TypeAdapter[EmbeddingConfig](EmbeddingConfig)
 
 KB = kb_did("example.github.io:plain-kb")
-"""The knowledge base whose index each store and reader here is."""
+"""The knowledge base whose index each reader here is."""
 
 QDRANT: JsonValue = {"type": "qdrant", "host": "127.0.0.1", "port": 1, "tokenEnv": "QDRANT_TOKEN"}
 """A Qdrant as a document states one, at an address nothing listens at. The token is what the variable it names holds."""
@@ -44,40 +44,6 @@ def vectors(stated: JsonValue) -> VectorsConfig:
 
 def embedding(stated: JsonValue) -> EmbeddingConfig:
     return _EMBEDDING.validate_python(stated)
-
-
-async def never_asked() -> int:
-    raise AssertionError("making a store asks nobody how wide a vector is")
-
-
-def test_a_qdrant_is_made_of_the_host_and_the_port_the_document_states_and_nothing_is_dialled() -> None:
-    # No server listens at this address: a store that dialled when it was made would fail here.
-    store = create_vector_store(vectors(QDRANT), kb=KB, token=TOKEN, dimensions=never_asked)
-    assert isinstance(store, QdrantVectorStore)
-
-
-def test_a_qdrant_store_asks_the_address_the_document_states_with_the_token_it_was_handed() -> None:
-    async def scenario() -> None:
-        async with PlayedQdrant() as qdrant:
-            stated = vectors({"type": "qdrant", "host": "127.0.0.1", "port": qdrant.port, "tokenEnv": "QDRANT_TOKEN"})
-            store = create_vector_store(stated, kb=KB, token=TOKEN, dimensions=never_asked)
-            await store.connect()
-            await store.disconnect()
-            assert qdrant.asked
-            assert {asked.headers.get("api-key") for asked in qdrant.asked} == {TOKEN}
-
-    run(scenario())
-
-
-@pytest.mark.parametrize("token", [None, ""])
-def test_a_qdrant_store_is_refused_without_a_token(token: str | None) -> None:
-    with pytest.raises(ValueError, match="a token is required for the qdrant store"):
-        create_vector_store(vectors(QDRANT), kb=KB, token=token, dimensions=never_asked)
-
-
-def test_an_index_in_memory_is_made_for_the_kind_memory_and_takes_no_token() -> None:
-    store = create_vector_store(vectors({"type": "memory"}), kb=KB, token=None, dimensions=never_asked)
-    assert isinstance(store, MemoryVectorStore)
 
 
 def test_an_ollama_is_asked_for_the_model_at_the_address_the_document_states() -> None:

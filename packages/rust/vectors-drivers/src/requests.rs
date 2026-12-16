@@ -22,7 +22,7 @@ use tokio::time::Instant;
 use xynolog_vectors::embedding::{EmbeddingError, ProviderError, SliceRef, TextKind, policy};
 
 /// The text a provider is asked to embed when its vectors are measured.
-pub(crate) const PROBE: &str = "dimension probe";
+const PROBE: &str = "dimension probe";
 
 /// How long making the connection for one request may take: less than a
 /// request's whole time, so that a provider that cannot be reached is known

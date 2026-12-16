@@ -9,7 +9,7 @@ follows the record, the order it works in, and how it reads the catalog of
 resources. What more than one
 service needs of a knowledge base is here too: a resource's bytes read from
 the Archivist, where a file of the record is filed, and what white space is.
-The [Worker][worker], the [Weaver][weaver] and the [Smelter][smelter] are
+The [Worker][worker], the [Weaver][weaver] and the [Librarian][librarian] are
 built on it.
 
 It is the services' own code and no library for anyone else: no index holds
@@ -75,6 +75,6 @@ uv run pytest
 [xynolog]: https://github.com/xynolog/images
 [worker]: ../../../worker/README.md
 [weaver]: ../../../weaver/README.md
-[smelter]: ../../../smelter/README.md
+[librarian]: ../../../librarian/README.md
 [sdk-python]: https://github.com/xynolog/sdk/tree/main/python/sdk
 [telemetry]: https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml

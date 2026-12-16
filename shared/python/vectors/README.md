@@ -2,12 +2,15 @@
 
 [![codecov](https://codecov.io/gh/xynolog/images/graph/badge.svg?component=python-vectors)](https://app.codecov.io/gh/xynolog/images/components)
 
-The vector index [Xynolog][xynolog]'s Python services write and search, and
-the embedding providers that make its vectors, each behind one interface.
+The vector index [Xynolog][xynolog]'s Python services search, an index held
+in memory that can be written and searched, and the embedding providers that
+make vectors, each behind one interface.
 
-It is for whoever writes a Xynolog service in Python that keeps the index or
-searches it: the Smelter writes it, and the Librarian searches it. A program that only reads and writes a
-knowledge base needs the SDK, [`xynolog`][sdk-python], and not this package.
+It is for whoever writes a Xynolog service in Python that searches the
+index: the Librarian searches it. The Smelter writes it, in Rust, through
+[`packages/rust/vectors-drivers`][rust-drivers]. A program that only reads
+and writes a knowledge base needs the SDK, [`xynolog`][sdk-python], and not
+this package.
 
 It runs on asyncio and requires Python 3.12 or later. It is checked by
 `mypy --strict` and by `pyright` in strict mode, and ships its types
@@ -19,10 +22,10 @@ All of it. Qdrant and both providers are asked over HTTP, with `httpx`, so
 no database's client and no provider's library is installed, and there is no
 extra. Its dependencies are `xynolog`, `pydantic` and `httpx`.
 
-| Store | What it is | Run against a server |
+| Index | What it is | Run against a server |
 | --- | --- | --- |
-| `memory` | The index held in the process, for tests | It needs none |
-| `qdrant` | A Qdrant, asked over its HTTP API | Yes: every case of both tables |
+| `memory` | A store: the index held in the process, written and searched | It needs none |
+| `qdrant` | A reader of a Qdrant, asked over its HTTP API | Yes: every point the payload table states |
 
 | Provider | What it is | Run against the real service |
 | --- | --- | --- |
@@ -54,43 +57,23 @@ async def index_and_ask(
     return await store.search_resources(await provider.embed_query(question), SearchOptions(limit=5))
 ```
 
-A Qdrant store is told where its Qdrant is, whose index it is, the token
-it presents, and how to learn how wide its vectors are. Whose index it is,
-is a knowledge base's DID: the store makes, writes and reads that knowledge
-base's collections and no other's, so the stores of several knowledge bases
+The index in a Qdrant is written by the Smelter, and is of one knowledge
+base, named by its DID: the Smelter makes, writes and reads that knowledge
+base's collections and no other's, so the indexes of several knowledge bases
 share one Qdrant. Each collection is named by the SHA-256 of the DID, a
 hyphen and the collection's word, as [the payload cases][payload-cases]
-state. A store asks how wide its vectors are only when it has to make a
-collection, so a store that connects to collections that exist asks no
-provider anything. A store told to make its index anew asks again.
+state.
 
 The Qdrant is run with an API key and its JWT access control on, and asks
-every request for a token, which the store and the reader present in the
-`api-key` header. A token is a JSON Web Token signed with the Qdrant's key,
-and says what of the Qdrant its holder may read and write, as
+every request for a token, which the reader presents in the `api-key`
+header. A token is a JSON Web Token signed with the Qdrant's key, and says
+what of the Qdrant its holder may read and write, as
 [the token cases][token-cases] state for each service. Whoever starts the
 service mints it, and hands it over in the environment variable the
 service's configuration document names (`tokenEnv`): this package mints
-none. A store makes and deletes collections, which Qdrant allows a token of
-global manage alone, so a store's token may do anything. A reader's may only
+none. The Smelter makes and deletes collections, which Qdrant allows a token
+of global manage alone, so its token may do anything. A reader's may only
 read its knowledge base's three collections.
-
-```python
-import os
-
-from xynolog.identity import kb_did
-
-from xynolog_vectors.ollama import OllamaEmbeddingProvider
-from xynolog_vectors.qdrant import QdrantVectorStore
-
-
-async def connected() -> QdrantVectorStore:
-    provider = OllamaEmbeddingProvider(model="nomic-embed-text", base_url="http://localhost:11434")
-    kb = kb_did("example.github.io:my-kb")
-    store = QdrantVectorStore(host="localhost", port=6333, kb=kb, token=os.environ["QDRANT_TOKEN"], dimensions=provider.dimensions)
-    await store.connect()
-    return store
-```
 
 A service that only searches the index is handed a reader, of one knowledge
 base's index as a store is. A reader has the three searches and nothing that
@@ -140,19 +123,16 @@ exports nothing.
   search found to one entry for each resource.
 - `xynolog_vectors.memory`: `MemoryVectorStore`, a store, and so a reader
   too.
-- `xynolog_vectors.qdrant`: `QdrantVectorStore`, which makes its knowledge
-  base's collections and their payload indexes when it connects, and again
-  when it makes the index anew, and `QdrantVectorReader`, which makes
-  nothing.
+- `xynolog_vectors.qdrant`: `QdrantVectorReader`, which makes nothing.
 - `xynolog_vectors.embedding`: `EmbeddingProvider`, the protocol every
-  provider is (`embed_query`, `embed_documents`, `dimensions`), and
+  provider is (`embed_query`, `embed_documents`), and
   `EmbeddingProviderError`, the failure one raises.
 - `xynolog_vectors.ollama`, `xynolog_vectors.voyage`, `xynolog_vectors.mock`:
   one provider each.
-- `xynolog_vectors.factory`: `create_vector_store`, `create_vector_reader`
-  and `create_embedding_provider`, which make the store and the reader of the
-  knowledge base whose DID they are handed, and the provider, that a
-  service's configuration document names
+- `xynolog_vectors.factory`: `create_vector_reader` and
+  `create_embedding_provider`, which make the reader of the knowledge base
+  whose DID it is handed, and the provider, that a service's configuration
+  document names
   ([`VectorsConfig`][vectors-config], [`EmbeddingConfig`][embedding-config]).
   Each is handed the secret its kind takes, read from the variable the
   document names: a Qdrant's token, a Voyage's key. One whose kind takes a
@@ -165,11 +145,12 @@ chunk of a resource's text, and a point for each annotation that quotes
 text. One service writes the points and others search them, so what a point
 is, and what the index answers after a history of writes, are stated once,
 in [`protocol/specs/src/vectors/payload-cases.json`][payload-cases] and
-[`protocol/specs/src/vectors/store-cases.json`][store-cases]. Every store runs both
-tables, the Qdrant store against a real Qdrant.
+[`protocol/specs/src/vectors/store-cases.json`][store-cases]. The in-memory
+store runs both tables, and the Qdrant reader is held to the payload table
+against a real Qdrant. The Smelter's stores run both, in Rust.
 
-A vector is as wide as the embedding model makes it. The width is measured,
-by asking the provider for one vector, and is written down nowhere.
+A vector is as wide as the embedding model makes it, and the width is
+written down nowhere.
 
 A point does not say which model made its vector, or how its text was cut.
 The index says what made its points once, for all of them: its stamp, which
@@ -209,10 +190,6 @@ once: whoever searches is waiting. One request that fails fails its batch,
 and the failure says which provider, which model, what status and which
 request.
 
-A provider that answers 404 when a collection must be made is taken to be
-still fetching its model, and one that cannot be reached to be still
-starting: either is asked again, up to twelve times.
-
 ## Testing it
 
 ```sh
@@ -228,14 +205,16 @@ launcher starts one: the image the repository's
 `cli` submodule pins, with
 `QDRANT__SERVICE__API_KEY` set to the key and `QDRANT__SERVICE__JWT_RBAC`
 to `true`. The run mints each service's token from the key, as the launcher
-does, and holds what the Qdrant allows each and refuses it. It deletes every
-collection of that Qdrant before each case, and fails, and is not skipped,
-without either variable.
+does. It puts the index there itself, as the payload table states it,
+presenting the Smelter's token, and holds what the Qdrant allows the
+Librarian's and refuses it. It deletes every collection of that Qdrant
+before each case, and fails, and is not skipped, without either variable.
 
 [xynolog]: https://github.com/xynolog/images
 [sdk-python]: https://github.com/xynolog/sdk/tree/main/python
 [payload-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/payload_cases.ml
 [store-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/store_cases.ml
 [token-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/vectors/token_cases.ml
+[rust-drivers]: ../../../packages/rust/vectors-drivers/README.md
 [vectors-config]: https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml
 [embedding-config]: https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml

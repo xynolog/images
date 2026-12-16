@@ -19,7 +19,6 @@ def test_a_vector_is_as_wide_as_the_mock_was_told_and_of_length_one() -> None:
         vector = await provider.embed_query("hello world")
         assert len(vector) == 8
         assert length(vector) == pytest.approx(1.0)
-        assert await provider.dimensions() == 8
 
     run(scenario())
 

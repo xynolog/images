@@ -1,12 +1,10 @@
-"""A Qdrant, played: enough of HTTP/1.1 to answer each request the Qdrant store and the Qdrant reader make, and to keep what it carried.
+"""A Qdrant, played: enough of HTTP/1.1 to answer each request the Qdrant reader makes, and to keep what it carried.
 
-Every request is answered alike, with a success of every shape the store
-reads one in: a collection's making and its deleting with `true`, and every
-other request with one object that has a member for each call's answer,
-each read by its own call and passed over by the others. So each member of
-a store and of a reader runs to its end, asking all it asks. Nothing is
-kept but the requests: what a real Qdrant does with them is held by
-`qdrant_live.py`.
+Every request is answered alike, with a success of every shape the reader
+reads one in: one object that has a member for each call's answer, each
+read by its own call and passed over by the others. So each member of a
+reader runs to its end, asking all it asks. Nothing is kept but the
+requests: what a real Qdrant does with them is held by `qdrant_live.py`.
 
 A request that does not carry `TOKEN` in its `api-key` header is answered
 401, as a Qdrant run with an API key answers one that carries neither the
@@ -15,7 +13,6 @@ key nor a token.
 
 import asyncio
 import contextlib
-import re
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Final, Self, final
@@ -27,20 +24,8 @@ TOKEN: Final = "a-token"
 
 _JSON: Final = TypeAdapter[JsonValue](JsonValue)
 
-# A collection's own path, which a collection is made at with PUT and deleted at with DELETE.
-_COLLECTION: Final = re.compile(r"^/collections/[^/]+$")
-
-_EVERY_ANSWER: Final[JsonValue] = {
-    "status": "completed",
-    "operation_id": 1,
-    "collections": [],
-    "config": {},
-    "points": [],
-    "groups": [],
-    "count": 0,
-    "next_page_offset": None,
-}
-"""What every other request is answered: a write's status, the collections listed, what a collection is, a page, a count, groups."""
+_EVERY_ANSWER: Final[JsonValue] = {"collections": [], "points": [], "groups": [], "next_page_offset": None}
+"""What every request is answered: the collections listed, a page, the points a query found, groups."""
 
 
 @final
@@ -83,8 +68,7 @@ class PlayedQdrant:
         if asked.headers.get("api-key") != TOKEN:
             # As a Qdrant says it: in plain text, and in no envelope.
             return "401 Unauthorized", b"Must provide an API key or an Authorization bearer token"
-        result: JsonValue = True if asked.method in ("PUT", "DELETE") and _COLLECTION.match(asked.path) else _EVERY_ANSWER
-        return "200 OK", _JSON.dump_json({"result": result, "status": "ok", "time": 0.0})
+        return "200 OK", _JSON.dump_json({"result": _EVERY_ANSWER, "status": "ok", "time": 0.0})
 
     async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._connections.add(writer)

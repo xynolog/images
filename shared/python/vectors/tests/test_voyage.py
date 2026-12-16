@@ -6,8 +6,7 @@ every answer a case scripts.
 
 What the provider shares with the Ollama provider is held for both in one
 place: cutting a batch, taking turns, a request's time and what a failure
-says in `test_slices.py`, and measuring how wide a vector is in
-`test_dimensions.py`.
+says, in `test_slices.py`.
 """
 
 import asyncio
