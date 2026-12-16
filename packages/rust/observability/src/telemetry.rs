@@ -443,11 +443,19 @@ fn install_fatal_hook() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resident_bytes, resource};
+    use super::{TELEMETRY, Telemetry, resident_bytes, resource, sample, telemetry};
     use opentelemetry::Key;
+    use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry_sdk::Resource;
+    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
+    use opentelemetry_sdk::trace::SdkTracerProvider;
     use std::collections::BTreeSet;
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep};
     use xynolog::identity::kb_did;
     use xynolog::protocol_data::service_telemetry_telemetry;
     use xynolog::service_texts::service_telemetry_telemetry_resource_service_name;
@@ -530,5 +538,134 @@ mod tests {
         } else {
             assert_eq!(resident, None);
         }
+    }
+
+    // ── A number sampled as a gauge ──────────────────────────────────────
+
+    /// How long these tests' process waits between one export of metrics and
+    /// the next, and so between two reads of a sampled number.
+    const EVERY: Duration = Duration::from_secs(60);
+
+    /// What the process's metrics are exported to in these tests. The first
+    /// call registers the process's telemetry, as `initialize` does, over an
+    /// exporter that keeps in memory what it is sent.
+    fn exported() -> &'static InMemoryMetricExporter {
+        static EXPORTED: OnceLock<InMemoryMetricExporter> = OnceLock::new();
+        EXPORTED.get_or_init(|| {
+            let exporter = InMemoryMetricExporter::default();
+            let meter_provider = SdkMeterProvider::builder()
+                .with_reader(
+                    PeriodicReader::builder(exporter.clone())
+                        .with_interval(EVERY)
+                        .build(),
+                )
+                .build();
+            let meter = meter_provider.meter("xynolog");
+            let registered = TELEMETRY.set(Some(Telemetry {
+                tracer_provider: SdkTracerProvider::builder().build(),
+                abnormal_exits: meter.u64_counter("xynolog.process.abnormal_exit").build(),
+                emits: meter.u64_counter("xynolog.bus.emit").build(),
+                meter,
+                meter_provider,
+                interval: EVERY,
+            }));
+            assert!(
+                registered.is_ok(),
+                "nothing else in these tests registers the process's telemetry"
+            );
+            exporter
+        })
+    }
+
+    /// What the gauge `name` reports when the process's metrics are exported
+    /// now: the value of each of its points.
+    ///
+    /// Tests run at once, each sampling a gauge of its own name, and each
+    /// reads the last export after its own. That export is of its gauge as
+    /// its own flush found it: its sampler runs on its test's runtime, which
+    /// is blocked until this answers.
+    fn reported(name: &str) -> Vec<u64> {
+        let exporting = telemetry().expect("these tests' telemetry is registered");
+        exporting
+            .meter_provider
+            .force_flush()
+            .expect("the metrics are exported");
+        let exports = exported()
+            .get_finished_metrics()
+            .expect("what was exported is read");
+        let now = exports.last().expect("a flush exports");
+        now.scope_metrics()
+            .flat_map(|scope| scope.metrics())
+            .filter(|metric| metric.name() == name)
+            .flat_map(|metric| match metric.data() {
+                AggregatedMetrics::U64(MetricData::Gauge(gauge)) => gauge
+                    .data_points()
+                    .map(|point| point.value())
+                    .collect::<Vec<_>>(),
+                other => panic!("{name} is no gauge of whole numbers: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sampled_number_is_reported_as_last_read_and_not_at_all_where_the_last_read_answered_none()
+     {
+        exported();
+        let name = "xynolog.test.sampled.last_read";
+        const ANSWERS: [Option<u64>; 4] = [Some(3), Some(5), None, Some(8)];
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asking = asked.clone();
+        sample(name, "A test's own", move || {
+            let answer = ANSWERS
+                .get(asking.fetch_add(1, Ordering::SeqCst))
+                .copied()
+                .flatten();
+            async move { answer }
+        });
+
+        // Read at once. What was read is reported at every export until it is read again.
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(reported(name), vec![3]);
+        assert_eq!(reported(name), vec![3]);
+        sleep(EVERY).await;
+        assert_eq!(reported(name), vec![5]);
+        // A read that answered no number: nothing is reported, and never the number read before it.
+        sleep(EVERY).await;
+        assert_eq!(reported(name), Vec::<u64>::new());
+        sleep(EVERY).await;
+        assert_eq!(reported(name), vec![8]);
+        assert_eq!(asked.load(Ordering::SeqCst), ANSWERS.len());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sampled_number_is_read_at_once_and_then_once_in_each_export_interval() {
+        exported();
+        let name = "xynolog.test.sampled.each_interval";
+        let started = Instant::now();
+        let reads: Arc<Mutex<Vec<Duration>>> = Arc::default();
+        let reading = reads.clone();
+        sample(name, "A test's own", move || {
+            let mut read = reading.lock().expect("no read panicked");
+            read.push(started.elapsed());
+            let count = read.len() as u64;
+            async move { Some(count) }
+        });
+        let read = || reads.lock().expect("no read panicked").len();
+
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(read(), 1);
+        // Each look is a second away from a read: two timers due at one instant wake in no order a test may rely on.
+        for so_far in 1..=3 {
+            // Fifty seconds of the sixty have passed, and it has not been read again.
+            sleep(Duration::from_secs(49)).await;
+            assert_eq!(read(), so_far);
+            sleep(Duration::from_secs(11)).await;
+            assert_eq!(read(), so_far + 1);
+        }
+        assert_eq!(
+            *reads.lock().expect("no read panicked"),
+            [Duration::ZERO, EVERY, EVERY * 2, EVERY * 3]
+        );
+        assert_eq!(reported(name), vec![4]);
     }
 }

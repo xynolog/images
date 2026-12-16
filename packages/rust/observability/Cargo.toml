@@ -15,3 +15,7 @@ xynolog.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 tikv-jemalloc-ctl = { workspace = true, features = ["stats"] }
 tokio = { workspace = true, features = ["rt", "time", "macros"] }
+
+[dev-dependencies]
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["rt", "time", "macros", "test-util"] }
