@@ -10,8 +10,9 @@
 //! one links no reader's or engine's library, starts no process and has no
 //! unsafe code.
 //!
-//! Every offset counts Unicode code points (`offsets`), and white space is
-//! Unicode's White_Space property, which is what `str::trim` takes.
+//! Every offset counts Unicode code points, by the SDK's
+//! `xynolog::text_offsets::Offsets`, and white space is Unicode's White_Space
+//! property, which is what `str::trim` takes.
 
 #![forbid(unsafe_code)]
 
@@ -20,8 +21,8 @@ pub mod extraction;
 mod floats;
 pub mod ocr_engine;
 pub mod ocr_text;
-pub mod offsets;
 pub mod pdf_reader;
 pub mod png;
 pub mod scripted;
 pub mod tables;
+mod wire;

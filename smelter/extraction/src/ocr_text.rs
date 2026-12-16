@@ -14,8 +14,9 @@
 
 use crate::floats::least;
 use crate::ocr_engine::{OcrRead, Rect};
-use crate::offsets::code_points;
 use crate::pdf_reader::Matrix;
+use crate::wire;
+use xynolog::text_offsets::Offsets;
 use xynolog::types::PdfTextItem;
 
 /// One word of an image's text: which stretch of the text it is, where it is
@@ -23,8 +24,8 @@ use xynolog::types::PdfTextItem;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadWord {
     pub text: String,
-    pub start: u64,
-    pub end: u64,
+    pub start: usize,
+    pub end: usize,
     /// Across, the word's own extent. Up and down, its line's: `assemble`
     /// says why.
     pub rect: Rect,
@@ -69,7 +70,7 @@ pub fn assemble(read: &OcrRead) -> ImageText {
                 }
                 let start = length;
                 text.push_str(value);
-                length += code_points(value);
+                length += Offsets::of(value).len();
                 words.push(ReadWord {
                     text: value.to_owned(),
                     start,
@@ -114,7 +115,7 @@ pub fn place(
     height: u32,
     matrix: &Matrix,
     page: u64,
-    offset: u64,
+    offset: usize,
 ) -> Vec<PdfTextItem> {
     if width == 0 || height == 0 {
         return Vec::new();
@@ -126,8 +127,8 @@ pub fn place(
             let (ax, ay) = matrix.apply(word.rect.x0 / width, 1.0 - word.rect.y0 / height);
             let (bx, by) = matrix.apply(word.rect.x1 / width, 1.0 - word.rect.y1 / height);
             PdfTextItem {
-                start: word.start + offset,
-                end: word.end + offset,
+                start: wire::stated(word.start + offset),
+                end: wire::stated(word.end + offset),
                 page,
                 x: least([ax, bx]),
                 y: least([ay, by]),

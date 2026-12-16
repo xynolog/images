@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::task::{Context, Waker};
 use xynolog::protocol_data::smelter_extraction_cases;
+use xynolog::text_offsets::Offsets;
 use xynolog::types::{
     ExtractedText, ExtractionDeclined, ExtractionDeclinedReason, ExtractionMethod,
     ExtractionOutcome, OcrConfidence, PdfClass, PdfTextItem,
@@ -24,7 +25,6 @@ use xynolog_smelter_extraction::extraction::{ExtractionFailed, LARGEST_PDF_BYTES
 use xynolog_smelter_extraction::ocr_engine::{
     OcrEngine, OcrFailed, OcrLine, OcrParagraph, OcrRead, OcrWord, Rect,
 };
-use xynolog_smelter_extraction::offsets::{Offsets, code_points};
 use xynolog_smelter_extraction::pdf_reader::{
     FormField, Matrix, PdfEncrypted, PdfReader, PdfUnreadable, Pixels, Run, Unopened,
 };
@@ -105,7 +105,7 @@ fn line_sized(text: &str, x: f64, y: f64, size: f64) -> Vec<Run> {
     let mut runs = Vec::new();
     let mut at = x;
     for (index, each) in words.iter().enumerate() {
-        let width = size / 2.0 * code_points(each) as f64;
+        let width = size / 2.0 * Offsets::of(each).len() as f64;
         runs.push(Run {
             text: (*each).to_owned(),
             x: at,
@@ -376,8 +376,9 @@ fn quoted(out: &ExtractedText) -> Vec<&str> {
     out.items
         .iter()
         .map(|item| {
+            let at = |stated| usize::try_from(stated).expect("an item's offset fits in a usize");
             offsets
-                .between(item.start, item.end)
+                .between(at(item.start), at(item.end))
                 .expect("an item's offsets are into the text")
         })
         .collect()

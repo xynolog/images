@@ -17,7 +17,8 @@
 //! the gap that ends a cell.
 
 use crate::floats::{ascending, greatest, least};
-use crate::offsets::{Offsets, code_points};
+use crate::wire;
+use xynolog::text_offsets::Offsets;
 use xynolog::types::PdfTextItem;
 
 /// A heading and two rows under it. With fewer, prose set in columns cannot be
@@ -77,7 +78,7 @@ fn cell(words: &[&PdfTextItem], text: &Offsets) -> TableCell {
     let said = words
         .iter()
         .map(|word| {
-            text.between(word.start, word.end)
+            text.between(wire::offset(word.start), wire::offset(word.end))
                 .expect("a word's offsets are into the text it was handed with")
         })
         .collect::<Vec<_>>()
@@ -169,7 +170,11 @@ pub fn detect_table(items: &[PdfTextItem], text: &Offsets) -> Option<Vec<Vec<Tab
 /// of dashes that makes it a table's heading. `offset` is where the text
 /// begins in the document it is put into: the items' offsets are into that
 /// document.
-pub fn render_table(rows: &[Vec<TableCell>], page: u64, offset: u64) -> (String, Vec<PdfTextItem>) {
+pub fn render_table(
+    rows: &[Vec<TableCell>],
+    page: u64,
+    offset: usize,
+) -> (String, Vec<PdfTextItem>) {
     let mut text = String::new();
     let mut length = 0;
     let mut items = Vec::new();
@@ -178,14 +183,15 @@ pub fn render_table(rows: &[Vec<TableCell>], page: u64, offset: u64) -> (String,
         length += 1;
         for cell in row {
             let start = offset + length + 1;
-            let end = start + code_points(&cell.text);
+            let cell_length = Offsets::of(&cell.text).len();
+            let end = start + cell_length;
             text.push(' ');
             text.push_str(&cell.text);
             text.push_str(" |");
-            length += code_points(&cell.text) + 3;
+            length += cell_length + 3;
             items.push(PdfTextItem {
-                start,
-                end,
+                start: wire::stated(start),
+                end: wire::stated(end),
                 page,
                 x: cell.x,
                 y: cell.y,
@@ -197,7 +203,7 @@ pub fn render_table(rows: &[Vec<TableCell>], page: u64, offset: u64) -> (String,
         length += 1;
         if index == 0 {
             let dashes = format!("|{}\n", " --- |".repeat(row.len()));
-            length += code_points(&dashes);
+            length += Offsets::of(&dashes).len();
             text.push_str(&dashes);
         }
     }

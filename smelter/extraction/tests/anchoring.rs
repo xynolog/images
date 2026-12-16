@@ -4,9 +4,9 @@
 //! The words are stated here as a reader hands them over: one run for each
 //! word, the last word of a line saying that it ends one.
 
+use xynolog::text_offsets::Offsets;
 use xynolog::types::{AnchoredText, PdfTextItem};
 use xynolog_smelter_extraction::anchoring::anchor_runs;
-use xynolog_smelter_extraction::offsets::Offsets;
 use xynolog_smelter_extraction::pdf_reader::{Matrix, Run};
 
 /// A word drawn on a line 700 points up the page.
@@ -45,8 +45,9 @@ fn quoted(anchored: &AnchoredText) -> Vec<&str> {
         .items
         .iter()
         .map(|item| {
+            let at = |stated| usize::try_from(stated).expect("an item's offset fits in a usize");
             offsets
-                .between(item.start, item.end)
+                .between(at(item.start), at(item.end))
                 .expect("an item's offsets are into the text")
         })
         .collect()
