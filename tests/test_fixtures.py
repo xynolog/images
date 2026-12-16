@@ -19,9 +19,37 @@ from types import ModuleType
 from typing import Final, Protocol
 
 import pytest
-from spec import ENCRYPTED, EXTRACTION_TABLE, EXTRACTION_TABLE_FILE, FIXTURES, LEGIBLE_SCAN, PROTOCOL, ROOT, text
 
+type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
+
+
+def text(value: Json, what: str) -> str:
+    """`value`, which is text."""
+    assert isinstance(value, str), f"{what} is not text"
+    return value
+
+
+def thing(value: Json, what: str) -> dict[str, Json]:
+    """`value`, which is an object."""
+    assert isinstance(value, dict), f"{what} is not an object"
+    return value
+
+
+ROOT: Final = Path(__file__).resolve().parents[1]
+PROTOCOL: Final = ROOT / "protocol"
 PROGRAM: Final = ROOT / "smelter/tools/fixtures/scripts/make-pdf-fixtures.py"
+
+EXTRACTION_TABLE_FILE: Final = PROTOCOL / "specs/src/smelter/extraction-cases.json"
+EXTRACTION_TABLE: Final[dict[str, Json]] = thing(json.loads(EXTRACTION_TABLE_FILE.read_bytes()), "the extraction table")
+"""What deriving a PDF's text comes to, and where the documents it is held to are."""
+FIXTURES: Final = PROTOCOL / text(EXTRACTION_TABLE["fixtures"], "fixtures")
+"""The directory of the documents the extraction table's cases are of, and of the two it holds beside them."""
+HELD_BESIDE: Final = thing(EXTRACTION_TABLE["heldBeside"], "heldBeside")
+"""The two documents the extraction table has no case of, by what each is."""
+ENCRYPTED: Final = text(HELD_BESIDE["encrypted"], "heldBeside.encrypted")
+"""The document that asks for a password."""
+LEGIBLE_SCAN: Final = text(HELD_BESIDE["legibleScan"], "heldBeside.legibleScan")
+"""The scan whose pixels are words."""
 
 
 class _Fixtures(Protocol):

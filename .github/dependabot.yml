@@ -90,7 +90,6 @@ updates:
       - /shared/python/service
       - /shared/python/vectors
       - /worker
-      - /smelter
       - /weaver
       - /librarian
     schedule:

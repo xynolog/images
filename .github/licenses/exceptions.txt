@@ -43,20 +43,3 @@ detect_agent Apache-2.0
 # Software Foundation License". The scanner reads the classifier before the
 # field, and the classifier's words are no SPDX id. Read at 2.7.1, 2026-10-12.
 aiohappyeyeballs "Python-Software-Foundation-License" PSF-2.0
-
-# PyPI, the binding the Smelter reads a PDF through. Its metadata states
-# `License: BSD-3-Clause, Apache-2.0, dependency licenses`. The first two the
-# scanner names. The third is not a license: it points at the libraries the
-# wheel carries inside PDFium and beside it, whose license texts are in the
-# wheel under BUILD_LICENSES.
-#
-# This line answers that third name with the package's own license, which the
-# project states as BSD-3-Clause OR Apache-2.0. So it judges the binding and
-# PDFium, and does NOT judge what is built into the wheel. That is credited in
-# the image's NOTICE, as an image's OS packages are. In the wheel the Smelter's
-# image installs (musllinux) it is: abseil, AGG 2.3, fast_float, FreeType (FTL),
-# ICU (Unicode-3.0), Little CMS, libjpeg-turbo (IJG and BSD-3-Clause),
-# OpenJPEG, libpng (libpng-2.0), libtiff, zlib and musl, and the GCC runtime
-# libraries libstdc++ and libgcc_s (GPL-3.0-or-later WITH GCC-exception-3.1).
-# Read at 5.14.0, 2026-10-12.
-pypdfium2 "dependency-licenses" BSD-3-Clause OR Apache-2.0
