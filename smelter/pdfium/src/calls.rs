@@ -29,8 +29,7 @@ type Pdfium = dyn PdfiumLibraryBindings;
 const LINE_END_HYPHEN: char = '\u{2}';
 
 /// How deep a form painted inside a form is looked into for images: the depth
-/// every anchored text already stored was derived at
-/// (tests/python-reader.json).
+/// every anchored text already stored was derived at.
 const DEEPEST_FORM: u32 = 15;
 
 fn unreadable<T>(what: impl Into<String>) -> Result<T, PdfUnreadable> {
@@ -82,8 +81,8 @@ impl Drop for Opened {
 }
 
 /// A document opened from its bytes, with its form started. A document with
-/// no page counts as one that does not open, as tests/python-reader.json
-/// records it.
+/// no page counts as one that does not open, as it did for every anchored
+/// text already stored.
 pub(crate) fn open(pdfium: &'static Pdfium, content: Vec<u8>) -> Result<Opened, Unopened> {
     // SAFETY: PDFium reads the bytes until the document is closed, and they
     // are kept beside its handle in `Opened`: moving a Vec does not move them.
