@@ -366,11 +366,13 @@ jobs:
   # moves with Protocol, the SDK, the cli's Qdrant and every image the suite
   # starts. Its builder loads each image it builds into Docker's store, where
   # the test image is built from them, and keeps the Rust images' layers and
-  # the harness's in GitHub's cache.
+  # the harness's in GitHub's cache. The suite itself takes about a minute;
+  # the rest of the job is those builds, which have taken up to 45 minutes.
   smelter-suite:
     name: The Smelter image passes Protocol's Smelter suite
     needs: sdk
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
         with:
