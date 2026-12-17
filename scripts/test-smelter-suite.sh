@@ -20,10 +20,11 @@
 #    on, as the launcher runs one; and the suite, in the test image, beside it
 #    on a network of the run's own. Both are removed when the run ends.
 #
-# On GitHub Actions the harness's layers come from and go to GitHub's cache,
-# as the Rust images' do (build-session.sh); the job's builder loads what it
-# builds into Docker's image store, and the test image is built by Docker's
-# own builder, the one that reads that store.
+# On GitHub Actions the harness's layers come from GitHub's cache, and a run
+# on main puts them there, as with the Rust images' (gha-cache.sh,
+# build-session.sh); the job's builder loads what it builds into Docker's
+# image store, and the test image is built by Docker's own builder, the one
+# that reads that store.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -62,7 +63,7 @@ echo "The Smelter's image is on Alpine $alpine_release"
 harness_cache=()
 test_image_builder=()
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-  harness_cache=(--cache-from type=gha,scope=smelter-suite-harness --cache-to type=gha,scope=smelter-suite-harness,mode=max)
+  read -r -a harness_cache <<< "$(scripts/gha-cache.sh smelter-suite-harness)"
   test_image_builder=(--builder default)
 fi
 docker build ${harness_cache[@]+"${harness_cache[@]}"} --output "type=local,dest=$work/harness" \
