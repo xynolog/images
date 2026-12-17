@@ -37,7 +37,6 @@ from typing import TYPE_CHECKING, Final, LiteralString, final, override
 from pydantic import JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import written
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
 from xynolog_graph._query import search_terms
@@ -48,16 +47,13 @@ from xynolog_graph.codec import (
     encode_annotation,
     encode_resource,
     intended_graph_annotation,
-    resolved_body,
     updated_annotation,
 )
 from xynolog_graph.interface import (
     EntityTypeCount,
     GraphConnection,
     GraphDatabase,
-    GraphPath,
     GraphReader,
-    GraphStats,
     ResourceChange,
     ResourceListing,
     ResourceQuery,
@@ -437,71 +433,6 @@ class Neo4jGraphDatabase(_Neo4jReads, GraphDatabase):
     @override
     async def delete_annotation(self, annotation_id: AnnotationId) -> None:
         await self._ask("MATCH (a:Annotation {id: $id}) DETACH DELETE a", id=annotation_id)
-
-    @override
-    async def resolve_reference(self, annotation_id: AnnotationId, source: ResourceId) -> Annotation:
-        current = await self.get_annotation(annotation_id)
-        if current is None:
-            raise LookupError("Annotation not found")
-        body: list[JsonValue] = [written(item) for item in resolved_body(current, source)]
-        return await self.update_annotation(annotation_id, {"body": body})
-
-    # ── What is linked to what ─────────────────────────────────────────
-
-    @override
-    async def find_path(self, from_resource_id: ResourceId, to_resource_id: ResourceId, max_depth: int) -> list[GraphPath]:
-        start = await self.get_resource(from_resource_id)
-        if start is None or max_depth < 1:
-            return []
-        if from_resource_id == to_resource_id:
-            return [GraphPath(resources=[start], annotations=[])]
-        # A path of n resources has n - 1 links.
-        links = max_depth - 1
-        if links < 1:
-            return []
-        # The bound is part of the pattern, where Cypher takes no parameter. So the pattern has none, the shortest
-        # way is found whatever its length, and one longer than the bound is no answer.
-        records = await self._ask(
-            "MATCH SHORTEST 1 (from:Resource {id: $from}) "
-            "((:Resource)<-[:BELONGS_TO]-(link:Annotation {motivation: $linking})-[:REFERENCES]->(next:Resource) "
-            "WHERE coalesce(next.stub, false) = false)+ "
-            "(to:Resource {id: $to}) "
-            "RETURN next, [l IN link | l.id] AS links",
-            **{"from": from_resource_id, "to": to_resource_id, "linking": LINKING},
-        )
-        paths: list[GraphPath] = []
-        for record in records:
-            on_the_way = _NAMES.validate_python(record["links"])
-            if len(on_the_way) > links:
-                continue
-            held = await self._by_id(on_the_way)
-            paths.append(
-                GraphPath(resources=[start, *(_resource(node) for node in record["next"])], annotations=[held[link] for link in on_the_way])
-            )
-        return paths
-
-    # ── What the graph holds, counted ──────────────────────────────────
-
-    @override
-    async def get_stats(self) -> GraphStats:
-        (resources,) = await self._ask("MATCH (d:Resource) WHERE " + _HELD + " RETURN count(d) AS resources")
-        # A highlight and a reference are told apart by motivation, the one property that says which an annotation is.
-        (annotations,) = await self._ask(
-            "MATCH (a:Annotation) RETURN count(a) AS annotations, "
-            "sum(CASE WHEN a.motivation = 'highlighting' THEN 1 ELSE 0 END) AS highlights, "
-            "sum(CASE WHEN a.motivation = $linking THEN 1 ELSE 0 END) AS references, "
-            "sum(CASE WHEN a.motivation = $linking AND EXISTS { (a)-[:TAGGED_AS]->(:EntityType) } THEN 1 ELSE 0 END) AS tagged",
-            linking=LINKING,
-        )
-        return GraphStats(
-            resource_count=_COUNT.validate_python(resources["resources"]),
-            annotation_count=_COUNT.validate_python(annotations["annotations"]),
-            highlight_count=_COUNT.validate_python(annotations["highlights"]),
-            reference_count=_COUNT.validate_python(annotations["references"]),
-            entity_reference_count=_COUNT.validate_python(annotations["tagged"]),
-            entity_types=await self._resources_by_entity_type(),
-            content_types=await self._counted("MATCH (d:Resource) WHERE " + _HELD + " RETURN d.format AS name, count(*) AS count"),
-        )
 
     # ── Everything ─────────────────────────────────────────────────────
 
