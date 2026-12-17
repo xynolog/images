@@ -3,7 +3,9 @@
 //! token table and the payload table state them, the collections it makes
 //! and the payload members it indexes as the payload table's `collections`
 //! states them, the points it writes as the payload table's stored cases
-//! state them, and the token every request presents.
+//! state them, the token every request presents, and that an index whose
+//! two searched collections state different stamps, or one states none,
+//! states none.
 //!
 //! What a Qdrant then does with those requests (what it keeps, what it
 //! answers, what a token is allowed) is held against a real one by
@@ -283,6 +285,39 @@ async fn connecting_to_collections_that_are_there_asks_nobody_how_wide_a_vector_
     QdrantVectorStore::connect("127.0.0.1", port, &of, TOKEN, never_asked)
         .await
         .expect("the stand-in is reached");
+}
+
+#[tokio::test]
+async fn an_index_whose_two_searched_collections_state_different_stamps_states_none() {
+    let stamp: BTreeMap<String, Value> = BTreeMap::from([("model".to_owned(), json!("a-model"))]);
+    let another = json!({"stamp": {"model": "another-model"}});
+    let of = kb("did:web:example.org:test-kb");
+    let names = collection_names(&of);
+    for (collection, stated) in [
+        (&names.annotations, another.clone()),
+        (&names.resources, another),
+        (&names.annotations, Value::Null),
+        (&names.resources, Value::Null),
+    ] {
+        let (played, port) = Played::listening().await;
+        let store = connected(port, &of, 3).await;
+        store.make_anew(&stamp).await.expect("made anew");
+        assert_eq!(
+            store.index_stamp().await.expect("the stamp is read"),
+            Some(stamp.clone()),
+            "both collections state the stamp they were made with"
+        );
+        played
+            .made
+            .lock()
+            .expect("the collections made")
+            .insert(collection.clone(), stated.clone());
+        assert_eq!(
+            store.index_stamp().await.expect("the stamp is read"),
+            None,
+            "{collection} states {stated}"
+        );
+    }
 }
 
 #[tokio::test]
