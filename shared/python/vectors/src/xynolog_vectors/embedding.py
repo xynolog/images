@@ -3,8 +3,7 @@
 A provider makes a vector of a text. Which model it asks, and where, is given
 to it when it is made. Whoever asks says what the text is for, a query or a
 document, since a provider may make another vector of the same words for
-each. A vector is as wide as the model makes it: the width is asked of the
-provider, which measures it, and is written down nowhere.
+each. A vector is as wide as the model makes it.
 
 No type of an HTTP client appears here.
 """
@@ -103,13 +102,5 @@ class EmbeddingProvider(Protocol):
         The texts are asked for in as many requests as the provider's policy
         makes of them. One request that fails fails them all: raises
         `EmbeddingProviderError`, which says which request it was.
-        """
-        ...
-
-    async def dimensions(self) -> int:
-        """How wide this provider's vectors are, measured by asking it for one.
-
-        Measured once for each provider made. A measurement that failed is
-        not kept: the next call measures again.
         """
         ...

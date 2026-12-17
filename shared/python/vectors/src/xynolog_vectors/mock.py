@@ -52,9 +52,6 @@ class MockEmbeddingProvider:
         await self._turn()
         return [deterministic_vector(text, self._dimensions) for text in texts]
 
-    async def dimensions(self) -> int:
-        return self._dimensions
-
     async def _turn(self) -> None:
         # A real provider waits on a request, so a cancellation asked of its caller lands inside the call.
         # This has nothing to wait on, and gives the loop one turn so that the same is true of it.

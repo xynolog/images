@@ -1,5 +1,4 @@
-//! The Smelter through a rig, rule by rule of protocol/contract/SMELTER.md:
-//! the port of smelter/tests/test_smelter.py, section by section in its order.
+//! The Smelter through a rig, rule by rule of protocol/contract/SMELTER.md.
 //!
 //! The Smelter is a real one (`rig::Rig`), over a transport a test scripts,
 //! an index in the process, a provider that keeps what it was asked, and the

@@ -19,7 +19,7 @@
 //! held is made on the thread and dropped there when nobody takes it.
 //!
 //! **What is handed over** is what `xynolog_smelter_extraction::pdf_reader`
-//! asks, read as the Python reader read it with pypdfium2:
+//! asks, read as tests/python-reader.json records it, number for number:
 //!
 //! - A run is a word, and a word ends where PDFium judges it to: at white
 //!   space (Unicode's White_Space property), a NUL or a line end of its own

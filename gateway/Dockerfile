@@ -13,10 +13,13 @@
 ARG RUST_TOOLCHAIN
 ARG SDK_ARTIFACT_BUNDLE
 
-# The build stages, from here to the runtime stage, are the same in each Rust
-# service's Dockerfile (lint:rust-images): they build every service's binary,
-# so an image built after, or beside, another reuses them instead of compiling
-# the workspace again.
+# The toolchain (chef), and the workspace's source with cargo-chef's recipe of
+# it (planner), are the same in each Rust service's Dockerfile; so is the
+# builder of each image whose builder builds the same binaries
+# (lint:rust-images). The gateway's, the Archivist's and the dispatcher's
+# build their three binaries in one compile, and the Smelter's builds its own.
+# An image built after, or beside, another reuses what they share instead of
+# compiling it again.
 FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
 # make builds jemalloc, the allocator tikv-jemalloc-sys compiles into the binary.
 RUN apk add --no-cache make

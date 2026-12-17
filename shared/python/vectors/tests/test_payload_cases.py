@@ -1,20 +1,21 @@
 """What a point of the index is, held to `protocol/specs/src/vectors/payload-cases.json` with no store.
 
 The table is the one every implementation of the stores runs. Here
-`xynolog_vectors.payload` alone is held to all of it: the id a point is kept
-under and its payload, whole, for each point a stored case states, in the
-chunks' order; the stamp read from a payload, a resource's and an
-annotation's; and the result read from one. Of the point that remembers a
-decline, the id alone is held here: its payload is built by the store that
-keeps a decline as a point.
+`xynolog_vectors.payload` alone is held to it: the payload of each point a
+stored case states, whole, in the chunks' order; the stamp read from a
+payload, a resource's and an annotation's; and the result read from one.
 
 What a store answers after it was handed the same writes is the store
-contract's (`store_contract.py`), which every store runs. What the table
-states of Qdrant's collections, their names among it, is the Qdrant store's
-to be held to, and so is the payload of the point that remembers a decline.
-Of the names, here is held only what the table says of them as a whole:
-that each knowledge base it names has a name for each of its collections,
-and that no two knowledge bases share one.
+contract's (`store_contract.py`), which the in-memory store runs, the
+decline among it. The id a Qdrant keeps each point under, and what the
+table states of Qdrant's collections, are the Qdrant store's, which is the
+Rust drivers' (`packages/rust/vectors/tests/payload_cases.rs` and the Qdrant
+driver's live leg). The Qdrant reader here reads the points of the stored
+cases from a Qdrant they were put in under those ids, in collections made
+and named as the table states (`qdrant_live.py`). Of the names, here is held
+only what the table says of them as a whole: that each knowledge base it
+names has a name for each of its collections, and that no two knowledge
+bases share one.
 """
 
 from typing import Final
@@ -23,7 +24,6 @@ import pytest
 from spec import SPEC, JsonObject, objects, read, strings, text, thing
 from store_contract import (
     ANNOTATION_STORED,
-    DECLINE_POINT,
     DECLINE_STORED,
     PAYLOAD_CASES,
     POINT,
@@ -41,14 +41,10 @@ from store_contract import (
 )
 
 from xynolog_vectors.payload import (
-    ANNOTATION_STAMP_MEMBERS,
-    annotation_key,
     annotation_of,
     annotation_payload,
     annotation_stamp_of,
-    chunk_key,
     chunk_payload,
-    qdrant_id,
     resource_of,
     result_of,
     stamp_of,
@@ -102,7 +98,6 @@ def test_a_resources_chunks_stored(given: JsonObject) -> None:
         only(point, POINT, "a point")
         payload = chunk_payload(resource_id, chunk, checksum, entity_types, machine_read=machine_read(given), media_type=media_type)
 
-        assert qdrant_id(chunk_key(resource_id, chunk.chunk_index)) == point["qdrantId"]
         assert payload == point["payload"]
         assert resource_of(payload) == resource_id
         assert annotation_of(payload) is None
@@ -118,20 +113,11 @@ def test_an_annotation_stored(given: JsonObject) -> None:
     only(point, POINT, "the point")
     payload = annotation_payload(stated)
 
-    assert qdrant_id(annotation_key(stated.annotation_id)) == point["qdrantId"]
     assert payload == point["payload"]
     assert resource_of(payload) == stated.resource_id
     assert annotation_of(payload) == stated.annotation_id
     assert annotation_stamp_of(payload) == AnnotationStamp(resource_id=stated.resource_id, entity_types=tuple(stated.entity_types))
     assert read_result(payload, 1.0) == point["result"]
-
-
-@pytest.mark.parametrize("given", part("declineStored"))
-def test_a_decline_stored(given: JsonObject) -> None:
-    point = thing(given["point"], "point")
-    only(point, DECLINE_POINT, "the point")
-    # It is kept under the id made of its resource's id alone.
-    assert qdrant_id(str(resource(given))) == point["qdrantId"]
 
 
 @pytest.mark.parametrize("given", part("stampRead"))
@@ -151,10 +137,6 @@ def test_an_annotations_stamp_read(given: JsonObject) -> None:
     if "stamp" in given:
         assert annotation_of(payload) == payload["annotationId"]
         assert written_annotation_stamp(annotation_stamp_of(payload)) == given["stamp"]
-        # The members a listing asks a Qdrant for are all that is read: a payload of those alone says the same.
-        asked_for = {member: value for member, value in payload.items() if member in ANNOTATION_STAMP_MEMBERS}
-        assert annotation_of(asked_for) == annotation_of(payload)
-        assert annotation_stamp_of(asked_for) == annotation_stamp_of(payload)
     else:
         # A point that names no annotation is no annotation's: no stamp is read from it, and a listing leaves it out.
         assert annotation_of(payload) is None

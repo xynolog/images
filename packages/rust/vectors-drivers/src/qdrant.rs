@@ -87,10 +87,10 @@ pub(crate) const REACH_WITHIN: Duration = Duration::from_secs(10);
 
 /// The vector of every point of the declined. It says nothing: Qdrant keeps
 /// a point by a vector, and nothing searches these.
-pub(crate) const NOTHING: [f64; 1] = [0.0];
+const NOTHING: [f64; 1] = [0.0];
 
 /// Said with every write: Qdrant answers once the change is made, and not before.
-pub(crate) const WAIT: &str = "wait=true";
+const WAIT: &str = "wait=true";
 
 /// The status Qdrant answers when asked what a collection is that it does
 /// not have, or asked to read one.
@@ -102,7 +102,7 @@ pub(crate) const ALIKE_AT_ONCE: usize = 8;
 
 /// How many points one page of a scroll asks for: of payloads, and of
 /// vectors, which are the larger.
-pub(crate) const PAYLOAD_PAGE: usize = 1000;
+const PAYLOAD_PAGE: usize = 1000;
 pub(crate) const VECTOR_PAGE: usize = 256;
 
 /// The names of one knowledge base's three collections.

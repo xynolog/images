@@ -15,8 +15,11 @@
  *
  *   - the base image: `FROM node:<tag>-alpine` ships Node.js and Alpine Linux;
  *   - every package named by `apk add`;
- *   - every binary copied out of another image, `COPY --from=<registry/image:tag>`
- *     (a `--from` naming a build stage is not a component).
+ *   - every binary copied out of another image, `COPY --from=<registry/image:tag>`;
+ *   - what a stage of the Dockerfile fetches, by a `fetch.sh` it runs, and the
+ *     last stage copies from it (`COPY --from=<stage>`), named for that stage:
+ *     the Smelter's `pdfium` stage fetches PDFium (smelter/pdfium/fetch.sh).
+ *     A `--from` naming any other build stage is not a component.
  *
  * What a NOTICE credits is its two-space-indented `<name> - <licence>` lines.
  * Names match on their first word, case-insensitively, with a `.js` suffix
@@ -43,6 +46,10 @@ function shipped(dockerfile) {
   const stages = source.split(/^FROM\s+/m).slice(1);
   const last = stages[stages.length - 1];
   if (!last) return null;
+  const fetching = new Set(stages.flatMap((stage) => {
+    const name = /^\S+\s+AS\s+([a-z][a-z0-9-]*)\s*$/m.exec(stage)?.[1];
+    return name && /^RUN\b.*\bfetch\.sh\b/m.test(stage) ? [name] : [];
+  }));
   const out = new Set();
 
   const [image] = last.split(/\s/);
@@ -59,6 +66,7 @@ function shipped(dockerfile) {
   }
 
   for (const [, ref] of last.matchAll(/\bCOPY\s+--from=(\S+)/g)) {
+    if (fetching.has(ref)) out.add(key(ref));
     if (!ref.includes('/') && !ref.includes(':')) continue;
     out.add(key(ref.split(':')[0].split('/').pop()));
   }

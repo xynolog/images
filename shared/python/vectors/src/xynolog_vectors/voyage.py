@@ -29,7 +29,6 @@ import httpx
 from pydantic import BaseModel
 from xynolog.model import json_value
 
-from xynolog_vectors._dimensions import Width
 from xynolog_vectors._slices import CONNECT_SECONDS, Batches
 from xynolog_vectors.embedding import BatchPolicy, EmbeddingProviderError, TextKind
 
@@ -98,7 +97,6 @@ class VoyageEmbeddingProvider:
         self._endpoint: Final = endpoint
         self._headers: Final = {"Authorization": f"Bearer {api_key}"}
         self._batches: Final = Batches(provider="voyage", model=model, policy=VOYAGE_BATCH_POLICY, post=self._post)
-        self._width: Final = Width(self.embed_query)
 
     async def embed_query(self, text: str) -> list[float]:
         # One text is a batch of one: there is one way a request is made, and it waits its turn like any other.
@@ -107,9 +105,6 @@ class VoyageEmbeddingProvider:
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         return await self._batches.embed(texts, "document")
-
-    async def dimensions(self) -> int:
-        return await self._width.get()
 
     async def _post(self, texts: Sequence[str], kind: TextKind) -> list[list[float]]:
         try:

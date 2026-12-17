@@ -165,7 +165,7 @@ const LONGEST_WAIT_MS: u64 = 15_000;
 
 /// The attempts and the waits of a start: the table's `startAgain` attempts,
 /// with waits from `FIRST_WAIT_MS` up to `LONGEST_WAIT_MS`.
-pub(crate) fn start_budget() -> RetryBudget {
+fn start_budget() -> RetryBudget {
     RetryBudget {
         attempts: policy().start_again,
         initial_delay_ms: FIRST_WAIT_MS,

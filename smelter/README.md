@@ -3,7 +3,7 @@
 [![codecov](https://codecov.io/gh/xynolog/images/graph/badge.svg?component=image-smelter)](https://app.codecov.io/gh/xynolog/images/components)
 
 **The Smelter keeps a knowledge base's vector index in step with its record**, the knowledge
-base's event log: it gets the text of what changed, cuts it, and has it embedded. It is a Python
+base's event log: it gets the text of what changed, cuts it, and has it embedded. It is a Rust
 service, and the Librarian searches the index it keeps by meaning. It also
 derives a PDF's *anchored text*, its text with where each word is on its page, which the
 Archivist keeps. It serves `/health` on port 24101, and nothing else: everything it does is
@@ -14,8 +14,8 @@ on the bus, in the index and in the anchored-text store. The launcher starts it 
 | --- | --- |
 | Image | `ghcr.io/xynolog/xynolog-smelter` |
 | Port | 24101 (`/health`, and nothing else: everything it does is on the bus, in the index and in the anchored-text store) |
-| Command | `python -P -m xynolog_smelter --config /etc/xynolog/smelter.json` |
-| Code | Python, in this directory: [`src/xynolog_smelter`](src/xynolog_smelter) |
+| Command | `/usr/local/bin/xynolog-smelter --config /etc/xynolog/smelter.json` |
+| Code | Rust, in this directory: [src](src), and its crates [extraction](extraction), [follow](follow), [pdfium](pdfium) and [tesseract](tesseract) |
 | Specification | [protocol/contract/SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) |
 | Judged by | [protocol/conformance/ocaml/smelter](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) |
 | Published | to no package index: the image only |
@@ -176,70 +176,64 @@ Qdrant it runs, and for one somebody else runs is handed it in the variable the 
 
 ## What the image carries
 
-The image, `ghcr.io/xynolog/xynolog-smelter`, carries the service and the three
-Python packages of this repository it runs on: the SDK
-([the Xynolog SDK](https://github.com/xynolog/sdk)), its client of the gateway; the vector
-stores and embedding providers ([`shared/python/vectors`](../shared/python/vectors/)),
-which ask a Qdrant and a provider over HTTP; and what every Python service is built on
-([`shared/python/service`](../shared/python/service/)), which reads its configuration,
-answers for its health, writes its log and exports its telemetry. All four are built into
-the image from the commit it is published from, and carry
-[`version.json`](../version.json)'s version. Everything else in its environment is what
-[`uv.lock`](uv.lock) pins. Nothing is built, installed or fetched when the container
-starts. The service is published to no package index: it runs from the image alone.
+The binary, at `/usr/local/bin/xynolog-smelter`, on Alpine, with `tini`, the GCC runtime
+(`libgcc`) and the shared `boot.sh` and supervisor. It runs as the user `xynolog`, carries no
+source, and builds, installs or fetches nothing at start.
 
 **Two engines read a PDF, and both are in the image.** PDFium reads a document's own text and
-takes out the images its pages paint; it arrives inside the `pypdfium2` package. The
-`tesseract` program, with its English data, reads those images: a page with no text of its
-own is read from its pixels. Neither reaches the network. The stamp every anchored-text entry
-is written under names both engines' versions and not the Smelter's, so an entry derived by
-other engines is derived again, and a release of the Smelter alone derives nothing again.
-
-It runs on the oldest Python the repository's Python packages support, on Alpine, as the
-user `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
+takes out the images its pages paint: the build [`pdfium/pdfium.json`](pdfium/pdfium.json)
+pins, for each architecture, unpacked whole at `/opt/pdfium`, and loaded by the binary, which
+names it as a library it needs. The `tesseract` program, with its English data, reads those
+images: a page with no text of its own is read from its pixels. Neither reaches the network.
+The stamp every anchored-text entry is written under names both engines' versions and not the
+Smelter's, so an entry derived by other engines is derived again, and a release of the Smelter
+alone derives nothing again.
 
 ## Working on it
 
-The code is in [`src/xynolog_smelter`](src/xynolog_smelter).
+Its five crates are members of the Rust workspace in
+[packages/rust](../packages/rust/README.md):
 
-| Module | What it is |
+| Crate | What it is |
 | --- | --- |
-| `service.py`, `config.py` | The process: what it is started with, what it refuses to start on, the order it starts in, how it stops |
-| `smelter.py` | The Smelter: how it takes a run of a resource's events, what each does to the index, the one place a resource is declined, the decision it signals, reconcile, the rebuild command |
-| `reconcile.py` | The work a start plans, as [`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/reconcile_cases.ml) states it |
-| `index_stamp.py` | What made the index, which the index states: an index made by another model, or cut another way, is made again when the Smelter starts |
-| `telemetry.py` | The number of points the index holds, as the gauge of it reads it |
-| `record.py` | What it reads of the record over the bus: the catalog and a resource's description |
-| `chunking.py` | How a text is cut, as [`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/text/chunk_cases.ml) states it |
-| `extraction.py`, `anchoring.py`, `tables.py`, `ocr_text.py` | A PDF's text by its class, as [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml) states it |
-| `pdf_reader.py`, `pdfium.py`; `ocr_engine.py`, `tesseract.py`; `scripted.py` | What reads a PDF and what reads a scanned page, each behind a protocol whose second implementation answers what a test states |
-| `anchored_text_store.py`, `stamp.py` | The Archivist's anchored-text store as the Smelter keeps it, each entry as its [schema](https://github.com/xynolog/protocol/blob/main/definitions/schemas/archivist/anchored_text_entry.ml) states it |
+| `xynolog-smelter`, [src](src) | The process: what it is started with, what it refuses to start on, the drivers it makes, its health |
+| `xynolog-smelter-follow`, [follow](follow) | What it does as it follows the record: the events it applies and what each does to the index and the anchored-text store, the work a start plans ([`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/reconcile_cases.ml)), what made the index, how a text is cut ([`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/text/chunk_cases.ml)), the rebuild of anchored text, and the lines it logs |
+| `xynolog-smelter-extraction`, [extraction](extraction) | A PDF's text by its class, as [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml) states it, from what a reader and an engine hand over, each behind a trait whose second implementation answers what a test states |
+| `xynolog-smelter-pdfium`, [pdfium](pdfium) | The reader: PDFium, on the one thread every call into it is made on. The Smelter's only `unsafe` code |
+| `xynolog-smelter-tesseract`, [tesseract](tesseract) | The engine: the `tesseract` program, run once for each image. The only crate that starts a process |
 
-How it follows the record, what reads a resource's bytes and its annotations, the reader that
-asks the Archivist for them and for the record by position, and what white space is are every
-Python service's, in [`xynolog-service`](../shared/python/service/README.md) (`follower`,
-`content`, `archivist`, `white_space`).
+How it follows the record, what reads a resource's bytes and its annotations, and the vector
+index and the embedding providers are every Rust service's, in
+[`xynolog-service`](../packages/rust/service/README.md),
+[`xynolog-vectors`](../packages/rust/vectors/README.md) and
+[`xynolog-vectors-drivers`](../packages/rust/vectors-drivers/README.md).
 
-```sh
-uv sync --locked
-uv run pytest        # needs the `tesseract` program, with its English data
-```
-
-The tests read the PDFs in the directory [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml)
+[`make test-rust`](../Makefile) runs every crate's tests, the reader's and the engine's in an
+Alpine container with the `tesseract` program, its English data and the pinned PDFium
+([`scripts/test-rust.sh`](../scripts/test-rust.sh)). The tests read the PDFs in the
+directory [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml)
 names as its `fixtures`, which [`make-pdf-fixtures.py`](tools/fixtures/scripts/make-pdf-fixtures.py) writes.
+The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) holds a built Smelter to
+[SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) (`make test-smelter-suite`).
 
 ## Building it
 
-After staging the pinned SDK artifacts, run the Python floor helper:
+From the repository root, with the toolchain
+[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
 
 ```bash
-docker build --build-arg PYTHON_FLOOR=$(shared/python/python-floor.sh .local/sdk-artifacts/current) \
+docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
   --file smelter/Dockerfile --tag ghcr.io/xynolog/xynolog-smelter:local .
 ```
 
-[`make build`](../Makefile) builds it so with the other
-images, and [`scripts/check-python-image.sh`](../scripts/check-python-image.sh)
-checks what a built one promises.
+[`make build`](../Makefile) and the publish workflow pass the toolchain the same way. The
+[Dockerfile](Dockerfile)'s toolchain and recipe stages are the other Rust images', and its
+builder builds the Smelter's binary alone (`lint:rust-images`). Its `pdfium` stage fetches the
+archive the pin names, with [`pdfium/fetch.sh`](pdfium/fetch.sh), which checks it against the
+pin's checksum. A built image is held to
+[`scripts/check-document-image.sh`](../scripts/check-document-image.sh):
+no source and no Node in it; with no configuration document mounted, a prompt refusal that
+names the document it cannot read; and the `tesseract` program with its English data.
 
 ## Related
 
@@ -247,7 +241,7 @@ checks what a built one promises.
 - [smelter conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) — holds a Smelter to
   each rule, as a process behind a real gateway, a real Archivist and a real Qdrant, with an
   embedding provider the suite plays
-- [`xynolog-vectors`](../shared/python/vectors/) — the vector stores and the embedding
+- [`xynolog-vectors`](../packages/rust/vectors/README.md) — the vector index and the embedding
   providers, and what the index holds
 - [gateway](../gateway) — the bus it rides
 - [Archivist](../archivist) — serves the bytes, keeps the anchored-text store the Smelter

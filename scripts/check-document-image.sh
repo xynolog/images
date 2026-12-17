@@ -1,7 +1,7 @@
 #!/bin/sh
 # check-document-image.sh <service> <image> [runtime] — what the image of a
 # Rust service that only reads a configuration document promises (the
-# dispatcher's, the Archivist's), checked against a built image:
+# dispatcher's, the Archivist's, the Smelter's), checked against a built image:
 #
 #   1. No source: nothing that is Rust or TypeScript source, a Cargo file, a
 #      build tree, node_modules or the spec (the spec is inside the binary).
@@ -10,7 +10,11 @@
 #      to read one, it refuses promptly and by name — exit 1, naming the
 #      document it cannot read — rather than waiting on a broker or a gateway.
 #      Prompt is START_BOUND_MS, from spawning its command to its exit,
-#      measured inside the container.
+#      measured inside the container. The Smelter's binary names PDFium and
+#      the GCC runtime as libraries it needs, so its refusal is also the
+#      loader finding both.
+#   4. The Smelter's alone: it has the `tesseract` program, with its English
+#      data.
 #
 # Run by the local-build session once every image is built, so nothing else builds
 # while it times the refusal, and by the image publish workflow before it
@@ -74,3 +78,22 @@ if [ "$ms" -gt "$START_BOUND_MS" ]; then
   exit 1
 fi
 echo "✓ $IMAGE refused ${ms} ms after its command started (bound ${START_BOUND_MS} ms)"
+
+# What follows is promised of the smelter's image alone.
+if [ "$SERVICE" != smelter ]; then
+  exit 0
+fi
+
+# The program names the directory of its data, and then each language it has
+# data for, on a line of its own.
+if ! listed=$("$RT" run --rm --entrypoint /bin/sh "$IMAGE" -c 'tesseract --list-langs' 2>&1); then
+  echo "✗ $IMAGE has no tesseract program that lists its data:"
+  echo "$listed"
+  exit 1
+fi
+if ! echo "$listed" | grep -qx eng; then
+  echo "✗ $IMAGE has the tesseract program, and no English data for it:"
+  echo "$listed"
+  exit 1
+fi
+echo "✓ $IMAGE has the tesseract program with its English data: $(echo "$listed" | head -1)"

@@ -399,10 +399,6 @@ class FakeEmbedding(EmbeddingProvider):
         await _turn(self.failing)
         return await self._worked_out.embed_documents(texts)
 
-    @override
-    async def dimensions(self) -> int:
-        return DIMENSIONS
-
 
 # ── A model ────────────────────────────────────────────────────────────
 

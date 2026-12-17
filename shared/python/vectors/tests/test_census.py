@@ -26,7 +26,7 @@ from xynolog_vectors.embedding import EmbeddingProvider
 from xynolog_vectors.memory import MemoryVectorStore
 from xynolog_vectors.mock import MockEmbeddingProvider
 from xynolog_vectors.ollama import OllamaEmbeddingProvider
-from xynolog_vectors.qdrant import QdrantVectorReader, QdrantVectorStore
+from xynolog_vectors.qdrant import QdrantVectorReader
 from xynolog_vectors.store import VectorReader, VectorStore
 from xynolog_vectors.voyage import VoyageEmbeddingProvider
 
@@ -52,7 +52,6 @@ SURFACE = {
         "VectorStore",
     ],
     "payload": [
-        "ANNOTATION_STAMP_MEMBERS",
         "STAMP_MEMBERS",
         "Payload",
         "annotation_key",
@@ -61,14 +60,13 @@ SURFACE = {
         "annotation_stamp_of",
         "chunk_key",
         "chunk_payload",
-        "qdrant_id",
         "resource_of",
         "result_of",
         "stamp_of",
     ],
     "merge": ["merge_by_resource"],
     "memory": ["MemoryVectorStore"],
-    "qdrant": ["QdrantVectorReader", "QdrantVectorStore"],
+    "qdrant": ["QdrantVectorReader"],
     "embedding": [
         "EMBED_ROUND_TRIP_SECONDS",
         "BatchPolicy",
@@ -81,7 +79,7 @@ SURFACE = {
     "ollama": ["OLLAMA_BATCH_POLICY", "OllamaEmbeddingProvider"],
     "voyage": ["VOYAGE_BATCH_POLICY", "VoyageEmbeddingProvider"],
     "mock": ["MockEmbeddingProvider", "deterministic_vector"],
-    "factory": ["create_embedding_provider", "create_vector_reader", "create_vector_store"],
+    "factory": ["create_embedding_provider", "create_vector_reader"],
 }
 
 # The modules that say what a store and a provider are, and what they share: none knows of a store or a provider.
@@ -129,10 +127,6 @@ def public(thing: object) -> set[str]:
     return {name for name in dir(thing) if not name.startswith("_")}
 
 
-async def never_asked() -> int:
-    raise AssertionError("making a store asks nobody how wide a vector is")
-
-
 MANIFEST = toml(PACKAGE / "pyproject.toml")
 
 
@@ -163,9 +157,7 @@ def test_a_public_name_is_imported_from_its_module_and_not_from_the_packages_roo
 def test_a_store_has_the_members_of_a_vector_index_and_no_others() -> None:
     members = public(VectorStore)
     assert len(members) == 20
-    # Making a store dials nothing, and asks nobody how wide a vector is: each reaches its index when it is connected.
     assert public(MemoryVectorStore()) == members
-    assert public(QdrantVectorStore(host="127.0.0.1", port=1, kb=KB, token="a-token", dimensions=never_asked)) == members
 
 
 def test_a_reader_has_the_searches_of_a_vector_index_and_nothing_that_writes() -> None:
@@ -181,7 +173,7 @@ def test_a_reader_has_the_searches_of_a_vector_index_and_nothing_that_writes() -
 
 def test_a_provider_has_the_members_of_an_embedding_provider_and_no_others() -> None:
     members = public(EmbeddingProvider)
-    assert members == {"dimensions", "embed_documents", "embed_query"}
+    assert members == {"embed_documents", "embed_query"}
     # Making a provider asks it nothing.
     assert public(OllamaEmbeddingProvider(model="a-model", base_url="http://127.0.0.1:1")) == members
     assert public(VoyageEmbeddingProvider(model="a-model", api_key="a-key", endpoint="http://127.0.0.1:1")) == members

@@ -14,7 +14,7 @@ package = false
 
 [tool.ruff]
 line-length = 140
-include = ["scripts/**/*.py", "e2e/scripts/**/*.py", "tests/**/*.py"]
+include = ["scripts/**/*.py", "e2e/scripts/**/*.py", "tests/**/*.py", "smelter/tools/fixtures/scripts/*.py"]
 # The scripts run on the host's python3, whose floor is 3.9; the tests run in the checks image.
 per-file-target-version = { "scripts/*.py" = "py39", "scripts/test_*.py" = "py312", "e2e/scripts/*.py" = "py39" }
 

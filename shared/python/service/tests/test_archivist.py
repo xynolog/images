@@ -34,7 +34,7 @@ from xynolog_service.follower import SYSTEM, RecordUnread
 
 RESOURCE: Final = ResourceId("res-1")
 TOKEN: Final = "Bearer the-services-own-token"
-SERVICE: Final = "smelter"
+SERVICE: Final = "weaver"
 """The word of the service that reads, where a test does not say another."""
 
 
@@ -222,7 +222,7 @@ def test_an_archivist_that_hangs_up_or_is_not_there_is_unread() -> None:
     run(scenario())
 
 
-@pytest.mark.parametrize("service", ["smelter", "librarian"])
+@pytest.mark.parametrize("service", ["weaver", "librarian"])
 def test_an_account_that_cannot_sign_in_is_unread_names_the_service_and_the_archivist_is_asked_nothing(service: str) -> None:
     async def scenario() -> None:
         refused = Account(refused=SignInError("exchange", f"Client-credentials grant for xynolog-{service} failed (HTTP 401)"))

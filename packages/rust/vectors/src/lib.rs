@@ -13,6 +13,4 @@
 pub mod embedding;
 pub mod merge;
 pub mod payload;
-#[cfg(test)]
-mod python_census;
 pub mod store;

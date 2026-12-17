@@ -15,7 +15,6 @@ import httpx
 from pydantic import BaseModel
 from xynolog.model import json_value
 
-from xynolog_vectors._dimensions import Width
 from xynolog_vectors._slices import CONNECT_SECONDS, Batches
 from xynolog_vectors.embedding import BatchPolicy, EmbeddingProviderError, TextKind
 
@@ -69,7 +68,6 @@ class OllamaEmbeddingProvider:
         self._model: Final = model
         self._url: Final = f"{base_url.rstrip('/')}/api/embed"
         self._batches: Final = Batches(provider="ollama", model=model, policy=OLLAMA_BATCH_POLICY, post=self._post)
-        self._width: Final = Width(self.embed_query)
 
     async def embed_query(self, text: str) -> list[float]:
         # One text is a batch of one: there is one way a request is made, and it waits its turn like any other.
@@ -78,9 +76,6 @@ class OllamaEmbeddingProvider:
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         return await self._batches.embed(texts, "document")
-
-    async def dimensions(self) -> int:
-        return await self._width.get()
 
     async def _post(self, texts: Sequence[str], kind: TextKind) -> list[list[float]]:
         # Nothing of `kind` is sent: Ollama's call has no member that says what a text is for.

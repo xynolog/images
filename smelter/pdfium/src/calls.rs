@@ -28,8 +28,8 @@ type Pdfium = dyn PdfiumLibraryBindings;
 /// PDFium's mark for a hyphen that ends a line.
 const LINE_END_HYPHEN: char = '\u{2}';
 
-/// How deep a form painted inside a form is looked into for images: pypdfium2's
-/// `max_depth`, which the Python reader asked for.
+/// How deep a form painted inside a form is looked into for images: the depth
+/// every anchored text already stored was derived at.
 const DEEPEST_FORM: u32 = 15;
 
 fn unreadable<T>(what: impl Into<String>) -> Result<T, PdfUnreadable> {
@@ -81,7 +81,8 @@ impl Drop for Opened {
 }
 
 /// A document opened from its bytes, with its form started. A document with
-/// no page counts as one that does not open, as pypdfium2 counted it.
+/// no page counts as one that does not open, as it did for every anchored
+/// text already stored.
 pub(crate) fn open(pdfium: &'static Pdfium, content: Vec<u8>) -> Result<Opened, Unopened> {
     // SAFETY: PDFium reads the bytes until the document is closed, and they
     // are kept beside its handle in `Opened`: moving a Vec does not move them.
@@ -486,8 +487,9 @@ enum Parent {
 }
 
 /// The image objects painted in `parent`, and in the forms it paints to
-/// `DEEPEST_FORM`, in the order they are painted, as pypdfium2's
-/// `get_objects` finds them. They are the page's: none outlives it.
+/// `DEEPEST_FORM`, in the order they are painted: a form's images where the
+/// form is painted, before the objects painted after it. They are the page's:
+/// none outlives it.
 fn image_objects(
     pdfium: &Pdfium,
     parent: Parent,

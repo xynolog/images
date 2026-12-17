@@ -4,16 +4,13 @@
 //! No table of Protocol owns them, so the Python module that states each is
 //! its source. Each is read there as text, and Python is never imported. A
 //! value the source no longer states as it is read here fails, so a name
-//! Python changes breaks this census and does not pass it. The values the
-//! concepts restate are `xynolog-vectors`' census. It is built with every
-//! driver's feature on, as CI's tests are.
+//! Python changes breaks this census and does not pass it. It is built with
+//! every driver's feature on, as CI's tests are.
 //!
 //! This census is deleted with Python's `xynolog_vectors`, after the
 //! Librarian's port: from then on the values here are the only ones.
 
-use crate::qdrant::{
-    ALIKE_AT_ONCE, ANSWER_WITHIN, NOT_THERE, NOTHING, PAYLOAD_PAGE, REACH_WITHIN, VECTOR_PAGE, WAIT,
-};
+use crate::qdrant::{ALIKE_AT_ONCE, ANSWER_WITHIN, NOT_THERE, REACH_WITHIN, VECTOR_PAGE};
 use crate::requests;
 use std::path::Path;
 use std::time::Duration;
@@ -59,47 +56,6 @@ fn seconds(module: &str, name: &str, text: &str) -> Duration {
     Duration::from_secs_f64(number(module, name, text))
 }
 
-/// A string as Python writes it between double quotes.
-fn quoted(module: &str, name: &str, text: &str) -> String {
-    text.strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .unwrap_or_else(|| panic!("{module}.{name} is no string: {text}"))
-        .to_owned()
-}
-
-/// A tuple of numbers as Python writes it: `(0.0,)` is a tuple of one.
-fn numbers(module: &str, name: &str, text: &str) -> Vec<f64> {
-    text.strip_prefix('(')
-        .and_then(|rest| rest.strip_suffix(')'))
-        .unwrap_or_else(|| panic!("{module}.{name} is no tuple: {text}"))
-        .split(',')
-        .map(str::trim)
-        .filter(|element| !element.is_empty())
-        .map(|element| number(module, name, element))
-        .collect()
-}
-
-/// A dictionary of one string to a string as Python writes it, as the
-/// query it makes of a request: `{"wait": "true"}` is `wait=true`.
-fn query(module: &str, name: &str, text: &str) -> String {
-    let inner = text
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-        .unwrap_or_else(|| panic!("{module}.{name} is no dictionary: {text}"));
-    assert!(
-        !inner.contains(','),
-        "{module}.{name} has more than one member, where the census reads one: {text}"
-    );
-    let (key, value) = inner
-        .split_once(':')
-        .unwrap_or_else(|| panic!("{module}.{name} has no member: {text}"));
-    format!(
-        "{}={}",
-        quoted(module, name, key.trim()),
-        quoted(module, name, value.trim())
-    )
-}
-
 /// An `httpx.Timeout(...)` as Python writes it: first the time a whole
 /// request may take, `None` for no limit, then, by its keyword, the time to
 /// connect, a number or the name of one `_slices` states.
@@ -134,12 +90,6 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         }
     };
 
-    let (module, name) = ("_dimensions", "PROBE");
-    compare(
-        "requests::PROBE",
-        requests::PROBE.to_owned(),
-        quoted(module, name, &stated(module, name)),
-    );
     let (module, name) = ("_slices", "CONNECT_SECONDS");
     compare(
         "requests::REACH_WITHIN",
@@ -162,18 +112,6 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         format!("{:?}", (Some(ANSWER_WITHIN), REACH_WITHIN)),
         format!("{:?}", timeout(module, name, &stated(module, name))),
     );
-    let (module, name) = ("qdrant", "_NOTHING");
-    compare(
-        "qdrant::NOTHING",
-        format!("{NOTHING:?}"),
-        format!("{:?}", numbers(module, name, &stated(module, name))),
-    );
-    let (module, name) = ("qdrant", "_WAIT");
-    compare(
-        "qdrant::WAIT",
-        WAIT.to_owned(),
-        query(module, name, &stated(module, name)),
-    );
     let (module, name) = ("qdrant", "_NOT_THERE");
     compare(
         "qdrant::NOT_THERE",
@@ -184,12 +122,6 @@ fn each_value_restated_from_python_is_the_value_python_states() {
     compare(
         "qdrant::ALIKE_AT_ONCE",
         ALIKE_AT_ONCE.to_string(),
-        whole(module, name, &stated(module, name)).to_string(),
-    );
-    let (module, name) = ("qdrant", "_PAYLOAD_PAGE");
-    compare(
-        "qdrant::PAYLOAD_PAGE",
-        PAYLOAD_PAGE.to_string(),
         whole(module, name, &stated(module, name)).to_string(),
     );
     let (module, name) = ("qdrant", "_VECTOR_PAGE");

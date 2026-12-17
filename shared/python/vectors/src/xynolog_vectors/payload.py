@@ -1,4 +1,4 @@
-"""What a point of the index is: the key it is kept under, its payload, and how a stamp and a search result are read from a payload.
+"""What a point of the index is: the key a store keeps it under, its payload, and how a stamp and a search result are read from a payload.
 
 A point one implementation wrote is read by another, so this is stated once
 and every store goes through it: `protocol/specs/src/vectors/payload-cases.json` holds
@@ -11,7 +11,6 @@ points once, for all of them, by its stamp (`xynolog_vectors.store`).
 there otherwise: it is never `false`.
 """
 
-import hashlib
 from collections.abc import Mapping, Sequence
 from typing import Final
 
@@ -21,7 +20,6 @@ from xynolog.identifiers import AnnotationId, ResourceId
 from xynolog_vectors.store import AnnotationPayload, AnnotationStamp, EmbeddingChunk, ResourceStamp, VectorSearchResult
 
 __all__ = [
-    "ANNOTATION_STAMP_MEMBERS",
     "STAMP_MEMBERS",
     "Payload",
     "annotation_key",
@@ -30,7 +28,6 @@ __all__ = [
     "annotation_stamp_of",
     "chunk_key",
     "chunk_payload",
-    "qdrant_id",
     "resource_of",
     "result_of",
     "stamp_of",
@@ -42,9 +39,6 @@ type Payload = dict[str, JsonValue]
 STAMP_MEMBERS: Final = ("resourceId", "contentChecksum", "mediaType", "entityTypes", "machineRead")
 """The members of a payload a resource's stamp is read from, and the one that says whose stamp it is."""
 
-ANNOTATION_STAMP_MEMBERS: Final = ("annotationId", "resourceId", "entityTypes")
-"""The members of a payload an annotation's stamp is read from, and the one that says whose stamp it is."""
-
 
 def chunk_key(resource_id: ResourceId, chunk_index: int) -> str:
     """The key of a chunk's point: the resource's id, a hyphen, and the chunk's index in decimal digits."""
@@ -54,18 +48,6 @@ def chunk_key(resource_id: ResourceId, chunk_index: int) -> str:
 def annotation_key(annotation_id: AnnotationId) -> str:
     """The key of an annotation's point: its id."""
     return str(annotation_id)
-
-
-def qdrant_id(key: str) -> str:
-    """The id Qdrant keeps a point under, which must be a UUID or a whole number.
-
-    It is the MD5 of the key's UTF-8 bytes, written in a UUID's groups with
-    no bit changed to mark a version or a variant. So it is no version of
-    UUID, and `uuid.uuid3` and `uuid.uuid5` give other ids.
-    """
-    # Not a use of MD5 that anything's safety rests on, and said so: a Python built to refuse the others still makes it.
-    digits = hashlib.md5(key.encode("utf-8"), usedforsecurity=False).hexdigest()
-    return f"{digits[:8]}-{digits[8:12]}-{digits[12:16]}-{digits[16:20]}-{digits[20:]}"
 
 
 def chunk_payload(

@@ -1,8 +1,8 @@
 """The Ollama provider, against an Ollama this test plays over HTTP: the call it makes, and how what Ollama says is read.
 
 What it shares with the Voyage provider is held for both in one place:
-cutting a batch, taking turns, a request's time and what a failure says in
-`test_slices.py`, and measuring how wide a vector is in `test_dimensions.py`.
+cutting a batch, taking turns, a request's time and what a failure says, in
+`test_slices.py`.
 """
 
 import asyncio

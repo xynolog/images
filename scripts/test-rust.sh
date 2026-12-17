@@ -18,9 +18,9 @@
 # where what they drive is installed: Alpine's `tesseract` program and its
 # English data, `make`, which the Smelter's allocator (jemalloc) is built
 # with as the images' builders build it, and the PDFium
-# smelter/pdfium/pdfium.json pins for the
-# machine's architecture, held to its sha256 and unpacked whole at
-# /opt/pdfium, with its library where musl's loader looks. They are built as
+# smelter/pdfium/pdfium.json pins, fetched and unpacked at /opt/pdfium by
+# smelter/pdfium/fetch.sh as the Smelter's image build fetches it, with its
+# library where musl's loader looks. They are built as
 # the Smelter's image builds them, dynamic against musl, so PDFium is linked
 # when the binary is (pdfium-render's PDFIUM_DYNAMIC_LIB_PATH), into a target
 # of their own beside the first. The supervisor is tested there too: its
@@ -90,25 +90,7 @@ status=0
     tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
       | tar -C /tmp/images -xf -
     cp /sdk/cargo-local/config.toml /usr/local/cargo/config.toml
-    pin=/tmp/images/smelter/pdfium/pdfium.json
-    case "$(uname -m)" in
-      x86_64) arch=amd64 ;;
-      aarch64) arch=arm64 ;;
-      *) echo "smelter/pdfium/pdfium.json pins no PDFium for $(uname -m)" >&2; exit 1 ;;
-    esac
-    build="$(jq -er .build "$pin")"
-    name="$(jq -er --arg arch "$arch" ".archives[\$arch].name" "$pin")"
-    sha256="$(jq -er --arg arch "$arch" ".archives[\$arch].sha256" "$pin")"
-    archive="/pdfium/$sha256.tgz"
-    if [ ! -f "$archive" ]; then
-      curl --fail --silent --show-error --location --output "$archive.part" \
-        "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$build/$name"
-      echo "$sha256  $archive.part" | sha256sum -c -s -
-      mv "$archive.part" "$archive"
-    fi
-    echo "$sha256  $archive" | sha256sum -c -s -
-    mkdir /opt/pdfium
-    tar -C /opt/pdfium -xzf "$archive"
+    sh /tmp/images/smelter/pdfium/fetch.sh /pdfium /opt/pdfium
     ln -s /opt/pdfium/lib/libpdfium.so /usr/lib/libpdfium.so
     export RUSTFLAGS="-C target-feature=-crt-static" PDFIUM_DYNAMIC_LIB_PATH=/opt/pdfium/lib
     cd /tmp/images/packages/rust

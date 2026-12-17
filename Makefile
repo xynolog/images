@@ -2,10 +2,11 @@
 
 # Each image by the language of the SDK it builds against: the one place the
 # groups are written (scripts/image-groups.sh reads them). The Rust images share
-# one compile of the Rust workspace; the Python images, the shared Python packages.
-RUST_IMAGES := gateway archivist dispatcher
+# the Rust workspace's toolchain and recipe; the Python images, the shared Python
+# packages.
+RUST_IMAGES := gateway archivist dispatcher smelter
 TYPESCRIPT_IMAGES := browser
-PYTHON_IMAGES := librarian smelter weaver worker
+PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
 .PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-smelter-suite stack-up e2e stack-down smoke

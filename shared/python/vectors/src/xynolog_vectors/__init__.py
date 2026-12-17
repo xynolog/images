@@ -7,12 +7,12 @@ entry for each resource (`xynolog_vectors.merge`); and what an embedding
 provider is asked and answers, with the failure one raises
 (`xynolog_vectors.embedding`).
 
-A store is a module too: `xynolog_vectors.qdrant`, which asks a Qdrant over
-its HTTP API and has the reader of one beside the store, and
-`xynolog_vectors.memory`, which holds its index in the process, for tests.
-So is a provider: `xynolog_vectors.ollama`,
-`xynolog_vectors.voyage`, and `xynolog_vectors.mock`, which asks nobody and
-answers a vector worked out from the text, for tests. A service makes the
-store and the provider its configuration document names with
-`xynolog_vectors.factory`. Importing this package imports none of them.
+An index is a module too: `xynolog_vectors.qdrant`, the reader of an index
+in a Qdrant, which asks it over its HTTP API, and `xynolog_vectors.memory`,
+a store that holds its index in the process. So is a provider:
+`xynolog_vectors.ollama`, `xynolog_vectors.voyage`, and
+`xynolog_vectors.mock`, which asks nobody and answers a vector worked out
+from the text, for tests. A service makes the reader and the provider its
+configuration document names with `xynolog_vectors.factory`. Importing this
+package imports none of them.
 """

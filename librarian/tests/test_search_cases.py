@@ -210,10 +210,6 @@ class StatedEmbedding(EmbeddingProvider):
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         raise Unstated("the embedding of documents")
 
-    @override
-    async def dimensions(self) -> int:
-        raise Unstated("how wide the vectors are")
-
 
 def index_of(stated: JsonObject | None) -> FakeVectors:
     """The index of a case: the hits it answers, or that it fails, and a failure where the case states no index."""

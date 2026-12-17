@@ -9,9 +9,9 @@ stamp among those listed, its motivation by a search that filters on it, and
 a decline among those listed. The id and the payload of a point are held
 with no store, by `test_payload_cases.py`.
 
-One set of cases, run against the in-memory store (`test_memory.py`) and
-against a real Qdrant (`qdrant_live.py`). Nothing here is run against a fake
-of a database.
+Run against the in-memory store (`test_memory.py`). The Qdrant store is the
+Rust drivers', which run the same two tables against the Rust in-memory
+store and a real Qdrant. Nothing here is run against a fake of a database.
 
 A member of a case that nothing here reads fails the case: a table that grows
 a kind of write, of read or of filter is not passed over.
