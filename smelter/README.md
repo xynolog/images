@@ -214,7 +214,7 @@ Alpine container with the `tesseract` program, its English data and the pinned P
 directory [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml)
 names as its `fixtures`, which [`make-pdf-fixtures.py`](tools/fixtures/scripts/make-pdf-fixtures.py) writes.
 The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/smelter/README.md) holds a built Smelter to
-[SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) (`make test-smelter-suite`).
+[SMELTER.md](https://github.com/xynolog/protocol/blob/main/contract/SMELTER.md) (`make test-service-suites`).
 
 ## Building it
 

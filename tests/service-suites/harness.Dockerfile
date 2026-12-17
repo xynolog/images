@@ -1,10 +1,11 @@
-# Protocol's conformance harness (conformance/ocaml), built for the Smelter
-# suite's test image (Dockerfile, beside this one), which is the Smelter's
-# image: on the Alpine release that image carries, whose C library is musl.
-# The OCaml toolchain's image is Debian's, whose binaries link glibc.
-# scripts/test-smelter-suite.sh reads the release from the built Smelter image,
-# builds this from the repository root and exports the last stage, the harness
-# alone, to .local/smelter-suite/harness.
+# Protocol's conformance harness (conformance/ocaml), built for the service
+# suites' test images (Dockerfile, beside this one), each of which is its
+# service's image: on the Alpine release that image carries, whose C library
+# is musl. The OCaml toolchain's image is Debian's, whose binaries link glibc.
+# scripts/test-service-suites.sh reads the release from each built service
+# image, builds this from the repository root once for each release, and
+# exports the last stage, the harness alone, to
+# .local/service-suites/harness-<release>.
 #
 # There is no default: without the release, the FROM names no image.
 ARG ALPINE_RELEASE

@@ -46,7 +46,8 @@ the SDK's crates from the SDK artifact bundle (`SDK_REPO` or `SDK_ARTIFACTS`; `m
 
 The conformance suite is protocol's: it runs against a built gateway, named in an implementation
 manifest, as [its README](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/gateway/README.md#running-it) says. The suite
-needs `nats-server` 2.10 or later on `PATH`.
+needs `nats-server` 2.10 or later on `PATH`. `make test-service-suites` runs it, as CI does, against
+the gateway's image, with the launcher's `nats-server` ([scripts/README.md](../../scripts/README.md)).
 
 ## Load
 
