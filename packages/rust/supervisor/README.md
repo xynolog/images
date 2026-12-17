@@ -5,10 +5,13 @@ the service's command as its arguments. It starts the service, starts it again
 when it dies, kills it when it hangs, gives up on it when it refuses to boot,
 and passes a stop on to it.
 
-**Not published, and linked by no crate.** It is the program that is to take
-the place of [`shared/supervise.sh`](../../../shared/supervise.sh), which the
-images run their services under today when the launcher sets
-`XYNOLOG_SUPERVISE` (`shared/boot.sh`). No image runs it yet.
+**Not published, and linked by no crate.** Every image built from Rust
+carries it at `/usr/local/bin/supervise`, which
+[`shared/boot.sh`](../../../shared/boot.sh) execs when the launcher sets
+`XYNOLOG_SUPERVISE`. Every other image carries
+[`shared/supervise.sh`](../../../shared/supervise.sh) at that path, the script
+this program takes the place of, until its port
+([`scripts/audit-supervision.sh`](../../../scripts/audit-supervision.sh)).
 
 ## What it reads, and what it writes
 

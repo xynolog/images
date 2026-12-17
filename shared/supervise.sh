@@ -1,6 +1,8 @@
 #!/bin/sh
 # supervise.sh — the in-container supervisor for every long-running Xynolog
-# service, shared by every service image.
+# service whose image is not built from Rust, shared by those images, which
+# carry it at /usr/local/bin/supervise. An image built from Rust carries the
+# Rust supervisor at that path in its place (packages/rust/supervisor).
 #
 # Exists because no runtime mechanism can: Apple container has no --restart
 # flag, and plain docker cannot restart-on-unhealthy. One loop gives all

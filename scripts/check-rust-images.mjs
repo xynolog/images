@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * lint:rust-images — the Rust service images share their toolchain and the
- * workspace's recipe, and each builder builds what its images copy.
+ * lint:rust-images — the Rust service images share their toolchain, the
+ * workspace's recipe and the supervisor, and each builder builds what its
+ * images copy.
  *
  * A Rust service's image is the <service>/Dockerfile with a `FROM rust:`
  * stage. Its stages are read by name (`FROM … AS <name>`), and its last stage
@@ -10,10 +11,14 @@
  * line, the comments directly above it, and every line up to the next
  * stage's.
  *
- * 1. `chef` (the `FROM rust:` stage: the toolchain and the build tools) and
- *    `planner` (the workspace's source, and cargo-chef's recipe of it) are
- *    the same text in every one. An image built after, or beside, another
- *    reuses them instead of preparing the workspace again.
+ * 1. `chef` (the `FROM rust:` stage: the toolchain and the build tools),
+ *    `planner` (the workspace's source, and cargo-chef's recipe of it) and
+ *    `supervisor` (the supervisor's binary, which boot.sh runs the service
+ *    under) are the same text in every one. An image built after, or beside,
+ *    another reuses them instead of preparing the workspace again, and every
+ *    image carries the same supervisor. The stage builds (`-p`) and keeps
+ *    (`cp target/release/`) exactly the one binary each image copies out of it
+ *    (`COPY --from=supervisor /<binary>`); audit-supervision.sh holds where.
  * 2. Each has a `builder`, and the images whose builders build the same
  *    binaries (`-p`) share one builder, the same text, so they share one
  *    compile. A builder of an image's own builds what that image alone needs,
@@ -32,7 +37,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** The workspace's root, which names its members. */
 const WORKSPACE = 'packages/rust';
 /** The stages every Rust image shares, word for word. */
-const SHARED = ['chef', 'planner'];
+const SHARED = ['chef', 'planner', 'supervisor'];
 const failures = [];
 const fail = (message) => failures.push(message);
 
@@ -51,7 +56,13 @@ function stagesOf(lines) {
   }));
 }
 
-/** Each Rust service's Dockerfile: its stages by name, and the binaries its runtime stage copies from its builder. */
+/** The binaries a stage builds (`-p`), and those it keeps (`cp target/release/`). */
+const binariesOf = (stage) => ({
+  built: [...new Set([...stage.matchAll(/-p ([a-z][a-z0-9-]*)/g)].map((m) => m[1]))].sort(),
+  kept: new Set([...stage.matchAll(/target\/release\/([a-z][a-z0-9-]*)/g)].map((m) => m[1])),
+});
+
+/** Each Rust service's Dockerfile: its stages by name, and the binaries its runtime stage copies from its builder and from its supervisor stage. */
 const images = readdirSync(ROOT)
   .map((app) => `${app}/Dockerfile`)
   .filter((path) => existsSync(join(ROOT, path)))
@@ -65,11 +76,11 @@ const images = readdirSync(ROOT)
     for (const name of [...SHARED, 'builder']) if (!named.has(name)) fail(`${path} has no ${name} stage`);
     const rust = stages.find((s) => /^FROM rust:/.test(s.from));
     if (rust.name !== 'chef') fail(`${path}: its \`FROM rust:\` stage is ${rust.name ?? 'unnamed'}, not chef`);
-    const copied = [...runtime.text.matchAll(/^COPY --from=builder \/([a-z][a-z0-9-]*) /gm)].map((m) => m[1]);
+    const copiedFrom = (stage) => [...runtime.text.matchAll(new RegExp(`^COPY --from=${stage} \\/([a-z][a-z0-9-]*) `, 'gm'))].map((m) => m[1]);
+    const copied = copiedFrom('builder');
     const builder = named.get('builder')?.text ?? '';
-    const built = [...new Set([...builder.matchAll(/-p ([a-z][a-z0-9-]*)/g)].map((m) => m[1]))].sort();
-    const kept = new Set([...builder.matchAll(/target\/release\/([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
-    return { path, named, copied, builder, built, kept };
+    const { built, kept } = binariesOf(builder);
+    return { path, named, copied, builder, built, kept, supervised: copiedFrom('supervisor') };
   });
 
 if (images.length === 0) fail('no <service>/Dockerfile has a `FROM rust:` stage');
@@ -79,6 +90,15 @@ const [first, ...rest] = images;
 for (const name of SHARED) {
   for (const image of rest) {
     if (first.named.get(name)?.text !== image.named.get(name)?.text) fail(`${image.path}'s ${name} stage differs from ${first.path}'s; every Rust image shares it`);
+  }
+}
+
+// 1, the supervisor: the one binary its stage builds and keeps is the one each image copies out of it.
+if (first) {
+  const { built, kept } = binariesOf(first.named.get('supervisor')?.text ?? '');
+  if (built.length !== 1 || kept.size !== 1 || built[0] !== [...kept][0]) fail(`the supervisor stage builds ${built.join(' and ') || 'nothing'} and keeps ${[...kept].join(' and ') || 'nothing'}: it builds and keeps one binary, the supervisor`);
+  for (const image of images) {
+    if (image.supervised.length !== 1 || !built.includes(image.supervised[0])) fail(`${image.path} copies ${image.supervised.join(' and ') || 'nothing'} from the supervisor stage, which builds ${built.join(' and ') || 'nothing'}: every Rust image copies the one binary it builds`);
   }
 }
 
@@ -122,4 +142,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 const builders = [...byBinaries.values()].map((sharing) => `${sharing.map((i) => i.path).join(' and ')} ${sharing.length === 1 ? 'builds' : 'build'} ${[...new Set(sharing.flatMap((i) => i.copied))].join(' and ')}`);
-console.log(`✅ lint:rust-images — ${images.map((i) => i.path).join(' and ')} share chef and planner; ${builders.join('; ')}`);
+console.log(`✅ lint:rust-images — ${images.map((i) => i.path).join(' and ')} share ${SHARED.join(', ')}; ${builders.join('; ')}`);

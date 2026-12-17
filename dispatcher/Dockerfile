@@ -13,11 +13,12 @@
 ARG RUST_TOOLCHAIN
 ARG SDK_ARTIFACT_BUNDLE
 
-# The toolchain (chef), and the workspace's source with cargo-chef's recipe of
-# it (planner), are the same in each Rust service's Dockerfile; so is the
-# builder of each image whose builder builds the same binaries
-# (lint:rust-images). The gateway's, the Archivist's and the dispatcher's
-# build their three binaries in one compile, and the Smelter's builds its own.
+# The toolchain (chef), the workspace's source with cargo-chef's recipe of it
+# (planner), and the supervisor (supervisor) are the same in each Rust
+# service's Dockerfile; so is the builder of each image whose builder builds
+# the same binaries (lint:rust-images). The gateway's, the Archivist's and the
+# dispatcher's build their three binaries in one compile, and the Smelter's
+# builds its own.
 # An image built after, or beside, another reuses what they share instead of
 # compiling it again.
 FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
@@ -80,6 +81,24 @@ COPY packages/rust/vectors-drivers/src packages/rust/vectors-drivers/src
 WORKDIR /build/packages/rust
 RUN cargo chef prepare --recipe-path /recipe.json
 
+# The supervisor (packages/rust/supervisor), which boot.sh runs the service
+# under when the launcher sets XYNOLOG_SUPERVISE: built here alone, static, so
+# every Rust image carries the same program, whatever its own builder links.
+# Its dependencies compile first, from the recipe, and the binary after, from
+# the source. No --locked on the cook, for the reason the builder gives; the
+# build is --locked against the repository's Cargo.lock.
+FROM chef AS supervisor
+ARG SDK_ARTIFACT_BUNDLE
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local /sdk/cargo-local
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local/config.toml /usr/local/cargo/config.toml
+COPY --from=planner /recipe.json /recipe.json
+WORKDIR /build/packages/rust
+RUN cargo chef cook --release -p xynolog-supervisor --recipe-path /recipe.json
+COPY --from=planner /build /build
+RUN cargo auditable build --release --locked -p xynolog-supervisor && \
+    cp target/release/xynolog-supervisor / && \
+    rm -rf target
+
 # The dependencies compile first, from the recipe, and the binaries after,
 # from the source. The registry and target/ stay in the layers, which is what
 # a build cache keeps; the last step removes target/ once the binaries are out
@@ -109,7 +128,7 @@ RUN addgroup --system --gid 1001 xynolog && \
 
 COPY --from=builder /xynolog-dispatcher /usr/local/bin/xynolog-dispatcher
 COPY LICENSE dispatcher/NOTICE /home/xynolog/
-COPY shared/supervise.sh /usr/local/bin/supervise.sh
+COPY --from=supervisor /xynolog-supervisor /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
 
 USER xynolog

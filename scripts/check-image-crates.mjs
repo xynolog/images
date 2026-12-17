@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * The crates each Rust service binary links: every one under a license the
+ * The crates each Rust service image's binaries link, the service's and the
+ * supervisor's beside it (audit-supervision.sh): every one under a license the
  * published images' policy permits, and every one — no more — credited in
  * that service image's NOTICE.
  *
@@ -34,6 +35,8 @@ import { fileURLToPath } from 'node:url';
 import { loadPolicy } from '../.github/scripts/license-policy.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+/** The supervisor's package, which every Rust image ships beside its service's binary. */
+const SUPERVISOR = 'xynolog-supervisor';
 /** Each image that ships a Rust binary: the binary's package, and the image's NOTICE. */
 const IMAGES = [
   { service: 'gateway', binary: 'xynolog-gateway', notice: 'gateway/NOTICE' },
@@ -41,7 +44,7 @@ const IMAGES = [
   { service: 'archivist', binary: 'xynolog-archivist', notice: 'archivist/NOTICE' },
   { service: 'smelter', binary: 'xynolog-smelter', notice: 'smelter/NOTICE' },
 ];
-const NATIVE_HEADING = '  Native code those crates compile into the binary:';
+const NATIVE_HEADING = '  Native code those crates compile into the binaries:';
 
 /**
  * Each crate that links native code: `null` when the crate's own license
@@ -68,14 +71,17 @@ const packages = new Map(metadata.packages.map((p) => [`${p.name} v${p.version}`
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 
 /**
- * What `binary` links, over every platform's listing: each crate from
+ * What `binaries` link, over every platform's listing of each: each crate from
  * crates.io by name, with its license, and those that compile native code.
  */
-function linkedBy(binary) {
+function linkedBy(binaries) {
   const linked = new Map();
   const native = new Set();
-  const listings = readdirSync(directory).filter((name) => name.startsWith(`linked-${binary}-`) && name.endsWith('.txt'));
-  if (listings.length === 0) throw new Error(`${directory} holds no linked-${binary}-<target>.txt`);
+  const listings = binaries.flatMap((binary) => {
+    const found = readdirSync(directory).filter((name) => name.startsWith(`linked-${binary}-`) && name.endsWith('.txt'));
+    if (found.length === 0) throw new Error(`${directory} holds no linked-${binary}-<target>.txt`);
+    return found;
+  });
   for (const listing of listings) {
     for (const line of readFileSync(join(directory, listing), 'utf8').split('\n')) {
       if (line === '') continue;
@@ -101,9 +107,10 @@ const problems = [];
 const rewritten = [];
 const nativeAnywhere = new Set();
 for (const { service, binary, notice: noticePath } of IMAGES) {
-  const { linked, native } = linkedBy(binary);
+  const binaries = `${binary} and ${SUPERVISOR}`;
+  const { linked, native } = linkedBy([binary, SUPERVISOR]);
   if (linked.size === 0) {
-    problems.push(`the listings name no crate ${binary} links. Silence is not agreement.`);
+    problems.push(`the listings name no crate ${binaries} link. Silence is not agreement.`);
     continue;
   }
   for (const name of native) nativeAnywhere.add(name);
@@ -113,7 +120,7 @@ for (const { service, binary, notice: noticePath } of IMAGES) {
     else if (!policy.allows(spdx(judged), name)) problems.push(`${name} is ${judged}, which .github/licenses/allowlist.txt does not permit`);
   }
   for (const name of [...native].sort()) {
-    if (!(name in NATIVE)) problems.push(`${name} compiles native code into ${binary}, and NATIVE does not say what: read its source, then describe it`);
+    if (!(name in NATIVE)) problems.push(`${name} compiles native code into ${binaries}, and NATIVE does not say what: read its source, then describe it`);
   }
 
   const crateLines = [...linked].sort(([a], [b]) => a.localeCompare(b)).map(([name, license]) => `    ${name} - ${spdx(license ?? policy.exceptionFor(name))}`);
@@ -142,15 +149,15 @@ for (const { service, binary, notice: noticePath } of IMAGES) {
     }
     const have = new Set(credited);
     const missing = lines.filter((l) => !have.has(l)).map((l) => `${noticePath} does not credit: ${l.trim()}`);
-    const extra = credited.filter((l) => !lines.includes(l)).map((l) => `${noticePath} credits, and ${binary} does not link: ${l.trim()}`);
+    const extra = credited.filter((l) => !lines.includes(l)).map((l) => `${noticePath} credits, and neither ${binaries} links: ${l.trim()}`);
     problems.push(...missing, ...extra, ...(missing.length + extra.length === 0 ? [`${noticePath}'s ${what} list is out of order`] : []));
   };
-  census(`  Rust crates compiled into the ${service} binary (from crates.io):`, crateLines, 'crates');
-  census('  Native code those crates compile into the binary:', nativeLines, 'native libraries');
+  census(`  Rust crates compiled into the ${service} binary and the supervisor (from crates.io):`, crateLines, 'crates');
+  census(NATIVE_HEADING, nativeLines, 'native libraries');
   if (notice !== before) writeFileSync(join(ROOT, noticePath), notice);
 }
 for (const [crate, library] of Object.entries(NATIVE)) {
-  if (!nativeAnywhere.has(crate)) problems.push(`NATIVE describes ${crate}, which no image's binary links`);
+  if (!nativeAnywhere.has(crate)) problems.push(`NATIVE describes ${crate}, which no image's binaries link`);
   else if (library && !policy.allows(library.license, library.name)) problems.push(`${crate} compiles in ${library.name}, ${library.license}, which .github/licenses/allowlist.txt does not permit`);
 }
 for (const line of rewritten) console.log(`✓ rewrote ${line}`);
@@ -162,4 +169,4 @@ if (problems.length > 0) {
   console.error('  the NOTICE lists are rewritten with --write.');
   process.exit(1);
 }
-console.log(`✓ image crates — ${IMAGES.map((i) => i.binary).join(' and ')}: each crate linked permitted by the licence policy and credited in its image's NOTICE`);
+console.log(`✓ image crates — ${IMAGES.map((i) => i.binary).join(' and ')}, each beside ${SUPERVISOR}: each crate linked permitted by the licence policy and credited in its image's NOTICE`);

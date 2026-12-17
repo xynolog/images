@@ -14,6 +14,6 @@ Images pins no Protocol of its own. `scripts/stage-sdk-artifacts.sh` and `script
 
 `scripts/image_command.py` is the one parser of what an image's `CMD` runs: the command, and the document it passes to `--config`. The implementations file, the test image and the `check-*-image.sh` scripts take them from it; `scripts/audit-supervision.sh` holds the line's form.
 
-The `check-*-image.sh` scripts and `check-*.mjs` files support image validation and repository maintenance. `shared/boot.sh` and `shared/supervise.sh` are copied into the runtime images by their Dockerfiles.
+The `check-*-image.sh` scripts and `check-*.mjs` files support image validation and repository maintenance. `shared/boot.sh` is copied into every runtime image by its Dockerfile, and `shared/supervise.sh` into each image not built from Rust, at `/usr/local/bin/supervise`, where an image built from Rust has the supervisor's binary (`scripts/audit-supervision.sh`).
 
 `scripts/release-version.sh` is the one reader of the release every release workflow runs at: version.json's `YY.M.N` and its tag `v<version>`. `scripts/image-tags.sh` names the tags each published image carries.
