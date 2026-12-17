@@ -3328,7 +3328,6 @@ dependencies = [
 name = "xynolog-dispatcher"
 version = "0.0.0"
 dependencies = [
- "axum",
  "futures",
  "opentelemetry",
  "reqwest",
@@ -3343,6 +3342,7 @@ dependencies = [
  "xynolog-dispatcher-jetstream",
  "xynolog-http-transport",
  "xynolog-observability",
+ "xynolog-service",
  "xynolog-telemetry",
 ]
 

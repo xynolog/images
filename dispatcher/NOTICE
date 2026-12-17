@@ -17,8 +17,6 @@ components:
     allocator-api2 - MIT OR Apache-2.0
     async-nats - Apache-2.0
     atomic-waker - Apache-2.0 OR MIT
-    axum - MIT
-    axum-core - MIT
     base64 - MIT OR Apache-2.0
     bit-set - Apache-2.0 OR MIT
     bit-vec - Apache-2.0 OR MIT
@@ -79,10 +77,8 @@ components:
     litemap - Unicode-3.0
     lock_api - MIT OR Apache-2.0
     log - MIT OR Apache-2.0
-    matchit - MIT AND BSD-3-Clause
     memchr - Unlicense OR MIT
     micromap - MIT
-    mime - MIT OR Apache-2.0
     mio - MIT
     nuid - Apache-2.0
     num - MIT OR Apache-2.0

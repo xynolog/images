@@ -2,7 +2,7 @@
 
 **Where a worker asks what to do and reports back.** The dispatcher owns a knowledge base's job
 queue: a [worker](../worker) claims each job here and reports its progress and outcome here. It
-is a Rust service. It serves `/health` on port 24105 and nothing else; all its real traffic is
+is a Rust service. It serves `GET /health` on port 24105 and nothing else; all its real traffic is
 the gateway's [bus](https://github.com/xynolog/protocol/blob/main/contract/EVENT-BUS.md). The launcher (`xynolog start`) starts it.
 
 | | |
@@ -39,7 +39,7 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 | --- | --- | --- |
 | `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the nine handlers, generic over the queue. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
 | `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). |
-| `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and logs. |
+| `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and logs, and answers `GET /health` through `xynolog-service`'s health endpoint. |
 
 ## What it talks to
 
