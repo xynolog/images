@@ -418,7 +418,7 @@ jobs:
           driver-opts: default-load=true
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
-      - uses: crazy-max/ghaction-github-runtime@v4.0.0
+      - uses: crazy-max/ghaction-github-runtime@v4.1.0
       - name: Run Protocol's Smelter, gateway, dispatcher and Archivist suites against their images
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
