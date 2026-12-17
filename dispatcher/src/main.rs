@@ -3,14 +3,10 @@
 //! names, signs in as its service account, opens the job queue on the broker
 //! within its boot deadline, and then answers the nine job channels over the
 //! gateway's bus, announcing each pending job it is delivered on `job:queued`.
-//! It serves `/health` and nothing else.
+//! It serves `GET /health` and nothing else.
 
 #![forbid(unsafe_code)]
 
-use axum::Router;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::any;
 use futures::StreamExt;
 use opentelemetry::KeyValue;
 use serde_json::json;
@@ -38,6 +34,7 @@ use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::{logging, telemetry};
+use xynolog_service::health::{Bound, bind_health};
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -228,21 +225,16 @@ async fn serve(
     });
     logging::info("Dispatcher serving", json!({ "channels": COMMANDS.len() }));
 
-    let health = Router::new()
-        .route("/health", any(answer_health))
-        .fallback(|| async { StatusCode::NOT_FOUND });
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", document.port))
-        .await
+    let serving = bind_health(document.port, health)
+        .and_then(Bound::serve)
         .map_err(|e| format!("cannot listen on port {}: {e}", document.port))?;
     logging::info(
         "Dispatcher HTTP surface ready",
         json!({ "port": document.port, "paths": ["/health"] }),
     );
-    axum::serve(listener, health)
-        .with_graceful_shutdown(stop_signal())
-        .await
-        .map_err(|e| e.to_string())?;
+    stop_signal().await;
     logging::info("Shutting down", json!({ "component": "dispatcher" }));
+    serving.close().await;
     Ok(())
 }
 
@@ -349,15 +341,12 @@ fn observe_queue_size(queue: Arc<JetStreamQueue>, every: Duration) {
     });
 }
 
-async fn answer_health() -> impl IntoResponse {
-    let health = DispatcherHealth {
+fn health() -> serde_json::Value {
+    serde_json::to_value(DispatcherHealth {
         status: DispatcherHealthStatus::Ok,
         queue: DispatcherHealthQueue::Jetstream,
-    };
-    (
-        [(axum::http::header::CONTENT_TYPE, "application/json")],
-        serde_json::to_string(&health).expect("the health body serializes"),
-    )
+    })
+    .expect("the health body serializes")
 }
 
 /// SIGTERM, as a supervisor stops it, or SIGINT.
