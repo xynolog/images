@@ -23,8 +23,11 @@
 # library where musl's loader looks. They are built as
 # the Smelter's image builds them, dynamic against musl, so PDFium is linked
 # when the binary is (pdfium-render's PDFIUM_DYNAMIC_LIB_PATH), into a target
-# of their own beside the first. The first container lints them, and tests
-# every other crate.
+# of their own beside the first. The supervisor is tested there too: its
+# tests run it beside shared/supervise.sh, whose `sh` and `wget` are
+# busybox's there, as they are in the images, and as root, which
+# `/xynolog-state` needs. The first container lints the crates of the
+# second, and tests every other crate.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -43,7 +46,7 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target" "$cache/target-alpine" "$cache/pdfium"
 
 # The crates tested only in the second container.
-drivers=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract)
+alpine_only=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract xynolog-supervisor)
 
 status=0
 "$RT" run --rm --memory 6g \
@@ -70,7 +73,7 @@ status=0
     cargo clippy -p xynolog-vectors-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
     cargo test -p xynolog-vectors-drivers --no-default-features --locked --no-fail-fast || status=1
     bash scripts/check-dependency-boundaries.sh || status=1
-    exit "$status"' bash "${drivers[@]}" || status=1
+    exit "$status"' bash "${alpine_only[@]}" || status=1
 
 "$RT" run --rm --memory 6g \
   --volume "$ROOT:/source:ro" \
@@ -96,6 +99,6 @@ status=0
     status=0
     cargo test $picked --locked --no-fail-fast || status=1
     sh /tmp/images/smelter/pdfium/check-pdfium-api.sh || status=1
-    exit "$status"' sh "${drivers[@]}" || status=1
+    exit "$status"' sh "${alpine_only[@]}" || status=1
 
 exit "$status"

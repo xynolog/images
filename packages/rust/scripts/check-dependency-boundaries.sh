@@ -38,6 +38,10 @@
 #     feature, which their default features name, so with those they do:
 #     proof the check sees what the concepts must not link. With no feature
 #     they reach no HTTP crate.
+#   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
+#     workspace links it. A service that did would read what the supervisor
+#     reads (SUPERVISE_PROBE), which no row of the service environment table
+#     lists, and scripts/check-service-environment.mjs would refuse it.
 #
 # Each crate is resolved alone (-p), so no other member's features unify into
 # it. A dependency added anywhere below one of these crates fails here.
@@ -107,6 +111,13 @@ slim="$(linked xynolog-vectors-drivers 'reqwest|hyper|h2' --no-default-features)
 if [[ -n "$slim" ]]; then
   echo "xynolog-vectors-drivers links an HTTP crate with none of its vendors' features:" >&2
   sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
+
+linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-supervisor --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+if [[ -n "$linkers" ]]; then
+  echo "xynolog-supervisor is linked by a crate of the workspace:" >&2
+  sed 's/^/    /' <<<"$linkers" >&2
   status=1
 fi
 
