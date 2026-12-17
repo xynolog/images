@@ -1,17 +1,20 @@
 //! The Qdrant store, held against a real Qdrant: to the contract every
 //! store is, and to what only a Qdrant shows.
 //!
-//! Run by hand, with the Qdrant's host and HTTP port as arguments and the
-//! API key it was run with on standard input:
+//! `make test-qdrant-live` (scripts/test-qdrant-live.sh) runs it against a
+//! Qdrant of the run's own, and CI's `qdrant-live` job runs that target. The
+//! Qdrant is the image the launcher runs, run as the launcher runs one: with
+//! an API key and its JWT access control on (`QDRANT__SERVICE__API_KEY`,
+//! `QDRANT__SERVICE__JWT_RBAC=true`). The example takes the Qdrant's host
+//! and HTTP port as arguments and the API key it was run with on standard
+//! input:
 //!
 //! ```text
 //! printf '%s\n' "$key" | cargo run --example qdrant_live -- 127.0.0.1 6333
 //! ```
 //!
-//! The Qdrant is one run as the launcher runs one: with an API key and its
-//! JWT access control on (`QDRANT__SERVICE__API_KEY`,
-//! `QDRANT__SERVICE__JWT_RBAC=true`). Every collection of it is deleted
-//! before each check: point it at no Qdrant that holds anything to keep.
+//! Every collection of the Qdrant is deleted before each check: point it at
+//! no Qdrant that holds anything to keep.
 //!
 //! What is held: every history of Protocol's `vectors/store-cases.json` and
 //! the stored parts of `vectors/payload-cases.json`, through the contract

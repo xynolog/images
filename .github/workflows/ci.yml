@@ -275,6 +275,32 @@ jobs:
           path: ~/.cache/xynolog-images/rust
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
+  # The Rust Qdrant store held against a real Qdrant (`make test-qdrant-live`,
+  # scripts/test-qdrant-live.sh): vectors-drivers' examples/qdrant_live.rs,
+  # built in the toolchain's container against the SDK's crates from the
+  # bundle, against a Qdrant of the run's own, the image the cli submodule's
+  # qdrant-image.sh prints, with an API key and its JWT access control on.
+  qdrant-live:
+    name: The Rust Qdrant store holds against the launcher's Qdrant
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Run the Qdrant store's live leg against the launcher's Qdrant
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-qdrant-live
+
   # Each Python project's type checks, lints, format and tests (`make
   # test-python`, scripts/test-python.sh), against the SDK's wheel from the
   # bundle.
@@ -401,7 +427,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, python, browser, e2e, smelter-suite]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, python, browser, e2e, smelter-suite]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

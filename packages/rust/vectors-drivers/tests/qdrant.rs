@@ -9,7 +9,8 @@
 //!
 //! What a Qdrant then does with those requests (what it keeps, what it
 //! answers, what a token is allowed) is held against a real one by
-//! `examples/qdrant_live.rs`, which is run by hand.
+//! `examples/qdrant_live.rs`, which `make test-qdrant-live` runs, in CI's
+//! `qdrant-live` job.
 
 #![cfg(feature = "qdrant")]
 
