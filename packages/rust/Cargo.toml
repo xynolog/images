@@ -28,21 +28,21 @@ members = [
 # Every crate a member uses, by version, once: a member names the ones it uses
 # with `.workspace = true` and adds the features it needs.
 [workspace.dependencies]
-xynolog = "=0.8.4-dev.20261215195446.ge7f6d25"
+xynolog = "=0.8.4-dev.20261217000213.gdd5802f"
 xynolog-archivist-record = { path = "../../archivist/record" }
 xynolog-archivist-staging = { path = "../../archivist/staging" }
 xynolog-dispatcher-handlers = { path = "../../dispatcher/handlers" }
 xynolog-dispatcher-jetstream = { path = "../../dispatcher/jetstream" }
 xynolog-core = { path = "core" }
 xynolog-http-service = { path = "http-service" }
-xynolog-http-transport = "=0.8.4-dev.20261215195446.ge7f6d25"
+xynolog-http-transport = "=0.8.4-dev.20261217000213.gdd5802f"
 xynolog-observability = { path = "observability" }
 xynolog-service = { path = "service" }
 xynolog-smelter-extraction = { path = "../../smelter/extraction" }
 xynolog-smelter-follow = { path = "../../smelter/follow" }
 xynolog-smelter-pdfium = { path = "../../smelter/pdfium" }
 xynolog-smelter-tesseract = { path = "../../smelter/tesseract" }
-xynolog-telemetry = "=0.8.4-dev.20261215195446.ge7f6d25"
+xynolog-telemetry = "=0.8.4-dev.20261217000213.gdd5802f"
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 async-nats = { version = "0.50.0", default-features = false }
