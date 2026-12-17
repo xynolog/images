@@ -11,7 +11,7 @@ components:
   Alpine Linux - MIT License
   tini - MIT License
 
-  Rust crates compiled into the dispatcher binary (from crates.io):
+  Rust crates compiled into the dispatcher binary and the supervisor (from crates.io):
     ahash - MIT OR Apache-2.0
     aho-corasick - Unlicense OR MIT
     allocator-api2 - MIT OR Apache-2.0
@@ -177,9 +177,9 @@ components:
     zerovec - Unicode-3.0
     zmij - MIT
 
-  Native code those crates compile into the binary:
+  Native code those crates compile into the binaries:
     jemalloc - BSD-2-Clause (compiled in by tikv-jemalloc-sys)
 
 Each crate's license text is part of its published source on crates.io, and so
 is the license of the native code a crate compiles in; the image carries the
-binary alone.
+binaries alone.

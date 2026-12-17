@@ -12,9 +12,12 @@
  *    it (`service_environment::NAME`, whose value its generated file states).
  *    A computed name is allowed only where DYNAMIC says why; `env::vars()` and
  *    `EnvFilter::from_default_env` never are.
- * 2. Provision. An `image` row is set by the service's Dockerfile or exported
- *    by the supervisor. A `launcher` row is the launcher's to pass, and the
- *    launcher is not in this repository.
+ * 2. Provision. An `image` row is set by the service's Dockerfile, or by the
+ *    supervisor in each life's environment (`.env(NAME, …)` in
+ *    packages/rust/supervisor, by the SDK's constant of the name), which every
+ *    Rust image runs its service under (audit-supervision.sh). A `launcher`
+ *    row is the launcher's to pass, and the launcher is not in this
+ *    repository.
  * 3. Exercise. The service's conformance suite names every row that lists it.
  *
  * The table covers every Xynolog service; a row names services from the
@@ -35,7 +38,8 @@ const TABLE = 'protocol/specs/src/service-environment/variables.json';
 const TABLE_SCHEMA = 'protocol/specs/src/service-environment/ServiceEnvironmentVariables.json';
 /** The schema a row's service is one of, and where in it: the Protocol's vocabulary of services. */
 const VOCABULARY = { file: 'protocol/specs/src/service-telemetry/ServiceTelemetryTelemetry.json', pointer: '/properties/spans/items/properties/services/items' };
-const SUPERVISOR = 'shared/supervise.sh';
+/** The supervisor's source: what it sets in each life's environment, the image provides. */
+const SUPERVISOR = 'packages/rust/supervisor/src';
 
 /** Each service the table covers: its crate, its image, and its suite. */
 const SERVICES = [
@@ -183,7 +187,26 @@ for (const file of Object.keys(DYNAMIC)) {
   COMPUTED.lastIndex = 0;
 }
 
-const supervisorExports = [...read(SUPERVISOR).matchAll(/^\s*export ([A-Z_][A-Z0-9_]*)=/gm)].map((m) => m[1]);
+// What the supervisor sets in each life's environment: each `.env(` names an
+// SDK constant, imported from xynolog::service_environment or named by its
+// path, as the reads above are. A name set any other way is one this check
+// cannot read, and it fails.
+const SDK_PATH = 'xynolog::service_environment::';
+const supervisorSets = new Set();
+for (const file of sourceFiles(SUPERVISOR)) {
+  const text = withoutComments(read(file));
+  const imported = new Set(
+    [...text.matchAll(/^use xynolog::service_environment::(?:\{([^}]*)\}|([A-Z_][A-Z0-9_]*));$/gm)].flatMap(([, list, one]) => (one ? [one] : list.split(',').map((s) => s.trim()).filter(Boolean))),
+  );
+  for (const [, argument] of text.matchAll(/\.env\(\s*([^,)]*?)\s*,/g)) {
+    const constant = argument.startsWith(SDK_PATH) ? argument.slice(SDK_PATH.length) : imported.has(argument) ? argument : undefined;
+    const name = constant === undefined ? undefined : SDK_CONSTANTS.get(constant);
+    if (name === undefined) fail(`${file} sets ${argument} in a life's environment, which is no constant ${SDK_CONSTANTS_FILE} states`);
+    else supervisorSets.add(name);
+  }
+  if (/\.envs\(/.test(text)) fail(`${file} sets a life's environment by .envs(); the supervisor sets each variable by the SDK's constant of its name`);
+}
+if (supervisorSets.size === 0) fail(`${SUPERVISOR} sets no variable in a life's environment: the check has lost what it reads`);
 
 for (const service of SERVICES) {
   const sources = crateSources(service.crate);
@@ -213,7 +236,7 @@ for (const service of SERVICES) {
   }
 
   // ── 2. provision ──────────────────────────────────────────────────────────
-  const imageSet = new Set(supervisorExports);
+  const imageSet = new Set(supervisorSets);
   let inEnv = false;
   for (const l of read(service.dockerfile).split('\n')) {
     if (/^ENV\s/.test(l)) inEnv = true;

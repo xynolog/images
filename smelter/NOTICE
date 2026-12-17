@@ -64,7 +64,7 @@ components:
     And the C++ runtime it is built with, GCC's libstdc++, GPL-3.0-or-later
     WITH GCC-exception-3.1, which /opt/pdfium/licenses does not list.
 
-  Rust crates compiled into the smelter binary (from crates.io):
+  Rust crates compiled into the smelter binary and the supervisor (from crates.io):
     adler2 - 0BSD OR MIT OR Apache-2.0
     ahash - MIT OR Apache-2.0
     aho-corasick - Unlicense OR MIT
@@ -237,9 +237,9 @@ components:
     zerovec - Unicode-3.0
     zmij - MIT
 
-  Native code those crates compile into the binary:
+  Native code those crates compile into the binaries:
     jemalloc - BSD-2-Clause (compiled in by tikv-jemalloc-sys)
 
 Each crate's license text is part of its published source on crates.io, and so
 is the license of the native code a crate compiles in; the image carries the
-binary, and PDFium with the license texts of what is built into it.
+binaries, and PDFium with the license texts of what is built into it.

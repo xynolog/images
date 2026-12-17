@@ -76,7 +76,7 @@ RUN addgroup --system --gid 1001 xynolog && \
 COPY --from=builder /opt/venv /opt/venv
 
 COPY LICENSE weaver/NOTICE /home/xynolog/
-COPY shared/supervise.sh /usr/local/bin/supervise.sh
+COPY shared/supervise.sh /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
 
 WORKDIR /kb

@@ -99,7 +99,7 @@ COPY LICENSE worker/NOTICE /home/xynolog/
 # to build it here. Its licence notice goes with it.
 COPY shared/python/inference/tests/catalogue/model-catalogue.json /usr/share/xynolog/model-catalogue.json
 COPY shared/python/inference/tests/catalogue/model-catalogue.LICENSE /usr/share/xynolog/model-catalogue.LICENSE
-COPY shared/supervise.sh /usr/local/bin/supervise.sh
+COPY shared/supervise.sh /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
 
 WORKDIR /kb

@@ -33,7 +33,7 @@ RUN chown xynolog:nodejs /app
 # Supervision runtime — ROOT-TIME on purpose: apk refuses to run and
 # /usr/local/bin refuses writes once USER drops privileges below.
 RUN apk add --no-cache tini
-COPY shared/supervise.sh /usr/local/bin/supervise.sh
+COPY shared/supervise.sh /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
 
 USER xynolog
