@@ -43,9 +43,11 @@ vectors and its searches at once, and the providers' time to connect), are
 held to the Python's by a census (`src/python_census.rs`) that reads them
 from the Python source. It goes when the Python does.
 
-The Qdrant store's live leg is run by hand against a real Qdrant, one run
-with an API key and its JWT access control on. It deletes every collection
-of that Qdrant:
+The Qdrant store's live leg runs against a real Qdrant, one run with an API
+key and its JWT access control on. It deletes every collection of that
+Qdrant. `make test-qdrant-live` runs it against a Qdrant of the run's own, the
+image the launcher runs, and CI's `qdrant-live` job runs that. Against a
+Qdrant of your own:
 
 ```sh
 printf '%s\n' "$key" | cargo run --example qdrant_live -- 127.0.0.1 6333
