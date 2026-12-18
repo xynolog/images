@@ -32,6 +32,7 @@ const TINY_STRUCT: u8 = 0xB0;
 /// The signatures of the structures read as values.
 const NODE: u8 = 0x4E;
 const RELATIONSHIP: u8 = 0x52;
+const PATH: u8 = 0x50;
 
 /// How the size of bytes, a string, a list or a dictionary is written: in a
 /// tiny form's low nibble up to 15 (bytes have none), then after the marker
@@ -100,6 +101,7 @@ pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
                 "a relationship, which only Neo4j answers,".to_owned(),
             ));
         }
+        Value::Path(_) => todo!("a path refused before it is sent"),
     }
     Ok(())
 }
@@ -363,6 +365,7 @@ impl<'a> Unpacker<'a> {
                 start_node_element_id: self.text()?,
                 end_node_element_id: self.text()?,
             })),
+            (PATH, _) => todo!("a path read as it walks"),
             (NODE | RELATIONSHIP, fields) => Err(BoltError::Protocol(format!(
                 "a structure of signature 0x{signature:02X} with {fields} fields, which Bolt 5 does not state"
             ))),

@@ -9,7 +9,7 @@ use proptest::test_runner::Config;
 
 use super::{Unpacker, pack};
 use crate::error::BoltError;
-use crate::value::{Node, Relationship, Value};
+use crate::value::{Node, Path, Relationship, Step, Value};
 
 fn hex(text: &str) -> Vec<u8> {
     text.split_whitespace()
@@ -450,19 +450,294 @@ fn a_relationship_is_read() {
     );
 }
 
+// Paths, from bytes built here: Neo4j's documentation shows a path's
+// structure but no bytes of one.
+
+fn node(id: i64) -> Node {
+    Node {
+        id,
+        labels: vec!["Resource".to_owned()],
+        properties: BTreeMap::from([("n".to_owned(), Value::Integer(id))]),
+        element_id: format!("4:db:{id}"),
+    }
+}
+
+/// The relationship `id`, from `start` to `end`.
+fn relationship(id: i64, start: &Node, end: &Node) -> Relationship {
+    Relationship {
+        id,
+        start_node_id: start.id,
+        end_node_id: end.id,
+        r#type: "REFERENCES".to_owned(),
+        properties: BTreeMap::from([("n".to_owned(), Value::Integer(id))]),
+        element_id: format!("5:db:{id}"),
+        start_node_element_id: start.element_id.clone(),
+        end_node_element_id: end.element_id.clone(),
+    }
+}
+
+fn node_bytes(node: &Node) -> Vec<u8> {
+    structure(
+        0x4E,
+        &[
+            Value::Integer(node.id),
+            Value::List(node.labels.iter().map(|label| string(label)).collect()),
+            Value::Dictionary(node.properties.clone()),
+            string(&node.element_id),
+        ],
+    )
+}
+
+/// UnboundRelationship, `B4 72`: id, type, properties, element_id (Bolt
+/// 5's). Its nodes are left out, for the path's indices to give.
+fn unbound_bytes(relationship: &Relationship) -> Vec<u8> {
+    structure(
+        0x72,
+        &[
+            Value::Integer(relationship.id),
+            string(&relationship.r#type),
+            Value::Dictionary(relationship.properties.clone()),
+            string(&relationship.element_id),
+        ],
+    )
+}
+
+/// A list of a few items, each in bytes already.
+fn listed(items: Vec<Vec<u8>>) -> Vec<u8> {
+    let size = u8::try_from(items.len())
+        .ok()
+        .filter(|size| *size < 16)
+        .expect("a few items");
+    [vec![0x90 | size], items.concat()].concat()
+}
+
+fn indices(indices: &[i64]) -> Vec<u8> {
+    packed(&Value::List(
+        indices.iter().copied().map(Value::Integer).collect(),
+    ))
+}
+
+/// A path's structure, `B_ 50`, of these fields, each in bytes already.
+fn path_of(fields: &[&[u8]]) -> Vec<u8> {
+    let count = u8::try_from(fields.len()).expect("a few fields");
+    [&[0xB0 | count, 0x50][..], &fields.concat()].concat()
+}
+
+/// Path, `B3 50`: nodes, relationships unbound, indices.
+fn path_bytes(nodes: &[Node], relationships: &[Relationship], walk: &[i64]) -> Vec<u8> {
+    path_of(&[
+        &listed(nodes.iter().map(node_bytes).collect()),
+        &listed(relationships.iter().map(unbound_bytes).collect()),
+        &indices(walk),
+    ])
+}
+
+/// `named`'s bytes, refused as not what Bolt states.
+fn refused(named: &str, bytes: &[u8]) {
+    let read = unpacked(bytes);
+    assert!(
+        matches!(read, Err(BoltError::Protocol(_))),
+        "{named}: {read:?}"
+    );
+}
+
+fn step(relationship: &Relationship, node: &Node) -> Step {
+    Step {
+        relationship: relationship.clone(),
+        node: node.clone(),
+    }
+}
+
+/// `a -[10]-> b <-[11]- c` is `[1, 1, -2, 2]`: each relationship's index
+/// from 1, negative when walked against its direction, then the index from 0
+/// of the node it reaches. The first node is where the path starts.
+#[test]
+fn a_path_is_read_in_the_order_it_walks() {
+    let [a, b, c] = [node(1), node(2), node(3)];
+    let ab = relationship(10, &a, &b);
+    let cb = relationship(11, &c, &b);
+    let bytes = path_bytes(
+        &[a.clone(), b.clone(), c.clone()],
+        &[ab.clone(), cb.clone()],
+        &[1, 1, -2, 2],
+    );
+    assert_eq!(
+        unpacked(&bytes).expect("a path"),
+        Value::Path(Path {
+            start: a,
+            steps: vec![step(&ab, &b), step(&cb, &c)],
+        })
+    );
+}
+
+#[test]
+fn a_path_of_no_relationship_is_its_start() {
+    let a = node(1);
+    assert_eq!(
+        unpacked(&path_bytes(std::slice::from_ref(&a), &[], &[])).expect("a path"),
+        Value::Path(Path {
+            start: a,
+            steps: vec![],
+        })
+    );
+}
+
+/// The documentation's nodes and relationships, `(42)-[1000]->(69)`, back
+/// along 1000 to 42, then `<-[1001]-(1)`: 42 is reached twice and 1000
+/// walked twice, the second time against its direction.
+#[test]
+fn a_path_reaches_a_node_and_walks_a_relationship_twice() {
+    let [n42, n69, n1] = [node(42), node(69), node(1)];
+    let r1000 = relationship(1000, &n42, &n69);
+    let r1001 = relationship(1001, &n1, &n42);
+    let bytes = path_bytes(
+        &[n42.clone(), n69.clone(), n1.clone()],
+        &[r1000.clone(), r1001.clone()],
+        &[1, 1, -1, 0, -2, 2],
+    );
+    assert_eq!(
+        unpacked(&bytes).expect("a path"),
+        Value::Path(Path {
+            start: n42.clone(),
+            steps: vec![step(&r1000, &n69), step(&r1000, &n42), step(&r1001, &n1),],
+        })
+    );
+}
+
+/// Indices that walk the path's lists otherwise than Bolt states are
+/// refused, never read as some path they might have meant.
+#[test]
+fn a_path_its_indices_do_not_walk_is_refused() {
+    let [a, b, c] = [node(1), node(2), node(3)];
+    let ab = relationship(10, &a, &b);
+    let bc = relationship(11, &b, &c);
+    let two = [a.clone(), b.clone()];
+    let three = [a.clone(), b.clone(), c.clone()];
+    let one = std::slice::from_ref(&ab);
+    refused("no node", &path_bytes(&[], &[], &[]));
+    refused("[1]: odd in number", &path_bytes(&two, one, &[1]));
+    refused(
+        "[1, 1, -1]: odd in number",
+        &path_bytes(&two, one, &[1, 1, -1]),
+    );
+    refused("[0, 1]: relationship 0", &path_bytes(&two, one, &[0, 1]));
+    refused(
+        "[2, 1]: past the relationships",
+        &path_bytes(&two, one, &[2, 1]),
+    );
+    refused(
+        "[-2, 1]: past the relationships",
+        &path_bytes(&two, one, &[-2, 1]),
+    );
+    refused("the least integer", &path_bytes(&two, one, &[i64::MIN, 1]));
+    refused("[1, 2]: past the nodes", &path_bytes(&two, one, &[1, 2]));
+    refused("[1, -1]: a negative node", &path_bytes(&two, one, &[1, -1]));
+    // The documentation's own indices, `[1, 1, 1, 0, -2, 2]`, do this: 1000
+    // from 42 to 69, then from 69 to 42, both times in its direction.
+    refused(
+        "[1, 1, 1, 0]: a relationship walked in its direction both ways",
+        &path_bytes(&two, one, &[1, 1, 1, 0]),
+    );
+    refused(
+        "[1, 1]: a node never reached",
+        &path_bytes(&three, one, &[1, 1]),
+    );
+    refused(
+        "[1, 1]: a relationship never walked",
+        &path_bytes(&three, &[ab.clone(), bc], &[1, 1]),
+    );
+    refused(
+        "[]: a node and a relationship listed",
+        &path_bytes(&two, one, &[]),
+    );
+}
+
+/// A path's fields are a list of nodes, a list of unbound relationships and a
+/// list of integers, or it is refused.
+#[test]
+fn a_path_of_other_fields_is_refused() {
+    let [a, b] = [node(1), node(2)];
+    let ab = relationship(10, &a, &b);
+    let nodes = listed(vec![node_bytes(&a), node_bytes(&b)]);
+    let relationships = listed(vec![unbound_bytes(&ab)]);
+    let walk = indices(&[1, 1]);
+    let bound = structure(
+        0x52,
+        &[
+            Value::Integer(ab.id),
+            Value::Integer(a.id),
+            Value::Integer(b.id),
+            string(&ab.r#type),
+            Value::Dictionary(ab.properties.clone()),
+            string(&ab.element_id),
+            string(&a.element_id),
+            string(&b.element_id),
+        ],
+    );
+    let not_a_node = listed(vec![node_bytes(&a), packed(&Value::Integer(2))]);
+    refused(
+        "a node that is an integer",
+        &path_of(&[&not_a_node, &relationships, &walk]),
+    );
+    let no_list = packed(&Value::Integer(1));
+    refused(
+        "nodes that are no list",
+        &path_of(&[&no_list, &relationships, &walk]),
+    );
+    let bound = listed(vec![bound]);
+    refused(
+        "a relationship bound to its nodes",
+        &path_of(&[&nodes, &bound, &walk]),
+    );
+    let not_a_structure = listed(vec![packed(&string("r"))]);
+    refused(
+        "a relationship that is a string",
+        &path_of(&[&nodes, &not_a_structure, &walk]),
+    );
+    refused(
+        "relationships that are no list",
+        &path_of(&[&nodes, &no_list, &walk]),
+    );
+    let not_an_integer = packed(&Value::List(vec![Value::Integer(1), string("1")]));
+    refused(
+        "an index that is a string",
+        &path_of(&[&nodes, &relationships, &not_an_integer]),
+    );
+}
+
+/// Path has 3 fields and UnboundRelationship 4 in Bolt 5; Bolt 4's
+/// UnboundRelationship had no element_id.
+#[test]
+fn a_path_or_its_relationship_of_other_field_counts_is_refused() {
+    let [a, b] = [node(1), node(2)];
+    let ab = relationship(10, &a, &b);
+    let nodes = listed(vec![node_bytes(&a), node_bytes(&b)]);
+    let relationships = listed(vec![unbound_bytes(&ab)]);
+    let walk = indices(&[1, 1]);
+    let bolt_4s = listed(vec![structure(
+        0x72,
+        &[
+            Value::Integer(ab.id),
+            string(&ab.r#type),
+            Value::Dictionary(ab.properties.clone()),
+        ],
+    )]);
+    refused("a path of 2 fields", &path_of(&[&nodes, &relationships]));
+    refused(
+        "a path of 4 fields",
+        &path_of(&[&nodes, &relationships, &walk, &indices(&[])]),
+    );
+    refused(
+        "an unbound relationship of Bolt 4's 3 fields",
+        &path_of(&[&nodes, &bolt_4s, &walk]),
+    );
+}
+
 #[test]
 fn a_structure_not_read_is_refused_by_its_signature() {
-    // Date (`D`), Path (`P`), UnboundRelationship (`r`), Point2D (`X`).
+    // Date (`D`), UnboundRelationship (`r`) outside a path, Point2D (`X`).
     for (signature, fields) in [
         (0x44, vec![Value::Integer(0)]),
-        (
-            0x50,
-            vec![
-                Value::List(vec![]),
-                Value::List(vec![]),
-                Value::List(vec![]),
-            ],
-        ),
         (
             0x72,
             vec![
@@ -498,18 +773,29 @@ fn a_node_of_bolt_4s_shape_is_refused() {
 }
 
 #[test]
-fn a_node_or_a_relationship_is_never_sent() {
-    let node = Value::Node(Node {
-        id: 1,
-        labels: vec![],
-        properties: BTreeMap::new(),
-        element_id: "4:db:1".to_owned(),
-    });
-    let mut out = Vec::new();
-    assert!(matches!(
-        pack(&Value::List(vec![node]), &mut out),
-        Err(BoltError::Unsendable(_))
-    ));
+fn what_only_neo4j_answers_is_never_sent() {
+    let [a, b] = [node(1), node(2)];
+    let ab = relationship(10, &a, &b);
+    for answered in [
+        Value::Node(a.clone()),
+        Value::Relationship(ab.clone()),
+        Value::Path(Path {
+            start: a,
+            steps: vec![Step {
+                relationship: ab,
+                node: b,
+            }],
+        }),
+    ] {
+        let mut out = Vec::new();
+        assert!(
+            matches!(
+                pack(&Value::List(vec![answered.clone()]), &mut out),
+                Err(BoltError::Unsendable(_))
+            ),
+            "{answered:?}"
+        );
+    }
 }
 
 #[test]
