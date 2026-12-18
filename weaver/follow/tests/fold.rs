@@ -3,7 +3,9 @@
 
 use serde_json::{Map, Value, json};
 use xynolog::read_as;
-use xynolog::types::{Annotation, AnnotationId, ResourceId, StoredEventResponse};
+use xynolog::types::{
+    Annotation, AnnotationId, ResourceDescriptor, ResourceId, StoredEventResponse,
+};
 use xynolog_weaver_follow::fold::{Become, Fold, Refused, Tagged, Unfolded, Write, fold};
 
 const RECORDED: &str = "2021-06-07T08:09:10.000Z";
@@ -185,6 +187,26 @@ fn an_entity_tag_of_a_resource_the_graph_does_not_hold_changes_nothing() {
         );
         assert_eq!(tagged.given(None), Become::AsItIs, "{event_type}");
     }
+}
+
+#[test]
+fn a_tag_the_resource_holds_already_added_or_one_it_does_not_hold_removed_changes_nothing() {
+    let tagged_person: ResourceDescriptor = read_as(json!({
+        "@context": "https://schema.org/",
+        "@id": "res-1",
+        "name": "Name of res-1",
+        "entityTypes": ["Person"],
+        "representations": [{"mediaType": "text/markdown"}],
+    }))
+    .expect("res-1 is a resource");
+    assert_eq!(
+        Tagged::Added("Person".to_owned()).given(Some(&tagged_person)),
+        Become::AsItIs
+    );
+    assert_eq!(
+        Tagged::Removed("Place".to_owned()).given(Some(&tagged_person)),
+        Become::AsItIs
+    );
 }
 
 #[test]
