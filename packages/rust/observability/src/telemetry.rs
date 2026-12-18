@@ -153,7 +153,9 @@ fn configure(service: &str, version: &str, kb: Option<&str>) -> Result<Option<Te
 /// The `service.name` exported: what `OTEL_SERVICE_NAME` states, or
 /// `service`'s name in the telemetry table where it is unset or empty.
 fn service_name(stated: Option<String>, service: &str) -> String {
-    stated.unwrap_or_else(|| service_telemetry_telemetry_resource_service_name(service))
+    stated
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| service_telemetry_telemetry_resource_service_name(service))
 }
 
 /// What every span and metric is exported under: the service's name, its
