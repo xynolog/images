@@ -100,6 +100,15 @@ pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
                 "a relationship, which only Neo4j answers,".to_owned(),
             ));
         }
+        Value::Date(_)
+        | Value::Time(_)
+        | Value::LocalTime(_)
+        | Value::DateTime(_)
+        | Value::DateTimeZoneId(_)
+        | Value::LocalDateTime(_)
+        | Value::Duration(_)
+        | Value::Point2D(_)
+        | Value::Point3D(_) => todo!("temporal and spatial values are written"),
     }
     Ok(())
 }
