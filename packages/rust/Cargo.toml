@@ -36,6 +36,7 @@ members = [
 xynolog = "=0.8.4-dev.20261218035847.g3db9150"
 xynolog-archivist-record = { path = "../../archivist/record" }
 xynolog-archivist-staging = { path = "../../archivist/staging" }
+xynolog-bolt = { path = "bolt" }
 xynolog-dispatcher-handlers = { path = "../../dispatcher/handlers" }
 xynolog-dispatcher-jetstream = { path = "../../dispatcher/jetstream" }
 xynolog-core = { path = "core" }

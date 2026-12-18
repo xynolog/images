@@ -6,6 +6,8 @@
 use serde_json::{Value, json};
 use xynolog::read_as;
 use xynolog::types::{GraphConfig, ResourceDescriptor};
+#[cfg(feature = "neo4j")]
+use xynolog_graph::store::GraphError;
 use xynolog_graph::store::{GraphDatabase, GraphReader, ResourceQuery};
 use xynolog_graph_drivers::factory::{
     FactoryError, GraphStoreDriver, create_graph_database, create_graph_reader,
@@ -52,7 +54,7 @@ fn refused<T>(made: Result<T, FactoryError>) -> String {
 
 #[tokio::test]
 async fn the_kind_memory_makes_a_store_in_memory_that_holds_what_it_is_handed() {
-    let Ok(store @ GraphStoreDriver::Memory(_)) = create_graph_database(&memory()) else {
+    let Ok(store @ GraphStoreDriver::Memory(_)) = create_graph_database(&memory(), None) else {
         panic!("the kind memory made no store in memory");
     };
     store.connect().await.expect("connected");
@@ -63,30 +65,92 @@ async fn the_kind_memory_makes_a_store_in_memory_that_holds_what_it_is_handed() 
 
 #[tokio::test]
 async fn the_kind_memory_makes_a_reader_of_a_graph_of_its_own_that_nothing_writes_to() {
-    let store = create_graph_database(&memory()).expect("a store in memory");
+    let store = create_graph_database(&memory(), None).expect("a store in memory");
     store.connect().await.expect("connected");
     let stored = store.create_resource(&resource()).await.expect("stored");
-    let reader = create_graph_reader(&memory()).expect("a reader in memory");
+    let reader = create_graph_reader(&memory(), None).expect("a reader in memory");
     reader.connect().await.expect("connected");
     assert_eq!(reader.get_resource(&stored.id).await.expect("read"), None);
     let listing = reader.list_resources(&everything()).await.expect("listed");
     assert_eq!((listing.resources.len(), listing.total), (0, 0));
 }
 
-#[test]
-fn a_neo4j_graph_is_refused_by_the_feature_this_build_was_made_without() {
-    let neo4j = config(json!({
+fn neo4j(uri: &str) -> GraphConfig {
+    config(json!({
         "type": "neo4j",
-        "uri": "bolt://neo4j:7687",
+        "uri": uri,
         "username": "neo4j",
         "passwordEnv": "NEO4J_PASSWORD",
         "database": "neo4j",
-    }));
+    }))
+}
+
+#[cfg(not(feature = "neo4j"))]
+#[test]
+fn a_neo4j_graph_is_refused_by_the_feature_this_build_was_made_without() {
+    let neo4j = neo4j("bolt://neo4j:7687");
     for said in [
-        refused(create_graph_database(&neo4j)),
-        refused(create_graph_reader(&neo4j)),
+        refused(create_graph_database(&neo4j, Some("secret"))),
+        refused(create_graph_reader(&neo4j, Some("secret"))),
     ] {
         assert!(said.contains("`neo4j`"), "{said}");
+    }
+}
+
+/// Nothing listens on port 1 of the loopback, so a connection to it is
+/// refused at once.
+#[cfg(feature = "neo4j")]
+const NOTHING_THERE: [&str; 2] = ["bolt://127.0.0.1:1", "http://127.0.0.1:1"];
+
+#[cfg(feature = "neo4j")]
+#[tokio::test]
+async fn a_neo4j_graph_is_made_without_dialling_and_reached_when_it_is_connected() {
+    // reqwest's TLS takes the process's provider, which a binary installs.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    for uri in NOTHING_THERE {
+        let Ok(store @ GraphStoreDriver::Neo4j(_)) =
+            create_graph_database(&neo4j(uri), Some("secret"))
+        else {
+            panic!("{uri}: the kind neo4j made no Neo4j store");
+        };
+        let reader = create_graph_reader(&neo4j(uri), Some("secret")).expect("a Neo4j reader");
+        for unreached in [store.connect().await, reader.connect().await] {
+            let Err(GraphError::Unreached(said)) = unreached else {
+                panic!("{uri}: connecting to nothing answered {unreached:?}");
+            };
+            assert!(!said.is_empty(), "{uri}");
+        }
+    }
+}
+
+#[cfg(feature = "neo4j")]
+#[test]
+fn a_neo4j_graph_without_a_password_is_refused() {
+    let neo4j = neo4j("bolt://neo4j:7687");
+    for password in [None, Some("")] {
+        for said in [
+            refused(create_graph_database(&neo4j, password)),
+            refused(create_graph_reader(&neo4j, password)),
+        ] {
+            assert_eq!(said, "a password is required for the neo4j store");
+        }
+    }
+}
+
+#[cfg(feature = "neo4j")]
+#[test]
+fn a_neo4j_uri_that_holds_a_password_is_refused_naming_it() {
+    let neo4j = neo4j("bolt://neo4j:secret@neo4j:7687");
+    for said in [
+        refused(create_graph_database(&neo4j, Some("secret"))),
+        refused(create_graph_reader(&neo4j, Some("secret"))),
+    ] {
+        assert!(
+            said.starts_with(
+                "neo4j uri bolt://neo4j:secret@neo4j:7687: it holds a user or a password"
+            ),
+            "{said}"
+        );
     }
 }
 
@@ -94,8 +158,8 @@ fn a_neo4j_graph_is_refused_by_the_feature_this_build_was_made_without() {
 fn a_janusgraph_graph_is_refused_by_the_feature_this_build_was_made_without() {
     let janusgraph = config(json!({"type": "janusgraph", "host": "janusgraph", "port": 8182}));
     for said in [
-        refused(create_graph_database(&janusgraph)),
-        refused(create_graph_reader(&janusgraph)),
+        refused(create_graph_database(&janusgraph, None)),
+        refused(create_graph_reader(&janusgraph, None)),
     ] {
         assert!(said.contains("`janusgraph`"), "{said}");
     }

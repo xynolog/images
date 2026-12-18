@@ -53,14 +53,15 @@
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
 #     workspace, xynolog-weaver alone may link it. The Weaver's binary is not
-#     in the workspace yet, so today nothing does. With none of its stores'
-#     features it links no HTTP crate and no Bolt client: the store in
-#     memory reaches nothing.
+#     in the workspace yet, so today nothing does. Its Neo4j store reaches
+#     reqwest and xynolog-bolt through the `neo4j` feature, which its default
+#     features name, so with those it does: proof the next check sees them.
+#     With none of its stores' features it links no HTTP crate and no Bolt
+#     client: the store in memory reaches nothing.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
-#     may link it, for its Neo4j store; until that store is built nothing
-#     does.
+#     links it, for its Neo4j store.
 #   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
 #     workspace links it. A service that did would read what the supervisor
 #     reads (SUPERVISE_PROBE), which no row of the service environment table
@@ -152,6 +153,12 @@ if [[ -n "$linkers" && "$linkers" != "xynolog-weaver" ]]; then
   sed 's/^/    /' <<<"$linkers" >&2
   status=1
 fi
+for reached in reqwest xynolog-bolt; do
+  if [[ -z "$(linked xynolog-graph-drivers "$reached")" ]]; then
+    echo "xynolog-graph-drivers no longer reaches $reached: the check below can no longer see it" >&2
+    status=1
+  fi
+done
 slim="$(linked xynolog-graph-drivers 'reqwest|hyper|h2|xynolog-bolt' --no-default-features)"
 if [[ -n "$slim" ]]; then
   echo "xynolog-graph-drivers links an HTTP crate or the Bolt client with none of its stores' features:" >&2
