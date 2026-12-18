@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 use xynolog::types::{
     EmbeddingConfig, SmelterChunking, SmelterHealthIndexStamp, SmelterHealthIndexStampEmbedding,
 };
-use xynolog_observability::logging;
 use xynolog_vectors::store::{StoreError, VectorStore};
 
 /// The stamp of an index made by `embedding` and cut by `chunking`: which
@@ -69,12 +68,12 @@ pub async fn hold_to<S: VectorStore>(
         return Ok(false);
     }
     if stated.is_none() && index.count().await? == 0 {
-        logging::info(
+        xynolog_logging::info(
             "The vector index is new: it states what makes it",
             json!({"stamp": stamp}),
         );
     } else {
-        logging::warn(
+        xynolog_logging::warn(
             "The vector index was not made as this Smelter makes one: it is made again, and every resource indexed again",
             json!({"stated": stated, "stamp": stamp}),
         );

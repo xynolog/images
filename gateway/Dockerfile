@@ -74,6 +74,8 @@ COPY packages/rust/http-service/Cargo.toml packages/rust/http-service/
 COPY packages/rust/http-service/src packages/rust/http-service/src
 COPY packages/rust/inference/Cargo.toml packages/rust/inference/
 COPY packages/rust/inference/src packages/rust/inference/src
+COPY packages/rust/logging/Cargo.toml packages/rust/logging/
+COPY packages/rust/logging/src packages/rust/logging/src
 COPY packages/rust/observability/Cargo.toml packages/rust/observability/
 COPY packages/rust/observability/src packages/rust/observability/src
 COPY packages/rust/service/Cargo.toml packages/rust/service/

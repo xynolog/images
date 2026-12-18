@@ -324,9 +324,9 @@ pub fn sample_lag() {
                 let round = |ms: f64| (ms * 10.0).round() / 10.0;
                 let fields = serde_json::json!({ "component": "event-loop-monitor", "meanMs": round(mean), "p99Ms": round(p99), "maxMs": round(max) });
                 if p99 > 100.0 {
-                    crate::logging::warn("event-loop delay", fields);
+                    xynolog_logging::warn("event-loop delay", fields);
                 } else {
-                    crate::logging::info("event-loop delay", fields);
+                    xynolog_logging::info("event-loop delay", fields);
                 }
             }
         }

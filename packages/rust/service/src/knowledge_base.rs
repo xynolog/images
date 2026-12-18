@@ -31,7 +31,6 @@ use xynolog::service_texts::{
     service_telemetry_messages_logged_confirmed_fields_domain,
 };
 use xynolog::types::BrowseKbRequest;
-use xynolog_observability::logging;
 
 /// What the stream a service confirms its knowledge base on names: the
 /// answer's replies, and nothing the service answers.
@@ -129,7 +128,7 @@ pub fn log_confirmed(domain: &str, did: &str) {
         .iter()
         .find(|row| row.name == "confirmed")
         .expect("the table of what a service logs has a confirmed row");
-    logging::log(
+    xynolog_logging::log(
         confirmed.level,
         &confirmed.message,
         json!({

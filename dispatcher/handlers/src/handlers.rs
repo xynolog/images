@@ -28,7 +28,6 @@ use xynolog::types::{
     JobStatusResponseStatus, JobStatusResult, JobStoredProgress, JobStoredResult, MarkJobResult,
     YieldJobResult,
 };
-use xynolog_observability::logging;
 
 /// The channels the dispatcher subscribes to and answers. Each is named, here
 /// and in `handle`, by its type, which exists only for a channel the bus
@@ -110,7 +109,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             JobCancel::NAME => self.signal(payload, channel, |c| self.cancel(c)).await,
             JobStatusRequested::NAME => self.status(payload, correlation_id).await,
             other => {
-                logging::warn(
+                xynolog_logging::warn(
                     "A frame on a channel the dispatcher does not answer",
                     fields(json!({ "channel": other })),
                 );
@@ -128,7 +127,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     ) -> Vec<Reply> {
         match serde_json::from_value::<C>(payload) {
             Ok(command) => act(command).await,
-            Err(error) => logging::warn(
+            Err(error) => xynolog_logging::warn(
                 "A command that does not decode",
                 fields(json!({ "channel": channel, "error": error.to_string() })),
             ),
@@ -138,7 +137,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
 
     async fn create(&self, payload: Value, correlation_id: Option<String>) -> Vec<Reply> {
         let refused = |refusal: Refusal| {
-            logging::error(
+            xynolog_logging::error(
                 "job:create failed",
                 fields(json!({ "correlationId": correlation_id, "error": refusal.message })),
             );
@@ -157,7 +156,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         if let Err(error) = self.queue.create_job(job).await {
             return refused(Refusal::new(error.0));
         }
-        logging::info(
+        xynolog_logging::info(
             "Job created via bus",
             fields(
                 json!({ "jobId": id, "jobType": job_type.as_str(), "correlationId": correlation_id }),
@@ -237,7 +236,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     async fn complete(&self, command: JobCompleteCommand) {
         let (job_id, completed_as, result) = concluded(command);
         let unsynced = |error: QueueError| {
-            logging::error(
+            xynolog_logging::error(
                 "Failed to sync job completion to queue",
                 fields(json!({ "jobId": job_id, "error": error.0 })),
             );
@@ -246,7 +245,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         // job's is not that job's completion, and the job stays running.
         match self.queue.get_job(&job_id).await {
             Ok(Some(Job::JobRunning(job))) if job.metadata.r#type.as_str() != completed_as => {
-                return logging::warn(
+                return xynolog_logging::warn(
                     "job:complete of another verb than the job's",
                     fields(json!({
                         "jobId": job_id,
@@ -260,7 +259,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         }
         match self.queue.complete_job(&job_id, result).await {
             Ok(true) => {}
-            Ok(false) => logging::warn(
+            Ok(false) => xynolog_logging::warn(
                 "job:complete for a job not in running",
                 fields(json!({ "jobId": job_id })),
             ),
@@ -284,17 +283,17 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             .await
         {
             Ok(Some(FailOutcome::Retried)) => {
-                logging::info(
+                xynolog_logging::info(
                     "Job re-queued for retry",
                     fields(json!({ "jobId": command.job_id })),
                 );
             }
             Ok(Some(FailOutcome::Failed)) => {}
-            Ok(None) => logging::warn(
+            Ok(None) => xynolog_logging::warn(
                 "job:fail for a job not in running",
                 fields(json!({ "jobId": command.job_id })),
             ),
-            Err(error) => logging::error(
+            Err(error) => xynolog_logging::error(
                 "Failed to sync job failure to queue",
                 fields(json!({ "jobId": command.job_id, "error": error.0 })),
             ),
@@ -310,7 +309,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             .record_progress(&command.job_id, JobStoredProgress::JobProgress(progress))
             .await
         {
-            logging::error(
+            xynolog_logging::error(
                 "Failed to record job progress",
                 fields(json!({ "jobId": command.job_id, "error": error.0 })),
             );
@@ -327,7 +326,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             .checkpoint_units(&command.job_id, checkpoint)
             .await
         {
-            logging::error(
+            xynolog_logging::error(
                 "Failed to checkpoint job units",
                 fields(json!({ "jobId": command.job_id, "error": error.0 })),
             );
@@ -336,11 +335,11 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
 
     async fn cancel(&self, command: JobCancelCommand) {
         match self.queue.cancel_job(&command.job_id).await {
-            Ok(_) => logging::info(
+            Ok(_) => xynolog_logging::info(
                 "Job cancelled by its worker",
                 fields(json!({ "jobId": command.job_id })),
             ),
-            Err(error) => logging::error(
+            Err(error) => xynolog_logging::error(
                 "Failed to cancel job",
                 fields(json!({ "jobId": command.job_id, "error": error.0 })),
             ),
@@ -377,7 +376,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         };
         let cancelled = self.cancel_one(&request.job_id).await;
         if let Err(message) = &cancelled {
-            logging::error(
+            xynolog_logging::error(
                 "Failed to cancel the job a request named",
                 fields(json!({ "jobId": request.job_id.as_str(), "error": message })),
             );
@@ -391,7 +390,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         let cancelled = match self.queue.get_job(id).await.map_err(|e| e.0)? {
             Some(Job::JobPending(_)) => self.queue.cancel_job(id).await.map_err(|e| e.0)?,
             Some(Job::JobRunning(_)) => {
-                logging::info(
+                xynolog_logging::info(
                     "Cancel of running job delegated to its worker",
                     fields(json!({ "jobId": id.as_str() })),
                 );
@@ -399,7 +398,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             }
             Some(_) | None => false,
         };
-        logging::info(
+        xynolog_logging::info(
             "Cancel requested",
             fields(json!({ "jobId": id.as_str(), "cancelled": cancelled })),
         );

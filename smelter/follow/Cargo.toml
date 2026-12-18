@@ -18,6 +18,7 @@ tokio-util.workspace = true
 # A resource's text is read in whichever charset its content type states, of
 # every one a reader of the Encoding Standard decodes, not UTF-8 alone.
 xynolog = { workspace = true, features = ["charsets"] }
+xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
 xynolog-smelter-extraction.workspace = true

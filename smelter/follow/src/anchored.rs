@@ -55,7 +55,6 @@ use xynolog::types::{
     AnchoredTextStamp, AnchoredTextWrite, ExtractedText, ExtractedTextKind, ExtractionDeclined,
     ExtractionDeclinedKind, ExtractionOutcome, PdfTextItem, ResourceId,
 };
-use xynolog_observability::logging;
 use xynolog_service::archivist::Authorizes;
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_extraction::ocr_engine::OcrEngine;
@@ -250,7 +249,7 @@ impl fmt::Display for Unmade {
             Unmade::Client(failed) => write!(
                 f,
                 "no client was made to ask the Archivist: {}",
-                logging::chain(failed)
+                xynolog_logging::chain(failed)
             ),
         }
     }
@@ -346,7 +345,7 @@ impl<A: Authorizes> AnchoredTextStore<A> {
         request.send().await.map_err(|failure| {
             StoreFailed(format!(
                 "the Archivist did not answer {method} {path}: {}",
-                logging::chain(&failure)
+                xynolog_logging::chain(&failure)
             ))
         })
     }
@@ -389,7 +388,7 @@ impl<A: Authorizes> AnchoredTexts for AnchoredTextStore<A> {
             utf8_percent_encode(key, NON_ALPHANUMERIC)
         );
         let unread = |error: String| {
-            logging::warn(
+            xynolog_logging::warn(
                 UNREAD,
                 json!({"resourceId": resource_id.as_str(), "contentChecksum": key, "error": error}),
             );
@@ -485,7 +484,7 @@ impl<A: Authorizes> AnchoredTexts for AnchoredTextStore<A> {
         let body = answer
             .bytes()
             .await
-            .map_err(|failure| unlisted(logging::chain(&failure)))?;
+            .map_err(|failure| unlisted(xynolog_logging::chain(&failure)))?;
         let value: Value =
             serde_json::from_slice(&body).map_err(|failure| unlisted(failure.to_string()))?;
         let listed: AnchoredTextEntries = read_as(value).map_err(unlisted)?;

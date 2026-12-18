@@ -7,6 +7,11 @@
 #     async-nats only through its `nats` feature, which a crate must ask for,
 #     so with that feature it does: the one way in, and proof the check sees it.
 #     scripts/check-broker-boundary.mjs holds the source side.
+#   - xynolog-logging, the services' log lines, links no network crate: no
+#     HTTP crate, no NATS crate and no OTLP exporter, so a crate that may
+#     link none of those logs through it. xynolog-observability exports over
+#     OTLP, and so reaches opentelemetry-otlp: proof the check sees what the
+#     logger must not link.
 #   - xynolog-archivist-record reaches no network and runs no git: it links no
 #     HTTP, git or NATS crate.
 #   - The Smelter's drivers each link only what they drive:
@@ -90,6 +95,12 @@ done
 reached="$(linked xynolog-core 'async-nats' --features nats)"
 if [[ -z "$reached" ]]; then
   echo "xynolog-core's nats feature no longer reaches async-nats: the check above can no longer see the broker" >&2
+  status=1
+fi
+refuse xynolog-logging 'reqwest|hyper|h2|async-nats|opentelemetry-otlp'
+reached="$(linked xynolog-observability 'opentelemetry-otlp')"
+if [[ -z "$reached" ]]; then
+  echo "xynolog-observability no longer reaches opentelemetry-otlp: the row that refuses it to xynolog-logging can no longer see it" >&2
   status=1
 fi
 refuse xynolog-archivist-record 'reqwest|hyper|axum|git2|gix|xynolog-http-[a-z]+|async-nats'

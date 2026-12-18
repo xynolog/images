@@ -18,7 +18,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use xynolog_observability::logging;
 
 const TABLE: &str = "streams_held";
 
@@ -143,7 +142,7 @@ impl StreamLease {
                     }
                 };
                 if let Err(error) = outcome {
-                    logging::warn(
+                    xynolog_logging::warn(
                         "[streams LEASE-UNWRITTEN] the table did not take a stream's lease",
                         json!({ "component": "streams", "streamId": key, "error": error }),
                     );

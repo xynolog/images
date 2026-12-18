@@ -20,6 +20,7 @@ xynolog-core.workspace = true
 xynolog-dispatcher-handlers.workspace = true
 xynolog-dispatcher-jetstream.workspace = true
 xynolog-http-transport.workspace = true
+xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
 xynolog-telemetry.workspace = true
