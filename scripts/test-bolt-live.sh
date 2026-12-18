@@ -111,7 +111,7 @@ EXT
       -keyout bolt/private.key -out /tmp/bolt.csr
     openssl x509 -req -in /tmp/bolt.csr -CA authority/ca.crt -CAkey authority/ca.key \
       -set_serial 2 -days 1 -extfile /tmp/bolt.ext -out bolt/public.crt
-    chmod -R a+rX /certificates' \
+    chmod -R a+rX authority bolt' \
   bash "$neo4j"
 
 # The launcher's memory for its Neo4j, and its environment: NEO4J_AUTH
