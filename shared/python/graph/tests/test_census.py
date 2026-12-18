@@ -35,9 +35,7 @@ SURFACE = {
         "EntityTypeCount",
         "GraphConnection",
         "GraphDatabase",
-        "GraphPath",
         "GraphReader",
-        "GraphStats",
         "ResourceChange",
         "ResourceListing",
         "ResourceQuery",
@@ -195,7 +193,7 @@ def test_a_public_name_is_imported_from_its_module_and_not_from_the_packages_roo
 
 def test_a_store_has_the_members_of_a_graph_database_and_no_others() -> None:
     members = public(GraphDatabase)
-    assert len(members) == 20
+    assert len(members) == 17
     # Making a store dials nothing: each reaches its database when it is connected.
     assert public(MemoryGraphDatabase()) == members
     assert public(Neo4jGraphDatabase(uri="bolt://127.0.0.1:1", username="u", password="p", database="d")) == members

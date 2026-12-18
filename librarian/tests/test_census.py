@@ -316,7 +316,6 @@ def test_it_reads_only() -> None:
         "create_annotation",
         "update_annotation",
         "delete_annotation",
-        "resolve_reference",
         "clear_database",
     )
     for writing in writes:

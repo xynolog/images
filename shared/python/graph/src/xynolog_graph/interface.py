@@ -29,9 +29,7 @@ __all__ = [
     "EntityTypeCount",
     "GraphConnection",
     "GraphDatabase",
-    "GraphPath",
     "GraphReader",
-    "GraphStats",
     "ResourceChange",
     "ResourceListing",
     "ResourceQuery",
@@ -101,37 +99,11 @@ class GraphConnection:
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
-class GraphPath:
-    """A way from one resource to another along links: each resource on it, and the annotation that links each to the next."""
-
-    resources: list[ResourceDescriptor]
-    annotations: list[Annotation]
-
-
-@final
-@dataclass(frozen=True, slots=True, kw_only=True)
 class EntityTypeCount:
     """How many resources have an entity type."""
 
     type: str
     count: int
-
-
-@final
-@dataclass(frozen=True, slots=True, kw_only=True)
-class GraphStats:
-    """What the graph holds, counted."""
-
-    resource_count: int
-    annotation_count: int
-    highlight_count: int
-    reference_count: int
-    entity_reference_count: int
-    """The references that state an entity type."""
-    entity_types: dict[str, int]
-    """How many resources have each entity type."""
-    content_types: dict[str, int]
-    """How many resources have each media type."""
 
 
 class GraphReader(Protocol):
@@ -231,24 +203,6 @@ class GraphDatabase(GraphReader, Protocol):
         ...
 
     async def delete_annotation(self, annotation_id: AnnotationId) -> None: ...
-
-    async def resolve_reference(self, annotation_id: AnnotationId, source: ResourceId) -> Annotation:
-        """Link a reference to `source`: its link replaced, and its entity tags kept. Raises for an annotation the graph does not hold."""
-        ...
-
-    # ── What is linked to what ─────────────────────────────────────────
-
-    async def find_path(self, from_resource_id: ResourceId, to_resource_id: ResourceId, max_depth: int) -> list[GraphPath]:
-        """The shortest way from one resource to another along links, or nothing.
-
-        A link is followed forwards only. `max_depth` counts the resources on
-        the path, both ends included.
-        """
-        ...
-
-    # ── What the graph holds, counted ──────────────────────────────────
-
-    async def get_stats(self) -> GraphStats: ...
 
     # ── Everything ─────────────────────────────────────────────────────
 

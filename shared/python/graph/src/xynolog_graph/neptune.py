@@ -37,14 +37,10 @@ It does what its source does, and that is not everywhere what
   the value held: by Amazon's documentation Neptune then holds both, and a
   read takes the first;
 - the annotations that link to a resource are asked for by a property,
-  `resolvedResourceId`, that nothing writes: none is found, and every
-  annotation is counted a highlight and none a reference;
+  `resolvedResourceId`, that nothing writes: none is found;
 - annotations are answered in the order the server gives them, and a
   connection holds every annotation that has a link, whatever its
   motivation;
-- a path is looked for along `REFERENCES` edges alone, in both directions,
-  to a number of steps and not of resources: up to ten are answered, and no
-  annotation with them;
 - entity types are counted in no order.
 """
 
@@ -53,10 +49,10 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Final, final, override
 
-from pydantic import BaseModel, JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types, target_source
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import json_value, written
+from xynolog.model import json_value
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
 from xynolog_graph._gremlin import GremlinClient, answered, gremlin_client
@@ -67,15 +63,12 @@ from xynolog_graph.codec import (
     encode_annotation,
     encode_resource,
     intended_graph_annotation,
-    resolved_body,
     updated_annotation,
 )
 from xynolog_graph.interface import (
     EntityTypeCount,
     GraphConnection,
     GraphDatabase,
-    GraphPath,
-    GraphStats,
     ResourceChange,
     ResourceListing,
     ResourceQuery,
@@ -88,18 +81,8 @@ _open_client: Final = gremlin_client("neptune")
 type _Vertex = dict[str, list[JsonValue]]
 """A vertex's properties as `valueMap()` answers them: each a list of its values."""
 
-
-class _Path(BaseModel, frozen=True, from_attributes=True):
-    """A path as the client hands one back: an object whose `objects` are what the traversal met on its way, in order."""
-
-    objects: list[_Vertex]
-
-
 _VERTICES: Final = TypeAdapter[list[_Vertex]](list[_Vertex])
 _NAMES: Final = TypeAdapter[list[str]](list[str])
-_COUNTS: Final = TypeAdapter[list[int]](list[int])
-_GROUPS: Final = TypeAdapter[list[dict[str, int]]](list[dict[str, int]])
-_PATHS: Final = TypeAdapter[list[_Path]](list[_Path])
 
 # A resource and an annotation, each by its id, however a traversal goes on from it.
 _RESOURCE: Final = "g.V().hasLabel('Resource').has('id', rid)"
@@ -201,11 +184,6 @@ class NeptuneGraphDatabase(GraphDatabase):
     async def _vertices(self, script: str, **bindings: object) -> list[_Vertex]:
         """A traversal that ends in `valueMap()`: the properties of each vertex it reaches."""
         return _VERTICES.validate_python(await self._ask(script, **bindings))
-
-    async def _count(self, script: str) -> int:
-        """A traversal that ends in `count()`: the one number it answers."""
-        (counted,) = _COUNTS.validate_python(await self._ask(script))
-        return counted
 
     # ── Resources ──────────────────────────────────────────────────────
 
@@ -319,14 +297,6 @@ class NeptuneGraphDatabase(GraphDatabase):
     async def delete_annotation(self, annotation_id: AnnotationId) -> None:
         await self._ask(_ANNOTATION + ".drop()", aid=annotation_id)
 
-    @override
-    async def resolve_reference(self, annotation_id: AnnotationId, source: ResourceId) -> Annotation:
-        current = await self.get_annotation(annotation_id)
-        if current is None:
-            raise LookupError("Annotation not found")
-        body: list[JsonValue] = [written(item) for item in resolved_body(current, source)]
-        return await self.update_annotation(annotation_id, {"body": body})
-
     # ── What is linked to what ─────────────────────────────────────────
 
     @override
@@ -367,20 +337,6 @@ class NeptuneGraphDatabase(GraphDatabase):
             for linked, annotations in links.items()
         ]
 
-    @override
-    async def find_path(self, from_resource_id: ResourceId, to_resource_id: ResourceId, max_depth: int) -> list[GraphPath]:
-        paths = _PATHS.validate_python(
-            await self._ask(
-                _RESOURCE + ".repeat(__.both('REFERENCES').simplePath()).times(depth).emit().has('id', goal)"
-                ".path().by(__.valueMap()).limit(10)",
-                rid=from_resource_id,
-                goal=to_resource_id,
-                depth=max_depth,
-            )
-        )
-        # Every second vertex on the way is taken for a resource. The annotations between them are not answered.
-        return [GraphPath(resources=[_resource(vertex) for vertex in path.objects[::2]], annotations=[]) for path in paths]
-
     # ── What the graph holds, counted ──────────────────────────────────
 
     @override
@@ -391,20 +347,6 @@ class NeptuneGraphDatabase(GraphDatabase):
             for entity_type in _NAMES.validate_python(json_value(held)):
                 counts[entity_type] = counts.get(entity_type, 0) + 1
         return [EntityTypeCount(type=entity_type, count=count) for entity_type, count in counts.items()]
-
-    @override
-    async def get_stats(self) -> GraphStats:
-        annotations = "g.V().hasLabel('Annotation')"
-        (content_types,) = _GROUPS.validate_python(await self._ask("g.V().hasLabel('Resource').groupCount().by('format')"))
-        return GraphStats(
-            resource_count=await self._count("g.V().hasLabel('Resource').count()"),
-            annotation_count=await self._count(annotations + ".count()"),
-            highlight_count=await self._count(annotations + ".hasNot('resolvedResourceId').count()"),
-            reference_count=await self._count(annotations + ".has('resolvedResourceId').count()"),
-            entity_reference_count=await self._count(annotations + ".has('resolvedResourceId').has('entityTypes').count()"),
-            entity_types={counted.type: counted.count for counted in await self.get_entity_type_stats()},
-            content_types=content_types,
-        )
 
     # ── Everything ─────────────────────────────────────────────────────
 

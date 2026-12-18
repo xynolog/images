@@ -104,9 +104,8 @@ exports nothing.
   protocol every store is, which is a reader's members, `is_connected`, the
   writes (`create_resource`, `update_resource`, `delete_resource`,
   `create_annotation`, `update_annotation`, `delete_annotation`,
-  `resolve_reference`, `clear_database`) and three more reads
-  (`get_annotation`, `find_path`, `get_stats`); and what their members take
-  and answer.
+  `clear_database`) and one more read (`get_annotation`); and what their
+  members take and answer.
 - `xynolog_graph.codec`: how a resource and an annotation become stored
   properties and back, and `intended_graph_annotation`, which says what the
   graph is to hold of an annotation.
