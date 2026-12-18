@@ -15,8 +15,9 @@
 #    JanusGraphConfig says the server must: one the checks write to, and one
 #    that holds nothing until the check of a JanusGraph that holds data
 #    without the store's indexes writes to it. No launcher runs a JanusGraph,
-#    so neither has a launcher's memory: each runs in what its image gives
-#    it.
+#    so neither has a launcher's memory. Each is given a heap of 1 GB: the
+#    image's is 4 GB, two of which are more than a laptop's Docker holds, and
+#    the graph the checks write is small.
 # 3. The example runs in the toolchain's container on a network of the
 #    run's own, once both answer a statement, within three minutes of
 #    starting. It is told each one's address. A JanusGraph's log is printed
@@ -86,6 +87,7 @@ echo "==> Two JanusGraphs: $JANUSGRAPH_IMAGE"
 for name in "$janusgraph" "$holding"; do
   docker run --detach --name "$name" --network "$network" \
     --env gremlinserver.channelizer=org.apache.tinkerpop.gremlin.server.channel.HttpChannelizer \
+    --env JAVA_OPTIONS="-Xms256m -Xmx1g" \
     "$JANUSGRAPH_IMAGE" >/dev/null
 done
 
