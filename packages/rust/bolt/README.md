@@ -24,8 +24,7 @@ configuration: a caller hands it plain values.
 - **Connections are direct**, to the one server named: plain (`bolt`) or
   over TLS (`bolt+s`). TLS is the workspace's: rustls with the crypto
   provider the binary installs, the server's certificate checked by the
-  platform's verifier, as reqwest's `rustls-no-provider` checks one. There
-  is no routing among a cluster's members (`neo4j://`).
+  platform's verifier, as reqwest's `rustls-no-provider` checks one.
 - **The handshake** proposes one range, 5.8 down to 5.0 for
   `Versions::ALL`. A server that speaks none of them, or that chooses one not
   proposed (4.4, 5.5, 6.0), is refused, by the version's name.
@@ -47,6 +46,42 @@ configuration: a caller hands it plain values.
   goes back only if it is ready; one left mid-exchange (a task cancelled),
   with a transaction open, or broken, is closed instead. `Pool::close` says
   GOODBYE to each connection it holds.
+
+## What it does not do
+
+Each of these is absent or refused. None is pretended.
+
+- **Cluster routing**, by design. There is no `neo4j://` or `neo4j+s://`,
+  no ROUTE and no routing table. A connection reaches the one server named
+  and stays there.
+- **Bookmarks.** BEGIN and RUN send none, and the `bookmark` that COMMIT and
+  PULL answer with is not kept. Against one server this changes nothing a
+  reader sees. Across a cluster's members it would.
+- **TLS other than `bolt+s`.** There is no `bolt+ssc` (any certificate
+  taken), no certificate authority of the caller's own, and no client
+  certificate. TLS trusts the platform's roots alone. No TLS path is held
+  against a live Neo4j yet, because the launcher's Neo4j speaks plain Bolt.
+- **Temporal, spatial and path values.** In an answer, Date, Time,
+  LocalTime, DateTime, DateTimeZoneId, LocalDateTime, Duration, Point2D,
+  Point3D, Path and UnboundRelationship are refused by their signature.
+  `Value` has no variant to send one as a parameter. A store converts them
+  in its Cypher, for example `toString(n.created)`.
+- **Streaming.** PULL asks for every record (`n` of -1), and the answer is
+  held whole in memory. There is no DISCARD and no fetching in batches.
+- **Other auth.** Only the `basic` scheme is spoken: no bearer, Kerberos or
+  custom scheme, no LOGOFF or re-authentication, and no impersonation
+  (`imp_user`).
+- **Transaction options.** There is no `tx_timeout`, `tx_metadata`, access
+  mode or notification filter. Every transaction takes the server's default
+  mode, which is write.
+- **Other versions and handshakes.** Bolt 4.x and 6.x are not spoken, and
+  neither is 5.7's manifest handshake: the classic proposal reaches 5.8.
+- **Timeouts, liveness and retries.** There is no connect, read or idle
+  timeout. A caller can cut a call short with `tokio::time::timeout`; the
+  connection it was on is then closed, not lent again. An idle pooled
+  connection the server has closed fails its next statement once, then is
+  dropped. Nothing is retried.
+- **TELEMETRY.** It is never sent.
 
 ## Tests
 
