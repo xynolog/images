@@ -3496,6 +3496,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-inference-drivers"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "jiff",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-inference",
+]
+
+[[package]]
 name = "xynolog-logging"
 version = "0.0.0"
 dependencies = [
@@ -3663,6 +3677,18 @@ dependencies = [
  "tokio",
  "xynolog",
  "xynolog-vectors",
+]
+
+[[package]]
+name = "xynolog-weaver-follow"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
 ]
 
 [[package]]

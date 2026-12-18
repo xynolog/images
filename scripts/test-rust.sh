@@ -69,13 +69,13 @@ status=0
     excluded=()
     for crate in "$@"; do excluded+=(--exclude "$crate"); done
     cargo test --workspace "${excluded[@]}" --all-features --locked --no-fail-fast || status=1
-    # The vector drivers with no vendor feature on: what a build without them compiles, and refuses.
-    cargo clippy -p xynolog-vectors-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
-    cargo test -p xynolog-vectors-drivers --no-default-features --locked --no-fail-fast || status=1
-    # The graph drivers with no server feature on: the memory store alone, and the refusals;
-    # then with each server feature alone, which links only what that server is reached by.
-    cargo clippy -p xynolog-graph-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
-    cargo test -p xynolog-graph-drivers --no-default-features --locked --no-fail-fast || status=1
+    # The drivers with no vendor or server feature on: what a build without them compiles, and refuses. Of the
+    # graph drivers, that is the memory store alone.
+    for drivers in xynolog-vectors-drivers xynolog-graph-drivers xynolog-inference-drivers; do
+      cargo clippy -p "$drivers" --all-targets --no-default-features --locked -- -D warnings || status=1
+      cargo test -p "$drivers" --no-default-features --locked --no-fail-fast || status=1
+    done
+    # The graph drivers with each server feature alone, which links only what that server is reached by.
     for feature in janusgraph neo4j; do
       cargo clippy -p xynolog-graph-drivers --all-targets --no-default-features --features "$feature" --locked -- -D warnings || status=1
       cargo test -p xynolog-graph-drivers --no-default-features --features "$feature" --locked --no-fail-fast || status=1

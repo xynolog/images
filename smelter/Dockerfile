@@ -66,6 +66,8 @@ COPY smelter/pdfium/Cargo.toml smelter/pdfium/
 COPY smelter/pdfium/src smelter/pdfium/src
 COPY smelter/tesseract/Cargo.toml smelter/tesseract/
 COPY smelter/tesseract/src smelter/tesseract/src
+COPY weaver/follow/Cargo.toml weaver/follow/
+COPY weaver/follow/src weaver/follow/src
 COPY packages/rust/bolt/Cargo.toml packages/rust/bolt/
 COPY packages/rust/bolt/src packages/rust/bolt/src
 COPY packages/rust/core/Cargo.toml packages/rust/core/
@@ -78,6 +80,8 @@ COPY packages/rust/http-service/Cargo.toml packages/rust/http-service/
 COPY packages/rust/http-service/src packages/rust/http-service/src
 COPY packages/rust/inference/Cargo.toml packages/rust/inference/
 COPY packages/rust/inference/src packages/rust/inference/src
+COPY packages/rust/inference-drivers/Cargo.toml packages/rust/inference-drivers/
+COPY packages/rust/inference-drivers/src packages/rust/inference-drivers/src
 COPY packages/rust/logging/Cargo.toml packages/rust/logging/
 COPY packages/rust/logging/src packages/rust/logging/src
 COPY packages/rust/observability/Cargo.toml packages/rust/observability/

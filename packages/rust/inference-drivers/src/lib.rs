@@ -1,0 +1,20 @@
+//! The implementations of `xynolog-inference`'s `InferenceClient`, and the
+//! factory that makes the client of the provider an engine names.
+//!
+//! | Module | Feature | What it is |
+//! |---|---|---|
+//! | `mock` | none | A client that asks no provider: for tests |
+//! | `requests` | `ollama` or `anthropic` | The client a driver sends its requests with, and asking again for one its provider refused or left unanswered |
+//! | `factory` | none | The client of the provider an engine names, or why none is made |
+//!
+//! A service's binary is its only crate that depends on this one: its logic
+//! names `xynolog-inference`'s trait alone, and its tests reach the mock as a
+//! dev-dependency. `packages/rust/scripts/check-dependency-boundaries.sh`
+//! holds it.
+
+#![forbid(unsafe_code)]
+
+pub mod factory;
+pub mod mock;
+#[cfg(any(feature = "ollama", feature = "anthropic"))]
+pub mod requests;
