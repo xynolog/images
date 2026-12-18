@@ -29,7 +29,6 @@ for:
 | `memory` | `xynolog-graph` | Nothing: the graph is in the process | It needs none |
 | `neo4j` | `xynolog-graph[neo4j]` | Neo4j's `neo4j` client | Yes: every case of the store contract |
 | `janusgraph` | `xynolog-graph[janusgraph]` | Apache TinkerPop's `gremlinpython` | **Never** |
-| `neptune` | `xynolog-graph[neptune]` | Apache TinkerPop's `gremlinpython` | **Never, nor on AWS** |
 
 An image built for one database installs that store's extra alone. One that
 may be configured for any database installs every extra. Asked for a store
@@ -37,10 +36,9 @@ or a reader whose client is not installed, `create_graph_database` and
 `create_graph_reader` raise a `ModuleNotFoundError` that names the extra to
 install.
 
-**The two Gremlin stores are kept as a reminder of other kinds of graph
-database, and nothing is known of them against a server.** Each is tested
-against a fake client alone. Each module's first lines say
-what it is known to get wrong.
+**The Gremlin store is kept as a reminder of other kinds of graph database,
+and nothing is known of it against a server.** It is tested against a fake
+client alone. Its module's first lines say what it is known to get wrong.
 
 ## A first use
 
@@ -89,7 +87,6 @@ What `create_graph_reader` answers for each kind of database:
 | --- | --- | --- |
 | `neo4j` | `Neo4jGraphReader` | Asks the database for an answer. No schema statement is run |
 | `janusgraph` | The store, handed over as a reader | Asks the server one traversal that reads |
-| `neptune` | The store, handed over as a reader | Asks the server one traversal that reads |
 | `memory` | The store, handed over as a reader | Nothing: it is a graph of its own, which holds nothing |
 
 ## What is where
@@ -115,8 +112,8 @@ exports nothing.
 - `xynolog_graph.neo4j`: `Neo4jGraphDatabase`, which makes its constraints
   and its indexes when it connects, and `Neo4jGraphReader`, which makes
   nothing.
-- `xynolog_graph.memory`, `xynolog_graph.janusgraph`,
-  `xynolog_graph.neptune`: one store each, and so a reader too.
+- `xynolog_graph.memory`, `xynolog_graph.janusgraph`: one store each, and so
+  a reader too.
 
 ## What the graph holds
 

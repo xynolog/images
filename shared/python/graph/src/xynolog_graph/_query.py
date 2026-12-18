@@ -1,7 +1,7 @@
 """A listing of resources (filtering, ranking and paging), for a store whose database does not express it.
 
-The in-memory store and the two Gremlin stores answer a listing from here,
-so the three cannot drift apart. Neo4j expresses the same in Cypher, and the
+The in-memory store and the JanusGraph store answer a listing from here,
+so the two cannot drift apart. Neo4j expresses the same in Cypher, and the
 contract tests hold both to one behaviour.
 """
 

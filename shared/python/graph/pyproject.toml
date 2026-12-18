@@ -9,7 +9,7 @@ description = "The graph databases Xynolog's Python services write and read, beh
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-keywords = ["xynolog", "graph", "neo4j", "janusgraph", "neptune"]
+keywords = ["xynolog", "graph", "neo4j", "janusgraph"]
 classifiers = [
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
@@ -35,10 +35,9 @@ dependencies = [
 [project.optional-dependencies]
 # Neo4j's client, from the version the neo4j store was written against.
 neo4j = ["neo4j>=6.4,<7"]
-# Apache TinkerPop's Gremlin client, which both Gremlin stores ask through.
-# Neither store has been run against a server.
+# Apache TinkerPop's Gremlin client, which the JanusGraph store asks through.
+# The store has not been run against a server.
 janusgraph = ["gremlinpython>=3.8,<4"]
-neptune = ["gremlinpython>=3.8,<4"]
 
 [project.urls]
 Homepage = "https://github.com/xynolog/images"
@@ -47,7 +46,7 @@ Issues = "https://github.com/xynolog/images/issues"
 
 # The pinned SDK artifact supplies this package's public types.
 [tool.uv.sources]
-xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261217000213+gdd5802f-py3-none-any.whl" }
+xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218035847+g3db9150-py3-none-any.whl" }
 
 # The checkers and the formatter are the SDK's, at the SDK's versions:
 # tests/test_census.py holds these pins, and the strictness below, to
@@ -55,7 +54,7 @@ xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.d
 [dependency-groups]
 dev = [
     # Every extra: the checkers and the tests read every store.
-    "xynolog-graph[janusgraph,neo4j,neptune]",
+    "xynolog-graph[janusgraph,neo4j]",
     "mypy==2.4.1",
     "pyright==1.1.414",
     "pytest>=9.1,<10",

@@ -12,7 +12,6 @@ import pytest
 from pydantic import JsonValue, ValidationError
 from spec import SPEC, JsonObject, objects, read, strings, text, thing
 from xynolog.annotations import body_source, entity_types
-from xynolog.identifiers import ResourceId
 from xynolog.model import written
 from xynolog.types import Annotation, ResourceDescriptor
 
@@ -22,11 +21,10 @@ from xynolog_graph.codec import (
     encode_annotation,
     encode_resource,
     intended_graph_annotation,
-    resolved_body,
     updated_annotation,
 )
 
-PARTS = ("annotationStored", "annotationRead", "annotationUpdated", "referenceResolved", "resourceStored", "resourceRead")
+PARTS = ("annotationStored", "annotationRead", "annotationUpdated", "resourceStored", "resourceRead")
 CASES = objects(read(SPEC / "graph/codec-cases.json")["cases"], "cases")
 
 
@@ -101,13 +99,6 @@ def test_an_annotation_updated(given: JsonObject) -> None:
             updated_annotation(current, updates)
     else:
         assert written(updated_annotation(current, updates)) == given["annotation"]
-
-
-@pytest.mark.parametrize("given", part("referenceResolved"))
-def test_a_reference_resolved(given: JsonObject) -> None:
-    current = Annotation.model_validate(given["current"])
-    resolved = resolved_body(current, ResourceId(text(given["source"], "source")))
-    assert [written(item) for item in resolved] == given["body"]
 
 
 @pytest.mark.parametrize("given", part("resourceStored"))

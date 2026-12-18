@@ -96,6 +96,11 @@ def _at(body: list[AnnotationBody], item: AnnotationBody) -> int | None:
     return next((index for index, held in enumerate(body) if _same_item(held, item)), None)
 
 
+def _link_at(body: list[AnnotationBody]) -> int | None:
+    """Where in a body its link is. Nothing where it holds none."""
+    return next((index for index, held in enumerate(body) if isinstance(held, SpecificResource)), None)
+
+
 _PASSED_BY: Final = "Annotation not in the graph: its body update is passed by"
 
 
@@ -110,7 +115,12 @@ async def _update_body(graph: GraphDatabase, event: StoredEventResponse) -> None
     for operation in payload.operations:
         if isinstance(operation, BodyOperationAdd):
             if _at(body, operation.item) is None:
-                body.append(operation.item)
+                # An annotation holds one link, the last one added.
+                link = _link_at(body) if isinstance(operation.item, SpecificResource) else None
+                if link is None:
+                    body.append(operation.item)
+                else:
+                    body[link] = operation.item
         elif isinstance(operation, BodyOperationRemove):
             at = _at(body, operation.item)
             if at is not None:

@@ -73,14 +73,13 @@ print(type(reader).__name__, {LOADED}, "xynolog_graph.neo4j" in sys.modules)
 """
 
 ASKING_FOR_EACH_READER = f"""
-from xynolog.types import JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig, NeptuneGraphConfig
+from xynolog.types import JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig
 from xynolog_graph.factory import create_graph_reader
 
 # No server listens at any of these addresses: a reader that dialled when it was made would fail here.
 for config, password in (
     ({NEO4J}, "p"),
     (JanusGraphConfig(type="janusgraph", host="127.0.0.1", port=1), None),
-    (NeptuneGraphConfig(type="neptune", endpoint="127.0.0.1", port=1), None),
     (MemoryGraphConfig(type="memory"), None),
 ):
     print(type(create_graph_reader(config, password=password)).__name__)
@@ -126,11 +125,10 @@ def test_a_reader_in_memory_imports_no_part_of_a_databases_client() -> None:
 
 
 def test_a_reader_of_each_kind_is_made_and_dials_nothing_and_neo4js_is_refused_without_its_password() -> None:
-    # Neo4j has a reader of its own. A JanusGraph and a Neptune are read by their stores, whose connecting makes nothing.
+    # Neo4j has a reader of its own. A JanusGraph is read by its store, whose connecting makes nothing.
     assert alone(ASKING_FOR_EACH_READER).splitlines() == [
         "Neo4jGraphReader",
         "JanusGraphDatabase",
-        "NeptuneGraphDatabase",
         "MemoryGraphDatabase",
         "password is required for the neo4j reader",
         "password is required for the neo4j reader",

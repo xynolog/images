@@ -2,7 +2,7 @@
 
 from typing import assert_never
 
-from xynolog.types import GraphConfig, JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig, NeptuneGraphConfig
+from xynolog.types import GraphConfig, JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig
 
 from xynolog_graph.interface import GraphDatabase, GraphReader
 
@@ -34,10 +34,6 @@ def create_graph_database(config: GraphConfig, *, password: str | None) -> Graph
             from xynolog_graph.janusgraph import JanusGraphDatabase
 
             return JanusGraphDatabase(host=config.host, port=config.port)
-        case NeptuneGraphConfig():
-            from xynolog_graph.neptune import NeptuneGraphDatabase
-
-            return NeptuneGraphDatabase(endpoint=config.endpoint, port=config.port)
         case MemoryGraphConfig():
             from xynolog_graph.memory import MemoryGraphDatabase
 
@@ -54,10 +50,9 @@ def create_graph_reader(config: GraphConfig, *, password: str | None) -> GraphRe
     refused without it.
 
     A reader makes nothing in its database. Neo4j has a reader of its own,
-    which runs no schema statement when it connects. A JanusGraph and a
-    Neptune are read by their stores, handed over as readers: connecting
-    either asks the server one traversal that reads, and makes nothing. A
-    reader in memory is a graph of its own, held in the process, that
+    which runs no schema statement when it connects. A JanusGraph is read
+    by its store, handed over as a reader: connecting it asks the server one
+    traversal that reads, and makes nothing. A reader in memory is a graph of its own, held in the process, that
     nothing has written to: it answers every read with nothing.
     """
     match config:
@@ -71,10 +66,6 @@ def create_graph_reader(config: GraphConfig, *, password: str | None) -> GraphRe
             from xynolog_graph.janusgraph import JanusGraphDatabase
 
             return JanusGraphDatabase(host=config.host, port=config.port)
-        case NeptuneGraphConfig():
-            from xynolog_graph.neptune import NeptuneGraphDatabase
-
-            return NeptuneGraphDatabase(endpoint=config.endpoint, port=config.port)
         case MemoryGraphConfig():
             from xynolog_graph.memory import MemoryGraphDatabase
 

@@ -113,7 +113,11 @@ async fn serve(
         .build()
         .map_err(|e| format!("cannot build the HTTP client: {e}"))?;
     let timing = TransportTiming::default();
-    let service = ServiceToken::new(Credential::Secret(credential), http.clone(), &timing);
+    let service = Arc::new(ServiceToken::new(
+        Credential::Secret(credential),
+        http.clone(),
+        &timing,
+    ));
     let agent = AgentToken::sign_in(&document.gateway_url, service, http.clone(), &timing, None)
         .await
         .map_err(|e| format!("cannot sign in: {e}"))?;

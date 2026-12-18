@@ -24,7 +24,6 @@ from xynolog_graph.interface import GraphDatabase, GraphReader
 from xynolog_graph.janusgraph import JanusGraphDatabase
 from xynolog_graph.memory import MemoryGraphDatabase
 from xynolog_graph.neo4j import Neo4jGraphDatabase, Neo4jGraphReader
-from xynolog_graph.neptune import NeptuneGraphDatabase
 
 SRC = PACKAGE / "src/xynolog_graph"
 SOURCES = sorted(path for top in ("src", "tests") for path in (PACKAGE / top).rglob("*.py"))
@@ -48,14 +47,12 @@ SURFACE = {
         "encode_annotation",
         "encode_resource",
         "intended_graph_annotation",
-        "resolved_body",
         "stored_annotation_type",
         "updated_annotation",
     ],
     "memory": ["MemoryGraphDatabase"],
     "neo4j": ["Neo4jGraphDatabase", "Neo4jGraphReader"],
     "janusgraph": ["JanusGraphDatabase"],
-    "neptune": ["NeptuneGraphDatabase"],
     "factory": ["create_graph_database", "create_graph_reader"],
 }
 
@@ -198,7 +195,6 @@ def test_a_store_has_the_members_of_a_graph_database_and_no_others() -> None:
     assert public(MemoryGraphDatabase()) == members
     assert public(Neo4jGraphDatabase(uri="bolt://127.0.0.1:1", username="u", password="p", database="d")) == members
     assert public(JanusGraphDatabase(host="127.0.0.1", port=1)) == members
-    assert public(NeptuneGraphDatabase(endpoint="127.0.0.1", port=1)) == members
 
 
 def test_a_reader_has_the_reads_of_a_graph_database_and_nothing_that_writes() -> None:
@@ -235,16 +231,14 @@ def test_no_statement_the_neo4j_reader_can_run_writes() -> None:
     assert "execute_write" in the_store_asks_for
 
 
-def test_connecting_a_gremlin_store_asks_a_traversal_that_reads_and_none_that_writes() -> None:
-    # The reader of a JanusGraph and of a Neptune is the store, handed over as a reader: what a reader does
-    # unasked is connect, so a store's `connect` is held to make nothing.
-    for module, name in (("janusgraph", "JanusGraphDatabase"), ("neptune", "NeptuneGraphDatabase")):
-        said = connecting_says(module, name)
-        assert [text for text in said if text.startswith("g.V()")], module
-        assert [text for text in said if GREMLIN_WRITES.search(text)] == [], module
-    # The same search finds the steps a Gremlin store writes by.
-    for path in ("janusgraph.py", "neptune.py"):
-        assert GREMLIN_WRITES.search((SRC / path).read_text(encoding="utf-8")), path
+def test_connecting_the_gremlin_store_asks_a_traversal_that_reads_and_none_that_writes() -> None:
+    # The reader of a JanusGraph is the store, handed over as a reader: what a reader does unasked is connect,
+    # so the store's `connect` is held to make nothing.
+    said = connecting_says("janusgraph", "JanusGraphDatabase")
+    assert [text for text in said if text.startswith("g.V()")]
+    assert [text for text in said if GREMLIN_WRITES.search(text)] == []
+    # The same search finds the steps the Gremlin store writes by.
+    assert GREMLIN_WRITES.search((SRC / "janusgraph.py").read_text(encoding="utf-8"))
 
 
 def test_no_hand_written_line_forces_a_type_or_silences_a_checker() -> None:
@@ -263,12 +257,12 @@ def test_a_client_is_named_only_by_the_module_that_asks_through_it() -> None:
     # client a store uses.
     assert importing("neo4j") == ["neo4j.py"]
     # The Gremlin client states no types, so it is looked up by name and never imported by one. One module
-    # names it, and the two stores that ask through it ask that module.
+    # names it, and the store that asks through it asks that module.
     assert importing("gremlin_python") == []
     assert naming("gremlin_python") == ["_gremlin.py"]
-    assert importing(r"xynolog_graph\._gremlin") == ["janusgraph.py", "neptune.py"]
+    assert importing(r"xynolog_graph\._gremlin") == ["janusgraph.py"]
     # The interface, the codec and what they share import no store, and so no client.
-    for store in ("neo4j", "janusgraph", "neptune", "memory", "_gremlin", "factory"):
+    for store in ("neo4j", "janusgraph", "memory", "_gremlin", "factory"):
         imported_by = set(importing(rf"xynolog_graph\.{store}"))
         assert not imported_by & {"interface.py", "codec.py", "_query.py"}, store
 
@@ -276,8 +270,8 @@ def test_a_client_is_named_only_by_the_module_that_asks_through_it() -> None:
 def test_the_factory_imports_a_store_where_its_database_is_asked_for_and_not_before() -> None:
     source = (SRC / "factory.py").read_text(encoding="utf-8")
     at_the_top = [line for line in source.splitlines() if re.match(r"(import|from)\s", line)]
-    assert not any(re.search(r"xynolog_graph\.(neo4j|janusgraph|neptune|memory)\b", line) for line in at_the_top)
-    for store in ("neo4j", "janusgraph", "neptune", "memory"):
+    assert not any(re.search(r"xynolog_graph\.(neo4j|janusgraph|memory)\b", line) for line in at_the_top)
+    for store in ("neo4j", "janusgraph", "memory"):
         assert re.search(rf"^\s+from xynolog_graph\.{store} import ", source, re.MULTILINE), store
 
 
@@ -344,17 +338,15 @@ def test_what_every_install_has_is_what_the_package_imports_without_a_databases_
         if name_of(requirement) in bounded:
             assert requirement == name_of(requirement), f"{requirement}: the SDK states the versions of {name_of(requirement)}"
 
-    # An extra is named for a store, and brings the client that store asks through. Both Gremlin stores ask
-    # through one client, and state its versions the same.
+    # An extra is named for a store, and brings the client that store asks through.
     extras = table(project["optional-dependencies"], "extras")
-    brought = {"neo4j": "neo4j", "janusgraph": "gremlinpython", "neptune": "gremlinpython"}
+    brought = {"neo4j": "neo4j", "janusgraph": "gremlinpython"}
     assert {extra: [name_of(requirement) for requirement in listed(requirements, extra)] for extra, requirements in extras.items()} == {
         extra: [distribution] for extra, distribution in brought.items()
     }
     for extra, distribution in brought.items():
         assert (SRC / f"{extra}.py").is_file(), f"the extra {extra} is named for no store"
         assert distribution not in {name_of(requirement) for requirement in required}
-    assert extras["janusgraph"] == extras["neptune"]
 
     # The checkers and the tests read every store: the environment they run in has every extra.
     dev = listed(table(MANIFEST["dependency-groups"], "dependency-groups")["dev"], "dev")
