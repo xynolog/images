@@ -8,11 +8,6 @@
 //! to move to). Each case has one part, and every part, and every member of
 //! each, is named with no `..`: a table that grows or drops a part fails to
 //! compile here.
-//!
-//! One part, `referenceResolved`, specifies `resolve_reference`, which the
-//! graph's stores no longer have and these traits never had. Its cases
-//! fail, each by its why, until Protocol drops the part: then the SDK's
-//! field goes, and its arm here stops compiling and goes with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -25,10 +20,10 @@ use xynolog::protocol_data::{
     GraphCodecCasesAnnotationRead, GraphCodecCasesAnnotationStored,
     GraphCodecCasesAnnotationUpdated, GraphCodecCasesAnnotationUpdatedRefused,
     GraphCodecCasesCasesItem, GraphCodecCasesRead, GraphCodecCasesReadProperties,
-    GraphCodecCasesReferenceResolved, GraphCodecCasesRefused, GraphCodecCasesResourceRead,
-    GraphCodecCasesResourceReadRead, GraphCodecCasesResourceReadRefused,
-    GraphCodecCasesResourceStored, GraphCodecCasesResourceStoredRefused, GraphCodecCasesStored,
-    GraphCodecCasesUpdated, graph_codec_cases,
+    GraphCodecCasesRefused, GraphCodecCasesResourceRead, GraphCodecCasesResourceReadRead,
+    GraphCodecCasesResourceReadRefused, GraphCodecCasesResourceStored,
+    GraphCodecCasesResourceStoredRefused, GraphCodecCasesStored, GraphCodecCasesUpdated,
+    graph_codec_cases,
 };
 use xynolog::read_as;
 use xynolog::types::{Annotation, ResourceDescriptor, ResourceId};
@@ -231,14 +226,12 @@ fn a_resource_read(why: &str, given: GraphCodecCasesResourceRead) {
 fn every_case_of_the_codec_table_is_answered_as_it_states() {
     let table = graph_codec_cases(&protocol()).expect("the codec table reads as its type");
     let mut parts = BTreeSet::new();
-    let mut unported = Vec::new();
     for case in table.cases {
         let GraphCodecCasesCasesItem {
             why,
             annotation_stored,
             annotation_read,
             annotation_updated,
-            reference_resolved,
             resource_stored,
             resource_read,
         } = case;
@@ -255,16 +248,6 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
             held.push("annotationUpdated");
             an_annotation_updated(&why, given);
         }
-        // What it states is what nothing here does: the case fails, below.
-        if let Some(GraphCodecCasesReferenceResolved {
-            current: _,
-            source: _,
-            body: _,
-        }) = reference_resolved
-        {
-            held.push("referenceResolved");
-            unported.push(why.clone());
-        }
         if let Some(given) = resource_stored {
             held.push("resourceStored");
             a_resource_stored(&why, given);
@@ -280,18 +263,10 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
         );
         parts.extend(held);
     }
-    // Each of these cases fails, after every other case has run.
-    assert!(
-        unported.is_empty(),
-        "referenceResolved specifies resolve_reference, which is deleted from the graph's \
-         stores and is no member of these traits; Protocol drops this part of the codec \
-         table. Its cases fail here until it does: {unported:?}"
-    );
     let every = BTreeSet::from([
         "annotationStored",
         "annotationRead",
         "annotationUpdated",
-        "referenceResolved",
         "resourceStored",
         "resourceRead",
     ]);
