@@ -6,6 +6,7 @@ resolver = "3"
 members = [
     "bolt",
     "core",
+    "graph",
     "http-service",
     "inference",
     "observability",

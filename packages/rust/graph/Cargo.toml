@@ -1,0 +1,15 @@
+[package]
+name = "xynolog-graph"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The graph, as the services that write and read it ask it: the traits, the codec of what a node holds, the schema's names, the database a knowledge base's graph is in, how a listing is filtered and ordered, and the errors. No network crate and no vendor's."
+
+[dependencies]
+# When a resource was created, to order a listing by.
+jiff = { workspace = true, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+# The digest a knowledge base's database is named by.
+sha2.workspace = true
+xynolog.workspace = true

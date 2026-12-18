@@ -68,6 +68,8 @@ COPY packages/rust/bolt/Cargo.toml packages/rust/bolt/
 COPY packages/rust/bolt/src packages/rust/bolt/src
 COPY packages/rust/core/Cargo.toml packages/rust/core/
 COPY packages/rust/core/src packages/rust/core/src
+COPY packages/rust/graph/Cargo.toml packages/rust/graph/
+COPY packages/rust/graph/src packages/rust/graph/src
 COPY packages/rust/http-service/Cargo.toml packages/rust/http-service/
 COPY packages/rust/http-service/src packages/rust/http-service/src
 COPY packages/rust/inference/Cargo.toml packages/rust/inference/
