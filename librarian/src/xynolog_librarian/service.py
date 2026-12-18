@@ -158,9 +158,13 @@ def _client_of(actor: LibrarianHealthActorsItem, config: LibrarianConfig, enviro
             catalogue=Path(config.model_catalogue),
         )
     except KeyRequired as keyless:
-        raise Refused(f"{actor}.apiKeyEnv is not stated, and {actor}.engine.provider is {entry.engine.provider}: {keyless}") from keyless
+        raise Refused(
+            service_texts.librarian_messages_boot_api_key_unnamed(actor=actor, provider=entry.engine.provider, refused=str(keyless))
+        ) from keyless
     except CatalogueRequired as lacking:
-        raise Refused(f"modelCatalogue names {config.model_catalogue}, which does not serve the {actor}: {lacking}") from lacking
+        raise Refused(
+            service_texts.librarian_messages_boot_catalogue_refused(catalogue=config.model_catalogue, actor=actor, refused=str(lacking))
+        ) from lacking
 
 
 def boot(arguments: Sequence[str], environment: Mapping[str, str]) -> _Started:

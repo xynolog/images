@@ -13,7 +13,6 @@ import asyncio
 import email.utils
 import itertools
 import logging
-import re
 import time
 
 import anthropic
@@ -92,7 +91,7 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
             # A refused discovery is classed as a refused generation is, by its status: the library's failure is its cause.
             assert isinstance(unlearned.value.__cause__, anthropic.NotFoundError)
             assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-unknown", status="404", said=refusal_said(unlearned.value)
+                model="claude-unknown", status="404", said=anthropic_refused(404, "model: claude-unknown")
             )
             assert "model: claude-unknown" in str(unlearned.value)
             assert unlearned.value.status == 404
@@ -112,7 +111,7 @@ def test_a_models_api_that_refuses_is_asked_three_times_in_all() -> None:
             with pytest.raises(ProviderStatusError) as unlearned:
                 await driver(played).limits()
             assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="500", said=refusal_said(unlearned.value)
+                model="claude-x", status="500", said=anthropic_refused(500, "the provider failed")
             )
             assert unlearned.value.status == 500
             assert len(played.retrievals) == 3
@@ -124,10 +123,9 @@ def test_limits_a_connection_that_ends_leaves_unlearned_are_a_plain_error_with_i
     async def scenario() -> None:
         async with Anthropic() as played:
             played.model = HANG_UP
-            with pytest.raises(
-                RuntimeError, match=re.escape("Failed to discover model limits for 'claude-x' from the Models API")
-            ) as unreached:
+            with pytest.raises(RuntimeError) as unreached:
                 await hurried(driver(played).limits())
+            assert str(unreached.value) == service_texts.worker_messages_errors_anthropic_limits_unanswered(model="claude-x")
             # Nothing refused it, so there is no status to class it by.
             assert type(unreached.value) is RuntimeError
             assert not hasattr(unreached.value, "status")
@@ -141,8 +139,9 @@ def test_a_model_whose_ceilings_the_models_api_does_not_state_is_refused() -> No
     async def scenario() -> None:
         async with Anthropic() as played:
             played.model = model_info(max_input_tokens=None, max_tokens=None)
-            with pytest.raises(RuntimeError, match=re.escape("Models API reports no context/output ceilings for 'claude-x'")):
+            with pytest.raises(RuntimeError) as unstated:
                 await driver(played).limits()
+            assert str(unstated.value) == service_texts.worker_messages_errors_no_ceilings(model="claude-x")
 
     run(scenario())
 
@@ -194,7 +193,7 @@ def test_a_structured_generation_whose_model_the_models_api_refuses_to_state_fai
             with pytest.raises(ProviderStatusError) as unlearned:
                 await client.generate_structured("p", 100, 0, ELEMENT)
             assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="404", said=refusal_said(unlearned.value)
+                model="claude-x", status="404", said=anthropic_refused(404, "model: claude-x")
             )
             assert "model: claude-x" in str(unlearned.value)
             assert unlearned.value.status == 404
@@ -448,7 +447,10 @@ def test_a_reply_with_nothing_in_it_and_no_stop_reason_fails_with_the_stop_reaso
         (
             [{"type": "text", "text": '[{"exact":"Paris"}]'}],
             {"type": "refusal", "category": "cyber", "explanation": "This request could enable cyber harm."},
-            service_texts.worker_messages_errors_withheld(why=" (cyber): This request could enable cyber harm."),
+            service_texts.worker_messages_errors_withheld(
+                why=service_texts.worker_messages_stop_details_category(category="cyber")
+                + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm.")
+            ),
         ),
         ([], None, service_texts.worker_messages_errors_withheld(why="")),
     ],
@@ -563,14 +565,31 @@ def test_a_refused_generation_is_a_provider_status_error_with_the_librarys_failu
             played.script(*[refused(status, kind, "what the provider said")] * asked)
             with pytest.raises(ProviderStatusError) as failed:
                 await driver(played).generate_text("p", 100, 0)
-            cause = failed.value.__cause__
-            assert isinstance(cause, anthropic.APIStatusError)
-            # What the library said of it, with the status and the provider's own words in it.
-            assert (failed.value.status, str(failed.value)) == (status, cause.message)
-            assert str(status) in str(failed.value)
-            assert "what the provider said" in str(failed.value)
+            assert isinstance(failed.value.__cause__, anthropic.APIStatusError)
+            # What `anthropic-refused` says of it: the status, and the provider's own words.
+            assert (failed.value.status, str(failed.value)) == (status, anthropic_refused(status, "what the provider said"))
             # The retries are this driver's choice of two: a refusal the library retries is asked three times in all, and any other once.
             assert played.generations == [said_to("claude-x", "p", max_tokens=100)] * asked
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer(status=400, headers={"content-type": "text/plain"}, body=b"a proxy before the API refused it"),
+        saying({"type": "error", "error": {"type": "invalid_request_error"}}, status=400),
+        saying({"type": "error", "error": {"type": "invalid_request_error", "message": ["not", "a", "text"]}}, status=400),
+    ],
+    ids=["not JSON", "no message", "a message that is not a text"],
+)
+def test_a_refusal_whose_body_states_no_message_says_its_body_as_it_was_sent(answer: Answer) -> None:
+    async def scenario() -> None:
+        async with Anthropic() as played:
+            played.script(answer)
+            with pytest.raises(ProviderStatusError) as failed:
+                await driver(played).generate_text("p", 100, 0)
+            assert (failed.value.status, str(failed.value)) == (400, anthropic_refused(400, answer.body.decode()))
 
     run(scenario())
 
@@ -634,11 +653,11 @@ def not_waited(refusal: str, header: str, stated: str) -> str:
     return service_texts.worker_messages_errors_wait_stated(failure=refusal, said=said)
 
 
-def refusal_said(failure: ProviderStatusError) -> str:
-    """The library's words for the refusal `failure` was raised from: what a refused discovery's text carries after its status."""
-    cause = failure.__cause__
-    assert isinstance(cause, anthropic.APIStatusError)
-    return cause.message
+def anthropic_refused(status: int, message: str) -> str:
+    """What `anthropic-refused` says of a refusal of `status` whose body's `error.message` is `message`, or whose body is `message`."""
+    return service_texts.worker_messages_errors_anthropic_refused(
+        said=service_texts.worker_messages_said_anthropic(status=str(status), message=message)
+    )
 
 
 def generations_at(played: Anthropic) -> list[float]:
@@ -677,7 +696,7 @@ def test_a_wait_of_over_two_minutes_is_not_waited_and_the_request_is_not_made_ag
             # The refusal's own status, so it is classed as any refusal is: and what the provider said, with the wait it stated.
             assert refused.value.status == 429
             assert "the account is over its rate" in str(refused.value)
-            refusal = service_texts.worker_messages_errors_anthropic_refused(said=refusal_said(refused.value))
+            refusal = anthropic_refused(429, "the account is over its rate")
             assert str(refused.value) == not_waited(refusal, header, stated)
             assert isinstance(refused.value.__cause__, anthropic.RateLimitError)
             assert len(played.generations) == 1
@@ -698,7 +717,7 @@ def test_a_date_the_provider_states_is_waited_for_when_it_is_within_two_minutes_
             with pytest.raises(ProviderStatusError) as refused:
                 await hurried(client.generate_text("p", 100, 0))
             assert refused.value.status == 429
-            refusal = service_texts.worker_messages_errors_anthropic_refused(said=refusal_said(refused.value))
+            refusal = anthropic_refused(429, "the account is over its rate")
             assert str(refused.value) == not_waited(refusal, "retry-after", later)
             assert len(played.generations) == 3
 
@@ -727,7 +746,7 @@ def test_a_models_api_that_says_to_wait_over_two_minutes_is_asked_once_and_the_f
             with pytest.raises(ProviderStatusError) as unlearned:
                 await hurried(driver(played).limits())
             refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="429", said=refusal_said(unlearned.value)
+                model="claude-x", status="429", said=anthropic_refused(429, "the account is over its rate")
             )
             assert str(unlearned.value) == not_waited(refusal, header, stated)
             assert unlearned.value.status == 429
@@ -744,7 +763,7 @@ def test_a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_thre
                 await hurried(driver(played).limits())
             # A wait that was waited is not spoken of: the failure is the refusal's alone.
             assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="429", said=refusal_said(unlearned.value)
+                model="claude-x", status="429", said=anthropic_refused(429, "the account is over its rate")
             )
             at = [asked.at for asked in played.asked]
             assert len(at) == 3

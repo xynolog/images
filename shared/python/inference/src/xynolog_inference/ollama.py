@@ -210,7 +210,7 @@ class OllamaInferenceClient:
             said = _OBJECT.validate_python(json_value(response.content))
         except ValueError as not_an_object:
             self._record(started, "error", None, None)
-            raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
+            raise StructuredReadError(service_texts.worker_messages_details_not_an_object(), "unknown") from not_an_object
 
         stop_reason = _stop_reason(said.get("done_reason"))
         text, thinking = said.get("response"), said.get("thinking")

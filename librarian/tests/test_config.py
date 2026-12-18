@@ -89,22 +89,17 @@ def test_a_document_that_states_everything_is_read_as_it_is(tmp_path: Path) -> N
 
 
 def test_a_graph_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) -> None:
-    assert refused(tmp_path, graph={"type": "memory"}) == (
-        "graph.type is memory: a graph held in the librarian's own memory is not the graph the Weaver writes"
-    )
+    assert refused(tmp_path, graph={"type": "memory"}) == service_texts.librarian_messages_boot_graph_in_memory()
 
 
 def test_an_index_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) -> None:
-    assert refused(tmp_path, vectors={"type": "memory"}) == (
-        "vectors.type is memory: an index held in the librarian's own memory is not the index the Smelter writes"
-    )
+    assert refused(tmp_path, vectors={"type": "memory"}) == service_texts.librarian_messages_boot_vectors_in_memory()
 
 
 def test_a_settle_bound_that_with_the_wait_for_the_graph_is_not_under_the_held_job_stall_is_refused(tmp_path: Path) -> None:
     least_refused = HELD_JOB_STALL_MS - GRAPH_WAIT_MS
-    said = (
-        f"gather.settleTimeoutMs must be less than {least_refused}: with the 875 milliseconds "
-        f"a gather can wait for the graph, it is to end before a held job is called stalled (heldJobStallMs, {HELD_JOB_STALL_MS})"
+    said = service_texts.librarian_messages_boot_settle_too_long(
+        bound=str(least_refused), graph_wait_ms=str(GRAPH_WAIT_MS), held_job_stall_ms=str(HELD_JOB_STALL_MS)
     )
     assert refused(tmp_path, gather={"settleTimeoutMs": least_refused}) == said
     assert refused(tmp_path, gather={"settleTimeoutMs": HELD_JOB_STALL_MS * 2}) == said
@@ -126,7 +121,8 @@ def test_the_graph_databases_password_is_read_from_the_variable_the_document_nam
     for environment in unset:
         with pytest.raises(Refused) as refusal:
             graph_password_of(stating(), environment)
-        assert str(refusal.value) == "graph.passwordEnv names NEO4J_PASSWORD, which is not set in the librarian's environment"
+        assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="graph.passwordEnv")
+        assert "NEO4J_PASSWORD" not in str(refusal.value)
     # A database that takes no password names no variable, and none is read for it.
     assert graph_password_of(stating(graph=JANUSGRAPH), {}) is None
 
@@ -135,7 +131,8 @@ def test_the_embedding_providers_key_is_read_from_the_variable_the_document_name
     assert embedding_key_of(stating(embedding=VOYAGE), {"VOYAGE_API_KEY": "a-key"}) == "a-key"
     with pytest.raises(Refused) as refusal:
         embedding_key_of(stating(embedding=VOYAGE), {})
-    assert str(refusal.value) == "embedding.apiKeyEnv names VOYAGE_API_KEY, which is not set in the librarian's environment"
+    assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="embedding.apiKeyEnv")
+    assert "VOYAGE_API_KEY" not in str(refusal.value)
     # An Ollama's part of the document names no variable, and none is read for it.
     assert embedding_key_of(stating(), {}) is None
 
@@ -146,7 +143,8 @@ def test_the_token_of_the_vector_index_is_read_from_the_variable_the_document_na
     for environment in unset:
         with pytest.raises(Refused) as refusal:
             vectors_token_of(stating(), environment)
-        assert str(refusal.value) == "vectors.tokenEnv names QDRANT_TOKEN, which is not set in the librarian's environment"
+        assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="vectors.tokenEnv")
+        assert "QDRANT_TOKEN" not in str(refusal.value)
     # An index in memory names no variable, and none is read for it. The Librarian refuses one before anything is read.
     assert vectors_token_of(stating(vectors={"type": "memory"}), {}) is None
 
@@ -158,9 +156,11 @@ def test_each_actors_key_is_read_from_the_variable_its_part_of_the_document_name
     assert api_key_of("gatherer", keyed.gatherer, environment) == "g-key"
     with pytest.raises(Refused) as refusal:
         api_key_of("matcher", keyed.matcher, {"GATHERER_KEY": "g-key"})
-    assert str(refusal.value) == "matcher.apiKeyEnv names MATCHER_KEY, which is not set in the librarian's environment"
+    assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="matcher.apiKeyEnv")
+    assert "MATCHER_KEY" not in str(refusal.value)
     with pytest.raises(Refused) as refusal:
         api_key_of("gatherer", keyed.gatherer, {"MATCHER_KEY": "m-key", "GATHERER_KEY": ""})
-    assert str(refusal.value) == "gatherer.apiKeyEnv names GATHERER_KEY, which is not set in the librarian's environment"
+    assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="gatherer.apiKeyEnv")
+    assert "GATHERER_KEY" not in str(refusal.value)
     # An actor whose provider takes no key names no variable, and none is read for it.
     assert api_key_of("matcher", stating().matcher, {}) is None
