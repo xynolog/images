@@ -90,11 +90,19 @@ pub(crate) struct Start<'a> {
 }
 
 impl Start<'_> {
+    /// `db`, and `bookmarks` when there are any: Neo4j reads a `bookmarks`
+    /// left out as none, as Bolt states its default, `[]`.
     fn extra(&self) -> BTreeMap<String, Value> {
+        let mut extra = dictionary([("db", text(self.database))]);
         if !self.bookmarks.is_empty() {
-            todo!("the bookmarks BEGIN and RUN wait for")
+            let bookmarks = self
+                .bookmarks
+                .iter()
+                .map(|bookmark| text(bookmark.as_str()))
+                .collect();
+            extra.insert("bookmarks".to_owned(), Value::List(bookmarks));
         }
-        dictionary([("db", text(self.database))])
+        extra
     }
 }
 
@@ -197,12 +205,14 @@ pub(crate) fn failure(
 }
 
 /// The bookmark the SUCCESS that ended a transaction carries: COMMIT's, or
-/// the last PULL's of a statement run on its own.
+/// the last PULL's of a statement run on its own. Neo4j writes one for
+/// every transaction it commits, one that only read or ran no statement
+/// included, so one missing breaks Bolt.
 pub(crate) fn bookmark(
-    _metadata: &BTreeMap<String, Value>,
+    metadata: &BTreeMap<String, Value>,
     answer: &str,
 ) -> Result<Bookmark, BoltError> {
-    todo!("the bookmark {answer} carries")
+    string(metadata, "bookmark", answer).map(Bookmark::new)
 }
 
 /// The string `metadata` holds under `key`, which `answer` must hold.
