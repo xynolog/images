@@ -3,7 +3,7 @@
 What a Xynolog service asks of a model, with no provider in it.
 
 **Not published.** It is a crate of this workspace. A service's logic names
-what is here alone. The drivers that implement `InferenceClient` will be
+what is here alone. The drivers that implement `InferenceClient` are
 `xynolog-inference-drivers`, which only a service's binary depends on. `scripts/check-dependency-boundaries.sh` holds
 that this crate links no HTTP crate, no NATS crate, and no drivers.
 

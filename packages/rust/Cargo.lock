@@ -3495,6 +3495,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-inference-drivers"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-inference",
+]
+
+[[package]]
 name = "xynolog-logging"
 version = "0.0.0"
 dependencies = [

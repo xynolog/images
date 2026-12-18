@@ -10,6 +10,7 @@ members = [
     "graph-drivers",
     "http-service",
     "inference",
+    "inference-drivers",
     "logging",
     "observability",
     "service",
@@ -43,6 +44,7 @@ xynolog-core = { path = "core" }
 xynolog-graph = { path = "graph" }
 xynolog-http-service = { path = "http-service" }
 xynolog-http-transport = "=0.8.4-dev.20261218152907.gf7a5d98"
+xynolog-inference = { path = "inference" }
 xynolog-logging = { path = "logging" }
 xynolog-observability = { path = "observability" }
 xynolog-service = { path = "service" }

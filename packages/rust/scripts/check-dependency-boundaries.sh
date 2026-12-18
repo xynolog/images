@@ -48,8 +48,13 @@
 #     the check sees reqwest at all, xynolog-vectors-drivers' row proves.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
-#     the SDK, and no provider at all. Its drivers will be
-#     xynolog-inference-drivers, which only a service's binary links.
+#     the SDK, and no provider at all. Its drivers,
+#     xynolog-inference-drivers, reach reqwest through each provider's
+#     feature, which their default features name, so with those they do:
+#     proof the check sees what xynolog-inference must not link. With no
+#     feature they reach no HTTP crate. Of the workspace, only a service's
+#     binary may link them, and none does yet: every crate that does is
+#     refused, by its name.
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
 #     workspace, xynolog-weaver alone may link it. The Weaver's binary is not
@@ -146,6 +151,23 @@ fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
+reached="$(linked xynolog-inference-drivers 'reqwest')"
+if [[ -z "$reached" ]]; then
+  echo "xynolog-inference-drivers no longer reaches reqwest: the check above can no longer see a provider's HTTP crate" >&2
+  status=1
+fi
+slim="$(linked xynolog-inference-drivers 'reqwest|hyper|h2' --no-default-features)"
+if [[ -n "$slim" ]]; then
+  echo "xynolog-inference-drivers links an HTTP crate with none of its providers' features:" >&2
+  sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
+linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-inference-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+if [[ -n "$linkers" ]]; then
+  echo "xynolog-inference-drivers is linked by a crate of the workspace, where only a service's binary may link it, and none does yet:" >&2
+  sed 's/^/    /' <<<"$linkers" >&2
+  status=1
+fi
 
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-graph-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
 if [[ -n "$linkers" && "$linkers" != "xynolog-weaver" ]]; then

@@ -1,0 +1,29 @@
+[package]
+name = "xynolog-inference-drivers"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The implementations of xynolog-inference's client: a mock, the requests a provider's driver asks through, and the factory that makes the client an engine names. Each provider's driver is behind a feature of its name."
+
+# Each provider's driver, by the provider's name. The images build them all; a
+# slimmer build names the ones it wants. An engine that names a provider whose
+# feature is off is refused, with the feature's name.
+[features]
+default = ["ollama", "anthropic"]
+ollama = ["dep:reqwest", "tokio/time"]
+anthropic = ["dep:reqwest", "tokio/time"]
+
+[dependencies]
+reqwest = { workspace = true, optional = true, features = ["rustls-no-provider", "json"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+xynolog.workspace = true
+xynolog-inference.workspace = true
+
+[dev-dependencies]
+# The stand-in a request is sent to.
+axum = { workspace = true, features = ["http1", "tokio"] }
+# What a binary that links these drivers installs, so that reqwest has a TLS provider.
+rustls = { workspace = true, features = ["ring", "std"] }
+# A clock moved by hand, under the waits between askings.
+tokio = { workspace = true, features = ["macros", "net", "rt", "test-util"] }
