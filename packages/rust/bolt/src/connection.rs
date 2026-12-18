@@ -1,8 +1,10 @@
 //! One Bolt connection: opened, signed in, then one exchange after another.
 
 use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::task::{Context, Waker};
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
@@ -122,7 +124,10 @@ impl Connection {
     /// server sends only in answer to a request. It is one read that does
     /// not wait, so a close the runtime has not yet seen reads as quiet.
     pub(crate) fn quiet(&mut self) -> bool {
-        true
+        let mut unwaited = Context::from_waker(Waker::noop());
+        Pin::new(&mut self.stream)
+            .poll_fill_buf(&mut unwaited)
+            .is_pending()
     }
 
     /// `query` with `parameters`, as a statement on its own, which the server
