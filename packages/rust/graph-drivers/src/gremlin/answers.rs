@@ -19,6 +19,7 @@ use xynolog::types::{Annotation, ResourceDescriptor};
 use xynolog_graph::codec::{decode_annotation, decode_resource};
 use xynolog_graph::store::GraphError;
 
+use super::indexes::Held;
 use super::unspelled;
 
 /// Every result in an answer's envelope, each as a plain value.
@@ -35,7 +36,7 @@ pub(crate) fn results(envelope: &Value) -> Result<Vec<Value>, GraphError> {
 }
 
 /// A typed GraphSON value, as the plain value it is.
-pub(crate) fn plain(typed: &Value) -> Result<Value, GraphError> {
+fn plain(typed: &Value) -> Result<Value, GraphError> {
     match typed {
         Value::Object(typed) => match (typed.get("@type"), typed.get("@value")) {
             (Some(Value::String(kind)), Some(value)) => of_type(kind, value),
@@ -59,9 +60,6 @@ fn of_type(kind: &str, value: &Value) -> Result<Value, GraphError> {
             .collect::<Result<_, _>>()
             .map(Value::Array),
         ("g:Map", Value::Array(flat)) => {
-            let [.., _] = flat.as_slice() else {
-                return Ok(Value::Object(Map::new()));
-            };
             if flat.len() % 2 != 0 {
                 return Err(GraphError::Answered(format!(
                     "a map was answered with a key and no value: {value}"
@@ -126,7 +124,7 @@ pub(crate) fn resource(vertex: &Value) -> Result<ResourceDescriptor, GraphError>
 
 /// The annotation a vertex and the names of its tags are. The codec writes
 /// text alone, so a property that is not text is refused.
-pub(crate) fn annotation(vertex: &Value, tags: &[String]) -> Result<Annotation, GraphError> {
+fn annotation(vertex: &Value, tags: &[String]) -> Result<Annotation, GraphError> {
     let properties = properties(vertex)?
         .into_iter()
         .map(|(name, value)| match value {
@@ -140,8 +138,13 @@ pub(crate) fn annotation(vertex: &Value, tags: &[String]) -> Result<Annotation, 
 }
 
 /// A list of names.
-pub(crate) fn names(listed: &[Value]) -> Result<Vec<String>, GraphError> {
-    listed
+fn names(listed: &Value) -> Result<Vec<String>, GraphError> {
+    let Value::Array(items) = listed else {
+        return Err(GraphError::Answered(format!(
+            "a list of names was answered as {listed}"
+        )));
+    };
+    items
         .iter()
         .map(|item| {
             item.as_str()
@@ -149,6 +152,49 @@ pub(crate) fn names(listed: &[Value]) -> Result<Vec<String>, GraphError> {
                 .ok_or_else(|| GraphError::Answered(format!("a name was answered as {item}")))
         })
         .collect()
+}
+
+/// What a projection holds under `field`, which the statement names:
+/// refused where it holds nothing there.
+pub(crate) fn field<'r>(projected: &'r Value, field: &str) -> Result<&'r Value, GraphError> {
+    projected
+        .get(field)
+        .ok_or_else(|| GraphError::Answered(format!("{projected} holds no `{field}`")))
+}
+
+/// The one result a statement answers: refused where it answers other than
+/// one.
+pub(crate) fn one(results: &[Value]) -> Result<&Value, GraphError> {
+    match results {
+        [result] => Ok(result),
+        _ => Err(GraphError::Answered(format!(
+            "a statement answered {} results, where it answers one",
+            results.len()
+        ))),
+    }
+}
+
+/// The annotations a statement answers, each as its properties `a` and the
+/// names of its `tags`.
+pub(crate) fn annotations(results: &[Value]) -> Result<Vec<Annotation>, GraphError> {
+    results
+        .iter()
+        .map(|projected| annotation(field(projected, "a")?, &names(field(projected, "tags")?)?))
+        .collect()
+}
+
+/// The graph's indexes, as the management read answers them: as JSON text.
+pub(crate) fn held_indexes(results: &[Value]) -> Result<Vec<Held>, GraphError> {
+    let Value::String(text) = one(results)? else {
+        return Err(GraphError::Answered(
+            "the graph's indexes were answered as other than JSON text".to_owned(),
+        ));
+    };
+    serde_json::from_str(text).map_err(|failed| {
+        GraphError::Answered(format!(
+            "the graph's indexes were answered as {text}: {failed}"
+        ))
+    })
 }
 
 /// A count.
@@ -186,6 +232,15 @@ mod tests {
             plain(&typed).expect("plain"),
             json!({"identifier": ["r1"], "archived": [false]})
         );
+    }
+
+    #[test]
+    fn an_empty_map_is_read_as_one_and_a_key_with_no_value_is_refused() {
+        assert_eq!(
+            plain(&json!({"@type": "g:Map", "@value": []})).expect("plain"),
+            json!({})
+        );
+        assert!(plain(&json!({"@type": "g:Map", "@value": ["key"]})).is_err());
     }
 
     #[test]

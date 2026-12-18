@@ -4,14 +4,23 @@
 //! own.
 //!
 //! Each answers plain values, a vertex as its `valueMap()` and a write as
-//! nothing or a count, never an element (`answers`).
+//! nothing or a count, never an element (`answers`). Each does the same
+//! thing twice: a vertex is found by its kind's key, and made only where the
+//! graph has none (`fold().coalesce(unfold(), addV(…))`), so a statement
+//! that lost a race is sent again safely. Where a statement has more than
+//! one traversal, separated by `;`, the server runs them in one transaction.
+//!
+//! Every statement is `gremlin-lang` but the two that read and make the
+//! indexes, which are Groovy: JanusGraph's management is not Gremlin. Each
+//! of those answers its JSON text.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use xynolog::types::{AnnotationId, ResourceId};
+use xynolog::types::{AnnotationId, Motivation, ResourceId};
 use xynolog_graph::store::ResourceChange;
 
+use super::indexes::Index;
 use super::literal::{boolean, string};
 use super::spelled;
 
@@ -36,6 +45,14 @@ impl Statement {
 fn traversal(script: String) -> Statement {
     Statement {
         language: "gremlin-lang",
+        script,
+    }
+}
+
+/// `script`, in Groovy, which JanusGraph's management is asked in.
+fn groovy(script: String) -> Statement {
+    Statement {
+        language: "gremlin-groovy",
         script,
     }
 }
@@ -86,20 +103,87 @@ pub(crate) fn reached() -> Statement {
     traversal("g.inject(0)".to_owned())
 }
 
-/// A resource's vertex, made of its row.
-pub(crate) fn resource_added(row: &Map<String, Value>) -> Statement {
+/// Every index of the graph's, as JSON text: each one's name, the label it
+/// is scoped to, its keys, whether it keeps them unique, whether it is
+/// composite, its consistency, and the status of each key in it.
+pub(crate) fn indexes() -> Statement {
+    groovy(
+        "def m = graph.openManagement()
+         try {
+           groovy.json.JsonOutput.toJson(m.getGraphIndexes(Vertex.class).collect { i -> [
+             name: i.name(), label: m.getIndexOnlyConstraint(i.name())?.name(),
+             keys: i.getFieldKeys().collect { it.name() }, unique: i.isUnique(),
+             composite: i.isCompositeIndex(), consistency: m.getConsistency(i).toString(),
+             statuses: i.getFieldKeys().collect { k -> i.getIndexStatus(k).toString() }] })
+         } finally { m.rollback() }"
+            .to_owned(),
+    )
+}
+
+/// Each of `indexes` the graph does not hold, made in one management
+/// transaction, with the property key and the vertex label it needs; and
+/// the number made, as JSON text. A key is text and `single`; a unique
+/// index takes a lock.
+pub(crate) fn indexes_made(indexes: &[Index]) -> Statement {
+    let made: String = indexes
+        .iter()
+        .map(|index| {
+            let built = format!(
+                "m.buildIndex({}, Vertex.class).addKey(key({})).indexOnly(label({})){}.buildCompositeIndex()",
+                string(&index.name),
+                string(&index.key),
+                string(&index.label),
+                if index.unique { ".unique()" } else { "" }
+            );
+            let built = if index.unique {
+                format!("m.setConsistency({built}, ConsistencyModifier.LOCK)")
+            } else {
+                built
+            };
+            format!(
+                "if (!m.containsGraphIndex({})) {{ {built}; made++ }}\n",
+                string(&index.name)
+            )
+        })
+        .collect();
+    groovy(format!(
+        "def m = graph.openManagement()
+         def made = 0
+         try {{
+           def key = {{ n -> m.containsPropertyKey(n) ? m.getPropertyKey(n) : m.makePropertyKey(n).dataType(String.class).cardinality(Cardinality.SINGLE).make() }}
+           def label = {{ n -> m.containsVertexLabel(n) ? m.getVertexLabel(n) : m.makeVertexLabel(n).make() }}
+           {made}
+           m.commit()
+         }} catch (failed) {{ m.rollback(); throw failed }}
+         groovy.json.JsonOutput.toJson(made)"
+    ))
+}
+
+/// Whether the graph holds any vertex: 1 where it does, 0 where not.
+pub(crate) fn holds_anything() -> Statement {
+    traversal("g.V().limit(1).count()".to_owned())
+}
+
+/// A resource, its vertex made exactly its row, and its properties. A stub
+/// of its id is filled in, and its mark goes with the rest.
+pub(crate) fn resource_stored(resource_id: &ResourceId, row: &Map<String, Value>) -> Statement {
     traversal(format!(
-        "g.addV('Resource'){}.iterate()",
+        "{}.fold().coalesce(__.unfold(),__.addV('Resource')).sideEffect(__.properties().drop()){}.valueMap()",
+        resource_vertex(resource_id),
         setting(row.iter().map(|(name, held)| (name.as_str(), value(held))))
     ))
 }
 
-/// A resource's properties.
+/// A resource's properties; none for a stub.
 pub(crate) fn resource(resource_id: &ResourceId) -> Statement {
-    traversal(format!("{}.valueMap()", resource_vertex(resource_id)))
+    traversal(format!(
+        "{}.hasNot('stub').valueMap()",
+        resource_vertex(resource_id)
+    ))
 }
 
-/// What a change sets on a resource.
+/// What a change sets on a resource that is no stub, and its properties
+/// then.
 pub(crate) fn resource_changed(resource_id: &ResourceId, change: &ResourceChange) -> Statement {
     let archived = change
         .archived
@@ -109,117 +193,151 @@ pub(crate) fn resource_changed(resource_id: &ResourceId, change: &ResourceChange
         .as_ref()
         .map(|entity_types| ("entityTypes", value(&Value::from(entity_types.clone()))));
     traversal(format!(
-        "{}{}.iterate()",
+        "{}.hasNot('stub'){}.valueMap()",
         resource_vertex(resource_id),
         setting(archived.into_iter().chain(entity_types))
     ))
 }
 
-/// A resource's vertex, gone.
-pub(crate) fn resource_dropped(resource_id: &ResourceId) -> Statement {
-    traversal(format!("{}.drop().iterate()", resource_vertex(resource_id)))
-}
-
-/// Every resource's properties.
-pub(crate) fn resources() -> Statement {
-    traversal("g.V().hasLabel('Resource').valueMap()".to_owned())
-}
-
-/// An annotation's vertex, made of its row.
-pub(crate) fn annotation_added(row: &BTreeMap<String, String>) -> Statement {
+/// A resource gone, with the annotations on it and their edges. Where an
+/// annotation on another resource links to it, its vertex is left a stub:
+/// its id and the mark, with that edge still on it.
+pub(crate) fn resource_deleted(resource_id: &ResourceId) -> Statement {
+    let resource = resource_vertex(resource_id);
     traversal(format!(
-        "g.addV('Annotation'){}.iterate()",
-        setting(row.iter().map(|(name, text)| (name.as_str(), string(text))))
+        "{resource}.in('BELONGS_TO').hasLabel('Annotation').drop().iterate();\
+         {resource}.where(__.in('REFERENCES')).sideEffect(__.properties().drop()){}.iterate();\
+         {resource}.not(__.in('REFERENCES')).drop().iterate()",
+        setting([
+            ("id", string(resource_id.as_str())),
+            ("stub", boolean(true).to_owned()),
+        ])
     ))
 }
 
-/// An edge of `label` from an annotation to a resource.
-pub(crate) fn edge_added(
+/// Every resource's properties, but a stub's.
+pub(crate) fn resources() -> Statement {
+    traversal("g.V().hasLabel('Resource').hasNot('stub').valueMap()".to_owned())
+}
+
+/// The steps that make an annotation's tag edges and its reference edge,
+/// from the annotation's vertex, and come back to it. An entity type's
+/// vertex is made where the graph has none of its name; a link's target
+/// the graph has not been given is made a stub.
+fn edges(tags: &[&str], linked: Option<&ResourceId>) -> String {
+    let reference = linked.map(|linked| {
+        format!(
+            ".addE('REFERENCES').to({}.fold().coalesce(__.unfold(),__.addV('Resource'){})).outV()",
+            anonymous(&resource_vertex(linked)),
+            setting([
+                ("id", string(linked.as_str())),
+                ("stub", boolean(true).to_owned()),
+            ])
+        )
+    });
+    let tagged = tags.iter().map(|tag| {
+        format!(
+            ".addE('TAGGED_AS').to(__.V().{}.fold().coalesce(__.unfold(),__.addV('EntityType'){})).outV()",
+            keyed("EntityType", "name", tag),
+            setting([("name", string(tag))])
+        )
+    });
+    reference.into_iter().chain(tagged).collect()
+}
+
+/// A traversal from the graph, as one started inside another.
+fn anonymous(traversal: &str) -> String {
+    format!("__.{}", traversal.trim_start_matches("g."))
+}
+
+/// An annotation on a resource that is no stub: its vertex made exactly its
+/// row, with an edge to that resource, and its tag and reference edges
+/// exactly what it has. Answers 1, or 0 where the graph holds no such
+/// resource, and then writes nothing.
+pub(crate) fn annotation_stored(
     annotation_id: &AnnotationId,
-    label: &str,
-    resource_id: &ResourceId,
+    on: &ResourceId,
+    row: &BTreeMap<String, String>,
+    tags: &[&str],
+    linked: Option<&ResourceId>,
 ) -> Statement {
     traversal(format!(
-        "{}.addE({}).to(__.V().{}).count()",
+        "{}.hasNot('stub').map({}.fold().coalesce(__.unfold(),__.addV('Annotation'))).sideEffect(__.properties().drop()).sideEffect(__.outE().drop()){}.addE('BELONGS_TO').to({}).outV(){}.count()",
+        resource_vertex(on),
+        anonymous(&annotation_vertex(annotation_id)),
+        setting(row.iter().map(|(name, text)| (name.as_str(), string(text)))),
+        anonymous(&resource_vertex(on)),
+        edges(tags, linked)
+    ))
+}
+
+/// An annotation the graph holds, its row made exactly `row`, and its tag
+/// and reference edges exactly what it has; its edge to the resource it is
+/// on stays. Answers 1, or 0 where the graph holds no such annotation.
+pub(crate) fn annotation_rewritten(
+    annotation_id: &AnnotationId,
+    row: &BTreeMap<String, String>,
+    tags: &[&str],
+    linked: Option<&ResourceId>,
+) -> Statement {
+    traversal(format!(
+        "{}.sideEffect(__.properties().drop()).sideEffect(__.outE('TAGGED_AS','REFERENCES').drop()){}{}.count()",
         annotation_vertex(annotation_id),
-        string(label),
+        setting(row.iter().map(|(name, text)| (name.as_str(), string(text)))),
+        edges(tags, linked)
+    ))
+}
+
+/// Each annotation a traversal reaches, as its properties `a` and the
+/// names of its `tags`.
+const WITH_TAGS: &str =
+    ".project('a','tags').by(__.valueMap()).by(__.out('TAGGED_AS').values('name').fold())";
+
+/// An annotation, with its tags.
+pub(crate) fn annotation(annotation_id: &AnnotationId) -> Statement {
+    traversal(format!("{}{WITH_TAGS}", annotation_vertex(annotation_id)))
+}
+
+/// The annotations on a resource, with their tags.
+pub(crate) fn annotations_on(resource_id: &ResourceId) -> Statement {
+    traversal(format!(
+        "g.V().{}{WITH_TAGS}",
+        keyed("Annotation", "resourceId", resource_id.as_str())
+    ))
+}
+
+/// The annotations that link to a resource, a stub's among them, of any
+/// motivation or of one, with their tags.
+pub(crate) fn annotations_linking(
+    resource_id: &ResourceId,
+    motivation: Option<Motivation>,
+) -> Statement {
+    let of = motivation
+        .map(|motivation| format!(".has('motivation',{})", string(motivation.as_str())))
+        .unwrap_or_default();
+    traversal(format!(
+        "{}.in('REFERENCES').hasLabel('Annotation'){of}{WITH_TAGS}",
+        resource_vertex(resource_id)
+    ))
+}
+
+/// Each reference on a resource to a resource that is no stub: the
+/// reference `a` and its `tags`, the resource it links to `d`, and `back`,
+/// how many references on that resource link back.
+pub(crate) fn references(resource_id: &ResourceId) -> Statement {
+    let linking = string(Motivation::Linking.as_str());
+    traversal(format!(
+        "{}.in('BELONGS_TO').has('Annotation','motivation',{linking}).where(__.out('REFERENCES').hasNot('stub')).project('a','tags','d','back').by(__.valueMap()).by(__.out('TAGGED_AS').values('name').fold()).by(__.out('REFERENCES').valueMap()).by(__.out('REFERENCES').in('BELONGS_TO').has('Annotation','motivation',{linking}).out('REFERENCES').{}.count())",
+        resource_vertex(resource_id),
         keyed("Resource", "id", resource_id.as_str())
     ))
 }
 
-/// How many entity types of a name the graph holds.
-pub(crate) fn entity_types_named(name: &str) -> Statement {
-    traversal(format!(
-        "g.V().{}.count()",
-        keyed("EntityType", "name", name)
-    ))
-}
-
-/// An entity type's vertex, of its name.
-pub(crate) fn entity_type_added(name: &str) -> Statement {
-    traversal(format!(
-        "g.addV('EntityType'){}.iterate()",
-        setting([("name", string(name))])
-    ))
-}
-
-/// A tag edge from an annotation to the entity type of a name.
-pub(crate) fn tag_added(annotation_id: &AnnotationId, name: &str) -> Statement {
-    traversal(format!(
-        "{}.addE('TAGGED_AS').to(__.V().{}).count()",
-        annotation_vertex(annotation_id),
-        keyed("EntityType", "name", name)
-    ))
-}
-
-/// The names an annotation's tag edges lead to.
-pub(crate) fn tags(annotation_id: &AnnotationId) -> Statement {
-    traversal(format!(
-        "{}.out('TAGGED_AS').has('EntityType').values('name')",
-        annotation_vertex(annotation_id)
-    ))
-}
-
-/// An annotation's properties.
-pub(crate) fn annotation(annotation_id: &AnnotationId) -> Statement {
-    traversal(format!("{}.valueMap()", annotation_vertex(annotation_id)))
-}
-
-/// An annotation's vertex, its properties made its row.
-pub(crate) fn annotation_rewritten(
-    annotation_id: &AnnotationId,
-    row: &BTreeMap<String, String>,
-) -> Statement {
-    traversal(format!(
-        "{}.sideEffect(__.properties().drop()){}.iterate()",
-        annotation_vertex(annotation_id),
-        setting(row.iter().map(|(name, text)| (name.as_str(), string(text))))
-    ))
-}
-
-/// An annotation's edges of `label`, gone.
-pub(crate) fn edges_dropped(annotation_id: &AnnotationId, label: &str) -> Statement {
-    traversal(format!(
-        "{}.outE({}).drop().iterate()",
-        annotation_vertex(annotation_id),
-        string(label)
-    ))
-}
-
-/// An annotation's vertex, gone.
-pub(crate) fn annotation_dropped(annotation_id: &AnnotationId) -> Statement {
+/// An annotation gone, with its edges.
+pub(crate) fn annotation_deleted(annotation_id: &AnnotationId) -> Statement {
     traversal(format!(
         "{}.drop().iterate()",
         annotation_vertex(annotation_id)
-    ))
-}
-
-/// The properties of each annotation whose `property` holds a resource's id.
-pub(crate) fn annotations_by(property: &str, resource_id: &ResourceId) -> Statement {
-    traversal(format!(
-        "g.V().hasLabel('Annotation').has({},{}).valueMap()",
-        string(spelled(property)),
-        string(resource_id.as_str())
     ))
 }
 
@@ -231,29 +349,65 @@ pub(crate) fn cleared() -> Statement {
 #[cfg(test)]
 mod tests {
     use serde_json::{Map, Value, json};
-    use xynolog::types::ResourceId;
+    use xynolog::types::{AnnotationId, ResourceId};
 
-    use super::{resource, resource_added};
+    use super::{annotation_stored, resource, resource_deleted, resource_stored};
+
+    fn resource_id(id: &str) -> ResourceId {
+        ResourceId::new(id).expect("an id")
+    }
 
     #[test]
     fn a_resource_is_found_by_its_key_under_the_name_it_is_kept_as() {
-        let resource_id = ResourceId::new("res-1").expect("an id");
         assert_eq!(
-            resource(&resource_id).script(),
-            "g.V().has('Resource','identifier','res-1').valueMap()"
+            resource(&resource_id("res-1")).script(),
+            "g.V().has('Resource','identifier','res-1').hasNot('stub').valueMap()"
         );
     }
 
     #[test]
-    fn a_row_is_set_single_with_a_list_as_its_json_text() {
+    fn a_resource_is_found_or_made_and_its_row_set_single_with_a_list_as_its_json_text() {
         let Value::Object(row) = json!({"id": "r1", "archived": false, "entityTypes": ["Place"]})
         else {
             unreachable!()
         };
         let row: Map<String, Value> = row;
         assert_eq!(
-            resource_added(&row).script(),
-            r#"g.addV('Resource').property(single,'archived',false).property(single,'entityTypes','["Place"]').property(single,'identifier','r1').iterate()"#
+            resource_stored(&resource_id("r1"), &row).script(),
+            r#"g.V().has('Resource','identifier','r1').fold().coalesce(__.unfold(),__.addV('Resource')).sideEffect(__.properties().drop()).property(single,'archived',false).property(single,'entityTypes','["Place"]').property(single,'identifier','r1').valueMap()"#
+        );
+    }
+
+    #[test]
+    fn a_deleted_resource_takes_its_annotations_and_is_left_a_stub_where_another_links_to_it() {
+        assert_eq!(
+            resource_deleted(&resource_id("r1")).script(),
+            "g.V().has('Resource','identifier','r1').in('BELONGS_TO').hasLabel('Annotation').drop().iterate();\
+             g.V().has('Resource','identifier','r1').where(__.in('REFERENCES')).sideEffect(__.properties().drop()).property(single,'identifier','r1').property(single,'stub',true).iterate();\
+             g.V().has('Resource','identifier','r1').not(__.in('REFERENCES')).drop().iterate()"
+        );
+    }
+
+    #[test]
+    fn an_annotation_is_written_only_on_a_resource_and_its_ends_are_found_or_made() {
+        let row = [("id".to_owned(), "a1".to_owned())].into_iter().collect();
+        assert_eq!(
+            annotation_stored(
+                &AnnotationId::new("a1").expect("an id"),
+                &resource_id("r1"),
+                &row,
+                &["Place"],
+                Some(&resource_id("r2")),
+            )
+            .script(),
+            "g.V().has('Resource','identifier','r1').hasNot('stub')\
+             .map(__.V().has('Annotation','identifier','a1').fold().coalesce(__.unfold(),__.addV('Annotation')))\
+             .sideEffect(__.properties().drop()).sideEffect(__.outE().drop())\
+             .property(single,'identifier','a1')\
+             .addE('BELONGS_TO').to(__.V().has('Resource','identifier','r1')).outV()\
+             .addE('REFERENCES').to(__.V().has('Resource','identifier','r2').fold().coalesce(__.unfold(),__.addV('Resource').property(single,'identifier','r2').property(single,'stub',true))).outV()\
+             .addE('TAGGED_AS').to(__.V().has('EntityType','name','Place').fold().coalesce(__.unfold(),__.addV('EntityType').property(single,'name','Place'))).outV()\
+             .count()"
         );
     }
 }

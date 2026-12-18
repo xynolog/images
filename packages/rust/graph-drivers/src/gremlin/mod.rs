@@ -8,14 +8,17 @@
 //! | `literal` | The one writer of a value into a script |
 //! | `statements` | One function for each statement a store sends |
 //! | `answers` | What a server answers, read into what the graph holds |
+//! | `indexes` | The indexes a JanusGraph store keeps, derived from the graph schema |
 //! | `store` | The store and the reader |
 //!
 //! Every statement is `gremlin-lang`, with its values written in, since
-//! Neptune takes no bindings, and every property `single`. A vertex is
-//! found by its kind's key, as Protocol's graph schema names it, never by
+//! Neptune takes no bindings, and every property `single`, but the two that
+//! read and make a JanusGraph's indexes: its management is Groovy. A vertex
+//! is found by its kind's key, as Protocol's graph schema names it, never by
 //! the id the server gives it: no server id leaves the store.
 
 pub(crate) mod answers;
+pub(crate) mod indexes;
 pub(crate) mod literal;
 pub(crate) mod statements;
 pub mod store;
