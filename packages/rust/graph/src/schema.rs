@@ -42,52 +42,52 @@ pub struct Stub {
 
 /// A resource: its row is `codec::encode_resource`'s.
 pub const RESOURCE: NodeKind = NodeKind {
-    label: "",
-    key: "",
-    lookups: &[],
+    label: "Resource",
+    key: "id",
+    lookups: &["name", "entityTypes"],
 };
 
 /// An annotation: its row is `codec::encode_annotation`'s.
 pub const ANNOTATION: NodeKind = NodeKind {
-    label: "",
-    key: "",
-    lookups: &[],
+    label: "Annotation",
+    key: "id",
+    lookups: &["resourceId"],
 };
 
 /// An entity type: it holds its key alone.
 pub const ENTITY_TYPE: NodeKind = NodeKind {
-    label: "",
-    key: "",
+    label: "EntityType",
+    key: "name",
     lookups: &[],
 };
 
 /// The resource an annotation is on, the one its row's `resourceId` names.
 /// An annotation has one.
 pub const BELONGS_TO: RelationshipKind = RelationshipKind {
-    r#type: "",
-    from: ENTITY_TYPE,
-    to: ENTITY_TYPE,
+    r#type: "BELONGS_TO",
+    from: ANNOTATION,
+    to: RESOURCE,
 };
 
 /// The resource an annotation links to, the one its row's `source` names,
 /// held or a stub. An annotation has one where its row has a `source`, and
 /// none where it has not.
 pub const REFERENCES: RelationshipKind = RelationshipKind {
-    r#type: "",
-    from: ENTITY_TYPE,
-    to: ENTITY_TYPE,
+    r#type: "REFERENCES",
+    from: ANNOTATION,
+    to: RESOURCE,
 };
 
 /// One of an annotation's entity tags, the entity type of that name. An
 /// annotation has one to each of its tags.
 pub const TAGGED_AS: RelationshipKind = RelationshipKind {
-    r#type: "",
-    from: ENTITY_TYPE,
+    r#type: "TAGGED_AS",
+    from: ANNOTATION,
     to: ENTITY_TYPE,
 };
 
 /// What a stub is.
 pub const STUB: Stub = Stub {
-    node: ENTITY_TYPE,
-    marker: "",
+    node: RESOURCE,
+    marker: "stub",
 };
