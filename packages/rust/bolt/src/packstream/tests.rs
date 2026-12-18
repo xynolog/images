@@ -644,7 +644,7 @@ fn a_path_its_indices_do_not_walk_is_refused() {
     );
     refused(
         "[1, 1]: a relationship never walked",
-        &path_bytes(&three, &[ab.clone(), bc], &[1, 1]),
+        &path_bytes(&two, &[ab.clone(), bc], &[1, 1]),
     );
     refused(
         "[]: a node and a relationship listed",
