@@ -5,7 +5,9 @@
 //! asked for as its `properties`), and a value of any other kind in an
 //! answer is refused.
 //!
-//! A statement runs in a transaction of its own.
+//! A statement runs in a transaction of its own. The one write that is a
+//! read and then a write computed from it runs both in one transaction,
+//! which ends rolled back where the write is not made.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -89,6 +91,46 @@ impl Connection {
                 rows(committed.answer)
             }
             Connection::QueryApi(api) => api.run(&statement).await,
+        }
+    }
+
+    /// `read`, then the write `then` computes from its records, in one
+    /// transaction, and what `then` answers beside its write. Where `then`
+    /// refuses, nothing is written: the transaction is rolled back, and the
+    /// refusal is the answer.
+    pub(crate) async fn read_then_write<T: Send>(
+        &self,
+        read: Statement,
+        then: impl FnOnce(Vec<Row>) -> Result<(Statement, T), GraphError> + Send,
+    ) -> Result<T, GraphError> {
+        match self {
+            Connection::Bolt(pool) => {
+                let parameters = sent(&read.parameters)?;
+                let mut connection = pool.get().await.map_err(failed)?;
+                let mut transaction = connection.begin(&[]).await.map_err(failed)?;
+                let answered = transaction
+                    .run(&read.text, &parameters)
+                    .await
+                    .map_err(failed)?;
+                let decided = rows(answered).and_then(then).and_then(|(write, answer)| {
+                    sent(&write.parameters).map(|parameters| (write.text, parameters, answer))
+                });
+                match decided {
+                    Ok((write, parameters, answer)) => {
+                        transaction.run(&write, &parameters).await.map_err(failed)?;
+                        transaction.commit().await.map_err(failed)?;
+                        Ok(answer)
+                    }
+                    Err(refused) => {
+                        // The refusal is the answer. A rollback that fails
+                        // leaves its connection unready, and the pool closes
+                        // it, which rolls the transaction back all the same.
+                        let _rolled_back = transaction.rollback().await;
+                        Err(refused)
+                    }
+                }
+            }
+            Connection::QueryApi(api) => api.read_then_write(&read, then).await,
         }
     }
 }

@@ -27,6 +27,32 @@ HTTP crate and no Bolt client (`scripts/check-dependency-boundaries.sh`).
 A binary that links the Neo4j store installs a rustls crypto provider before
 it makes one: reqwest and Bolt's TLS take the process's provider.
 
+## Neo4j
+
+The address's scheme picks the connection: `bolt://` and `bolt+s://` are
+Bolt, plain and over TLS, through [`xynolog-bolt`](../bolt/README.md);
+`http://` and `https://` are the server's Query API. An address without a
+port takes 7687 for Bolt, and 80 or 443 for the Query API, the ports the
+launcher probes. The Cypher is written once and carried by either: every
+answer is asked for as plain values, so it reads the same off both.
+
+The password is never the configuration's: the configuration names where
+it is (`passwordEnv`), and the factory is handed it. An address that holds
+a user or a password is refused.
+
+When the store connects it makes the schema Protocol's graph schema table
+states, from `xynolog_graph::schema`: for each kind of node a constraint
+that keeps its key unique (an entity type's `name` among them), and an
+index on each lookup. Each is made only if nothing equivalent is there, so
+a database whose schema another store made under other names is taken as
+it is. A reader makes nothing.
+
+A listing is filtered, ranked, ordered and paged in the database, by the
+rules `xynolog_graph::listing` states; a resource's date orders it by the
+instant it names, whatever offset it is written at. Every write is one
+statement, but an annotation's update: a read, and the write the codec
+computes from it, in one transaction, rolled back where the codec refuses.
+
 ## Tests
 
 - `tests/memory.rs` runs Protocol's `graph/store-cases.json`
@@ -36,8 +62,8 @@ it makes one: reqwest and Bolt's TLS take the process's provider.
 - `tests/factory.rs` has one case for each kind of configuration, and for
   each kind this build was made without.
 - The Neo4j modules' unit tests hold the address, the values each
-  connection sends and reads, and the Query API's answers as Neo4j 5 gives
-  them.
+  connection sends and reads, the Query API's answers as Neo4j 5 gives
+  them, and the schema statements, which are derived from the table.
 - `examples/neo4j_live.rs` is the live leg (`make test-neo4j-live`, CI's
   `neo4j-live` job), against the launcher's Neo4j: the store table with the
   store over each connection and readers over both; the schema the store
