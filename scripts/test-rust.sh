@@ -3,10 +3,12 @@
 # its lints, its tests and its dependency boundaries
 # (packages/rust/scripts/check-dependency-boundaries.sh), at packages/rust.
 #
-# They run in the toolchain's container (rust:<channel>-bookworm, the channel
-# rust-toolchain.toml names), on a copy of the checkout, against the SDK's
-# crates from the SDK artifact bundle, staged as the crates job and the Rust
-# images stage them. Every check runs, and the run fails if any did.
+# They run in the container scripts/rust-checks.Dockerfile builds, on a copy of
+# the checkout, against the SDK's crates from the SDK artifact bundle, staged
+# as the crates job and the Rust images stage them. The container is the
+# toolchain's (rust:<channel>-bookworm, the channel rust-toolchain.toml names)
+# with the `typst` compiler the worker's image ships, which the tests of
+# worker/typst run. Every check runs, and the run fails if any did.
 #
 # Cargo's registry and target directory outlive the container, under the XDG
 # cache's xynolog-images/rust, so a run compiles only what changed since the
@@ -48,6 +50,13 @@ mkdir -p "$cache/registry" "$cache/target" "$cache/target-alpine" "$cache/pdfium
 # The crates tested only in the second container.
 alpine_only=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract xynolog-supervisor)
 
+typst_image="$(scripts/tool-image.sh typst)"
+"$RT" build \
+  --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
+  --build-arg "TYPST_IMAGE=$typst_image" \
+  --tag xynolog-images-rust-checks \
+  --file scripts/rust-checks.Dockerfile scripts
+
 status=0
 "$RT" run --rm --memory 6g \
   --volume "$ROOT:/source:ro" \
@@ -56,7 +65,7 @@ status=0
   --volume "$cache/target:/target" \
   --env CARGO_TARGET_DIR=/target \
   --env CARGO_INCREMENTAL=0 \
-  "rust:$RUST_TOOLCHAIN-bookworm" \
+  xynolog-images-rust-checks \
   bash -euc '
     mkdir /tmp/images
     tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \

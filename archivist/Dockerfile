@@ -66,6 +66,8 @@ COPY smelter/tesseract/Cargo.toml smelter/tesseract/
 COPY smelter/tesseract/src smelter/tesseract/src
 COPY weaver/follow/Cargo.toml weaver/follow/
 COPY weaver/follow/src weaver/follow/src
+COPY worker/typst/Cargo.toml worker/typst/
+COPY worker/typst/src worker/typst/src
 COPY packages/rust/bolt/Cargo.toml packages/rust/bolt/
 COPY packages/rust/bolt/src packages/rust/bolt/src
 COPY packages/rust/core/Cargo.toml packages/rust/core/
