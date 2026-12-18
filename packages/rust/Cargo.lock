@@ -3682,12 +3682,17 @@ dependencies = [
 name = "xynolog-weaver-follow"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "proptest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "xynolog",
  "xynolog-graph",
  "xynolog-graph-drivers",
+ "xynolog-logging",
+ "xynolog-service",
 ]
 
 [[package]]
