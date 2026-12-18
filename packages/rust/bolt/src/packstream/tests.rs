@@ -9,7 +9,10 @@ use proptest::test_runner::Config;
 
 use super::{Unpacker, pack};
 use crate::error::BoltError;
-use crate::value::{Node, Path, Relationship, Step, Value};
+use crate::value::{
+    Date, DateTime, DateTimeZoneId, Duration, LocalDateTime, LocalTime, Node, Path, Point2D,
+    Point3D, Relationship, Step, Time, Value,
+};
 
 fn hex(text: &str) -> Vec<u8> {
     text.split_whitespace()
@@ -43,7 +46,8 @@ fn dictionary<const N: usize>(entries: [(&str, Value); N]) -> Value {
     )
 }
 
-/// The value is written as the documentation writes it, and read back.
+/// The value is written as `bytes`, and read back: the documentation's
+/// bytes, or bytes written here from the markers it states.
 fn documented(value: Value, bytes: &str) {
     let bytes = hex(bytes);
     assert_eq!(packed(&value), bytes, "{value:?}");
@@ -308,16 +312,75 @@ fn a_string_is_sized_by_its_utf8_bytes() {
 
 // Every value round trips.
 
-fn plain() -> impl Strategy<Value = Value> {
+fn not_nan() -> impl Strategy<Value = f64> {
+    any::<f64>().prop_filter("NaN is not equal to itself", |float| !float.is_nan())
+}
+
+/// Every temporal and spatial value, its fields any their types hold: none
+/// is checked, so none is refused.
+fn temporal_and_spatial() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        any::<i64>().prop_map(|days| Value::Date(Date { days })),
+        (any::<i64>(), any::<i64>()).prop_map(|(nanoseconds, tz_offset_seconds)| {
+            Value::Time(Time {
+                nanoseconds,
+                tz_offset_seconds,
+            })
+        }),
+        any::<i64>().prop_map(|nanoseconds| Value::LocalTime(LocalTime { nanoseconds })),
+        (any::<i64>(), any::<i64>(), any::<i64>()).prop_map(
+            |(seconds, nanoseconds, tz_offset_seconds)| {
+                Value::DateTime(DateTime {
+                    seconds,
+                    nanoseconds,
+                    tz_offset_seconds,
+                })
+            }
+        ),
+        (any::<i64>(), any::<i64>(), any::<String>()).prop_map(|(seconds, nanoseconds, tz_id)| {
+            Value::DateTimeZoneId(DateTimeZoneId {
+                seconds,
+                nanoseconds,
+                tz_id,
+            })
+        }),
+        (any::<i64>(), any::<i64>()).prop_map(|(seconds, nanoseconds)| {
+            Value::LocalDateTime(LocalDateTime {
+                seconds,
+                nanoseconds,
+            })
+        }),
+        (any::<i64>(), any::<i64>(), any::<i64>(), any::<i64>()).prop_map(
+            |(months, days, seconds, nanoseconds)| {
+                Value::Duration(Duration {
+                    months,
+                    days,
+                    seconds,
+                    nanoseconds,
+                })
+            }
+        ),
+        (any::<i64>(), not_nan(), not_nan()).prop_map(|(srid, x, y)| Value::Point2D(Point2D {
+            srid,
+            x,
+            y
+        })),
+        (any::<i64>(), not_nan(), not_nan(), not_nan())
+            .prop_map(|(srid, x, y, z)| Value::Point3D(Point3D { srid, x, y, z })),
+    ]
+}
+
+/// Every value a statement's parameters can hold, within lists and
+/// dictionaries.
+fn sendable() -> impl Strategy<Value = Value> {
     let leaf = prop_oneof![
         Just(Value::Null),
         any::<bool>().prop_map(Value::Boolean),
         any::<i64>().prop_map(Value::Integer),
-        any::<f64>()
-            .prop_filter("NaN is not equal to itself", |float| !float.is_nan())
-            .prop_map(Value::Float),
+        not_nan().prop_map(Value::Float),
         vec(any::<u8>(), 0..300).prop_map(Value::Bytes),
         any::<String>().prop_map(Value::String),
+        temporal_and_spatial(),
     ];
     leaf.prop_recursive(4, 128, 20, |inner| {
         prop_oneof![
@@ -341,7 +404,12 @@ proptest! {
     #![proptest_config(Config { cases: 256, failure_persistence: None, ..Config::default() })]
 
     #[test]
-    fn every_plain_value_round_trips(value in plain()) {
+    fn every_sendable_value_round_trips(value in sendable()) {
+        prop_assert_eq!(unpacked(&packed(&value)).expect("a packed value"), value);
+    }
+
+    #[test]
+    fn every_temporal_and_spatial_value_round_trips(value in temporal_and_spatial()) {
         prop_assert_eq!(unpacked(&packed(&value)).expect("a packed value"), value);
     }
 
@@ -735,27 +803,201 @@ fn a_path_or_its_relationship_of_other_field_counts_is_refused() {
 
 #[test]
 fn a_structure_not_read_is_refused_by_its_signature() {
-    // Date (`D`), UnboundRelationship (`r`) outside a path, Point2D (`X`).
-    for (signature, fields) in [
-        (0x44, vec![Value::Integer(0)]),
-        (
-            0x72,
-            vec![
-                Value::Integer(1),
-                string("R"),
-                dictionary([]),
-                string("5:db:1"),
+    // UnboundRelationship (`r`) outside a path.
+    let within = Value::List(vec![Value::Integer(1)]);
+    let mut bytes = vec![0x92];
+    bytes.extend(packed(&within));
+    bytes.extend(structure(
+        0x72,
+        &[
+            Value::Integer(1),
+            string("R"),
+            dictionary([]),
+            string("5:db:1"),
+        ],
+    ));
+    let refused = unpacked(&bytes);
+    assert!(
+        matches!(refused, Err(BoltError::UnsupportedStructure(0x72))),
+        "{refused:?}"
+    );
+}
+
+// The temporal and spatial structures, each as the documentation's structure
+// semantics state its signature and fields. The documentation gives no bytes
+// for them: these are written here from PackStream's markers.
+
+/// Date, `B1 44`: days. 1969-07-20, 165 days before the epoch.
+#[test]
+fn a_date_as_stated() {
+    documented(Value::Date(Date { days: -165 }), "B1 44 C9 FF 5B");
+}
+
+/// Time, `B2 54`: nanoseconds, tz_offset_seconds. 12:34:56.123456789-03:30.
+#[test]
+fn a_time_as_stated() {
+    documented(
+        Value::Time(Time {
+            nanoseconds: 45_296_123_456_789,
+            tz_offset_seconds: -12_600,
+        }),
+        "B2 54 CB 00 00 29 32 53 59 2D 15 C9 CE C8",
+    );
+}
+
+/// LocalTime, `B1 74`: nanoseconds. 23:59:59.999999999.
+#[test]
+fn a_local_time_as_stated() {
+    documented(
+        Value::LocalTime(LocalTime {
+            nanoseconds: 86_399_999_999_999,
+        }),
+        "B1 74 CB 00 00 4E 94 91 4E FF FF",
+    );
+}
+
+/// DateTime, `B3 49`: seconds, nanoseconds, tz_offset_seconds. The
+/// documentation's example: 1970-01-01T02:15:00.000000042+01:00 is
+/// `{seconds: 4500, nanoseconds: 42, tz_offset_seconds: 3600}`.
+#[test]
+fn a_date_time_as_stated() {
+    documented(
+        Value::DateTime(DateTime {
+            seconds: 4500,
+            nanoseconds: 42,
+            tz_offset_seconds: 3600,
+        }),
+        "B3 49 C9 11 94 2A C9 0E 10",
+    );
+}
+
+/// DateTimeZoneId, `B3 69`: seconds, nanoseconds, tz_id. The documentation's
+/// example: 1970-01-01T02:15:00.000000042+01:00[Europe/Paris] is
+/// `{seconds: 4500, nanoseconds: 42, tz_id: "Europe/Paris"}`.
+#[test]
+fn a_date_time_zone_id_as_stated() {
+    documented(
+        Value::DateTimeZoneId(DateTimeZoneId {
+            seconds: 4500,
+            nanoseconds: 42,
+            tz_id: "Europe/Paris".to_owned(),
+        }),
+        "B3 69 C9 11 94 2A 8C 45 75 72 6F 70 65 2F 50 61 72 69 73",
+    );
+}
+
+/// LocalDateTime, `B2 64`: seconds, nanoseconds. 1969-12-31T23:59:59.999999999.
+#[test]
+fn a_local_date_time_as_stated() {
+    documented(
+        Value::LocalDateTime(LocalDateTime {
+            seconds: -1,
+            nanoseconds: 999_999_999,
+        }),
+        "B2 64 FF CA 3B 9A C9 FF",
+    );
+}
+
+/// Duration, `B4 45`: months, days, seconds, nanoseconds. Less 14 months,
+/// then 3 days, then less 4 hours and 5 seconds, then 7 nanoseconds.
+#[test]
+fn a_duration_as_stated() {
+    documented(
+        Value::Duration(Duration {
+            months: -14,
+            days: 3,
+            seconds: -14_405,
+            nanoseconds: 7,
+        }),
+        "B4 45 F2 03 C9 C7 BB 07",
+    );
+}
+
+/// Point2D, `B3 58`: srid, x, y. A Cartesian point.
+#[test]
+fn a_point_2d_as_stated() {
+    documented(
+        Value::Point2D(Point2D {
+            srid: 7203,
+            x: 1.5,
+            y: -2.25,
+        }),
+        "B3 58 C9 1C 23 C1 3F F8 00 00 00 00 00 00 C1 C0 02 00 00 00 00 00 00",
+    );
+}
+
+/// Point3D, `B4 59`: srid, x, y, z. A point of WGS 84 with a height.
+#[test]
+fn a_point_3d_as_stated() {
+    documented(
+        Value::Point3D(Point3D {
+            srid: 4979,
+            x: 2.2945,
+            y: 48.8584,
+            z: 330.0,
+        }),
+        "B4 59 C9 13 73 C1 40 02 5B 22 D0 E5 60 42 C1 40 48 6D E0 0D 1B 71 76 C1 40 74 A0 00 00 00 00 00",
+    );
+}
+
+/// Each with a field too few and one too many: a structure Bolt 5 states
+/// with another count of fields is not what Bolt states.
+#[test]
+fn a_temporal_or_spatial_structure_of_another_count_is_refused() {
+    for (signature, count) in [
+        (0x44, 1),
+        (0x54, 2),
+        (0x74, 1),
+        (0x49, 3),
+        (0x69, 3),
+        (0x64, 2),
+        (0x45, 4),
+        (0x58, 3),
+        (0x59, 4),
+    ] {
+        for fields in [count - 1, count + 1] {
+            let bytes = structure(signature, &vec![Value::Integer(1); fields]);
+            assert!(
+                matches!(unpacked(&bytes), Err(BoltError::Protocol(_))),
+                "0x{signature:02X} of {fields} fields"
+            );
+        }
+    }
+}
+
+/// A field of a type its structure does not state: a date of a float, a time
+/// zone named by a number, a coordinate that is an integer.
+#[test]
+fn a_field_of_another_type_is_refused() {
+    for bytes in [
+        structure(0x44, &[Value::Float(1.0)]),
+        structure(
+            0x69,
+            &[
+                Value::Integer(4500),
+                Value::Integer(42),
+                Value::Integer(3600),
             ],
         ),
-        (
+        structure(
             0x58,
-            vec![Value::Integer(7203), Value::Float(1.0), Value::Float(2.0)],
+            &[Value::Integer(7203), Value::Integer(1), Value::Float(2.0)],
         ),
     ] {
-        let within = Value::List(vec![Value::Integer(1)]);
-        let mut bytes = vec![0x92];
-        bytes.extend(packed(&within));
-        bytes.extend(structure(signature, &fields));
+        assert!(
+            matches!(unpacked(&bytes), Err(BoltError::Protocol(_))),
+            "{bytes:02X?}"
+        );
+    }
+}
+
+/// Bolt 4's DateTime (`F`) and DateTimeZoneId (`f`), whose seconds add the
+/// offset: Bolt 5 never sends them, so they are refused by their signature,
+/// not read as Bolt 5's `I` and `i`.
+#[test]
+fn bolt_4s_date_times_are_refused_by_their_signature() {
+    for (signature, zone) in [(0x46, Value::Integer(3600)), (0x66, string("Europe/Paris"))] {
+        let bytes = structure(signature, &[Value::Integer(8100), Value::Integer(42), zone]);
         assert!(
             matches!(unpacked(&bytes), Err(BoltError::UnsupportedStructure(read)) if read == signature),
             "0x{signature:02X}"

@@ -26,15 +26,16 @@
 //! `trusted`, once it is added: every check below holds over `bolt` and
 //! `bolt+s`, proposing every version at once and then each version alone: the handshake and signing in; a statement on its own, in the
 //! database named; a value of every PackStream marker and size form, sent
-//! and answered back, past a chunk's 65,535 bytes both ways; a transaction
-//! committed, and one rolled back that leaves nothing; a failing statement,
-//! on RUN and on PULL, answered with Neo4j's code, and the same connection
-//! ready after the RESET; a failure in a transaction, which ends it and
-//! leaves nothing; a node and a relationship answered; a path walked
-//! against its relationship's direction, a path of no relationship, and a
-//! longer path through a node twice, whose nodes and relationships are those
-//! Neo4j answers for `nodes(p)` and `relationships(p)`; a structure not read
-//! refused by its signature, and that connection not lent again; a
+//! and answered back, past a chunk's 65,535 bytes both ways; a value of every
+//! temporal and spatial structure sent and answered back, and those Neo4j
+//! makes read as their fields; a transaction committed, and one rolled back
+//! that leaves nothing; a failing statement, on RUN and on PULL, answered
+//! with Neo4j's code, and the same connection ready after the RESET; a
+//! failure in a transaction, which ends it and leaves nothing; a node and a
+//! relationship answered; a path walked against its relationship's
+//! direction, a path of no relationship, and a longer path through a node
+//! twice, whose nodes and relationships are those Neo4j answers for
+//! `nodes(p)` and `relationships(p)`; a
 //! transaction dropped open, whose connection is not lent again and whose
 //! writes don't stay; a database that is not there; many tasks at once
 //! through a pool of a few connections; and GOODBYE, answered by the server
@@ -53,7 +54,10 @@ use xynolog_bolt::connection::Answer;
 use xynolog_bolt::error::BoltError;
 use xynolog_bolt::pool::Pool;
 use xynolog_bolt::server::{Server, Transport};
-use xynolog_bolt::value::{Path, Step, Value};
+use xynolog_bolt::value::{
+    Date, DateTime, DateTimeZoneId, Duration, LocalDateTime, LocalTime, Path, Point2D, Point3D,
+    Step, Time, Value,
+};
 use xynolog_bolt::version::{Version, Versions};
 
 /// The Neo4j, as the arguments and standard input name it, and how it is
@@ -297,6 +301,328 @@ async fn every_marker_is_answered_back_as_sent(live: Arc<Live>, versions: Versio
             .await
             .expect("the value answered");
         assert!(one(&answer) == &value, "{value:?} came back otherwise");
+    }
+}
+
+fn zoned(seconds: i64, nanoseconds: i64, tz_id: &str) -> Value {
+    Value::DateTimeZoneId(DateTimeZoneId {
+        seconds,
+        nanoseconds,
+        tz_id: tz_id.to_owned(),
+    })
+}
+
+/// A value of every temporal and spatial structure: each field apart from
+/// the others, before 1970 and after, to the nanosecond, at offsets behind
+/// and ahead of UTC, and a point in each of Neo4j's four coordinate reference
+/// systems. Each is in the form Neo4j keeps one, so that it comes back as
+/// sent: a duration's nanoseconds within a second, a time zone by its name
+/// (one named by an offset comes back a DateTime), a point's coordinates
+/// within its system's bounds.
+fn every_temporal_and_spatial() -> Vec<Value> {
+    vec![
+        // 1970-01-01, 1969-07-20, 0001-01-01 and 9999-12-31.
+        Value::Date(Date { days: 0 }),
+        Value::Date(Date { days: -165 }),
+        Value::Date(Date { days: -719_162 }),
+        Value::Date(Date { days: 2_932_896 }),
+        // Midnight and the day's last nanosecond.
+        Value::LocalTime(LocalTime { nanoseconds: 0 }),
+        Value::LocalTime(LocalTime {
+            nanoseconds: 86_399_999_999_999,
+        }),
+        // Midnight in UTC, 12:34:56.123456789+14:00 and
+        // 23:59:59.999999999-12:00.
+        Value::Time(Time {
+            nanoseconds: 0,
+            tz_offset_seconds: 0,
+        }),
+        Value::Time(Time {
+            nanoseconds: 45_296_123_456_789,
+            tz_offset_seconds: 50_400,
+        }),
+        Value::Time(Time {
+            nanoseconds: 86_399_999_999_999,
+            tz_offset_seconds: -43_200,
+        }),
+        // The documentation's 1970-01-01T02:15:00.000000042+01:00,
+        // 1969-07-20T20:17:40.999999999-05:00, and the last nanosecond before
+        // the epoch, in UTC.
+        Value::DateTime(DateTime {
+            seconds: 4500,
+            nanoseconds: 42,
+            tz_offset_seconds: 3600,
+        }),
+        Value::DateTime(DateTime {
+            seconds: -14_164_940,
+            nanoseconds: 999_999_999,
+            tz_offset_seconds: -18_000,
+        }),
+        Value::DateTime(DateTime {
+            seconds: -1,
+            nanoseconds: 999_999_999,
+            tz_offset_seconds: 0,
+        }),
+        // The documentation's same instant in Europe/Paris, and
+        // 1969-07-20T16:17:40.000000001 in America/New_York.
+        zoned(4500, 42, "Europe/Paris"),
+        zoned(-14_182_940, 1, "America/New_York"),
+        // The epoch, the last nanosecond before it, and
+        // 1969-07-20T20:17:40.000000001.
+        Value::LocalDateTime(LocalDateTime {
+            seconds: 0,
+            nanoseconds: 0,
+        }),
+        Value::LocalDateTime(LocalDateTime {
+            seconds: -1,
+            nanoseconds: 999_999_999,
+        }),
+        Value::LocalDateTime(LocalDateTime {
+            seconds: -14_182_940,
+            nanoseconds: 1,
+        }),
+        // Nothing; less 14 months, 3 days, less 4 hours and 5 seconds, and 7
+        // nanoseconds; and the other way, to a second's last nanosecond.
+        Value::Duration(Duration {
+            months: 0,
+            days: 0,
+            seconds: 0,
+            nanoseconds: 0,
+        }),
+        Value::Duration(Duration {
+            months: -14,
+            days: 3,
+            seconds: -14_405,
+            nanoseconds: 7,
+        }),
+        Value::Duration(Duration {
+            months: 14,
+            days: -3,
+            seconds: 14_405,
+            nanoseconds: 999_999_999,
+        }),
+        Value::Point2D(Point2D {
+            srid: 7203,
+            x: 1.5,
+            y: -2.25,
+        }),
+        Value::Point3D(Point3D {
+            srid: 9157,
+            x: 1.5,
+            y: -2.25,
+            z: 3.75,
+        }),
+        Value::Point2D(Point2D {
+            srid: 4326,
+            x: 2.2945,
+            y: 48.8584,
+        }),
+        Value::Point3D(Point3D {
+            srid: 4979,
+            x: -73.9857,
+            y: 40.7484,
+            z: -12.5,
+        }),
+        // Within a list and a dictionary.
+        Value::List(vec![
+            Value::Date(Date { days: -165 }),
+            Value::Point2D(Point2D {
+                srid: 4326,
+                x: -0.1276,
+                y: 51.5072,
+            }),
+            Value::Duration(Duration {
+                months: 1,
+                days: 2,
+                seconds: 3,
+                nanoseconds: 4,
+            }),
+        ]),
+        Value::Dictionary(parameters([
+            ("when", zoned(1_784_023_200, 5, "Europe/Paris")),
+            (
+                "where",
+                Value::Point3D(Point3D {
+                    srid: 9157,
+                    x: 0.0,
+                    y: -0.5,
+                    z: 1e300,
+                }),
+            ),
+        ])),
+    ]
+}
+
+/// Each temporal and spatial value sent as a parameter and answered back as
+/// it was: RUN writes each structure, and RECORD reads it. And a time zone
+/// named by an offset, which Neo4j answers as a DateTime of that offset.
+async fn every_temporal_and_spatial_value_is_answered_back_as_sent(
+    live: Arc<Live>,
+    versions: Versions,
+) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    for value in every_temporal_and_spatial() {
+        let answer = connection
+            .run("RETURN $v AS v", &parameters([("v", value.clone())]))
+            .await
+            .expect("the value answered");
+        assert_eq!(one(&answer), &value);
+    }
+    // A time zone named by an offset is answered as that offset.
+    let answer = connection
+        .run(
+            "RETURN $v AS v",
+            &parameters([("v", zoned(4500, 42, "+01:00"))]),
+        )
+        .await
+        .expect("the value answered");
+    assert_eq!(
+        one(&answer),
+        &Value::DateTime(DateTime {
+            seconds: 4500,
+            nanoseconds: 42,
+            tz_offset_seconds: 3600,
+        })
+    );
+}
+
+/// Temporal and spatial values Neo4j makes, read as the documentation states
+/// their fields: before 1970 and after, to the nanosecond, at offsets behind
+/// and ahead of UTC and in a time zone named, a duration of negative parts,
+/// and a point in each of Neo4j's four coordinate reference systems.
+async fn temporal_and_spatial_values_neo4j_makes_are_read_as_their_fields(
+    live: Arc<Live>,
+    versions: Versions,
+) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    for (expression, expected) in [
+        ("date('2026-12-17')", Value::Date(Date { days: 20_804 })),
+        ("date('1969-07-20')", Value::Date(Date { days: -165 })),
+        (
+            "localtime('12:34:56.123456789')",
+            Value::LocalTime(LocalTime {
+                nanoseconds: 45_296_123_456_789,
+            }),
+        ),
+        // A time's nanoseconds are since midnight at its offset, not in UTC.
+        (
+            "time('12:34:56.123456789+01:00')",
+            Value::Time(Time {
+                nanoseconds: 45_296_123_456_789,
+                tz_offset_seconds: 3600,
+            }),
+        ),
+        (
+            "time('23:59:59.999999999-03:30')",
+            Value::Time(Time {
+                nanoseconds: 86_399_999_999_999,
+                tz_offset_seconds: -12_600,
+            }),
+        ),
+        (
+            "localdatetime('1969-07-20T20:17:40.000000001')",
+            Value::LocalDateTime(LocalDateTime {
+                seconds: -14_182_940,
+                nanoseconds: 1,
+            }),
+        ),
+        (
+            "localdatetime('1969-12-31T23:59:59.999999999')",
+            Value::LocalDateTime(LocalDateTime {
+                seconds: -1,
+                nanoseconds: 999_999_999,
+            }),
+        ),
+        // The documentation's example: seconds in UTC, 01:15, not 02:15.
+        (
+            "datetime('1970-01-01T02:15:00.000000042+01:00')",
+            Value::DateTime(DateTime {
+                seconds: 4500,
+                nanoseconds: 42,
+                tz_offset_seconds: 3600,
+            }),
+        ),
+        // 1969-07-21T01:17:40.999999999 in UTC.
+        (
+            "datetime('1969-07-20T20:17:40.999999999-05:00')",
+            Value::DateTime(DateTime {
+                seconds: -14_164_940,
+                nanoseconds: 999_999_999,
+                tz_offset_seconds: -18_000,
+            }),
+        ),
+        // The documentation's example in Europe/Paris, where it is +01:00.
+        (
+            "datetime({year: 1970, month: 1, day: 1, hour: 2, minute: 15, second: 0, nanosecond: 42, timezone: 'Europe/Paris'})",
+            zoned(4500, 42, "Europe/Paris"),
+        ),
+        // Summer time in Paris, +02:00: 10:00 in UTC.
+        (
+            "datetime({year: 2026, month: 7, day: 14, hour: 12, timezone: 'Europe/Paris'})",
+            zoned(1_784_023_200, 0, "Europe/Paris"),
+        ),
+        (
+            "duration({years: -1, months: -2, days: 3, hours: -4, seconds: -5, nanoseconds: 7})",
+            Value::Duration(Duration {
+                months: -14,
+                days: 3,
+                seconds: -14_405,
+                nanoseconds: 7,
+            }),
+        ),
+        // Neo4j keeps a duration's nanoseconds within a second: less one is a
+        // second less, and 999,999,999 nanoseconds.
+        (
+            "duration({nanoseconds: -1})",
+            Value::Duration(Duration {
+                months: 0,
+                days: 0,
+                seconds: -1,
+                nanoseconds: 999_999_999,
+            }),
+        ),
+        (
+            "point({x: 1.5, y: -2.25})",
+            Value::Point2D(Point2D {
+                srid: 7203,
+                x: 1.5,
+                y: -2.25,
+            }),
+        ),
+        (
+            "point({x: 1.5, y: -2.25, z: 3.75})",
+            Value::Point3D(Point3D {
+                srid: 9157,
+                x: 1.5,
+                y: -2.25,
+                z: 3.75,
+            }),
+        ),
+        (
+            "point({longitude: 2.2945, latitude: 48.8584})",
+            Value::Point2D(Point2D {
+                srid: 4326,
+                x: 2.2945,
+                y: 48.8584,
+            }),
+        ),
+        (
+            "point({longitude: 2.2945, latitude: 48.8584, height: 330.0})",
+            Value::Point3D(Point3D {
+                srid: 4979,
+                x: 2.2945,
+                y: 48.8584,
+                z: 330.0,
+            }),
+        ),
+    ] {
+        let answer = connection
+            .run(&format!("RETURN {expression} AS v"), &none())
+            .await
+            .expect(expression);
+        assert_eq!(one(&answer), &expected, "{expression}");
     }
 }
 
@@ -565,29 +891,6 @@ async fn a_longer_path_holds_the_relationships_neo4j_answers(live: Arc<Live>, ve
     assert_eq!(against.relationship.properties["step"], Value::Integer(2));
 }
 
-/// A date is a structure this client does not read: refused by its
-/// signature, `D`, and the connection, with the answer's rest unread, is
-/// not lent again.
-async fn a_structure_not_read_is_refused_by_its_signature(live: Arc<Live>, versions: Versions) {
-    let pool = live.pool(versions, 1);
-    let mut connection = pool.get().await.expect("a connection");
-    let id = connection.id().to_owned();
-    let refused = connection
-        .run("RETURN date('2026-12-17') AS d", &none())
-        .await;
-    assert!(
-        matches!(refused, Err(BoltError::UnsupportedStructure(0x44))),
-        "{refused:?}"
-    );
-    assert!(matches!(
-        connection.run("RETURN 1", &none()).await,
-        Err(BoltError::Broken)
-    ));
-    drop(connection);
-    let connection = pool.get().await.expect("another connection");
-    assert_ne!(connection.id(), id);
-}
-
 /// A transaction dropped open leaves its connection unlent: closed, so the
 /// server rolls it back.
 async fn a_transaction_dropped_open_is_not_kept(live: Arc<Live>, versions: Versions) {
@@ -739,7 +1042,7 @@ async fn run() -> bool {
         database: database.clone(),
         transport: Transport::Plain,
     };
-    let checks: [(&str, Check); 15] = [
+    let checks: [(&str, Check); 16] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
         }),
@@ -750,6 +1053,24 @@ async fn run() -> bool {
         ("every marker is answered back as sent", |live, versions| {
             Box::pin(every_marker_is_answered_back_as_sent(live, versions))
         }),
+        (
+            "every temporal and spatial value is answered back as sent",
+            |live, versions| {
+                Box::pin(every_temporal_and_spatial_value_is_answered_back_as_sent(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "temporal and spatial values Neo4j makes are read as their fields",
+            |live, versions| {
+                Box::pin(
+                    temporal_and_spatial_values_neo4j_makes_are_read_as_their_fields(
+                        live, versions,
+                    ),
+                )
+            },
+        ),
         ("a transaction committed stays", |live, versions| {
             Box::pin(a_transaction_committed_stays(live, versions))
         }),
@@ -788,14 +1109,6 @@ async fn run() -> bool {
             "a longer path holds the relationships Neo4j answers",
             |live, versions| {
                 Box::pin(a_longer_path_holds_the_relationships_neo4j_answers(
-                    live, versions,
-                ))
-            },
-        ),
-        (
-            "a structure not read is refused by its signature",
-            |live, versions| {
-                Box::pin(a_structure_not_read_is_refused_by_its_signature(
                     live, versions,
                 ))
             },
