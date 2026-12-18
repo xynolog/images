@@ -18,12 +18,17 @@ pub struct Server {
     pub versions: Versions,
 }
 
-/// How the connection is carried: `bolt` or `bolt+s`.
+/// How the connection is carried: `bolt` or `bolt+s`. There is no
+/// `bolt+ssc`: a server's certificate is verified, or the connection is not
+/// made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
     Plain,
-    /// TLS, the server's certificate verified by the platform's verifier
-    /// against the platform's roots, for the host's name.
+    /// `bolt+s`: TLS, the server's certificate verified for the host's name
+    /// by the platform's verifier, against the roots the platform trusts. On
+    /// Linux those are the system's certificate store, read when the pool is
+    /// made: a private certificate authority is trusted by adding it to the
+    /// container's system certificates.
     Tls,
 }
 
