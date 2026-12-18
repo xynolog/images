@@ -416,17 +416,18 @@ jobs:
         run: make check-e2e
 
   # Protocol's conformance suites for the Smelter, the gateway, the
-  # dispatcher and the Archivist, each against its service's image, in a test
-  # image built FROM it, beside the broker and the stores the suite needs
-  # (`make test-service-suites`, scripts/test-service-suites.sh). They run on
-  # every change, one after another in one job, so the images and the harness
-  # are built once: a skipped job passes the gate, and what each service is
-  # held to moves with Protocol, the SDK, the cli's broker and stores and
-  # every image a suite starts. Every suite runs whether or not one before it
-  # failed. The job's builder loads each image it builds into Docker's store,
-  # where the test images are built from them, and reads the Rust images'
-  # layers and the harness's from GitHub's cache, which a run on main writes.
-  # Those builds are most of the job, and have taken up to 45 minutes.
+  # dispatcher, the Archivist and the Weaver, each against its service's
+  # image, in a test image built FROM it, beside the broker and the stores the
+  # suite needs (`make test-service-suites`, scripts/test-service-suites.sh).
+  # They run on every change, one after another in one job, so the images and
+  # the harness are built once: a skipped job passes the gate, and what each
+  # service is held to moves with Protocol, the SDK, the cli's broker and
+  # stores and every image a suite starts. Every suite runs whether or not one
+  # before it failed. The job's builder loads each image it builds into
+  # Docker's store, where the test images are built from them, and reads the
+  # Rust images' layers and the harness's from GitHub's cache, which a run on
+  # main writes. Those builds are most of the job, and have taken up to 45
+  # minutes.
   service-suites:
     name: Each service image passes Protocol's suite for it
     needs: sdk
@@ -449,7 +450,7 @@ jobs:
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
-      - name: Run Protocol's Smelter, gateway, dispatcher and Archivist suites against their images
+      - name: Run Protocol's Smelter, gateway, dispatcher, Archivist and Weaver suites against their images
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-service-suites
