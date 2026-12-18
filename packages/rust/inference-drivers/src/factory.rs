@@ -5,16 +5,27 @@
 //! variable that holds its key, and the model catalogue. A secret is never in
 //! the document: whoever reads the environment hands the key's value here.
 //!
-//! A provider this implementation makes no client of is refused by its name,
-//! and one whose driver this build was made without, by turning its feature
-//! off, by the feature's name. A refusal is a kind: the service words it,
-//! by the member of its own document that named the engine.
+//! A provider that always takes a key, as Protocol's provider-keys table
+//! says, is refused without one, before anything else is asked of the
+//! engine. A provider this implementation makes no client of is refused by
+//! its name, and so is one whose driver this build was made without, by
+//! turning off the feature of the provider's name. A refusal is a kind, in
+//! the words of Protocol's `factory` row, which the refusal to start of the
+//! service that asked carries.
 
 use std::fmt;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use serde_json::{Map, Value};
-use xynolog::types::{Engine, InferenceProvider};
+use xynolog::service_tables;
+use xynolog::service_texts::{
+    worker_messages_factory_key_required, worker_messages_factory_not_made,
+};
+use xynolog::types::{
+    Engine, InferenceProvider, InferenceProviderKeys, InferenceProviderKeysProvidersValue,
+    InferenceProviderKeysProvidersValueKey,
+};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
@@ -32,12 +43,34 @@ pub enum FactoryError {
 }
 
 impl fmt::Display for FactoryError {
-    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&match *self {
+            FactoryError::KeyRequired(provider) => {
+                worker_messages_factory_key_required(&keys(provider).called)
+            }
+            FactoryError::FeatureOff(provider) | FactoryError::NotMade(provider) => {
+                worker_messages_factory_not_made(provider.as_str())
+            }
+        })
     }
 }
 
 impl std::error::Error for FactoryError {}
+
+/// Whether `provider` takes a key, and what it is called, as Protocol's
+/// provider-keys table says.
+fn keys(provider: InferenceProvider) -> &'static InferenceProviderKeysProvidersValue {
+    static KEYS: LazyLock<InferenceProviderKeys> = LazyLock::new(|| {
+        service_tables::inference_provider_keys()
+            .expect("the SDK embeds Protocol's provider-keys table, which reads as its type")
+    });
+    KEYS.providers.get(provider.as_str()).unwrap_or_else(|| {
+        panic!(
+            "Protocol's provider-keys table names every provider, and not {}",
+            provider.as_str()
+        )
+    })
+}
 
 /// The client of an engine's provider: the one type a service holds,
 /// whichever provider each of its engines names.
@@ -46,16 +79,21 @@ pub enum InferenceDriver {}
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
 ///
 /// `api_key` is the value of the variable the engine's `apiKeyEnv` names,
-/// and `None` where it names none. `catalogue` is the path of the model
-/// catalogue the document names, and `None` where it names none.
+/// and `None` where it names none: one that is empty or only white space is
+/// no key either. `catalogue` is the path of the model catalogue the
+/// document names, and `None` where it names none.
 pub fn create_inference_client(
     engine: &Engine,
     base_url: &str,
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    // No provider's client is made yet, so none of these is read.
-    let _ = (base_url, api_key, catalogue);
+    // No provider's client is made yet, so neither of these is read.
+    let _ = (base_url, catalogue);
+    let given = api_key.is_some_and(|key| !key.trim().is_empty());
+    if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always && !given {
+        return Err(FactoryError::KeyRequired(engine.provider));
+    }
     match engine.provider {
         #[cfg(feature = "anthropic")]
         InferenceProvider::Anthropic => Err(FactoryError::NotMade(engine.provider)),

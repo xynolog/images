@@ -7,7 +7,7 @@ description = "The implementations of xynolog-inference's client: a mock, the re
 
 # Each provider's driver, by the provider's name. The images build them all; a
 # slimmer build names the ones it wants. An engine that names a provider whose
-# feature is off is refused, with the feature's name.
+# feature is off is refused, by the provider's name.
 [features]
 default = ["ollama", "anthropic"]
 ollama = ["dep:jiff", "dep:reqwest", "tokio/time"]
