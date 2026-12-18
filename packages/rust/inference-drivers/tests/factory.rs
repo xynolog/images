@@ -91,8 +91,12 @@ fn asked(provider: InferenceProvider, api_key: Option<&str>) -> FactoryError {
     .unwrap_or_else(|| panic!("a client was made of {provider:?}"))
 }
 
-/// Each way a key is not given: none, an empty one, and one of white space.
-const UNGIVEN: [Option<&str>; 3] = [None, Some(""), Some("   ")];
+/// Each way a key is not given, by what a failure calls it: a failure prints no key.
+const UNGIVEN: [(&str, Option<&str>); 3] = [
+    ("none", None),
+    ("an empty one", Some("")),
+    ("one of white space", Some("   ")),
+];
 
 #[test]
 fn every_provider_the_protocol_names_is_refused_by_its_name_or_by_its_features() {
@@ -126,17 +130,17 @@ fn a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is_calle
         "Protocol's provider-keys table says no provider always takes a key"
     );
     for provider in keyed {
-        for api_key in UNGIVEN {
+        for (given, api_key) in UNGIVEN {
             let refusal = asked(provider, api_key);
             assert_eq!(
                 refusal,
                 FactoryError::KeyRequired(provider),
-                "{provider:?} given {api_key:?}"
+                "{provider:?} given {given}"
             );
             assert_eq!(
                 refusal.to_string(),
                 worker_messages_factory_key_required(&takes(&keys, provider).called),
-                "{provider:?} given {api_key:?}"
+                "{provider:?} given {given}"
             );
         }
     }
@@ -156,11 +160,11 @@ fn a_provider_that_does_not_always_take_a_key_is_refused_without_one_as_with_one
         "Protocol's provider-keys table says every provider always takes a key"
     );
     for provider in unkeyed {
-        for api_key in UNGIVEN {
+        for (given, api_key) in UNGIVEN {
             assert_eq!(
                 asked(provider, api_key),
                 refused(provider),
-                "{provider:?} given {api_key:?}"
+                "{provider:?} given {given}"
             );
         }
     }
