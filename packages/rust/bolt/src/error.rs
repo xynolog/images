@@ -28,8 +28,8 @@ pub enum BoltError {
     /// signature. The rest of that answer is unread, so the connection is not
     /// used again.
     UnsupportedStructure(u8),
-    /// A value that cannot be sent: a node or a relationship, which only
-    /// Neo4j answers, or one larger than PackStream can state.
+    /// A value that cannot be sent: a node, a relationship or a path, which
+    /// only Neo4j answers, or one larger than PackStream can state.
     Unsendable(String),
     /// The server's bytes or messages are not what Bolt states.
     Protocol(String),
