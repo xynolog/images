@@ -190,7 +190,8 @@ uv run mypy && uv run pyright && uv run ruff check && uv run ruff format --check
 
 The tests run the fold's case table ([`fold-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/weaver/fold_cases.ml))
 and the Weaver over a scripted transport and a graph in the process. They start no service and
-reach no database: the Weaver as a process is the conformance suite's.
+reach no database: the Weaver as a process is the conformance suite's, which holds the built image beside a
+real gateway, Archivist and Neo4j (`make test-service-suites`).
 
 ## Building it
 
