@@ -80,9 +80,15 @@ fn find_item(body: &[Value], asked: Option<&Value>) -> Option<usize> {
     body.iter().position(|item| same_item(item, asked))
 }
 
-/// Whether a body item is a link: a `SpecificResource`.
-fn is_link(item: &Value) -> bool {
-    item.get("type").and_then(Value::as_str) == Some("SpecificResource")
+/// Adds an item the body does not hold. A reference holds one link: a
+/// `SpecificResource` takes the place of the one the body holds, where it
+/// was, and any other item is appended.
+fn add_item(body: &mut Vec<Value>, item: &Value) {
+    let link = |held: &Value| held.get("type").and_then(Value::as_str) == Some("SpecificResource");
+    match body.iter().position(link).filter(|_| link(item)) {
+        Some(at) => body[at] = item.clone(),
+        None => body.push(item.clone()),
+    }
 }
 
 /// The first representation: the one a resource's content is.
@@ -296,12 +302,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                                     if let Some(item) = operation.get("item")
                                         && find_item(&body, Some(item)).is_none()
                                     {
-                                        // A reference holds one link, the last one added.
-                                        let held_link = body.iter().position(is_link);
-                                        match held_link.filter(|_| is_link(item)) {
-                                            Some(at) => body[at] = item.clone(),
-                                            None => body.push(item.clone()),
-                                        }
+                                        add_item(&mut body, item);
                                     }
                                 }
                                 Some("remove") => {

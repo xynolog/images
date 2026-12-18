@@ -159,8 +159,7 @@ database's own client, which their package brings as an extra named for the stor
 built with every extra, so it is not rebuilt to be pointed at another database.
 
 **The launcher writes its document for Neo4j alone,** the one graph database it runs and the one
-the stores have been run against. The JanusGraph and Neptune stores have never run against a
-server.
+the stores have been run against. The JanusGraph store has never run against a server.
 
 It runs on the oldest Python the repository's Python packages support, on Alpine, as the user
 `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
