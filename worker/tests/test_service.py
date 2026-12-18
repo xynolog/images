@@ -35,7 +35,7 @@ from xynolog import service_texts
 from xynolog.errors import SignInError
 from xynolog.http import KeyCredential
 from xynolog.model import written
-from xynolog.service_tables import SERVICE_TELEMETRY_MESSAGES
+from xynolog.service_tables import INFERENCE_PROVIDER_KEYS, SERVICE_TELEMETRY_MESSAGES
 from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.transport import Frame
 from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig
@@ -158,9 +158,11 @@ def of_one_engine(provider: str, model: str, **stated: JsonValue) -> dict[str, J
 @pytest.mark.usefixtures("unconfigured")
 def test_a_provider_that_takes_a_key_is_refused_by_the_member_where_its_engine_names_no_variable_for_one(tmp_path: Path) -> None:
     said = refusal(["--config", document_file(tmp_path, of_one_engine("anthropic", "claude-test"))], dict(ACCOUNT))
-    assert said == (
-        "knowledgeBases[0].engines[0].apiKeyEnv is not stated, and knowledgeBases[0].engines[0].engine.provider is anthropic: "
-        "api_key is required for the Anthropic inference client"
+    assert said == service_texts.worker_messages_boot_api_key_unnamed(
+        knowledge_base="0",
+        engine="0",
+        provider="anthropic",
+        refused=service_texts.worker_messages_factory_key_required(called=INFERENCE_PROVIDER_KEYS.providers["anthropic"].called),
     )
 
 
@@ -193,12 +195,21 @@ def test_a_provider_whose_facts_are_a_catalogue_s_boots_with_them_and_is_refused
         return document_file(tmp_path, document)
 
     unlisted = refusal(["--config", stating("gpt-unlisted", modelCatalogue=str(catalogue))], keyed)
-    assert unlisted.startswith(f"modelCatalogue names {catalogue}, which does not serve knowledgeBases[0].engines[0]: ")
-    assert unlisted.endswith("states nothing of the model gpt-unlisted of the provider openai")
+    lacks_model = service_texts.worker_messages_factory_catalogue_lacks_model(
+        generated_at=str(CATALOGUE["generatedAt"]), model="gpt-unlisted", provider="openai"
+    )
+    assert unlisted == service_texts.worker_messages_boot_catalogue_refused(
+        catalogue=str(catalogue), knowledge_base="0", engine="0", refused=lacks_model
+    )
     nowhere = tmp_path / "none.json"
     absent = refusal(["--config", stating("gpt-listed", modelCatalogue=str(nowhere))], keyed)
     assert absent.startswith(
-        f"modelCatalogue names {nowhere}, which does not serve knowledgeBases[0].engines[0]: the model catalogue cannot be read: "
+        service_texts.worker_messages_boot_catalogue_refused(
+            catalogue=str(nowhere),
+            knowledge_base="0",
+            engine="0",
+            refused=service_texts.worker_messages_factory_catalogue_unreadable(why=""),
+        )
     )
 
     started = boot(["--config", stating("gpt-listed", modelCatalogue=str(catalogue))], keyed)

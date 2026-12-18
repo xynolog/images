@@ -53,6 +53,7 @@ from typing import Final, Literal, Protocol, final
 
 from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
+from xynolog.model import json_value
 
 from xynolog_inference._log import LOG
 from xynolog_inference._once import Once
@@ -214,6 +215,27 @@ def _stating_the_wait(failure: ProviderStatusError, refused: APIStatusError) -> 
     return ProviderStatusError(service_texts.worker_messages_errors_wait_stated(failure=str(failure), said=said), failure.status)
 
 
+def _anthropic_refused(refused: APIStatusError) -> str:
+    """What `anthropic-refused` says of `refused`: its status, and the words of its body's `error.message`, or the body as it was sent.
+
+    The library has read the body of every refusal it raises.
+    """
+    sent = refused.response.text
+    message = _error_message(sent)
+    said = service_texts.worker_messages_said_anthropic(status=str(refused.status_code), message=sent if message is None else message)
+    return service_texts.worker_messages_errors_anthropic_refused(said=said)
+
+
+def _error_message(sent: str) -> str | None:
+    """The words of a refusal's `error.message`, where its body `sent` is JSON whose `error` has a `message` that is a text."""
+    try:
+        error = _OBJECT.validate_python(json_value(sent)).get("error")
+    except ValueError:
+        return None
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) else None
+
+
 def _said(model: Message | ModelInfo) -> dict[str, JsonValue]:
     """What the provider sent, as the JSON it was.
 
@@ -328,12 +350,10 @@ class AnthropicInferenceClient:
             LOG.error(
                 "The provider withheld its answer", extra={"model": self.model_id, "stopReason": message.stop_reason, "category": category}
             )
-            raise ProviderWithheldError(
-                service_texts.worker_messages_errors_withheld(
-                    why=f"{f' ({category})' if category else ''}{f': {explanation}' if explanation else ''}"
-                ),
-                "refusal",
+            why = (service_texts.worker_messages_stop_details_category(category=category) if category else "") + (
+                service_texts.worker_messages_stop_details_explanation(explanation=explanation) if explanation else ""
             )
+            raise ProviderWithheldError(service_texts.worker_messages_errors_withheld(why=why), "refusal")
         text = next((block.text for block in message.content if block.type == "text"), None)
         if not text:
             self._record(started, "error", counts)
@@ -374,13 +394,13 @@ class AnthropicInferenceClient:
                 info = await library.models.retrieve(self.model_id)
             except APIStatusError as refused:
                 refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
-                    model=self.model_id, status=str(refused.status_code), said=refused.message
+                    model=self.model_id, status=str(refused.status_code), said=_anthropic_refused(refused)
                 )
                 raise _stating_the_wait(ProviderStatusError(refusal, refused.status_code), refused) from refused
             except Exception as unlearned:
-                raise RuntimeError(f"Failed to discover model limits for '{self.model_id}' from the Models API") from unlearned
+                raise RuntimeError(service_texts.worker_messages_errors_anthropic_limits_unanswered(model=self.model_id)) from unlearned
             if info.max_input_tokens is None or info.max_tokens is None:
-                raise RuntimeError(f"Models API reports no context/output ceilings for '{self.model_id}'")
+                raise RuntimeError(service_texts.worker_messages_errors_no_ceilings(model=self.model_id))
             # A model the provider says nothing of here is read as one that does not answer in
             # a schema: a structured generation is then refused, and nothing is guessed.
             capabilities = _said(info).get("capabilities")
@@ -409,10 +429,7 @@ class AnthropicInferenceClient:
                 # it from the response the stream opened with, whose status is 200. No status
                 # refused this generation, so it is passed on as it came.
                 raise
-            raise _stating_the_wait(
-                ProviderStatusError(service_texts.worker_messages_errors_anthropic_refused(said=refused.message), refused.status_code),
-                refused,
-            ) from refused
+            raise _stating_the_wait(ProviderStatusError(_anthropic_refused(refused), refused.status_code), refused) from refused
         except BaseException:
             # A failure of the library's with no status (a connection that ended), which is passed
             # on as it came, and a caller that cancelled. The library has no failure of its own

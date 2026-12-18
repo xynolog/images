@@ -70,7 +70,6 @@ def _client_of(config: WorkerConfig, knowledge_base: int, index: int, environmen
     lacks the model.
     """
     entry = config.knowledge_bases[knowledge_base].engines[index]
-    member = f"knowledgeBases[{knowledge_base}].engines[{index}]"
     try:
         return create_inference_client(
             provider=entry.engine.provider,
@@ -80,9 +79,17 @@ def _client_of(config: WorkerConfig, knowledge_base: int, index: int, environmen
             catalogue=Path(config.model_catalogue),
         )
     except KeyRequired as keyless:
-        raise Refused(f"{member}.apiKeyEnv is not stated, and {member}.engine.provider is {entry.engine.provider}: {keyless}") from keyless
+        raise Refused(
+            service_texts.worker_messages_boot_api_key_unnamed(
+                knowledge_base=str(knowledge_base), engine=str(index), provider=entry.engine.provider, refused=str(keyless)
+            )
+        ) from keyless
     except CatalogueRequired as lacking:
-        raise Refused(f"modelCatalogue names {config.model_catalogue}, which does not serve {member}: {lacking}") from lacking
+        raise Refused(
+            service_texts.worker_messages_boot_catalogue_refused(
+                catalogue=config.model_catalogue, knowledge_base=str(knowledge_base), engine=str(index), refused=str(lacking)
+            )
+        ) from lacking
 
 
 def _which_engine(entry: WorkerEngineConfig) -> str:

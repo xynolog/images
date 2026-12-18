@@ -13,6 +13,7 @@ from aio import run
 from provider import Answer
 from provider_chat_completions import ChatCompletions, alone, completed, listing, llamacpp_entry, llamacpp_error
 from spec import JsonObject
+from xynolog import service_texts
 
 from xynolog_inference.interface import InferenceClient, InferenceLimits, ProviderStatusError
 from xynolog_inference.llamacpp import LlamaCppInferenceClient
@@ -172,12 +173,16 @@ def test_a_prompt_and_budget_over_the_window_are_refused_and_no_generation_is_as
     async def scenario() -> None:
         async with ChatCompletions(listing(llamacpp_entry("served", 2048))) as played:
             client = driver(played)
-            with pytest.raises(
-                ValueError, match=re.escape("Prompt (~10000 tokens) + output budget (500) exceed the 'served' context window (2048 tokens)")
-            ):
+            over = service_texts.worker_messages_errors_over_window(
+                prompt_tokens="10000", max_tokens="500", model="served", context_tokens="2048"
+            )
+            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 40_000, 500, 0.3)
             # One token over is over, on either kind of generation.
-            with pytest.raises(ValueError, match=re.escape("Prompt (~1549 tokens) + output budget (500) exceed")):
+            over = service_texts.worker_messages_errors_over_window(
+                prompt_tokens="1549", max_tokens="500", model="served", context_tokens="2048"
+            )
+            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
                 await client.generate_structured("x" * 6196, 500, 0.3, ELEMENT)
             assert played.paths == ["GET /v1/models"]
 

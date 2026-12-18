@@ -4,6 +4,8 @@ from functools import cache
 from pathlib import Path
 from typing import Never, NoReturn, final
 
+from xynolog import service_texts
+from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.types import InferenceProvider
 
 from xynolog_inference.catalogue import Catalogue, CatalogueFacts, CatalogueProvider, catalogue_facts, read_catalogue
@@ -14,7 +16,7 @@ __all__ = ["CatalogueRequired", "KeyRequired", "create_inference_client"]
 
 @final
 class KeyRequired(ValueError):
-    """A provider that takes a key was named with none. Its words name the provider."""
+    """A provider that always takes a key was named with none. Its words call the provider by its `called` in `inference/provider-keys`."""
 
 
 @final
@@ -33,10 +35,11 @@ def _unsupported(provider: Never) -> NoReturn:
     raise ValueError(f"Unsupported inference provider: {provider}")
 
 
-def _key(called: str, api_key: str | None) -> str:
-    """The key of a provider that takes one. `called` is what the provider is called in the refusal."""
+def _key(provider: InferenceProvider, api_key: str | None) -> str:
+    """The key of a provider that always takes one."""
     if api_key is None or api_key.strip() == "":
-        raise KeyRequired(f"api_key is required for the {called} inference client")
+        called = INFERENCE_PROVIDER_KEYS.providers[provider].called
+        raise KeyRequired(service_texts.worker_messages_factory_key_required(called=called))
     return api_key
 
 
@@ -55,11 +58,11 @@ def _facts(path: Path | None, provider: CatalogueProvider, model: str) -> Catalo
     try:
         catalogue = _read(path)
     except (OSError, ValueError) as unread:
-        raise CatalogueRequired(f"the model catalogue cannot be read: {unread}") from unread
+        raise CatalogueRequired(service_texts.worker_messages_factory_catalogue_unreadable(why=str(unread))) from unread
     facts = catalogue_facts(catalogue, provider, model)
     if facts is None:
         raise CatalogueRequired(
-            f"the model catalogue (models.dev, {catalogue.generated_at}) states nothing of the model {model} of the provider {provider}"
+            service_texts.worker_messages_factory_catalogue_lacks_model(generated_at=catalogue.generated_at, model=model, provider=provider)
         )
     return facts
 
@@ -72,10 +75,9 @@ def create_inference_client(
     Every argument is stated. `provider` is one the protocol names: the
     vocabulary is the spec's, as the SDK generates it.
 
-    `api_key` is `None` for a provider that takes no key. Anthropic, Google,
-    OpenAI and Together each take one, and are refused without it
-    (`KeyRequired`). A llama.cpp server and a vLLM server take one where
-    whoever runs the server set one, and Ollama takes none.
+    `api_key` is `None` for a provider that takes no key. Which providers
+    take one is Protocol's `inference/provider-keys`: one that `always`
+    takes a key is refused without it (`KeyRequired`).
 
     `catalogue` is the path of a model catalogue file
     (`xynolog_inference.catalogue`), or `None` where the caller has none.
@@ -92,12 +94,12 @@ def create_inference_client(
     """
     match provider:
         case "anthropic":
-            key = _key("Anthropic", api_key)
+            key = _key("anthropic", api_key)
             from xynolog_inference.anthropic import AnthropicInferenceClient
 
             return AnthropicInferenceClient(api_key=key, model=model, base_url=base_url)
         case "google":
-            key, facts = _key("Google", api_key), _facts(catalogue, "google", model)
+            key, facts = _key("google", api_key), _facts(catalogue, "google", model)
             from xynolog_inference.google import GoogleInferenceClient
 
             return GoogleInferenceClient(api_key=key, model=model, base_url=base_url, facts=facts)
@@ -110,12 +112,12 @@ def create_inference_client(
 
             return OllamaInferenceClient(model=model, base_url=base_url)
         case "openai":
-            key, facts = _key("OpenAI", api_key), _facts(catalogue, "openai", model)
+            key, facts = _key("openai", api_key), _facts(catalogue, "openai", model)
             from xynolog_inference.openai import OpenAIInferenceClient
 
             return OpenAIInferenceClient(api_key=key, model=model, base_url=base_url, facts=facts)
         case "together":
-            key, facts = _key("Together", api_key), _facts(catalogue, "together", model)
+            key, facts = _key("together", api_key), _facts(catalogue, "together", model)
             from xynolog_inference.together import TogetherInferenceClient
 
             return TogetherInferenceClient(api_key=key, model=model, base_url=base_url, facts=facts)

@@ -139,7 +139,10 @@ def test_a_refusal_carries_the_status_as_a_number() -> None:
 
 
 def test_an_answer_withheld_carries_the_providers_word_for_what_it_did() -> None:
-    withheld = service_texts.worker_messages_errors_withheld(why=" (cyber): This request could enable cyber harm.")
+    withheld = service_texts.worker_messages_errors_withheld(
+        why=service_texts.worker_messages_stop_details_category(category="cyber")
+        + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm.")
+    )
     error = ProviderWithheldError(withheld, "refusal")
     assert str(error) == withheld
     assert error.reason == "refusal"
