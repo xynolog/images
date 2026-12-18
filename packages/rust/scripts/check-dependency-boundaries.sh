@@ -45,11 +45,17 @@
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers will be
 #     xynolog-inference-drivers, which only a service's binary links.
+#   - xynolog-graph-drivers, the graph's stores and the factory that makes
+#     the one a configuration names, is a service binary's to link: of the
+#     workspace, xynolog-weaver alone may link it. The Weaver's binary is not
+#     in the workspace yet, so today nothing does. With none of its stores'
+#     features it links no HTTP crate and no Bolt client: the store in
+#     memory reaches nothing.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
-#     may link it: the graph's drivers, which are not in the workspace yet
-#     (P7 of the Weaver's port adds them), so today nothing does.
+#     may link it, for its Neo4j store; until that store is built nothing
+#     does.
 #   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
 #     workspace links it. A service that did would read what the supervisor
 #     reads (SUPERVISE_PROBE), which no row of the service environment table
@@ -128,6 +134,19 @@ fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
+
+linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-graph-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+if [[ -n "$linkers" && "$linkers" != "xynolog-weaver" ]]; then
+  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver:" >&2
+  sed 's/^/    /' <<<"$linkers" >&2
+  status=1
+fi
+slim="$(linked xynolog-graph-drivers 'reqwest|hyper|h2|xynolog-bolt' --no-default-features)"
+if [[ -n "$slim" ]]; then
+  echo "xynolog-graph-drivers links an HTTP crate or the Bolt client with none of its stores' features:" >&2
+  sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
 
 refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
