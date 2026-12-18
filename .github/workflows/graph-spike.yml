@@ -85,24 +85,33 @@ jobs:
           docker rm --force spike-janusgraph-default
 
       # Two servers: HTTP by the environment variable; and HTTP with the
-      # gremlin-lang script engine added, by a server file mounted over the
-      # one the entrypoint copies.
+      # gremlin-lang script engine and the serializers listed, by a server
+      # file mounted over the one the entrypoint copies.
       - name: Start JanusGraph serving HTTP, by variable and by mounted file
         run: |
           docker run --detach --name spike-janusgraph-http --publish 8182:8182 --env "gremlinserver.channelizer=$HTTP" "$JANUSGRAPH"
           docker run --rm --entrypoint cat "$JANUSGRAPH" /opt/janusgraph/conf/janusgraph-server.yaml > "$RUNNER_TEMP/janusgraph-server.yaml"
           yq --version
           yq --inplace '.channelizer = strenv(HTTP) | .scriptEngines["gremlin-lang"] = {}' "$RUNNER_TEMP/janusgraph-server.yaml"
-          chmod 644 "$RUNNER_TEMP/janusgraph-server.yaml"
+          # The second file also lists serializers, the untyped GraphSON 3.0
+          # (`;types=false`) among them, which the image as shipped lacks.
+          yq '.serializers = [
+                {"className": "org.apache.tinkerpop.gremlin.util.ser.GraphBinaryMessageSerializerV1", "config": {"ioRegistries": ["org.janusgraph.graphdb.tinkerpop.JanusGraphIoRegistry"]}},
+                {"className": "org.apache.tinkerpop.gremlin.util.ser.GraphSONMessageSerializerV3", "config": {"ioRegistries": ["org.janusgraph.graphdb.tinkerpop.JanusGraphIoRegistry"]}},
+                {"className": "org.apache.tinkerpop.gremlin.util.ser.GraphSONUntypedMessageSerializerV3", "config": {"ioRegistries": ["org.janusgraph.graphdb.tinkerpop.JanusGraphIoRegistry"]}}
+              ]' "$RUNNER_TEMP/janusgraph-server.yaml" > "$RUNNER_TEMP/janusgraph-server-untyped.yaml"
+          chmod 644 "$RUNNER_TEMP/janusgraph-server.yaml" "$RUNNER_TEMP/janusgraph-server-untyped.yaml"
           echo "--- the mounted server file"
           cat "$RUNNER_TEMP/janusgraph-server.yaml"
+          echo "--- the mounted server file with serializers"
+          cat "$RUNNER_TEMP/janusgraph-server-untyped.yaml"
           docker run --detach --name spike-janusgraph-lang --publish 8183:8182 \
-            --volume "$RUNNER_TEMP/janusgraph-server.yaml:/opt/janusgraph/conf/janusgraph-server.yaml:ro" "$JANUSGRAPH"
+            --volume "$RUNNER_TEMP/janusgraph-server-untyped.yaml:/opt/janusgraph/conf/janusgraph-server.yaml:ro" "$JANUSGRAPH"
 
       - name: Ask the one serving HTTP by variable
         run: python3 .github/graph-spike/janusgraph.py http http://localhost:8182
 
-      - name: Ask the one with gremlin-lang, by mounted file
+      - name: Ask the one with gremlin-lang and the untyped serializer, by mounted file
         if: success() || failure()
         run: python3 .github/graph-spike/janusgraph.py lang http://localhost:8183
 

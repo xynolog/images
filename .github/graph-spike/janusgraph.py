@@ -186,12 +186,12 @@ def paths_and_bindings() -> None:
     result("bindings in a traversal", str(answer.status), data(answer))
 
 
-def shapes() -> None:
+def shapes(accepts: list[str | None]) -> None:
     gremlin(
         "seed: two vertices and an edge",
         "g.addV('Spike').property(single, 'xid', 'v1').property(single, 'name', 'one').property(single, 'tags', '[\"a\",\"b\"]').as('a')"
         ".addV('Spike').property(single, 'xid', 'v2').property(single, 'name', 'two').as('b')"
-        ".addE('LINKS').from('a').to('b').property('weight', 1.5).iterate()",
+        ".addE('LINKS').from('a').to('b').property('weight', 1.5d).iterate()",
     )
     queries = {
         "vertex": "g.V().has('Spike', 'xid', 'v1')",
@@ -201,19 +201,22 @@ def shapes() -> None:
         "elementMap": "g.V().has('Spike', 'xid', 'v1').elementMap()",
         "count": "g.V().hasLabel('Spike').count()",
     }
-    accepts = [
-        None,
-        "application/json",
-        "application/vnd.gremlin-v3.0+json",
-        "application/vnd.gremlin-v3.0+json;types=false",
-        "application/vnd.gremlin-v2.0+json",
-        "application/vnd.gremlin-v1.0+json",
-        "application/vnd.graphbinary-v1.0",
-    ]
     for accept in accepts:
         for name, script in queries.items():
             answer = gremlin(f"shape: {name}, Accept {accept}", script, accept=accept)
             result(f"shape {name}, Accept {accept}", str(answer.status), answer.headers.get("content-type", "no Content-Type"))
+
+
+def numbers() -> None:
+    """How a number written into a script is typed, and which JanusGraph stores: Groovy reads 1.5 as BigDecimal."""
+    for language in (None, "gremlin-lang"):
+        tag = language or "groovy"
+        for index, literal in enumerate(["1.5", "1.5d", "1.5f", "2", "2L", "true", "-0.0d"]):
+            xid = f"num-{tag}-{index}"
+            written = gremlin(f"number ({tag}) {literal}: write", f"g.addV('Num').property(single, 'xid', '{xid}').property(single, 'w', {literal}).values('w')", language=language)
+            document = written.json()
+            typed = ((document or {}).get("result") or {}).get("data") if isinstance(document, dict) else None
+            result(f"number ({tag}) {literal}", str(written.status), typed if written.status == 200 else (document or {}).get("message") if isinstance(document, dict) else written.body.decode("utf-8", "replace"))
 
 
 def failures() -> None:
@@ -510,7 +513,16 @@ elif mode == "http":
     section("ready", ready)
     section("versions", versions)
     section("paths and bindings", paths_and_bindings)
-    section("shapes under each Accept", shapes)
+    section("shapes under each Accept", lambda: shapes([
+        None,
+        "application/json",
+        "application/vnd.gremlin-v3.0+json",
+        "application/vnd.gremlin-v3.0+json;types=false",
+        "application/vnd.gremlin-v2.0+json",
+        "application/vnd.gremlin-v1.0+json",
+        "application/vnd.graphbinary-v1.0",
+    ]))
+    section("numbers written into a script", numbers)
     section("failures", failures)
     section("languages", languages)
     section("a property named id", property_named_id)
@@ -521,6 +533,7 @@ elif mode == "lang":
     section("ready", ready)
     section("versions", versions)
     section("languages", languages)
+    section("shapes, with the untyped GraphSON serializer configured", lambda: shapes([None, "application/vnd.gremlin-v3.0+json", "application/vnd.gremlin-v3.0+json;types=false"]))
     section("a property named id, gremlin-lang", lambda: property_named_id("gremlin-lang"))
     section("stored again replaces, gremlin-lang", lambda: replaces("gremlin-lang"))
     section("strings written into a script, gremlin-lang", lambda: strings("gremlin-lang"))
