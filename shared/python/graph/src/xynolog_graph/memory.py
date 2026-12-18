@@ -81,7 +81,7 @@ class MemoryGraphDatabase(GraphDatabase):
     async def update_resource(self, resource_id: ResourceId, change: ResourceChange) -> ResourceDescriptor:
         current = self._resources.get(resource_id)
         if current is None:
-            raise LookupError("Resource not found")
+            raise LookupError(f"Resource {resource_id} not found")
         properties = encode_resource(current)
         if change.archived is not None:
             properties["archived"] = change.archived
@@ -122,7 +122,7 @@ class MemoryGraphDatabase(GraphDatabase):
     async def update_annotation(self, annotation_id: AnnotationId, updates: Mapping[str, JsonValue]) -> Annotation:
         current = self._annotations.get(annotation_id)
         if current is None:
-            raise LookupError("Annotation not found")
+            raise LookupError(f"Annotation {annotation_id} not found")
         updated = updated_annotation(current, updates)
         self._annotations[annotation_id] = updated
         return updated

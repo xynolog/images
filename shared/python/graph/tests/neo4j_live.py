@@ -1,4 +1,4 @@
-"""The neo4j store and the neo4j reader, held against a real neo4j: the store to the contract every store is.
+"""The neo4j store and the neo4j reader, held against a real neo4j: the store to every case of Protocol's graph store table.
 
 Not collected with the package's tests, which need no database: run as
 `uv run pytest tests/neo4j_live.py`, told where a neo4j is by `NEO4J_HOST`
@@ -10,21 +10,24 @@ The database is cleared before each case and after it. Point it at no
 database that holds anything to keep.
 
 The neo4j reader is held here too: that connecting it makes no constraint
-and no index, by the ones the database then says it has; that it reads what
-a store wrote; and that a read of a database that holds nothing, and has no
-schema, answers nothing and makes none.
+and no index, by the ones the database then says it has; that it makes every
+read of the table but `annotationRead` of what the store wrote, as the store
+does; and that a read of a database that holds nothing, and has no schema,
+answers nothing and makes none.
 """
 
 import os
 from typing import Final, LiteralString, final, override
 
 from aio import run
-from contract import AUTHORED, GraphContract, highlight, link, reference, resource, rid
+from given import AUTHORED, link, reference, resource, rid
 from neo4j import AsyncGraphDatabase
 from pydantic import JsonValue, TypeAdapter
 from spec import strings, text
+from store_cases import GraphStoreCases
+from xynolog.types import Neo4jUri
 
-from xynolog_graph.interface import GraphDatabase, ResourceQuery
+from xynolog_graph.interface import GraphDatabase, GraphReader, ResourceQuery
 from xynolog_graph.neo4j import Neo4jGraphDatabase, Neo4jGraphReader
 
 
@@ -38,20 +41,24 @@ def told() -> tuple[str, str]:
 
 def store() -> Neo4jGraphDatabase:
     host, password = told()
-    return Neo4jGraphDatabase(uri=f"bolt://{host}:7687", username="neo4j", password=password, database="neo4j")
+    return Neo4jGraphDatabase(uri=Neo4jUri(f"bolt://{host}:7687"), username="neo4j", password=password, database="neo4j")
 
 
 def reader() -> Neo4jGraphReader:
     """A reader of the neo4j, not yet connected."""
     host, password = told()
-    return Neo4jGraphReader(uri=f"bolt://{host}:7687", username="neo4j", password=password, database="neo4j")
+    return Neo4jGraphReader(uri=Neo4jUri(f"bolt://{host}:7687"), username="neo4j", password=password, database="neo4j")
 
 
 @final
-class TestNeo4jGraph(GraphContract):
+class TestNeo4jGraph(GraphStoreCases):
     @override
     def make(self) -> GraphDatabase:
         return store()
+
+    @override
+    def readers(self) -> list[GraphReader]:
+        return [reader()]
 
 
 _ROWS: Final = TypeAdapter[list[dict[str, JsonValue]]](list[dict[str, JsonValue]])
@@ -197,58 +204,5 @@ def test_a_read_of_a_database_that_holds_nothing_answers_nothing_and_makes_nothi
             assert await rows("MATCH (n) RETURN count(n) AS held") == [{"held": 0}]
         finally:
             await reading.disconnect()
-
-    run(whole())
-
-
-def test_a_reader_reads_what_a_store_wrote() -> None:
-    async def whole() -> None:
-        writing = store()
-        reading = reader()
-        await writing.connect()
-        try:
-            await writing.clear_database()
-            on = resource(rid("on"), name="Ada Lovelace", entityTypes=["Person"])
-            to = resource(rid("to"), name="Analytical Engine", entityTypes=["Machine"])
-            await writing.create_resource(on)
-            await writing.create_resource(to)
-            marked = await writing.create_annotation(highlight(on.id))
-            linked = await writing.create_annotation(reference(on.id, to.id, "Machine"))
-            await reading.connect()
-
-            held = await reading.get_resource(on.id)
-            assert held is not None
-            assert held.name == "Ada Lovelace"
-            assert held == await writing.get_resource(on.id)
-
-            everything = ResourceQuery()
-            listing = await reading.list_resources(everything)
-            assert sorted(each.name for each in listing.resources) == ["Ada Lovelace", "Analytical Engine"]
-            assert listing == await writing.list_resources(everything)
-            found = await reading.list_resources(ResourceQuery(search="engine"))
-            assert ([each.name for each in found.resources], found.total) == (["Analytical Engine"], 1)
-
-            annotations = await reading.get_resource_annotations(on.id)
-            assert sorted(str(each.id) for each in annotations) == sorted([str(marked.id), str(linked.id)])
-            assert annotations == await writing.get_resource_annotations(on.id)
-
-            referring = await reading.get_resource_referenced_by(to.id, None)
-            assert [str(each.id) for each in referring] == [str(linked.id)]
-            assert referring == await writing.get_resource_referenced_by(to.id, None)
-            assert await reading.get_resource_referenced_by(to.id, "highlighting") == []
-
-            (connection,) = await reading.get_resource_connections(on.id)
-            assert connection.target_resource.name == "Analytical Engine"
-            assert [str(by.id) for by in connection.annotations] == [str(linked.id)]
-            assert not connection.bidirectional
-            assert [connection] == await writing.get_resource_connections(on.id)
-
-            counted = await reading.get_entity_type_stats()
-            assert [(each.type, each.count) for each in counted] == [("Machine", 1), ("Person", 1)]
-            assert counted == await writing.get_entity_type_stats()
-        finally:
-            await writing.clear_database()
-            await reading.disconnect()
-            await writing.disconnect()
 
     run(whole())

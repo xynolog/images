@@ -73,14 +73,13 @@ print(type(reader).__name__, {LOADED}, "xynolog_graph.neo4j" in sys.modules)
 """
 
 ASKING_FOR_EACH_READER = f"""
-from xynolog.types import JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig, NeptuneGraphConfig
+from xynolog.types import JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig
 from xynolog_graph.factory import create_graph_reader
 
 # No server listens at any of these addresses: a reader that dialled when it was made would fail here.
 for config, password in (
     ({NEO4J}, "p"),
     (JanusGraphConfig(type="janusgraph", host="127.0.0.1", port=1), None),
-    (NeptuneGraphConfig(type="neptune", endpoint="127.0.0.1", port=1), None),
     (MemoryGraphConfig(type="memory"), None),
 ):
     print(type(create_graph_reader(config, password=password)).__name__)
@@ -89,6 +88,19 @@ for password in (None, ""):
         create_graph_reader({NEO4J}, password=password)
     except ValueError as refused:
         print(refused)
+"""
+
+AT_THE_QUERY_API = """
+from xynolog.types import Neo4jGraphConfig
+from xynolog_graph.factory import create_graph_database, create_graph_reader
+
+for uri in ("http://127.0.0.1:7474", "https://graph.example:7473"):
+    config = Neo4jGraphConfig(type="neo4j", uri=uri, username="neo4j", password_env="NEO4J_PASSWORD", database="neo4j")
+    for make in (create_graph_database, create_graph_reader):
+        try:
+            make(config, password="p")
+        except ValueError as refused:
+            print(refused)
 """
 
 
@@ -126,12 +138,20 @@ def test_a_reader_in_memory_imports_no_part_of_a_databases_client() -> None:
 
 
 def test_a_reader_of_each_kind_is_made_and_dials_nothing_and_neo4js_is_refused_without_its_password() -> None:
-    # Neo4j has a reader of its own. A JanusGraph and a Neptune are read by their stores, whose connecting makes nothing.
+    # Neo4j has a reader of its own. A JanusGraph is read by its store, whose connecting makes nothing.
     assert alone(ASKING_FOR_EACH_READER).splitlines() == [
         "Neo4jGraphReader",
         "JanusGraphDatabase",
-        "NeptuneGraphDatabase",
         "MemoryGraphDatabase",
         "password is required for the neo4j reader",
         "password is required for the neo4j reader",
+    ]
+
+
+def test_the_neo4j_store_and_reader_speak_bolt_and_are_refused_a_uri_at_the_query_api_which_they_name() -> None:
+    said = "this store speaks Bolt only, at bolt:// or bolt+s://"
+    assert alone(AT_THE_QUERY_API).splitlines() == [
+        f"neo4j uri {uri} is the Query API's, over HTTP: {said}"
+        for uri in ("http://127.0.0.1:7474", "https://graph.example:7473")
+        for _ in ("store", "reader")
     ]

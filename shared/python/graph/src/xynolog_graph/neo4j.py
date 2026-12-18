@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Final, LiteralString, final, override
 from pydantic import JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.types import Annotation, Motivation, ResourceDescriptor
+from xynolog.types import Annotation, Motivation, Neo4jUri, ResourceDescriptor
 
 from xynolog_graph._query import search_terms
 from xynolog_graph.codec import (
@@ -145,7 +145,11 @@ def _links_of(annotation: Annotation) -> list[str]:
 class _Neo4jReads(GraphReader):
     """What the reader and the store share: the way to the database, and the six reads asked over it."""
 
-    def __init__(self, *, uri: str, username: str, password: str, database: str) -> None:
+    def __init__(self, *, uri: Neo4jUri, username: str, password: str, database: str) -> None:
+        # Neo4j's client speaks Bolt. An address at the server's Query API is refused when the service starts, and not
+        # at its first read.
+        if uri.startswith(("http://", "https://")):
+            raise ValueError(f"neo4j uri {uri} is the Query API's, over HTTP: this store speaks Bolt only, at bolt:// or bolt+s://")
         self._uri: Final = uri
         self._username: Final = username
         self._password: Final = password
@@ -295,7 +299,8 @@ class Neo4jGraphReader(_Neo4jReads):
     """A graph in a Neo4j database, as a service that only reads it asks it.
 
     It is made of what the store is made of: `uri`, `username`, `password`
-    and `database`, every one stated.
+    and `database`, every one stated, and refuses a `uri` at the Query API,
+    as the store does.
 
     It makes nothing in the database: no constraint, no index, no node, no
     edge, no property. Connecting asks the database for an answer, which
@@ -316,9 +321,11 @@ class Neo4jGraphReader(_Neo4jReads):
 class Neo4jGraphDatabase(_Neo4jReads, GraphDatabase):
     """A graph in a Neo4j database, as the service that writes it asks it. See the module's documentation.
 
-    `uri` is where the database is reached (`bolt://host:7687`), `username`
-    and `password` who asks, and `database` which of the server's databases
-    holds the graph. Every one is stated.
+    `uri` is where the database is reached over Bolt (`bolt://host:7687`),
+    `username` and `password` who asks, and `database` which of the server's
+    databases holds the graph. Every one is stated. A `uri` at the server's
+    Query API (`http://` or `https://`) is refused, naming it: Neo4j's client
+    speaks Bolt only.
 
     Connecting makes the schema: each constraint and each index that is not
     there.
@@ -354,7 +361,7 @@ class Neo4jGraphDatabase(_Neo4jReads, GraphDatabase):
             entityTypes=None if change.entity_types is None else list(change.entity_types),
         )
         if not records:
-            raise LookupError("Resource not found")
+            raise LookupError(f"Resource {resource_id} not found")
         return _resource(records[0]["d"])
 
     @override
@@ -408,7 +415,7 @@ class Neo4jGraphDatabase(_Neo4jReads, GraphDatabase):
             found = await tx.run("MATCH (a:Annotation {id: $id}) " + _WITH_TAGS, id=annotation_id)
             record = await found.single()
             if record is None:
-                raise LookupError("Annotation not found")
+                raise LookupError(f"Annotation {annotation_id} not found")
             current = _annotation(record["a"], record["tags"])
             updated = updated_annotation(current, updates)
             # The label restates the motivation, so it follows it. The row becomes exactly the codec's properties,
