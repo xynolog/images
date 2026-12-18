@@ -1,0 +1,8 @@
+# The Weaver reads no clock as it follows the record: every date in the graph
+# is one an event carried, and a fold that read the time would date everything
+# again at every rebuild. tests/census.rs holds the other half of the rule:
+# who a thing is by is never who sent its event.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "the Weaver dates nothing by the clock: a date in the graph is one its event carried" },
+  { path = "std::time::Instant::now", reason = "the Weaver dates nothing by the clock: a date in the graph is one its event carried" },
+]

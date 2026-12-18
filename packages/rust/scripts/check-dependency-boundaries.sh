@@ -46,6 +46,13 @@
 #   - xynolog-graph, the graph's concepts, links no HTTP crate, no vendor's
 #     (no Neo4j or Gremlin client, no Qdrant's) and no drivers' crate. That
 #     the check sees reqwest at all, xynolog-vectors-drivers' row proves.
+#   - xynolog-weaver-follow, what the Weaver does as it follows the record,
+#     links no driver: no -drivers crate, not the Bolt client, and no
+#     vendor's crate (no Neo4j or Gremlin client, and neither NATS's nor
+#     Qdrant's). It answers in xynolog-graph's terms, and the binary,
+#     xynolog-weaver, writes that to the store its configuration names. Its
+#     tests fold into xynolog-graph-drivers' store in memory, a
+#     dev-dependency, which a check of normal dependencies does not see.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers will be
@@ -144,6 +151,7 @@ if [[ -n "$slim" ]]; then
   status=1
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
+refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
