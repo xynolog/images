@@ -36,14 +36,13 @@ dependencies = [
 [project.optional-dependencies]
 janusgraph = ["xynolog-graph[janusgraph]"]
 neo4j = ["xynolog-graph[neo4j]"]
-neptune = ["xynolog-graph[neptune]"]
 
 # The SDK, the graph stores and what every Python service is built on are the
 # ones in this repository: the service is checked and tested against the types
 # the tree's spec generates. Each is named, because a source another package
 # states for the SDK is read only where that package is the project.
 [tool.uv.sources]
-xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261217000213+gdd5802f-py3-none-any.whl" }
+xynolog = { path = "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218035847+g3db9150-py3-none-any.whl" }
 xynolog-graph = { path = "../shared/python/graph", editable = true }
 xynolog-service = { path = "../shared/python/service", editable = true }
 
@@ -53,7 +52,7 @@ xynolog-service = { path = "../shared/python/service", editable = true }
 [dependency-groups]
 dev = [
     # Every extra: the service is checked with every database's client, as its image has them.
-    "xynolog-weaver[janusgraph,neo4j,neptune]",
+    "xynolog-weaver[janusgraph,neo4j]",
     # What makes the histories of tests/test_properties.py.
     "hypothesis>=6.130,<7",
     "mypy==2.4.1",

@@ -1,4 +1,4 @@
-"""The one seam to Apache TinkerPop's Gremlin client (`gremlinpython`), which both Gremlin stores ask through.
+"""The one seam to Apache TinkerPop's Gremlin client (`gremlinpython`), which the JanusGraph store asks through.
 
 The library states no types, so it is never imported by name: a checker
 could read nothing of such an import. What a store asks of it is stated

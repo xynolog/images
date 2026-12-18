@@ -96,6 +96,19 @@ def _at(body: list[AnnotationBody], item: AnnotationBody) -> int | None:
     return next((index for index, held in enumerate(body) if _same_item(held, item)), None)
 
 
+def _add(body: list[AnnotationBody], item: AnnotationBody) -> None:
+    """Add an item the body does not hold.
+
+    A reference holds one link: a `SpecificResource` takes the place of the one the body holds, where it was, and any
+    other item is appended.
+    """
+    link = next((index for index, held in enumerate(body) if isinstance(held, SpecificResource)), None)
+    if isinstance(item, SpecificResource) and link is not None:
+        body[link] = item
+    else:
+        body.append(item)
+
+
 _PASSED_BY: Final = "Annotation not in the graph: its body update is passed by"
 
 
@@ -110,7 +123,7 @@ async def _update_body(graph: GraphDatabase, event: StoredEventResponse) -> None
     for operation in payload.operations:
         if isinstance(operation, BodyOperationAdd):
             if _at(body, operation.item) is None:
-                body.append(operation.item)
+                _add(body, operation.item)
         elif isinstance(operation, BodyOperationRemove):
             at = _at(body, operation.item)
             if at is not None:

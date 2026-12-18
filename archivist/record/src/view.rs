@@ -80,6 +80,17 @@ fn find_item(body: &[Value], asked: Option<&Value>) -> Option<usize> {
     body.iter().position(|item| same_item(item, asked))
 }
 
+/// Adds an item the body does not hold. A reference holds one link: a
+/// `SpecificResource` takes the place of the one the body holds, where it
+/// was, and any other item is appended.
+fn add_item(body: &mut Vec<Value>, item: &Value) {
+    let link = |held: &Value| held.get("type").and_then(Value::as_str) == Some("SpecificResource");
+    match body.iter().position(link).filter(|_| link(item)) {
+        Some(at) => body[at] = item.clone(),
+        None => body.push(item.clone()),
+    }
+}
+
 /// The first representation: the one a resource's content is.
 fn primary(resource: &mut Object) -> Option<&mut Object> {
     resource
@@ -291,7 +302,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                                     if let Some(item) = operation.get("item")
                                         && find_item(&body, Some(item)).is_none()
                                     {
-                                        body.push(item.clone());
+                                        add_item(&mut body, item);
                                     }
                                 }
                                 Some("remove") => {
