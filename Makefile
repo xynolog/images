@@ -74,7 +74,7 @@ test-service-suites:
 test-qdrant-live:
 	@./scripts/test-qdrant-live.sh
 
-## test-bolt-live: The Bolt client's live leg (packages/rust/bolt's examples/bolt_live.rs), in its toolchain's container, against a Neo4j of the run's own, the image the launcher runs (Docker)
+## test-bolt-live: The Bolt client's live leg (packages/rust/bolt's examples/bolt_live.rs), in its toolchain's container, against a Neo4j of the run's own, the image the launcher runs, over plain Bolt and TLS (Docker)
 test-bolt-live:
 	@./scripts/test-bolt-live.sh
 

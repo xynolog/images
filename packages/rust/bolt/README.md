@@ -12,19 +12,43 @@ configuration: a caller hands it plain values.
 
 | Module | What it holds |
 |---|---|
-| `server` | `Server`: host, port, `Transport` (plain or TLS), user, password, database, and the versions to propose |
+| `server` | `Server`: host, port, `Transport` (`bolt` or `bolt+s`), user, password, database, and the versions to propose |
 | `pool` | `Pool`: at most a fixed number of connections to one server, lent to one task at a time |
 | `connection` | `Connection`: a statement on its own (RUN and PULL) and a `Transaction` (BEGIN, statements, COMMIT or ROLLBACK), each answered as an `Answer`: its fields and records |
 | `value` | `Value`: PackStream's values, and the `Node` and `Relationship` Bolt 5 answers |
 | `version` | `Version`: Bolt 5.0, 5.1, 5.2, 5.3, 5.4, 5.6, 5.7 and 5.8, every Bolt 5 version Neo4j 5.26 offers; `Versions`: the range proposed |
 | `error` | `BoltError`, and `Failure`: Neo4j's code and message |
+| `tls` (private) | The TLS connector for `bolt+s`, and its handshake |
 
 ## What it does
 
-- **Connections are direct**, to the one server named: plain (`bolt`) or
-  over TLS (`bolt+s`). TLS is the workspace's: rustls with the crypto
-  provider the binary installs, the server's certificate checked by the
-  platform's verifier, as reqwest's `rustls-no-provider` checks one.
+- **Connections are direct**, to the one server named, carried as its
+  `Transport` says. TLS is the workspace's: rustls, with the crypto provider
+  the binary installs.
+  - `Transport::Plain` is `bolt`, with no TLS.
+  - `Transport::Tls` is `bolt+s`. rustls-platform-verifier checks the
+    server's certificate for the host's name, as reqwest's
+    `rustls-no-provider` checks one. On Linux it trusts the system's
+    certificate store, which rustls-native-certs reads: the file and
+    directory openssl-probe finds, or those `SSL_CERT_FILE` and
+    `SSL_CERT_DIR` name. It reads them once, when a `Pool` is made, so a
+    certificate authority added after that is trusted only by a pool made
+    after it. If the store holds no certificate at all, the pool is not
+    made: `BoltError::Tls`.
+  - A certificate refused, or any other failed handshake, is
+    `BoltError::TlsHandshake`, holding rustls' own error (an unknown issuer
+    is `InvalidCertificate(UnknownIssuer)`).
+- **A private certificate authority** is trusted by adding it to the
+  system's certificates of the container the client runs in, and in no
+  other way: the client is never handed one.
+  - On Alpine, which the services' images run on, that is
+    `apk add ca-certificates`, then copying the certificate authority,
+    PEM-encoded, to `/usr/local/share/ca-certificates/<name>.crt`, then
+    running `update-ca-certificates`. `alpine:3.25` ships only
+    `ca-certificates-bundle`, which holds `/etc/ssl/certs/ca-certificates.crt`
+    but not the command.
+  - On Debian, which the toolchain's image and the live leg run on, it is
+    the same copy, then `update-ca-certificates`.
 - **The handshake** proposes one range, 5.8 down to 5.0 for
   `Versions::ALL`. A server that speaks none of them, or that chooses one not
   proposed (4.4, 5.5, 6.0), is refused, by the version's name.
@@ -51,16 +75,20 @@ configuration: a caller hands it plain values.
 
 Each of these is absent or refused. None is pretended.
 
+- **`bolt+ssc`, by design.** No transport takes a certificate it has not
+  verified. Encryption to a server nobody has verified proves nothing about
+  who answers: whoever stands between can pose as Neo4j and read the
+  password LOGON sends. A self-signed or private certificate is trusted
+  through the container's system certificates instead, as above.
 - **Cluster routing**, by design. There is no `neo4j://` or `neo4j+s://`,
   no ROUTE and no routing table. A connection reaches the one server named
   and stays there.
 - **Bookmarks.** BEGIN and RUN send none, and the `bookmark` that COMMIT and
   PULL answer with is not kept. Against one server this changes nothing a
   reader sees. Across a cluster's members it would.
-- **TLS other than `bolt+s`.** There is no `bolt+ssc` (any certificate
-  taken), no certificate authority of the caller's own, and no client
-  certificate. TLS trusts the platform's roots alone. No TLS path is held
-  against a live Neo4j yet, because the launcher's Neo4j speaks plain Bolt.
+- **A certificate authority or client certificate handed to it.** `bolt+s`
+  trusts the system's store and nothing else, and no client certificate is
+  ever presented: the server's `client_auth` must be `NONE` or `OPTIONAL`.
 - **Temporal, spatial and path values.** In an answer, Date, Time,
   LocalTime, DateTime, DateTimeZoneId, LocalDateTime, Duration, Point2D,
   Point3D, Path and UnboundRelationship are refused by their signature.
@@ -94,13 +122,25 @@ Each of these is absent or refused. None is pretended.
   than a chunk.
 - `src/connection/tests.rs`: the handshake against a scripted peer: what is
   proposed, and every answer that is no version proposed refused by name.
+- `src/tls/tests.rs`: a refused handshake keeps rustls' error, and a
+  connection broken in the handshake stays the connection's.
 - `examples/bolt_live.rs`: the live leg. `make test-bolt-live` runs it
   against a Neo4j of the run's own, the image the launcher runs, and CI's
-  `bolt-live` job runs that. It proposes every version, then each alone, and
-  holds every message and marker this crate writes against that Neo4j. It is
-  what holds the byte shapes restated here from Neo4j's documentation.
-  Against a Neo4j of your own, which it deletes every `BoltLive` node of:
+  `bolt-live` job runs that. That Neo4j's Bolt TLS is optional, and its
+  certificate is signed by a certificate authority the run makes. The leg
+  runs twice:
+  - `untrusted`, before that certificate authority is in the system's
+    store: `bolt+s` must refuse the certificate as an unknown issuer;
+  - `trusted`, after `update-ca-certificates` adds it: everything must
+    hold over `bolt` and `bolt+s`.
+
+  Over each it proposes every version, then each alone, and holds every
+  message and marker this crate writes against that Neo4j, including
+  answers longer than a TLS record and GOODBYE over TLS. It is what holds
+  the byte shapes restated here from Neo4j's documentation. Against a Neo4j
+  of your own, which it deletes every `BoltLive` node of, with the last
+  argument saying whether `bolt+s` should trust its certificate:
 
   ```text
-  printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j neo4j
+  printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j neo4j trusted
   ```

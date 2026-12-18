@@ -307,7 +307,8 @@ jobs:
   # built in the toolchain's container against the SDK's crates from the
   # bundle, against a Neo4j of the run's own, the image the cli submodule's
   # neo4j-image.sh prints, with a password made for the run, in each Bolt
-  # version the client speaks.
+  # version the client speaks, over plain Bolt and over TLS with a
+  # certificate authority of the run's own.
   bolt-live:
     name: The Bolt client holds against the launcher's Neo4j
     needs: sdk

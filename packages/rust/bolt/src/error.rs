@@ -12,6 +12,10 @@ pub enum BoltError {
     /// process, the platform's verifier could not be made, or the host is not
     /// a name a certificate can carry.
     Tls(String),
+    /// The TLS handshake failed: the server's certificate was refused (no
+    /// root the platform trusts vouches for it, or it is not for the host's
+    /// name), or the server refused the client.
+    TlsHandshake(rustls::Error),
     /// The server speaks none of the versions proposed.
     NoVersion(Versions),
     /// The server chose a version that is not one of those proposed.
@@ -50,6 +54,7 @@ impl fmt::Display for BoltError {
         match self {
             BoltError::Io(error) => write!(f, "the connection to Neo4j failed: {error}"),
             BoltError::Tls(reason) => write!(f, "TLS could not be made ready: {reason}"),
+            BoltError::TlsHandshake(error) => write!(f, "the TLS handshake failed: {error}"),
             BoltError::NoVersion(proposed) => {
                 write!(f, "the server speaks none of {proposed}")
             }
@@ -82,6 +87,7 @@ impl std::error::Error for BoltError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             BoltError::Io(error) => Some(error),
+            BoltError::TlsHandshake(error) => Some(error),
             _ => None,
         }
     }
