@@ -186,12 +186,11 @@ pub(crate) fn resource(resource_id: &ResourceId) -> Statement {
 /// then.
 pub(crate) fn resource_changed(resource_id: &ResourceId, change: &ResourceChange) -> Statement {
     let archived = change
-        .archived
+        .archived()
         .map(|archived| ("archived", boolean(archived).to_owned()));
     let entity_types = change
-        .entity_types
-        .as_ref()
-        .map(|entity_types| ("entityTypes", value(&Value::from(entity_types.clone()))));
+        .entity_types()
+        .map(|entity_types| ("entityTypes", value(&Value::from(entity_types))));
     traversal(format!(
         "{}.hasNot('stub'){}.valueMap()",
         resource_vertex(resource_id),

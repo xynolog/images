@@ -178,11 +178,11 @@ impl GraphDatabase for MemoryGraphDatabase {
             return Err(GraphError::ResourceAbsent(resource_id.clone()));
         };
         let mut changed = current.clone();
-        if let Some(archived) = change.archived {
+        if let Some(archived) = change.archived() {
             changed.archived = Some(archived);
         }
-        if let Some(entity_types) = &change.entity_types {
-            changed.entity_types = Some(entity_types.clone());
+        if let Some(entity_types) = change.entity_types() {
+            changed.entity_types = Some(entity_types.to_vec());
         }
         let updated = decode_resource(&encode_resource(&changed)?)?;
         held.resources.insert(resource_id.clone(), updated.clone());
