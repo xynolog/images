@@ -184,7 +184,7 @@ async fn a_compiler_that_refuses_and_says_nothing_answers_the_status_it_exited_w
         stand_in.does("exit 3").compile(SOURCE).await,
         refused("typst exited with status 3 and said nothing")
     );
-    // One a signal ended has no status of its own, and the signal's number is said as less than none.
+    // One that a signal ended has no status of its own: the signal's number is said, negated.
     assert_eq!(
         stand_in.does("kill -KILL $$").compile(SOURCE).await,
         refused("typst exited with status -9 and said nothing")
@@ -394,6 +394,24 @@ async fn a_mark_the_query_does_not_answer_has_no_landing() {
                 y: 180.0
             })
         ])
+    );
+}
+
+#[tokio::test]
+async fn a_mark_that_landed_twice_is_where_it_last_landed() {
+    let stand_in = StandIn::new("twice").await;
+    // A heading the document's outline repeats is laid out twice, and the mark in it with it.
+    let typst = stand_in.landing(
+        r#"[{"citation":0,"page":1,"x":10,"y":20,"height":200},{"citation":0,"page":2,"x":30,"y":40,"height":200}]"#,
+    );
+
+    assert_eq!(
+        typst.compile_landing("= Tea is hot.", &[13]).await,
+        landed(vec![Some(Landed {
+            page: 2,
+            x: 30.0,
+            y: 160.0
+        })])
     );
 }
 
