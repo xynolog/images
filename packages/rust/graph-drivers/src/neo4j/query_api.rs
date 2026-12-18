@@ -48,6 +48,26 @@ struct Said {
     message: String,
 }
 
+/// The Query API's endpoint for `database`, on the server at `root`.
+fn endpoint(root: &Url, database: &str) -> Result<Url, GraphError> {
+    let mut query = root.clone();
+    query
+        .path_segments_mut()
+        .map_err(|()| GraphError::Unreached(format!("{root} is no server's root")))?
+        .clear()
+        .extend(["db", database, "query", "v2"]);
+    Ok(query)
+}
+
+/// `query`'s path, and `tail` after it.
+fn at(query: &Url, tail: &[&str]) -> Url {
+    let mut url = query.clone();
+    url.path_segments_mut()
+        .expect("the Query API's path was made of segments")
+        .extend(tail);
+    url
+}
+
 #[derive(Deserialize)]
 struct Begun {
     id: String,
@@ -62,12 +82,7 @@ impl QueryApi {
         password: &str,
         database: &str,
     ) -> Result<QueryApi, GraphError> {
-        let mut query = root.clone();
-        query
-            .path_segments_mut()
-            .map_err(|()| GraphError::Unreached(format!("{root} is no server's root")))?
-            .clear()
-            .extend(["db", database, "query", "v2"]);
+        let query = endpoint(&root, database)?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -97,16 +112,17 @@ impl QueryApi {
         read: &Statement,
         then: impl FnOnce(Vec<Row>) -> Result<(Statement, T), GraphError>,
     ) -> Result<T, GraphError> {
-        let begun = self.ask(self.at(&["tx"]), read).await?;
+        let begun = self.ask(at(&self.query, &["tx"]), read).await?;
         let Some(Begun { id }) = begun.transaction else {
             return Err(GraphError::Answered(format!(
                 "{} began no transaction",
-                self.at(&["tx"])
+                at(&self.query, &["tx"])
             )));
         };
         match rows(begun.data).and_then(then) {
             Ok((write, answer)) => {
-                self.ask(self.at(&["tx", &id, "commit"]), &write).await?;
+                self.ask(at(&self.query, &["tx", &id, "commit"]), &write)
+                    .await?;
                 Ok(answer)
             }
             Err(refused) => {
@@ -114,21 +130,13 @@ impl QueryApi {
                 // misses expires on the server, rolled back.
                 let _rolled_back = self
                     .client
-                    .request(Method::DELETE, self.at(&["tx", &id]))
+                    .request(Method::DELETE, at(&self.query, &["tx", &id]))
                     .basic_auth(&self.user, Some(&self.password))
                     .send()
                     .await;
                 Err(refused)
             }
         }
-    }
-
-    fn at(&self, tail: &[&str]) -> Url {
-        let mut url = self.query.clone();
-        url.path_segments_mut()
-            .expect("the Query API's path was made of segments")
-            .extend(tail);
-        url
     }
 
     async fn ask(&self, url: Url, statement: &Statement) -> Result<Answered, GraphError> {
@@ -214,7 +222,7 @@ mod tests {
     use reqwest::{StatusCode, Url};
     use serde_json::{Value, json};
 
-    use super::{QueryApi, read, rows};
+    use super::{at, endpoint, read, rows};
 
     fn answered(status: u16, body: &Value) -> Result<Vec<Value>, String> {
         read(
@@ -309,21 +317,11 @@ mod tests {
 
     #[test]
     fn the_database_is_one_segment_of_every_path() {
-        // reqwest's TLS takes the process's provider, which a binary installs.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let api = QueryApi::new(
-            Url::parse("http://neo4j:7474/").expect("a root"),
-            "neo4j",
-            "secret",
-            "kb-a/b c",
-        )
-        .expect("a client");
+        let root = Url::parse("http://neo4j:7474/").expect("a root");
+        let query = endpoint(&root, "kb-a/b c").expect("an endpoint");
+        assert_eq!(query.as_str(), "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2");
         assert_eq!(
-            api.query.as_str(),
-            "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2"
-        );
-        assert_eq!(
-            api.at(&["tx", "ab30", "commit"]).as_str(),
+            at(&query, &["tx", "ab30", "commit"]).as_str(),
             "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2/tx/ab30/commit"
         );
     }
