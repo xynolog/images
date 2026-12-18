@@ -1,0 +1,112 @@
+# Scratch, never merged: the graph spike for the Rust Weaver's drivers. It asks
+# the launcher's Neo4j over its Query API, and JanusGraph 1.2.0 over HTTP, and
+# prints every request with the server's whole answer. Its scripts are in
+# .github/graph-spike/, outside every image's inputs. It runs for its own
+# branch's pull request alone, and goes when the spike's findings are written.
+name: Graph spike (scratch, not for merging)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  neo4j:
+    name: The launcher's Neo4j over its Query API
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == '2026-12-17-graph_spike'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # The Weaver suite's database name, `xynolog-conformance suite-database`.
+      DATABASE: kb-6b1d3b041157d357324b3914cbfc79d3a6b026d0711bbb33da9bdb1e76df
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: The cli commit images pins
+        run: git submodule update --init cli
+
+      # As the launcher starts the graph role: its image, NEO4J_AUTH with a
+      # password made for the run, and the knowledge base's database as the
+      # default one. Only the HTTP port is published.
+      - name: Start the launcher's Neo4j
+        run: |
+          image="$(sh cli/internal/launcher/scripts/neo4j-image.sh)"
+          echo "Neo4j: $image"
+          umask 077
+          python3 -c 'import secrets; print(secrets.token_hex(24))' > "$RUNNER_TEMP/neo4j-password"
+          NEO4J_AUTH="neo4j/$(cat "$RUNNER_TEMP/neo4j-password")" docker run --detach --name spike-neo4j --publish 7474:7474 \
+            --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes --env NEO4J_AUTH \
+            --env NEO4J_initial_dbms_default__database="$DATABASE" \
+            "$image"
+
+      - name: Ask it
+        run: python3 .github/graph-spike/neo4j.py http://localhost:7474 "$DATABASE" "$RUNNER_TEMP/neo4j-password"
+
+      - name: Neo4j's log
+        if: always()
+        run: docker logs spike-neo4j 2>&1 || true
+
+  janusgraph:
+    name: JanusGraph 1.2.0 over HTTP
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == '2026-12-17-graph_spike'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JANUSGRAPH: janusgraph/janusgraph:1.2.0@sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65
+      HTTP: org.apache.tinkerpop.gremlin.server.channel.HttpChannelizer
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # The image's entrypoint copies conf/janusgraph-server.yaml, writes each
+      # `gremlinserver.<key>` variable into it with yq, and prints the result
+      # for `janusgraph show-config`.
+      - name: How the image takes the channelizer
+        run: |
+          docker pull --quiet "$JANUSGRAPH"
+          echo "--- the image's environment"
+          docker image inspect "$JANUSGRAPH" --format '{{json .Config.Env}}'
+          echo "--- show-config, as shipped"
+          docker run --rm "$JANUSGRAPH" janusgraph show-config
+          echo "--- show-config, with gremlinserver.channelizer=$HTTP"
+          docker run --rm --env "gremlinserver.channelizer=$HTTP" "$JANUSGRAPH" janusgraph show-config
+
+      - name: The image as shipped, asked over HTTP
+        run: |
+          docker run --detach --name spike-janusgraph-default --publish 8181:8182 "$JANUSGRAPH"
+          timeout 240 sh -c 'until docker logs spike-janusgraph-default 2>&1 | grep -q "Channel started at port"; do sleep 2; done' || echo "NOT READY: no 'Channel started' within 240s"
+          docker logs spike-janusgraph-default 2>&1 | grep -i "channel\|started" || true
+          python3 .github/graph-spike/janusgraph.py default http://localhost:8181
+          docker rm --force spike-janusgraph-default
+
+      # Two servers: HTTP by the environment variable; and HTTP with the
+      # gremlin-lang script engine added, by a server file mounted over the
+      # one the entrypoint copies.
+      - name: Start JanusGraph serving HTTP, by variable and by mounted file
+        run: |
+          docker run --detach --name spike-janusgraph-http --publish 8182:8182 --env "gremlinserver.channelizer=$HTTP" "$JANUSGRAPH"
+          docker run --rm --entrypoint cat "$JANUSGRAPH" /opt/janusgraph/conf/janusgraph-server.yaml > "$RUNNER_TEMP/janusgraph-server.yaml"
+          yq --version
+          yq --inplace '.channelizer = strenv(HTTP) | .scriptEngines["gremlin-lang"] = {}' "$RUNNER_TEMP/janusgraph-server.yaml"
+          chmod 644 "$RUNNER_TEMP/janusgraph-server.yaml"
+          echo "--- the mounted server file"
+          cat "$RUNNER_TEMP/janusgraph-server.yaml"
+          docker run --detach --name spike-janusgraph-lang --publish 8183:8182 \
+            --volume "$RUNNER_TEMP/janusgraph-server.yaml:/opt/janusgraph/conf/janusgraph-server.yaml:ro" "$JANUSGRAPH"
+
+      - name: Ask the one serving HTTP by variable
+        run: python3 .github/graph-spike/janusgraph.py http http://localhost:8182
+
+      - name: Ask the one with gremlin-lang, by mounted file
+        if: success() || failure()
+        run: python3 .github/graph-spike/janusgraph.py lang http://localhost:8183
+
+      - name: JanusGraph's logs
+        if: always()
+        run: |
+          for name in spike-janusgraph-http spike-janusgraph-lang; do
+            echo "===== $name"
+            docker logs "$name" 2>&1 | tail -n 400 || true
+          done
