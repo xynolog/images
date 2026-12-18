@@ -3,11 +3,13 @@
 //! first call and kept; shared by the callers that ask while it is being
 //! learned; not ended by a caller that leaves; and not kept when it fails.
 
+use std::error::Error;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use tokio::sync::Semaphore;
-use xynolog_inference::error::{InferenceError, ProviderStatusError};
+use xynolog_inference::error::{InferenceError, ProviderStatusError, ProviderUnansweredError};
 use xynolog_inference::once::Once;
 
 /// A provider a test plays, asked for a model's window.
@@ -84,6 +86,28 @@ fn refused() -> InferenceError {
     ProviderStatusError::new("the model is loading".to_owned(), 500).into()
 }
 
+fn unanswered() -> InferenceError {
+    ProviderUnansweredError::new(
+        "the window was asked for".to_owned(),
+        io::Error::from(io::ErrorKind::ConnectionReset),
+    )
+    .into()
+}
+
+/// What a call ended with: the window learned, or the failure's words.
+fn said(learned: Result<u64, InferenceError>) -> Result<u64, String> {
+    learned.map_err(|failure| failure.to_string())
+}
+
+/// What ended the asking a call's failure came from, where a connection did.
+fn ended_by(learned: Result<u64, InferenceError>) -> Option<io::ErrorKind> {
+    let failure = learned.err()?;
+    failure
+        .source()?
+        .downcast_ref::<io::Error>()
+        .map(io::Error::kind)
+}
+
 async fn turns() {
     for _ in 0..100 {
         tokio::task::yield_now().await;
@@ -103,8 +127,8 @@ async fn until(holds: impl Fn() -> bool) {
 async fn what_is_learned_at_the_first_call_is_kept() {
     let played = Played::answering();
     let once = Once::default();
-    assert_eq!(once.get(played.asking(Ok(8192))).await, Ok(8192));
-    assert_eq!(once.get(played.asking(Ok(4096))).await, Ok(8192));
+    assert_eq!(said(once.get(played.asking(Ok(8192))).await), Ok(8192));
+    assert_eq!(said(once.get(played.asking(Ok(4096))).await), Ok(8192));
     assert_eq!(played.asked(), 1);
 }
 
@@ -125,8 +149,11 @@ async fn callers_that_ask_at_once_share_one_asking() {
     assert_eq!(played.asked(), 1);
 
     played.released.add_permits(1);
-    assert_eq!(first.await.expect("the first caller ends"), Ok(4096));
-    assert_eq!(second.await.expect("the second caller ends"), Ok(4096));
+    assert_eq!(said(first.await.expect("the first caller ends")), Ok(4096));
+    assert_eq!(
+        said(second.await.expect("the second caller ends")),
+        Ok(4096)
+    );
     assert_eq!(played.asked(), 1);
 }
 
@@ -157,7 +184,7 @@ async fn a_caller_dropped_while_it_waits_leaves_at_once_and_the_others_still_get
 
     played.released.add_permits(1);
     assert_eq!(
-        staying.await.expect("the caller that stayed ends"),
+        said(staying.await.expect("the caller that stayed ends")),
         Ok(4096)
     );
     assert_eq!(played.asked(), 1);
@@ -177,7 +204,7 @@ async fn an_asking_whose_every_caller_left_is_kept_for_the_next_call() {
 
     played.released.add_permits(1);
     turns().await;
-    assert_eq!(once.get(played.asking(Ok(8192))).await, Ok(4096));
+    assert_eq!(said(once.get(played.asking(Ok(8192))).await), Ok(4096));
     assert_eq!(played.asked(), 1);
 }
 
@@ -186,12 +213,12 @@ async fn a_failure_is_not_kept_and_the_next_call_asks_again() {
     let played = Played::answering();
     let once = Once::default();
     assert_eq!(
-        once.get(played.asking(Err(refused()))).await,
-        Err(refused())
+        said(once.get(played.asking(Err(refused()))).await),
+        Err(refused().to_string())
     );
 
     // The provider recovers, and the next call asks again.
-    assert_eq!(once.get(played.asking(Ok(8192))).await, Ok(8192));
+    assert_eq!(said(once.get(played.asking(Ok(8192))).await), Ok(8192));
     assert_eq!(played.asked(), 2);
 }
 
@@ -200,7 +227,7 @@ async fn callers_that_share_an_asking_that_fails_share_its_failure() {
     let played = Played::holding();
     let once = Arc::new(Once::default());
     let first = tokio::spawn({
-        let (once, asking) = (once.clone(), played.asking(Err(refused())));
+        let (once, asking) = (once.clone(), played.asking(Err(unanswered())));
         async move { once.get(asking).await }
     });
     until(|| played.asked() == 1).await;
@@ -211,10 +238,14 @@ async fn callers_that_share_an_asking_that_fails_share_its_failure() {
     turns().await;
 
     played.released.add_permits(1);
-    assert_eq!(first.await.expect("the first caller ends"), Err(refused()));
-    assert_eq!(
+    // Each caller has the failure whole: its words, and what ended the asking.
+    let (first, second) = (
+        first.await.expect("the first caller ends"),
         second.await.expect("the second caller ends"),
-        Err(refused())
     );
+    assert_eq!(said(first.clone()), Err(unanswered().to_string()));
+    assert_eq!(said(second.clone()), Err(unanswered().to_string()));
+    assert_eq!(ended_by(first), Some(io::ErrorKind::ConnectionReset));
+    assert_eq!(ended_by(second), Some(io::ErrorKind::ConnectionReset));
     assert_eq!(played.asked(), 1);
 }

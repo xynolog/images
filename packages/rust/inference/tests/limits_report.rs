@@ -112,9 +112,7 @@ impl Played {
                 status,
             )
             .into()),
-            Show::Hold => Err(InferenceError::Other(
-                "released to go on holding".to_owned(),
-            )),
+            Show::Hold => unreachable!("a held asking is released with an answer"),
         }
     }
 }
@@ -208,9 +206,7 @@ impl InferenceClient for Client {
         _max_tokens: u64,
         _temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        Err(InferenceError::Other(
-            "a limits report asks for no generation".to_owned(),
-        ))
+        unreachable!("a limits report asks for no generation")
     }
 
     async fn generate_structured(
@@ -220,9 +216,7 @@ impl InferenceClient for Client {
         _temperature: f64,
         _element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        Err(InferenceError::Other(
-            "a limits report asks for no generation".to_owned(),
-        ))
+        unreachable!("a limits report asks for no generation")
     }
 }
 

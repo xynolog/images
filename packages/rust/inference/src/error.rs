@@ -1,6 +1,7 @@
 //! How a call to a model fails: the four failures every driver gives alike,
 //! so that what a worker decides by one does not depend on the provider,
-//! and anything else, as it came.
+//! and the two with no status: a request that went unanswered, and limits a
+//! provider did not state.
 //!
 //! A failure's words are Protocol's (`worker/messages`), through the SDK's
 //! texts, where Protocol states them. Which class a worker reports a failure
@@ -9,6 +10,7 @@
 //! carries.
 
 use std::fmt;
+use std::sync::Arc;
 
 use xynolog::service_texts::worker_messages_errors_unreadable;
 
@@ -85,9 +87,10 @@ impl std::error::Error for StructuredUnsupportedError {}
 /// it does not depend on which provider refused.
 ///
 /// A refused discovery says in its message what was being learned, the
-/// status, and the provider's own words for the refusal. A discovery that
-/// fails with no status (a connection that ended, an answer that does not
-/// state what was asked) is not one of these: it is `InferenceError::Other`.
+/// status, and the provider's own words for the refusal. A request that
+/// fails with no status is not one of these: it is a
+/// `ProviderUnansweredError`, or, for a discovery answered without its
+/// limits, a `LimitsUnstatedError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderStatusError {
     message: String,
@@ -137,18 +140,71 @@ impl fmt::Display for ProviderWithheldError {
 
 impl std::error::Error for ProviderWithheldError {}
 
-/// How a call to a model failed.
+/// A request to the provider that ended with no answer and no status: a
+/// provider that could not be reached, a connection that ended, a request
+/// that ran out of time.
+///
+/// The request is a generation, or a discovery. The message is the driver's
+/// own, and says what was asked; `cause` is what ended it, kept as the
+/// failure's source, and its words follow the message's.
+#[derive(Debug, Clone)]
+pub struct ProviderUnansweredError {
+    message: String,
+    // Shared, not boxed: a discovery's failure is every caller's that waited on it.
+    cause: Arc<dyn std::error::Error + Send + Sync>,
+}
+
+impl ProviderUnansweredError {
+    pub fn new(
+        message: String,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> ProviderUnansweredError {
+        todo!("{message}{cause}")
+    }
+}
+
+impl fmt::Display for ProviderUnansweredError {
+    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+impl std::error::Error for ProviderUnansweredError {}
+
+/// The provider answered a discovery without stating the limits it was
+/// asked for: no context window, or no ceilings.
+///
+/// Nothing failed beneath it, so it has no cause; and nothing is guessed in
+/// place of what was not stated, so the next call asks again. The message is
+/// the driver's own, and names the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitsUnstatedError {
+    message: String,
+}
+
+impl LimitsUnstatedError {
+    pub fn new(message: String) -> LimitsUnstatedError {
+        todo!("{message}")
+    }
+}
+
+impl fmt::Display for LimitsUnstatedError {
+    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+impl std::error::Error for LimitsUnstatedError {}
+
+/// How a call to a model failed.
+#[derive(Debug, Clone)]
 pub enum InferenceError {
     StructuredRead(StructuredReadError),
     StructuredUnsupported(StructuredUnsupportedError),
     ProviderStatus(ProviderStatusError),
     ProviderWithheld(ProviderWithheldError),
-    /// Anything else, with no status: a provider that could not be reached,
-    /// a connection that ended, an answer that does not state what was
-    /// asked. The words say what failed, and what caused it where something
-    /// did.
-    Other(String),
+    ProviderUnanswered(ProviderUnansweredError),
+    LimitsUnstated(LimitsUnstatedError),
 }
 
 impl fmt::Display for InferenceError {
@@ -158,7 +214,8 @@ impl fmt::Display for InferenceError {
             InferenceError::StructuredUnsupported(failure) => failure.fmt(f),
             InferenceError::ProviderStatus(failure) => failure.fmt(f),
             InferenceError::ProviderWithheld(failure) => failure.fmt(f),
-            InferenceError::Other(said) => f.write_str(said),
+            InferenceError::ProviderUnanswered(failure) => failure.fmt(f),
+            InferenceError::LimitsUnstated(failure) => failure.fmt(f),
         }
     }
 }
@@ -186,5 +243,17 @@ impl From<ProviderStatusError> for InferenceError {
 impl From<ProviderWithheldError> for InferenceError {
     fn from(failure: ProviderWithheldError) -> InferenceError {
         InferenceError::ProviderWithheld(failure)
+    }
+}
+
+impl From<ProviderUnansweredError> for InferenceError {
+    fn from(failure: ProviderUnansweredError) -> InferenceError {
+        InferenceError::ProviderUnanswered(failure)
+    }
+}
+
+impl From<LimitsUnstatedError> for InferenceError {
+    fn from(failure: LimitsUnstatedError) -> InferenceError {
+        InferenceError::LimitsUnstated(failure)
     }
 }

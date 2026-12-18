@@ -49,6 +49,7 @@ enum Instrument {
 struct Recorded {
     instrument: Instrument,
     unit: String,
+    description: String,
     points: Vec<Point>,
 }
 
@@ -102,6 +103,7 @@ fn recorded(metric: &Metric) -> Recorded {
     Recorded {
         instrument,
         unit: metric.unit().to_owned(),
+        description: metric.description().to_owned(),
         points,
     }
 }
@@ -196,6 +198,12 @@ fn what_is_recorded_is_what_the_table_lists() {
                 panic!("{name} is listed as a {listed:?}, and recorded as {recorded:?}")
             }
         }
+        // The table states no unit and no description of a metric: one set here would restate nothing it states.
+        assert_eq!(
+            (metric.unit.as_str(), metric.description.as_str()),
+            ("", ""),
+            "{name}"
+        );
         let keys: BTreeSet<&str> = row
             .attributes
             .iter()
@@ -286,7 +294,6 @@ async fn a_generation_is_timed_in_milliseconds_from_its_beginning_to_its_end() {
     let timed = of(MODEL, "xynolog.inference.duration");
     assert_eq!(timed.len(), 1, "{timed:?}");
     assert_eq!((timed[0].count, timed[0].sum), (1, Some(250.0)));
-    assert_eq!(exported()["xynolog.inference.duration"].unit, "ms");
 }
 
 #[test]

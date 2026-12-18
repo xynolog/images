@@ -1,24 +1,28 @@
 //! The four failures every driver gives alike: the ones Protocol's
 //! `worker/failure-class-cases` names of a driver, each built from what a
-//! case states, and the words each says (`test_interface.py`).
+//! case states, and the words each says (`test_interface.py`). And the two
+//! with no status, which the table names of no driver: what each says, and
+//! what each keeps of its cause.
 //!
 //! Which class a worker reports a failure as is the worker's to hold, by the
 //! same table, in its own tests: here are only the names and the members.
 
 use std::collections::BTreeSet;
+use std::error::Error;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use xynolog::protocol_data::{
     WorkerFailureClassCasesFailure, WorkerFailureClassCasesStatus, worker_failure_class_cases,
 };
 use xynolog::service_texts::{
-    worker_messages_details_not_json, worker_messages_errors_no_structured_outputs,
-    worker_messages_errors_ollama_refused, worker_messages_errors_unreadable,
-    worker_messages_errors_withheld,
+    worker_messages_details_not_json, worker_messages_errors_no_context_length,
+    worker_messages_errors_no_structured_outputs, worker_messages_errors_ollama_refused,
+    worker_messages_errors_unreadable, worker_messages_errors_withheld,
 };
 use xynolog_inference::error::{
-    InferenceError, ProviderStatusError, ProviderWithheldError, StructuredReadError,
-    StructuredUnsupportedError,
+    InferenceError, LimitsUnstatedError, ProviderStatusError, ProviderUnansweredError,
+    ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
 };
 
 fn protocol() -> PathBuf {
@@ -42,7 +46,7 @@ fn named(failure: &InferenceError) -> Option<&'static str> {
         }
         InferenceError::ProviderStatus(_) => std::any::type_name::<ProviderStatusError>(),
         InferenceError::ProviderWithheld(_) => std::any::type_name::<ProviderWithheldError>(),
-        InferenceError::Other(_) => return None,
+        InferenceError::ProviderUnanswered(_) | InferenceError::LimitsUnstated(_) => return None,
     };
     named.rsplit("::").next()
 }
@@ -155,4 +159,34 @@ fn an_answer_withheld_carries_the_providers_word_for_what_it_did() {
     assert_eq!(error.to_string(), withheld);
     assert_eq!(error.reason, "refusal");
     assert_eq!(InferenceError::from(error).to_string(), withheld);
+}
+
+#[test]
+fn a_request_that_went_unanswered_says_what_was_asked_and_what_ended_it_and_keeps_that_as_its_source()
+ {
+    let ended = io::Error::new(io::ErrorKind::ConnectionReset, "connection reset by peer");
+    let unanswered =
+        ProviderUnansweredError::new("the window of m was asked for".to_owned(), ended);
+    let said = "the window of m was asked for: connection reset by peer";
+    assert_eq!(unanswered.to_string(), said);
+
+    let failure = InferenceError::from(unanswered);
+    assert_eq!(failure.to_string(), said);
+    let cause = failure.source().expect("what ended the request is kept");
+    assert_eq!(
+        cause.downcast_ref::<io::Error>().map(io::Error::kind),
+        Some(io::ErrorKind::ConnectionReset)
+    );
+}
+
+#[test]
+fn limits_a_provider_did_not_state_fail_in_its_drivers_words_with_no_cause() {
+    let unstated = worker_messages_errors_no_context_length("m");
+    let error = LimitsUnstatedError::new(unstated.clone());
+    assert_eq!(error.to_string(), unstated);
+    assert_eq!(size_of::<LimitsUnstatedError>(), size_of::<String>());
+
+    let failure = InferenceError::from(error);
+    assert_eq!(failure.to_string(), unstated);
+    assert!(failure.source().is_none(), "{:?}", failure.source());
 }
