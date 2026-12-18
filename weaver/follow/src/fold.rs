@@ -8,8 +8,8 @@
 //! (`xynolog_graph::store::GraphDatabase`); or, where that turns on what the
 //! graph holds already, the one thing it must see first (the annotation or
 //! the resource the event names), and what the graph must become given it.
-//! Whoever holds the store reads that thing, and writes what the fold
-//! answers.
+//! `crate::apply` reads that thing from the store, and writes there what the
+//! fold answers.
 //!
 //! The graph says what the record says. A resource is dated when its event
 //! was recorded and is by whom the event records; an annotation is by the
@@ -22,6 +22,8 @@
 //! Every event is folded so that folding it again changes nothing. A frame
 //! can be delivered twice, and a history is replayed from its beginning
 //! whenever a resource is rebuilt.
+
+use std::fmt;
 
 use serde_json::{Map, Value};
 use xynolog::channels::{
@@ -195,6 +197,20 @@ pub enum Refused {
     /// A `mark:added` whose annotation, this one, records no creator.
     NoCreator(AnnotationId),
 }
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::NoResource => f.write_str("it names no resource"),
+            Refused::NoAttribution => f.write_str("it records no wasAttributedTo"),
+            Refused::NoCreator(annotation_id) => {
+                write!(f, "it records annotation {annotation_id} with no creator")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// What one recorded event asks of the graph. An event of a type the fold
 /// has no use for leaves it as it is: a resource's history holds events that
