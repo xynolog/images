@@ -7,7 +7,7 @@
 //! requests for its models' limits (`limits_report`); and the counts of each
 //! generation (`telemetry`).
 //!
-//! No network crate and no vendor's is linked here. The drivers will be
+//! No network crate and no vendor's is linked here. The drivers are
 //! `xynolog-inference-drivers`, which only a service's binary links, and a
 //! service's logic names only what is here.
 //! `packages/rust/scripts/check-dependency-boundaries.sh` holds it.
