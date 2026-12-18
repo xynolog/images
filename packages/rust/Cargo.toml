@@ -7,6 +7,7 @@ members = [
     "bolt",
     "core",
     "graph",
+    "graph-drivers",
     "http-service",
     "inference",
     "logging",
@@ -35,9 +36,11 @@ members = [
 xynolog = "=0.8.4-dev.20261218152907.gf7a5d98"
 xynolog-archivist-record = { path = "../../archivist/record" }
 xynolog-archivist-staging = { path = "../../archivist/staging" }
+xynolog-bolt = { path = "bolt" }
 xynolog-dispatcher-handlers = { path = "../../dispatcher/handlers" }
 xynolog-dispatcher-jetstream = { path = "../../dispatcher/jetstream" }
 xynolog-core = { path = "core" }
+xynolog-graph = { path = "graph" }
 xynolog-http-service = { path = "http-service" }
 xynolog-http-transport = "=0.8.4-dev.20261218152907.gf7a5d98"
 xynolog-logging = { path = "logging" }

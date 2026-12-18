@@ -19,14 +19,15 @@ use xynolog::types::{Annotation, AnnotationId, Motivation, ResourceDescriptor, R
 
 use crate::codec::CodecError;
 
-/// What may change of a resource the graph holds. A resource is otherwise
-/// as it was made.
+/// What may change of a resource the graph holds: whether it is archived,
+/// its entity types, or both, in one write. A resource is otherwise as it
+/// was made, and what a change does not state stays as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ResourceChange {
+pub struct ResourceChange {
     /// Whether it is archived.
-    Archived(bool),
+    pub archived: Option<bool>,
     /// Its entity types, all of them, in place of the ones it had.
-    EntityTypes(Vec<String>),
+    pub entity_types: Option<Vec<String>>,
 }
 
 /// Which resources a listing answers, and which page of them.

@@ -3436,6 +3436,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-graph-drivers"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-bolt",
+ "xynolog-graph",
+]
+
+[[package]]
 name = "xynolog-http-service"
 version = "0.0.0"
 dependencies = [

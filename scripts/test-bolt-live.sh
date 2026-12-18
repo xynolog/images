@@ -8,9 +8,11 @@
 #    authority, and Bolt's certificate, which it signs, for the Neo4j's
 #    container name, the host the example reaches.
 # 2. The Neo4j: the image cli's neo4j-image.sh prints at the commit the cli
-#    submodule pins, with a password made for the run (NEO4J_AUTH) and a
-#    default database of the run's own (NEO4J_initial_dbms_default__database),
-#    as the launcher runs one, on a network of the run's own; and with
+#    submodule pins, in the memory the launcher's row for it gives it
+#    (scripts/launcher-memory.sh), with a password made for the run
+#    (NEO4J_AUTH) and a default database of the run's own
+#    (NEO4J_initial_dbms_default__database), as the launcher runs one, on a
+#    network of the run's own; and with
 #    Bolt's TLS optional, so that one Neo4j answers `bolt` and `bolt+s`, its
 #    policy's directory on that volume.
 # 3. The example, run in the toolchain's container on that network, once the
@@ -68,7 +70,8 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target"
 
 neo4j_image="$(sh "$neo4j_image_script")"
-echo "Neo4j: $neo4j_image"
+neo4j_memory="$(scripts/launcher-memory.sh graph neo4j)"
+echo "Neo4j: $neo4j_image, in $neo4j_memory"
 password="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 database=bolt-live
 docker network create "$network" >/dev/null
@@ -118,7 +121,7 @@ EXT
 # handed from this process's, not written on the command line. Bolt's TLS
 # is optional, with the policy's key and certificate at their default names
 # (private.key, public.crt), and no client certificate asked for.
-NEO4J_AUTH="neo4j/$password" docker run --detach --name "$neo4j" --network "$network" --memory 2g \
+NEO4J_AUTH="neo4j/$password" docker run --detach --name "$neo4j" --network "$network" --memory "$neo4j_memory" \
   --volume "$certificates:/certificates:ro" \
   --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes --env NEO4J_AUTH \
   --env NEO4J_initial_dbms_default__database="$database" \
