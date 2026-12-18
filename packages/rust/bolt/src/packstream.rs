@@ -5,7 +5,10 @@
 use std::collections::BTreeMap;
 
 use crate::error::BoltError;
-use crate::value::{Node, Relationship, Value};
+use crate::value::{
+    Date, DateTime, DateTimeZoneId, Duration, LocalDateTime, LocalTime, Node, Point2D, Point3D,
+    Relationship, Time, Value,
+};
 
 const NULL: u8 = 0xC0;
 const FLOAT: u8 = 0xC1;
@@ -29,9 +32,20 @@ const MAP_16: u8 = 0xD9;
 const MAP_32: u8 = 0xDA;
 const TINY_STRUCT: u8 = 0xB0;
 
-/// The signatures of the structures read as values.
+/// The signatures of the structures read as values, Bolt 5's. Bolt 4's
+/// DateTime (`F`, 0x46) and DateTimeZoneId (`f`, 0x66) are not among them:
+/// Bolt 5 never sends them, and they are refused by their signature.
 const NODE: u8 = 0x4E;
 const RELATIONSHIP: u8 = 0x52;
+const DATE: u8 = 0x44;
+const TIME: u8 = 0x54;
+const LOCAL_TIME: u8 = 0x74;
+const DATE_TIME: u8 = 0x49;
+const DATE_TIME_ZONE_ID: u8 = 0x69;
+const LOCAL_DATE_TIME: u8 = 0x64;
+const DURATION: u8 = 0x45;
+const POINT_2D: u8 = 0x58;
+const POINT_3D: u8 = 0x59;
 
 /// How the size of bytes, a string, a list or a dictionary is written: in a
 /// tiny form's low nibble up to 15 (bytes have none), then after the marker
@@ -74,10 +88,7 @@ pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
         Value::Boolean(false) => out.push(FALSE),
         Value::Boolean(true) => out.push(TRUE),
         Value::Integer(integer) => pack_integer(*integer, out),
-        Value::Float(float) => {
-            out.push(FLOAT);
-            out.extend_from_slice(&float.to_be_bytes());
-        }
+        Value::Float(float) => pack_float(*float, out),
         Value::Bytes(bytes) => {
             pack_size(bytes.len(), &BYTES, out)?;
             out.extend_from_slice(bytes);
@@ -100,15 +111,56 @@ pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
                 "a relationship, which only Neo4j answers,".to_owned(),
             ));
         }
-        Value::Date(_)
-        | Value::Time(_)
-        | Value::LocalTime(_)
-        | Value::DateTime(_)
-        | Value::DateTimeZoneId(_)
-        | Value::LocalDateTime(_)
-        | Value::Duration(_)
-        | Value::Point2D(_)
-        | Value::Point3D(_) => todo!("temporal and spatial values are written"),
+        Value::Date(date) => {
+            pack_structure(DATE, 1, out);
+            pack_integer(date.days, out);
+        }
+        Value::Time(time) => {
+            pack_structure(TIME, 2, out);
+            pack_integer(time.nanoseconds, out);
+            pack_integer(time.tz_offset_seconds, out);
+        }
+        Value::LocalTime(time) => {
+            pack_structure(LOCAL_TIME, 1, out);
+            pack_integer(time.nanoseconds, out);
+        }
+        Value::DateTime(date_time) => {
+            pack_structure(DATE_TIME, 3, out);
+            pack_integer(date_time.seconds, out);
+            pack_integer(date_time.nanoseconds, out);
+            pack_integer(date_time.tz_offset_seconds, out);
+        }
+        Value::DateTimeZoneId(date_time) => {
+            pack_structure(DATE_TIME_ZONE_ID, 3, out);
+            pack_integer(date_time.seconds, out);
+            pack_integer(date_time.nanoseconds, out);
+            pack_string(&date_time.tz_id, out)?;
+        }
+        Value::LocalDateTime(date_time) => {
+            pack_structure(LOCAL_DATE_TIME, 2, out);
+            pack_integer(date_time.seconds, out);
+            pack_integer(date_time.nanoseconds, out);
+        }
+        Value::Duration(duration) => {
+            pack_structure(DURATION, 4, out);
+            pack_integer(duration.months, out);
+            pack_integer(duration.days, out);
+            pack_integer(duration.seconds, out);
+            pack_integer(duration.nanoseconds, out);
+        }
+        Value::Point2D(point) => {
+            pack_structure(POINT_2D, 3, out);
+            pack_integer(point.srid, out);
+            pack_float(point.x, out);
+            pack_float(point.y, out);
+        }
+        Value::Point3D(point) => {
+            pack_structure(POINT_3D, 4, out);
+            pack_integer(point.srid, out);
+            pack_float(point.x, out);
+            pack_float(point.y, out);
+            pack_float(point.z, out);
+        }
     }
     Ok(())
 }
@@ -137,6 +189,11 @@ pub(crate) fn pack_structure(signature: u8, fields: u8, out: &mut Vec<u8>) {
     debug_assert!(fields < 16, "a structure has at most 15 fields");
     out.push(TINY_STRUCT | fields);
     out.push(signature);
+}
+
+fn pack_float(float: f64, out: &mut Vec<u8>) {
+    out.push(FLOAT);
+    out.extend_from_slice(&float.to_be_bytes());
 }
 
 /// -16 to 127 is the marker itself; then the smallest of 8, 16, 32 and 64 bits.
@@ -354,28 +411,109 @@ impl<'a> Unpacker<'a> {
         Ok(Value::Dictionary(entries))
     }
 
+    /// A structure's fields, in the order its signature states them.
     fn structure_value(&mut self, fields: u8, signature: u8) -> Result<Value, BoltError> {
-        match (signature, fields) {
-            (NODE, 4) => Ok(Value::Node(Node {
-                id: self.integer()?,
-                labels: self.strings()?,
-                properties: self.entries()?,
-                element_id: self.text()?,
-            })),
-            (RELATIONSHIP, 8) => Ok(Value::Relationship(Relationship {
-                id: self.integer()?,
-                start_node_id: self.integer()?,
-                end_node_id: self.integer()?,
-                r#type: self.text()?,
-                properties: self.entries()?,
-                element_id: self.text()?,
-                start_node_element_id: self.text()?,
-                end_node_element_id: self.text()?,
-            })),
-            (NODE | RELATIONSHIP, fields) => Err(BoltError::Protocol(format!(
-                "a structure of signature 0x{signature:02X} with {fields} fields, which Bolt 5 does not state"
-            ))),
-            (signature, _) => Err(BoltError::UnsupportedStructure(signature)),
+        let stated = |count: u8| {
+            if fields == count {
+                Ok(())
+            } else {
+                Err(BoltError::Protocol(format!(
+                    "a structure of signature 0x{signature:02X} with {fields} fields, where Bolt 5 states {count}"
+                )))
+            }
+        };
+        match signature {
+            NODE => {
+                stated(4)?;
+                Ok(Value::Node(Node {
+                    id: self.integer()?,
+                    labels: self.strings()?,
+                    properties: self.entries()?,
+                    element_id: self.text()?,
+                }))
+            }
+            RELATIONSHIP => {
+                stated(8)?;
+                Ok(Value::Relationship(Relationship {
+                    id: self.integer()?,
+                    start_node_id: self.integer()?,
+                    end_node_id: self.integer()?,
+                    r#type: self.text()?,
+                    properties: self.entries()?,
+                    element_id: self.text()?,
+                    start_node_element_id: self.text()?,
+                    end_node_element_id: self.text()?,
+                }))
+            }
+            DATE => {
+                stated(1)?;
+                Ok(Value::Date(Date {
+                    days: self.integer()?,
+                }))
+            }
+            TIME => {
+                stated(2)?;
+                Ok(Value::Time(Time {
+                    nanoseconds: self.integer()?,
+                    tz_offset_seconds: self.integer()?,
+                }))
+            }
+            LOCAL_TIME => {
+                stated(1)?;
+                Ok(Value::LocalTime(LocalTime {
+                    nanoseconds: self.integer()?,
+                }))
+            }
+            DATE_TIME => {
+                stated(3)?;
+                Ok(Value::DateTime(DateTime {
+                    seconds: self.integer()?,
+                    nanoseconds: self.integer()?,
+                    tz_offset_seconds: self.integer()?,
+                }))
+            }
+            DATE_TIME_ZONE_ID => {
+                stated(3)?;
+                Ok(Value::DateTimeZoneId(DateTimeZoneId {
+                    seconds: self.integer()?,
+                    nanoseconds: self.integer()?,
+                    tz_id: self.text()?,
+                }))
+            }
+            LOCAL_DATE_TIME => {
+                stated(2)?;
+                Ok(Value::LocalDateTime(LocalDateTime {
+                    seconds: self.integer()?,
+                    nanoseconds: self.integer()?,
+                }))
+            }
+            DURATION => {
+                stated(4)?;
+                Ok(Value::Duration(Duration {
+                    months: self.integer()?,
+                    days: self.integer()?,
+                    seconds: self.integer()?,
+                    nanoseconds: self.integer()?,
+                }))
+            }
+            POINT_2D => {
+                stated(3)?;
+                Ok(Value::Point2D(Point2D {
+                    srid: self.integer()?,
+                    x: self.float()?,
+                    y: self.float()?,
+                }))
+            }
+            POINT_3D => {
+                stated(4)?;
+                Ok(Value::Point3D(Point3D {
+                    srid: self.integer()?,
+                    x: self.float()?,
+                    y: self.float()?,
+                    z: self.float()?,
+                }))
+            }
+            signature => Err(BoltError::UnsupportedStructure(signature)),
         }
     }
 
@@ -383,6 +521,13 @@ impl<'a> Unpacker<'a> {
         match self.value()? {
             Value::Integer(integer) => Ok(integer),
             other => Err(unexpected("an integer", &other)),
+        }
+    }
+
+    fn float(&mut self) -> Result<f64, BoltError> {
+        match self.value()? {
+            Value::Float(float) => Ok(float),
+            other => Err(unexpected("a float", &other)),
         }
     }
 
