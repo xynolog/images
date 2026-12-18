@@ -3499,6 +3499,7 @@ name = "xynolog-inference-drivers"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "jiff",
  "reqwest",
  "rustls",
  "serde_json",

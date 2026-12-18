@@ -27,8 +27,15 @@ pub struct Timeouts {
 /// address a document names is the address asked: no proxy of the
 /// environment stands between, and no redirect sends a prompt elsewhere.
 pub fn client(timeouts: Timeouts) -> Result<Client, reqwest::Error> {
-    let _ = timeouts;
-    todo!()
+    let client = Client::builder()
+        .connect_timeout(timeouts.reach)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none());
+    match timeouts.read {
+        Some(read) => client.read_timeout(read),
+        None => client,
+    }
+    .build()
 }
 
 /// When a driver asks again for a request its provider refused, or left
@@ -88,10 +95,80 @@ pub struct GaveUp<E> {
 /// What `ask` answers, asked again as `again` says. A refusal that states
 /// a wait is asked again after that wait, and any other after the least
 /// wait `again` gives it. Nothing is said of the failures before an answer.
-pub async fn answered<T, E, F>(again: &Again, ask: impl FnMut() -> F) -> Result<T, GaveUp<E>>
+pub async fn answered<T, E, F>(again: &Again, mut ask: impl FnMut() -> F) -> Result<T, GaveUp<E>>
 where
     F: Future<Output = Result<T, Failed<E>>>,
 {
-    let _ = (again, ask);
-    todo!()
+    let mut waits = again.waits.iter();
+    loop {
+        let (failure, asked_again, stated) = match ask().await {
+            Ok(answer) => return Ok(answer),
+            Err(Failed::Refused {
+                status,
+                headers,
+                failure,
+            }) => (failure, (again.refused)(status), stated_wait(&headers)),
+            Err(Failed::Unanswered(failure)) => (failure, again.unanswered, None),
+            Err(Failed::Final(failure)) => (failure, false, None),
+        };
+        let stated = match stated {
+            // A wait stated longer than the longest is not waited, whatever else is so of the refusal.
+            Some((said, wait)) if wait > again.longest_stated => {
+                return Err(GaveUp {
+                    failure,
+                    unwaited: Some(said),
+                });
+            }
+            Some((_, wait)) => Some(wait),
+            None => None,
+        };
+        let least = match waits.next() {
+            Some(least) if asked_again => *least,
+            _ => {
+                return Err(GaveUp {
+                    failure,
+                    unwaited: None,
+                });
+            }
+        };
+        tokio::time::sleep(stated.unwrap_or(least)).await;
+    }
+}
+
+/// The wait `headers` state, as they state it, and how long it is:
+/// `retry-after-ms` first, where it is a number of milliseconds, and then
+/// `retry-after`, as a number of seconds or as a date. A date gone by is a
+/// wait of none.
+fn stated_wait(headers: &HeaderMap) -> Option<(StatedWait, Duration)> {
+    let stated = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    if let Some(said) = stated("retry-after-ms")
+        && let Some(milliseconds) = number(said)
+    {
+        return Some((
+            StatedWait::RetryAfterMs(said.to_owned()),
+            seconds(milliseconds / 1000.0),
+        ));
+    }
+    let said = stated("retry-after")?;
+    let wait = number(said).map(seconds).or_else(|| until(said))?;
+    Some((StatedWait::RetryAfter(said.to_owned()), wait))
+}
+
+/// `text` as a number no less than none, or `None`.
+fn number(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|number| *number >= 0.0)
+}
+
+/// A wait of `seconds`, and the longest there is for more seconds than a
+/// wait holds.
+fn seconds(seconds: f64) -> Duration {
+    Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX)
+}
+
+/// The time from now until `date`, a date as a header states one, or
+/// `None` where it is no date.
+fn until(date: &str) -> Option<Duration> {
+    let when = jiff::fmt::rfc2822::parse(date).ok()?.timestamp();
+    let left = jiff::Timestamp::now().duration_until(when);
+    Some(Duration::try_from(left).unwrap_or(Duration::ZERO))
 }

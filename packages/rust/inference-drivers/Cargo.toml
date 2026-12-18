@@ -10,10 +10,12 @@ description = "The implementations of xynolog-inference's client: a mock, the re
 # feature is off is refused, with the feature's name.
 [features]
 default = ["ollama", "anthropic"]
-ollama = ["dep:reqwest", "tokio/time"]
-anthropic = ["dep:reqwest", "tokio/time"]
+ollama = ["dep:jiff", "dep:reqwest", "tokio/time"]
+anthropic = ["dep:jiff", "dep:reqwest", "tokio/time"]
 
 [dependencies]
+# A refusal's `retry-after` stated as a date, read against the wall clock.
+jiff = { workspace = true, optional = true, features = ["std"] }
 reqwest = { workspace = true, optional = true, features = ["rustls-no-provider", "json"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt"] }

@@ -42,8 +42,23 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    let _ = (engine, base_url, api_key, catalogue);
-    todo!()
+    // No provider's client is made yet, so none of these is read.
+    let _ = (base_url, api_key, catalogue);
+    match engine.provider {
+        #[cfg(feature = "anthropic")]
+        InferenceProvider::Anthropic => Err(FactoryError::NotMade(engine.provider)),
+        #[cfg(not(feature = "anthropic"))]
+        InferenceProvider::Anthropic => Err(FactoryError::FeatureOff("anthropic")),
+        #[cfg(feature = "ollama")]
+        InferenceProvider::Ollama => Err(FactoryError::NotMade(engine.provider)),
+        #[cfg(not(feature = "ollama"))]
+        InferenceProvider::Ollama => Err(FactoryError::FeatureOff("ollama")),
+        InferenceProvider::Google
+        | InferenceProvider::Llamacpp
+        | InferenceProvider::Openai
+        | InferenceProvider::Together
+        | InferenceProvider::Vllm => Err(FactoryError::NotMade(engine.provider)),
+    }
 }
 
 impl InferenceClient for InferenceDriver {
