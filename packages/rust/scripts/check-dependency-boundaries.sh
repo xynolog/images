@@ -41,6 +41,11 @@
 #   - xynolog-graph, the graph's concepts, links no HTTP crate, no vendor's
 #     (no Neo4j or Gremlin client, no Qdrant's) and no drivers' crate. That
 #     the check sees reqwest at all, xynolog-vectors-drivers' row proves.
+#   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
+#     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
+#     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
+#     may link it: the graph's drivers, which are not in the workspace yet
+#     (P7 of the Weaver's port adds them), so today nothing does.
 #   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
 #     workspace links it. A service that did would read what the supervisor
 #     reads (SUPERVISE_PROBE), which no row of the service environment table
@@ -117,6 +122,14 @@ if [[ -n "$slim" ]]; then
   status=1
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
+
+refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
+linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+if [[ -n "$linkers" && "$linkers" != "xynolog-graph-drivers" ]]; then
+  echo "xynolog-bolt is linked by what is not xynolog-graph-drivers:" >&2
+  sed 's/^/    /' <<<"$linkers" >&2
+  status=1
+fi
 
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-supervisor --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
 if [[ -n "$linkers" ]]; then

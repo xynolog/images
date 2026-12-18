@@ -66,6 +66,8 @@ COPY smelter/pdfium/Cargo.toml smelter/pdfium/
 COPY smelter/pdfium/src smelter/pdfium/src
 COPY smelter/tesseract/Cargo.toml smelter/tesseract/
 COPY smelter/tesseract/src smelter/tesseract/src
+COPY packages/rust/bolt/Cargo.toml packages/rust/bolt/
+COPY packages/rust/bolt/src packages/rust/bolt/src
 COPY packages/rust/core/Cargo.toml packages/rust/core/
 COPY packages/rust/core/src packages/rust/core/src
 COPY packages/rust/graph/Cargo.toml packages/rust/graph/

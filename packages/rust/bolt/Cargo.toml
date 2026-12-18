@@ -1,0 +1,19 @@
+[package]
+name = "xynolog-bolt"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Neo4j's Bolt protocol, as a graph store speaks it to one Neo4j: a connection over TCP, plain or TLS, the handshake, PackStream, the messages of a statement and of a transaction, and a bounded pool of connections. No store logic, no Cypher and no configuration of its own."
+
+[dependencies]
+# TLS is the workspace's: rustls with the provider the binary installs, and
+# the platform's verifier, as reqwest's `rustls-no-provider` sets them up.
+rustls = { workspace = true, features = ["std", "tls12"] }
+rustls-platform-verifier.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# The scripted peer of the handshake's tests, and the live leg's tasks.
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
