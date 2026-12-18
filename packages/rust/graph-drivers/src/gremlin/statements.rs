@@ -366,7 +366,9 @@ mod tests {
 
     #[test]
     fn a_resource_is_found_or_made_and_its_row_set_single_with_a_list_as_its_json_text() {
-        let Value::Object(row) = json!({"id": "r1", "archived": false, "entityTypes": ["Place"]})
+        // Alphabetical, since a map sorts its keys unless another crate in the build turns on
+        // serde_json's `preserve_order`.
+        let Value::Object(row) = json!({"archived": false, "entityTypes": ["Place"], "id": "r1"})
         else {
             unreachable!()
         };
