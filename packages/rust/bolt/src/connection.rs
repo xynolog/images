@@ -1,12 +1,7 @@
 //! One Bolt connection: opened, signed in, then one exchange after another.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
-use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -14,7 +9,8 @@ use tokio_rustls::TlsConnector;
 use crate::chunk;
 use crate::error::BoltError;
 use crate::message::{self, Response};
-use crate::server::{Server, Transport};
+use crate::server::Server;
+use crate::tls;
 use crate::value::Value;
 use crate::version::Version;
 
@@ -22,34 +18,6 @@ use crate::version::Version;
 pub(crate) trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
-
-/// TLS as the workspace makes it, with the provider the process installed;
-/// none for a plain connection.
-pub(crate) fn tls_connector(transport: Transport) -> Result<Option<TlsConnector>, BoltError> {
-    let config = match transport {
-        Transport::Plain => return Ok(None),
-        Transport::Tls => tls_builder(&installed_provider()?)?
-            .with_platform_verifier()
-            .map_err(|error| BoltError::Tls(error.to_string()))?,
-        Transport::TlsAnyCertificate => todo!("bolt+ssc"),
-    }
-    .with_no_client_auth();
-    Ok(Some(TlsConnector::from(Arc::new(config))))
-}
-
-fn installed_provider() -> Result<Arc<CryptoProvider>, BoltError> {
-    CryptoProvider::get_default()
-        .cloned()
-        .ok_or_else(|| BoltError::Tls("no crypto provider is installed for the process".to_owned()))
-}
-
-fn tls_builder(
-    provider: &Arc<CryptoProvider>,
-) -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, BoltError> {
-    ClientConfig::builder_with_provider(Arc::clone(provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|error| BoltError::Tls(error.to_string()))
-}
 
 /// A statement's answer: the names of its columns, and its records, each a
 /// value per column.
@@ -88,21 +56,13 @@ struct Summary {
 impl Connection {
     pub(crate) async fn open(
         server: &Server,
-        tls: Option<&TlsConnector>,
+        connector: Option<&TlsConnector>,
     ) -> Result<Connection, BoltError> {
         let tcp = TcpStream::connect((server.host.as_str(), server.port)).await?;
         tcp.set_nodelay(true)?;
-        let wire: Box<dyn Wire> = match tls {
+        let wire: Box<dyn Wire> = match connector {
             None => Box::new(tcp),
-            Some(connector) => {
-                let name = ServerName::try_from(server.host.clone()).map_err(|error| {
-                    BoltError::Tls(format!(
-                        "{} is not a name a certificate can carry: {error}",
-                        server.host
-                    ))
-                })?;
-                Box::new(connector.connect(name, tcp).await?)
-            }
+            Some(connector) => Box::new(tls::connect(connector, &server.host, tcp).await?),
         };
         Connection::start(wire, server).await
     }
