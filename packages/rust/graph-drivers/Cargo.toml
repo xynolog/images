@@ -1,0 +1,30 @@
+[package]
+name = "xynolog-graph-drivers"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The implementations of xynolog-graph's traits: the graph in memory and in a Neo4j, and the factory that makes the store or the reader a configuration names. Each server's driver is behind a feature of its name."
+
+# Each server's driver, by its name. The images build them all; a slimmer
+# build names the ones it wants. A configuration that names a driver whose
+# feature is off is refused, with the feature's name.
+[features]
+default = ["neo4j"]
+# Neo4j, over Bolt (xynolog-bolt) or its Query API (reqwest), as the
+# address's scheme says.
+neo4j = ["dep:reqwest", "dep:serde", "dep:xynolog-bolt"]
+
+[dependencies]
+reqwest = { workspace = true, optional = true, features = ["rustls-no-provider", "json"] }
+serde = { workspace = true, optional = true, features = ["derive"] }
+serde_json.workspace = true
+xynolog.workspace = true
+xynolog-bolt = { workspace = true, optional = true }
+xynolog-graph.workspace = true
+
+[dev-dependencies]
+# What a binary that links these drivers installs, so that reqwest and
+# Bolt's TLS have a provider.
+rustls = { workspace = true, features = ["ring", "std"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
