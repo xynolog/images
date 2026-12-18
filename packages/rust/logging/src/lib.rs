@@ -43,16 +43,6 @@ pub fn debug(message: &str, fields: Value) {
     log(LogLevel::Debug, message, fields);
 }
 
-fn level_name(level: LogLevel) -> &'static str {
-    match level {
-        LogLevel::Error => "error",
-        LogLevel::Warn => "warn",
-        LogLevel::Info => "info",
-        LogLevel::Http => "http",
-        LogLevel::Debug => "debug",
-    }
-}
-
 pub fn log(level: LogLevel, message: &str, fields: Value) {
     let Some(logger) = LOGGER.get() else { return };
     let Some(line) = logger.line(level, message, fields) else {
@@ -94,7 +84,7 @@ impl Logger {
         let line = match self.format {
             LogFormat::Json => {
                 let mut object = Map::new();
-                object.insert("level".to_owned(), json!(level_name(level)));
+                object.insert("level".to_owned(), json!(level.as_str()));
                 object.insert("message".to_owned(), json!(message));
                 object.extend(meta);
                 object.insert("timestamp".to_owned(), json!(format!("{now:.3}")));
@@ -108,7 +98,7 @@ impl Logger {
                 };
                 let line = service_telemetry_log_lines_logger_simple(
                     &now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
-                    &level_name(level).to_uppercase(),
+                    &level.as_str().to_uppercase(),
                     message,
                 );
                 format!("{line}{fields}")
