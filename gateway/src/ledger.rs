@@ -34,7 +34,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
-use xynolog_observability::logging;
 
 const CLAIMS: &str = "ledger_claims";
 const REPLIES: &str = "ledger_replies";
@@ -277,7 +276,7 @@ impl Ledger {
                 break;
             }
             if !claim.answered {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus CLAIM-EXPIRED] claim swept with no reply",
                     bus(
                         json!({ "correlationId": cid, "clientId": claim.client_id, "ageMs": now.saturating_sub(claim.claimed_at) }),
@@ -293,7 +292,7 @@ impl Ledger {
             return;
         }
         if let Some((oldest, _)) = state.claims.first() {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus CLAIM-EVICTED] global claim cap reached",
                 bus(json!({ "correlationId": oldest, "cap": CLAIM_MAX_GLOBAL })),
             );
@@ -358,7 +357,7 @@ impl Ledger {
             return;
         }
         let Some(stored) = parse_claim(value) else {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus CLAIM-MALFORMED] unparseable stored claim ignored",
                 bus(json!({ "correlationId": cid })),
             );
@@ -439,7 +438,7 @@ impl Ledger {
         let marked = cid.clone();
         tokio::spawn(async move {
             if let Err(error) = answered.create(marked.clone(), now_ms().to_string()).await {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus ANSWERED-RECORD-FAILED] claim could not be recorded as answered",
                     bus(json!({ "correlationId": marked, "error": error })),
                 );
@@ -452,7 +451,7 @@ impl Ledger {
         }) {
             Ok(stored) => stored,
             Err(error) => {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus REPLY-RETAIN-FAILED] reply could not be retained for recovery",
                     bus(json!({ "correlationId": cid, "error": error.to_string() })),
                 );
@@ -462,7 +461,7 @@ impl Ledger {
         let replies = self.replies.clone();
         tokio::spawn(async move {
             if let Err(error) = replies.create(cid.clone(), stored).await {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus REPLY-RETAIN-FAILED] reply could not be retained for recovery",
                     bus(json!({ "correlationId": cid, "error": error })),
                 );
@@ -507,13 +506,13 @@ impl Ledger {
                 Ok(Some(value)) => ledger.adopt(&cid_owned, &value),
                 Ok(None) => {
                     if let Some(channel) = channel {
-                        logging::warn(
+                        xynolog_logging::warn(
                             "[bus REPLY-UNCLAIMED] a reply for a correlationId no client holds a claim on; delivered to no one",
                             bus(json!({ "correlationId": cid_owned, "channel": channel })),
                         );
                     }
                 }
-                Err(error) => logging::warn(
+                Err(error) => xynolog_logging::warn(
                     "[bus CLAIM-READ-FAILED] claim could not be read; held frames dropped",
                     bus(json!({ "correlationId": cid_owned, "error": error })),
                 ),
@@ -561,7 +560,7 @@ impl Ledger {
         }
         let value = self.replies.read(cid.to_owned()).await.ok()??;
         let Ok(reply) = serde_json::from_str::<StoredReply>(&value) else {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus REPLY-MALFORMED] unparseable retained reply ignored",
                 bus(json!({ "correlationId": cid })),
             );
@@ -632,7 +631,7 @@ impl DeliveryGate {
     /// or after the table read, when it is not.
     pub fn offer(self: &Arc<Self>, channel: &str, cid: Option<&str>, deliver: Deliver) {
         let Some(cid) = cid else {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus REPLY-NO-CID] correlated frame without a correlationId",
                 bus(json!({ "channel": channel })),
             );

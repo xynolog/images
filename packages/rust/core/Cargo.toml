@@ -8,7 +8,7 @@ description = "What Xynolog's Rust services share and no client needs: the spec 
 [features]
 # Reaching the messaging broker (src/nats.rs). Off unless a crate asks: one that
 # does not has no NATS client in its build.
-nats = ["dep:async-nats", "dep:bytes", "dep:futures", "dep:xynolog-observability", "dep:tokio"]
+nats = ["dep:async-nats", "dep:bytes", "dep:futures", "dep:xynolog-logging", "dep:tokio"]
 
 [dependencies]
 async-nats = { workspace = true, optional = true, features = ["ring", "kv", "server_2_10", "nuid"] }
@@ -16,7 +16,7 @@ bytes = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
 jsonschema.workspace = true
 xynolog.workspace = true
-xynolog-observability = { workspace = true, optional = true }
+xynolog-logging = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true, optional = true, features = ["rt", "time", "macros"] }

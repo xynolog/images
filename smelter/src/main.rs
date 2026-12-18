@@ -38,7 +38,7 @@ use xynolog_core::config::{self, Document};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
-use xynolog_observability::{logging, telemetry};
+use xynolog_observability::telemetry;
 use xynolog_service::archivist::Archivist;
 use xynolog_service::connect::connected;
 use xynolog_service::follower::Cursors;
@@ -143,7 +143,7 @@ fn started() -> Result<Started, String> {
 
 fn boot() -> Result<(), String> {
     let started = started()?;
-    logging::initialize(started.document.log_level, started.document.log_format);
+    xynolog_logging::initialize(started.document.log_level, started.document.log_format);
     let kb = kb_did(&started.document.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         DOCUMENT.service,
@@ -225,7 +225,7 @@ async fn serve(started: Started) -> Result<(), String> {
     )
     .await
     .map_err(|e| format!("cannot sign in: {e}"))?;
-    logging::info("Agent ready", json!({ "did": agent.did().to_string() }));
+    xynolog_logging::info("Agent ready", json!({ "did": agent.did().to_string() }));
 
     // Nothing kept for the knowledge base is touched before it says it is the one the document names.
     let asking = stream(&agent, confirming_channels(), &http, &timing);
@@ -237,7 +237,7 @@ async fn serve(started: Started) -> Result<(), String> {
     .await;
     asking.close().await;
     if !answered.map_err(|e| e.to_string())? {
-        logging::info("Shutting down", json!({}));
+        xynolog_logging::info("Shutting down", json!({}));
         return Ok(());
     }
     log_confirmed(&document.kb.domain, agent.did().as_ref());
@@ -258,7 +258,7 @@ async fn serve(started: Started) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())??;
     let index = Arc::new(index);
-    logging::info("Vector index ready", json!({ "type": started.index_kind }));
+    xynolog_logging::info("Vector index ready", json!({ "type": started.index_kind }));
 
     let cursors = Cursors::new(PathBuf::from(&document.cursors_path.0));
     if made_anew {
@@ -269,7 +269,7 @@ async fn serve(started: Started) -> Result<(), String> {
                 document.cursors_path.0
             )
         })?;
-        logging::info(
+        xynolog_logging::info(
             "The index was made anew: the cursors are forgotten, and every resource is started by a reconcile",
             json!({}),
         );
@@ -309,7 +309,7 @@ async fn serve(started: Started) -> Result<(), String> {
             )
         })?,
     });
-    logging::info("Following the record", json!({}));
+    xynolog_logging::info("Following the record", json!({}));
 
     let health = smelter.health(kb.clone(), SmelterHealthIndex { stamp, made_anew });
     let bound = bind_health(document.port, move || {
@@ -319,7 +319,7 @@ async fn serve(started: Started) -> Result<(), String> {
     let serving = bound.serve().map_err(|e| {
         worker_messages_boot_cannot_listen(&document.port.to_string(), &e.to_string())
     })?;
-    logging::info("Health endpoint ready", json!({ "port": document.port }));
+    xynolog_logging::info("Health endpoint ready", json!({ "port": document.port }));
 
     telemetry::sample(
         "xynolog.vector.index.size",
@@ -331,7 +331,7 @@ async fn serve(started: Started) -> Result<(), String> {
     );
 
     stopping.cancelled().await;
-    logging::info("Shutting down", json!({}));
+    xynolog_logging::info("Shutting down", json!({}));
     serving.close().await;
     smelter.close().await;
     following.close().await;

@@ -19,7 +19,6 @@ use std::sync::Arc;
 use xynolog::bus_log::bus_log;
 use xynolog::service_texts::gateway_messages_messages_resource_not_found;
 use xynolog::types::{CreateResourceResponse, ResourceId, ServiceTelemetryLogLinesBusOpsItem};
-use xynolog_observability::logging;
 
 fn caller_trace(headers: &HeaderMap) -> opentelemetry::Context {
     let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
@@ -58,7 +57,7 @@ pub async fn upload(
     if let Err(unavailable) =
         crate::routes::bus::publish_profile(app.bus.plane.as_ref(), &principal).await
     {
-        logging::warn(
+        xynolog_logging::warn(
             "[bus PROFILE-DROPPED] the signal plane could not carry an uploader's name",
             json!({ "component": "bus", "did": principal.did, "error": unavailable.to_string() }),
         );

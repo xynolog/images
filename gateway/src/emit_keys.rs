@@ -31,7 +31,6 @@ use std::time::Duration;
 use xynolog::service_texts::gateway_messages_messages_idempotency_key_reused;
 use xynolog::timing::EMIT_TIMEOUT;
 use xynolog::types::BusEmitAccepted;
-use xynolog_observability::logging;
 
 const TABLE: &str = "emit_keys";
 
@@ -251,17 +250,17 @@ impl Held {
             };
             match replaced {
                 Ok(true) => {}
-                Ok(false) => logging::warn(
+                Ok(false) => xynolog_logging::warn(
                     "[bus KEY-LEASE-LOST] an emit outran its lease and its key is another attempt's now; its outcome is not held",
                     json!({ "component": "bus", "status": status.as_u16() }),
                 ),
-                Err(error) => logging::warn(
+                Err(error) => xynolog_logging::warn(
                     "[bus KEY-SETTLE-FAILED] an emit's key could not be settled; a repeat waits out its lease",
                     json!({ "component": "bus", "status": status.as_u16(), "error": error }),
                 ),
             }
         } else if let Err(error) = self.table.delete(self.id.clone()).await {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus KEY-SETTLE-FAILED] an emit's key could not be settled; a repeat waits out its lease",
                 json!({ "component": "bus", "status": status.as_u16(), "error": error }),
             );
@@ -280,7 +279,7 @@ impl Drop for Held {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
                 if let Err(error) = table.delete(id).await {
-                    logging::warn(
+                    xynolog_logging::warn(
                         "[bus KEY-SETTLE-FAILED] an abandoned emit's key could not be let go; a repeat waits out its lease",
                         json!({ "component": "bus", "error": error }),
                     );

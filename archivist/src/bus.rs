@@ -30,7 +30,6 @@ use xynolog::transport::{Frame, Frames, Transport};
 use xynolog::types::Envelope;
 use xynolog::types::{BindBodyUpdated, BrowseDirectoryFailed, CommandError, ResourceId};
 use xynolog_archivist_record::{Object, ids};
-use xynolog_observability::logging;
 
 /// The commands: each channel's frames are handled one at a time, in the
 /// order they arrive.
@@ -130,7 +129,7 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
                 _ => commands::job(archivist, channel, payload).await,
             };
             if let Err(refusal) = outcome {
-                logging::error(
+                xynolog_logging::error(
                     "A command was not recorded",
                     json!({ "component": "stower", "channel": channel, "error": refusal.message }),
                 );
@@ -288,14 +287,14 @@ async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) 
                 Err(error) => archivist_messages_unsent_not_sent(&error.to_string()),
             }
         };
-        logging::error(
+        xynolog_logging::error(
             "A reply was not sent",
             json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": message }),
         );
         if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, message)
             && let Err(error) = send(transport, told, envelope).await
         {
-            logging::error(
+            xynolog_logging::error(
                 "Nor was the failure that says so",
                 json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": error.to_string() }),
             );
@@ -308,11 +307,11 @@ async fn next(frames: &mut Frames, channel: &str) -> Option<Frame> {
     loop {
         match frames.next().await? {
             Ok(Ok(frame)) => return Some(frame),
-            Ok(Err(refusal)) => logging::error(
+            Ok(Err(refusal)) => xynolog_logging::error(
                 "A frame refused",
                 json!({ "component": "archivist", "channel": channel, "member": refusal.member, "reason": refusal.reason.as_str() }),
             ),
-            Err(lagged) => logging::error(
+            Err(lagged) => xynolog_logging::error(
                 "Frames missed",
                 json!({ "component": "archivist", "channel": channel, "missed": lagged.0 }),
             ),
@@ -387,7 +386,7 @@ pub fn publish_facts(
                 None => vec![unscoped.await],
             };
             for error in outcomes.into_iter().filter_map(Result::err) {
-                logging::error(
+                xynolog_logging::error(
                     "Fact publish failed — projectors will heal on their next catch-up",
                     json!({
                         "component": "archivist", "type": kind, "resourceId": resource,

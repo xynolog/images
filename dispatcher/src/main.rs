@@ -33,7 +33,7 @@ use xynolog_dispatcher_jetstream::{JetStreamQueue, Settings};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
-use xynolog_observability::{logging, telemetry};
+use xynolog_observability::telemetry;
 use xynolog_service::health::{Bound, bind_health};
 
 #[global_allocator]
@@ -80,7 +80,7 @@ fn boot() -> Result<(), String> {
         retention_sweep: Duration::from_millis(document.timing.retention_sweep_ms),
         progress_write_interval: Duration::from_millis(document.timing.progress_write_interval_ms),
     };
-    logging::initialize(document.log_level, document.log_format);
+    xynolog_logging::initialize(document.log_level, document.log_format);
     let kb = kb_did(&document.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         DOCUMENT.service,
@@ -117,7 +117,7 @@ async fn serve(
     let agent = AgentToken::sign_in(&document.gateway_url, service, http.clone(), &timing, None)
         .await
         .map_err(|e| format!("cannot sign in: {e}"))?;
-    logging::info("Authenticated", json!({ "component": "dispatcher" }));
+    xynolog_logging::info("Authenticated", json!({ "component": "dispatcher" }));
 
     let (announce, mut announcements) = tokio::sync::mpsc::unbounded_channel();
     let deadline = Duration::from_millis(document.timing.boot_deadline_ms);
@@ -180,7 +180,7 @@ async fn serve(
                 Err(error) => Err((None, error)),
             };
             if let Err((job_id, error)) = sent {
-                logging::warn(
+                xynolog_logging::warn(
                     "job:queued not sent",
                     json!({ "component": "dispatcher", "jobId": job_id, "error": error.to_string() }),
                 );
@@ -195,14 +195,14 @@ async fn serve(
             let frame = match delivered {
                 Ok(Ok(frame)) => frame,
                 Ok(Err(refusal)) => {
-                    logging::error(
+                    xynolog_logging::error(
                         "A frame refused",
                         json!({ "component": "dispatcher", "channel": refusal.channel, "member": refusal.member, "reason": refusal.reason.as_str() }),
                     );
                     continue;
                 }
                 Err(lagged) => {
-                    logging::error(
+                    xynolog_logging::error(
                         "Frames missed",
                         json!({ "component": "dispatcher", "missed": lagged.0 }),
                     );
@@ -223,17 +223,17 @@ async fn serve(
             });
         }
     });
-    logging::info("Dispatcher serving", json!({ "channels": COMMANDS.len() }));
+    xynolog_logging::info("Dispatcher serving", json!({ "channels": COMMANDS.len() }));
 
     let serving = bind_health(document.port, health)
         .and_then(Bound::serve)
         .map_err(|e| format!("cannot listen on port {}: {e}", document.port))?;
-    logging::info(
+    xynolog_logging::info(
         "Dispatcher HTTP surface ready",
         json!({ "port": document.port, "paths": ["/health"] }),
     );
     stop_signal().await;
-    logging::info("Shutting down", json!({ "component": "dispatcher" }));
+    xynolog_logging::info("Shutting down", json!({ "component": "dispatcher" }));
     serving.close().await;
     Ok(())
 }
@@ -248,7 +248,7 @@ async fn send(transport: &dyn Transport, reply: Reply) {
         Err(error) => Err(error),
     };
     if let Err(error) = sent {
-        logging::error(
+        xynolog_logging::error(
             "A reply was not sent",
             json!({
                 "component": "dispatcher",
@@ -332,7 +332,7 @@ fn observe_queue_size(queue: Arc<JetStreamQueue>, every: Duration) {
             interval.tick().await;
             match queue.stats().await {
                 Ok(stats) => *latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(stats),
-                Err(error) => logging::warn(
+                Err(error) => xynolog_logging::warn(
                     "Job queue not counted",
                     json!({ "component": "dispatcher", "error": error.0 }),
                 ),

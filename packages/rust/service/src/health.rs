@@ -17,7 +17,6 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
 use tokio::task::JoinHandle;
-use xynolog_observability::logging;
 
 /// What the endpoint answers with, asked afresh for each request.
 type Health = Arc<dyn Fn() -> Value + Send + Sync>;
@@ -106,9 +105,9 @@ async fn accept(listener: TcpListener, health: Health) {
             Err(failure) => {
                 // As asyncio's server does: a machine out of what a connection
                 // takes has some back before the next is taken.
-                logging::error(
+                xynolog_logging::error(
                     "The health endpoint could not take a connection: it takes the next in a second",
-                    json!({"error": logging::chain(&failure)}),
+                    json!({"error": xynolog_logging::chain(&failure)}),
                 );
                 tokio::time::sleep(ACCEPT_AGAIN_AFTER).await;
             }

@@ -3280,6 +3280,7 @@ dependencies = [
  "xynolog-core",
  "xynolog-http-service",
  "xynolog-http-transport",
+ "xynolog-logging",
  "xynolog-observability",
  "xynolog-telemetry",
 ]
@@ -3306,6 +3307,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-logging",
  "xynolog-observability",
 ]
 
@@ -3332,7 +3334,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "xynolog",
- "xynolog-observability",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3352,6 +3354,7 @@ dependencies = [
  "xynolog-dispatcher-handlers",
  "xynolog-dispatcher-jetstream",
  "xynolog-http-transport",
+ "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
  "xynolog-telemetry",
@@ -3367,7 +3370,7 @@ dependencies = [
  "tokio",
  "uuid",
  "xynolog",
- "xynolog-observability",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3383,7 +3386,7 @@ dependencies = [
  "xynolog",
  "xynolog-core",
  "xynolog-dispatcher-handlers",
- "xynolog-observability",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3416,6 +3419,7 @@ dependencies = [
  "xynolog-core",
  "xynolog-http-service",
  "xynolog-http-transport",
+ "xynolog-logging",
  "xynolog-observability",
  "xynolog-telemetry",
 ]
@@ -3468,7 +3472,6 @@ dependencies = [
 name = "xynolog-observability"
 version = "0.0.0"
 dependencies = [
- "jiff",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-stdout",
@@ -3477,6 +3480,7 @@ dependencies = [
  "tikv-jemalloc-ctl",
  "tokio",
  "xynolog",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3492,7 +3496,7 @@ dependencies = [
  "tokio-util",
  "xynolog",
  "xynolog-http-transport",
- "xynolog-observability",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3508,6 +3512,7 @@ dependencies = [
  "xynolog",
  "xynolog-core",
  "xynolog-http-transport",
+ "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
  "xynolog-smelter-extraction",
@@ -3543,6 +3548,7 @@ dependencies = [
  "tokio-util",
  "xynolog",
  "xynolog-http-transport",
+ "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
  "xynolog-smelter-extraction",

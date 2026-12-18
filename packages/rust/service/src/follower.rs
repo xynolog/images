@@ -51,7 +51,6 @@ use xynolog::transport::Frame;
 use xynolog::types::{
     ConnectionState, FollowerFollowing, FollowerFollowingSweep, StoredEventResponse,
 };
-use xynolog_observability::logging;
 
 /// The log of the knowledge base's own events, by the record's name for it.
 pub const SYSTEM: &str = "__system__";
@@ -465,7 +464,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
             state.drops += 1;
             state.drops
         };
-        logging::warn(
+        xynolog_logging::warn(
             "The stream of the record dropped: what is recorded until it opens again is taken by the sweep when it does",
             json!({"streamDrops": drops}),
         );
@@ -713,9 +712,9 @@ impl<R: Record, P: Projection> Shared<R, P> {
             state.waiting.remove(log);
             state.cursor(log)
         };
-        logging::error(
+        xynolog_logging::error(
             "A log of the record stopped: its later events wait for the next sweep",
-            json!({"log": log, "cursor": cursor, "error": logging::chain(failure)}),
+            json!({"log": log, "cursor": cursor, "error": xynolog_logging::chain(failure)}),
         );
     }
 
@@ -756,9 +755,9 @@ impl<R: Record, P: Projection> Shared<R, P> {
                 Err(Unswept::Stopping) => return,
                 Err(Unswept::Unread(failure)) => {
                     self.state.lock().phase = FollowerFollowingSweep::Due;
-                    logging::error(
+                    xynolog_logging::error(
                         "A sweep could not list the record: it is tried again",
-                        json!({"seconds": wait.as_secs_f64(), "error": logging::chain(&failure)}),
+                        json!({"seconds": wait.as_secs_f64(), "error": xynolog_logging::chain(&failure)}),
                     );
                     tokio::time::sleep(wait).await;
                     wait = (wait * 2).min(SWEEP_AGAIN.1);
@@ -831,7 +830,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
                 if last < cursor {
                     // The record has gone behind the cursor: it was rewound,
                     // and the cursor claims what is not so.
-                    logging::warn(
+                    xynolog_logging::warn(
                         "A log of the record is behind its cursor: it is taken again from its first event",
                         json!({"log": log, "cursor": cursor, "last": last}),
                     );
@@ -888,7 +887,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
             return Err(Unswept::Unread(RecordUnread(format!(
                 "the projection's own start of {} log(s) failed: {}",
                 unstarted.len(),
-                logging::chain(&*failure)
+                xynolog_logging::chain(&*failure)
             ))));
         }
         Ok(())
@@ -933,9 +932,9 @@ impl<R: Record, P: Projection> Shared<R, P> {
             .unwrap_or_else(|failure| Err(io::Error::other(failure)));
         if let Err(failure) = kept {
             self.state.lock().moved = true;
-            logging::warn(
+            xynolog_logging::warn(
                 "The cursors could not be kept",
-                json!({"error": logging::chain(&failure)}),
+                json!({"error": xynolog_logging::chain(&failure)}),
             );
         }
     }

@@ -29,7 +29,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::Instant;
 use xynolog::service_texts::archivist_messages_boot_not_a_checkout;
-use xynolog_observability::{logging, telemetry};
+use xynolog_observability::telemetry;
 
 /// git has no wait for the index lock (its lock timeouts cover refs, not the
 /// index) and `git add` against a held lock fails in milliseconds. So the
@@ -241,7 +241,7 @@ impl Inner {
         } else {
             "other"
         });
-        logging::error(
+        xynolog_logging::error(
             "Staging degraded: changes are recorded and were not staged in git",
             json!({
                 "root": self.root.display().to_string(),

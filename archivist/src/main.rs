@@ -41,7 +41,7 @@ use xynolog_http_service::{IssuerVerifier, KeyTimings};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
-use xynolog_observability::{logging, telemetry};
+use xynolog_observability::telemetry;
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -88,7 +88,7 @@ fn boot() -> Result<(), String> {
     let document: ArchivistConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     let (client_id, client_secret) =
         config::service_account(&DOCUMENT).map_err(|e| e.to_string())?;
-    logging::initialize(document.log_level, document.log_format);
+    xynolog_logging::initialize(document.log_level, document.log_format);
     // What the knowledge base says of itself is read from its tree.
     let root = PathBuf::from(&document.root);
     let committed = kb::committed(&root)?;
@@ -139,7 +139,7 @@ async fn serve(
     )
     .await
     .map_err(|e| format!("cannot sign in: {e}"))?;
-    logging::info("Authenticated", json!({ "component": "archivist" }));
+    xynolog_logging::info("Authenticated", json!({ "component": "archivist" }));
     // Nothing of the tree is touched before the gateway says it serves the knowledge base the tree is.
     confirm_gateway(agent.gateway(), &http, &timing, &root, &domain, &kb).await?;
 
@@ -156,25 +156,25 @@ async fn serve(
     // The state volume is this knowledge base's alone: an Archivist serves one.
     let mut record = Record::new(&root, Path::new(&document.state_home));
     if !document.skip_rebuild {
-        logging::info(
+        xynolog_logging::info(
             "Rebuilding materialized views from the event log",
             json!({ "component": "archivist" }),
         );
         let rebuilt =
             tokio::task::block_in_place(|| record.rebuild()).map_err(|e| e.to_string())?;
         for (stream, why) in &rebuilt.failed {
-            logging::error(
+            xynolog_logging::error(
                 "A resource's view was not rebuilt",
                 json!({ "component": "archivist", "resourceId": stream, "error": why }),
             );
         }
         for note in &rebuilt.notes {
-            logging::warn(
+            xynolog_logging::warn(
                 "The event log holds something that is not an event",
                 json!({ "component": "archivist", "what": note }),
             );
         }
-        logging::info(
+        xynolog_logging::info(
             "Views rebuilt",
             json!({ "component": "archivist", "views": rebuilt.views, "reaped": rebuilt.reaped.len(), "failed": rebuilt.failed.len() }),
         );
@@ -215,7 +215,7 @@ async fn serve(
             .map_err(|e| format!("cannot seed the vocabulary: {}", e.message))?;
         seeded += 1;
     }
-    logging::info(
+    xynolog_logging::info(
         "Entity types bootstrap completed",
         json!({ "component": "archivist", "added": seeded, "total": DEFAULT_ENTITY_TYPES.len() }),
     );
@@ -259,7 +259,7 @@ async fn serve(
     }
     bus::publish_facts(archivist.clone(), transport.clone(), published);
     observe_unpublished(archivist.clone());
-    logging::info(
+    xynolog_logging::info(
         "Bus pumps attached",
         json!({ "component": "archivist", "channels": bus::COMMANDS.len() + bus::READS.len(), "replies": reply_channels_for(&bus::COMMANDS).len() }),
     );
@@ -278,11 +278,11 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-    logging::info(
+    xynolog_logging::info(
         "Archivist HTTP surface ready",
         json!({ "component": "archivist", "port": port }),
     );
-    logging::info("Archivist serving", json!({ "component": "archivist" }));
+    xynolog_logging::info("Archivist serving", json!({ "component": "archivist" }));
     let stopping = archivist.clone();
     axum::serve(listener, surface::router(surface))
         .with_graceful_shutdown(async move {
@@ -291,7 +291,7 @@ async fn serve(
         })
         .await
         .map_err(|e| e.to_string())?;
-    logging::info("Shutting down", json!({ "component": "archivist" }));
+    xynolog_logging::info("Shutting down", json!({ "component": "archivist" }));
     staging.dispose().await;
     Ok(())
 }
@@ -342,7 +342,7 @@ async fn confirm_gateway(
             kb.as_str(),
         ));
     }
-    logging::info(
+    xynolog_logging::info(
         "Gateway confirmed",
         json!({ "component": "archivist", "resource": served }),
     );

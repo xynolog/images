@@ -42,7 +42,6 @@ use xynolog_dispatcher_handlers::checkpoint::{checkpointed, failed_with};
 use xynolog_dispatcher_handlers::queue::{
     Checkpoint, Claim, FailOutcome, JobQueue, QueueError, Stats,
 };
-use xynolog_observability::logging;
 
 /// Past this many revision conflicts on one transition, something is wrong.
 const MAX_CAS_ATTEMPTS: usize = 20;
@@ -78,7 +77,7 @@ fn scanned(id: &str, stored: &[u8]) -> Option<JobRecord> {
     match decode(id, stored) {
         Ok(record) => Some(record),
         Err(error) => {
-            logging::error(
+            xynolog_logging::error(
                 "A stored job record that does not decode",
                 json!({ "component": "job-queue", "jobId": id, "error": error.0 }),
             );
@@ -110,7 +109,7 @@ fn announced(metadata: &JobMetadata, params: &JobParams) -> Option<JobQueuedEven
     match announcement(metadata, params) {
         Ok(announcement) => Some(announcement),
         Err(error) => {
-            logging::error(
+            xynolog_logging::error(
                 "A job whose parameters are not its type's",
                 json!({ "component": "job-queue", "jobId": metadata.id, "error": error.to_string() }),
             );
@@ -251,7 +250,7 @@ impl JetStreamQueue {
                         let inner = deliveries.clone();
                         tokio::spawn(async move { inner.on_delivery(message).await });
                     }
-                    Err(error) => logging::warn(
+                    Err(error) => xynolog_logging::warn(
                         "Job delivery failed",
                         json!({ "component": "job-queue", "error": error.to_string() }),
                     ),
@@ -276,7 +275,7 @@ impl JetStreamQueue {
             loop {
                 every.tick().await;
                 if let Err(error) = tick.tick().await {
-                    logging::warn(
+                    xynolog_logging::warn(
                         "Job-queue tick failed",
                         json!({ "component": "job-queue", "error": error.0 }),
                     );
@@ -291,7 +290,7 @@ impl JetStreamQueue {
             loop {
                 every.tick().await;
                 if let Err(error) = retention.prune_terminal_jobs().await {
-                    logging::warn(
+                    xynolog_logging::warn(
                         "Job retention cleanup failed",
                         json!({ "component": "job-queue", "error": error.0 }),
                     );
@@ -421,7 +420,7 @@ impl Inner {
         let record = match self.read(&id).await {
             Ok(record) => record,
             Err(error) => {
-                logging::warn(
+                xynolog_logging::warn(
                     "Job delivery handling failed",
                     json!({ "component": "job-queue", "error": error.0 }),
                 );
@@ -539,7 +538,7 @@ impl Inner {
                 )
                 .await?;
             if let Some(outcome) = outcome {
-                logging::warn(
+                xynolog_logging::warn(
                     "Recovered stale running job",
                     json!({ "component": "job-queue", "jobId": id, "outcome": format!("{outcome:?}") }),
                 );
@@ -583,7 +582,7 @@ impl Inner {
             pruned += 1;
         }
         if pruned > 0 {
-            logging::info(
+            xynolog_logging::info(
                 "Jobs cleaned up",
                 json!({ "component": "job-queue", "deletedCount": pruned }),
             );

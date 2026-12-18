@@ -45,7 +45,6 @@ use xynolog::types::{
 };
 use xynolog_core::spec::spec;
 use xynolog_http_service::ConnectionAbort;
-use xynolog_observability::logging;
 
 /// Scopes on one connection past which the matrix is logged as large.
 const SCOPE_WARN_THRESHOLD: usize = 128;
@@ -102,7 +101,7 @@ pub async fn subscribe(
         }
     }
     if scoped.len() >= SCOPE_WARN_THRESHOLD {
-        logging::warn(
+        xynolog_logging::warn(
             "large scope matrix",
             bus(json!({ "scopeCount": scoped.len() })),
         );
@@ -352,7 +351,7 @@ impl Connection {
             }
         };
         if let Some(pending) = overflow {
-            logging::warn(
+            xynolog_logging::warn(
                 "SSE pending-write overflow — disconnecting dead or stalled subscriber",
                 bus(
                     json!({ "connectionId": self.id, "pendingBytes": pending, "cap": self.limits.pending_write_bytes }),
@@ -418,7 +417,7 @@ impl Connection {
             );
             match frame {
                 Ok(data) => self.write("bus-event", &data, Some(&id)),
-                Err(error) => logging::error(
+                Err(error) => xynolog_logging::error(
                     "[bus FRAME-UNWRITTEN] a frame is no BusFrame",
                     bus(
                         json!({ "connectionId": self.id, "channel": channel, "error": error.to_string() }),
@@ -460,7 +459,7 @@ impl Connection {
         }
         if delivery.buffer.len() >= self.limits.replay_buffer_events {
             drop(delivery);
-            logging::warn(
+            xynolog_logging::warn(
                 "SSE replay-buffer overflow — disconnecting stalled subscriber",
                 bus(json!({ "connectionId": self.id, "cap": self.limits.replay_buffer_events })),
             );
@@ -490,7 +489,7 @@ impl Connection {
                 let _delivery = locked(&self.delivery);
                 self.write("bus-event", &data, Some(&id));
             }
-            Err(error) => logging::error(
+            Err(error) => xynolog_logging::error(
                 "[bus FRAME-UNWRITTEN] a resume gap is no BusFrame",
                 bus(json!({ "connectionId": self.id, "scope": scope, "error": error.to_string() })),
             ),
@@ -509,7 +508,7 @@ impl Connection {
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = carried {
-            logging::warn(
+            xynolog_logging::warn(
                 "[bus PRESENCE-DROPPED] a presence frame was not carried",
                 bus(json!({ "channel": C::NAME, "connectionId": connection_id, "error": error })),
             );
@@ -545,7 +544,7 @@ impl Connection {
             self.app.queued_bytes.fetch_sub(pending, Ordering::SeqCst);
             pending
         };
-        logging::info(
+        xynolog_logging::info(
             "SSE disconnect",
             bus(json!({ "connectionId": self.id, "reason": reason, "pendingBytes": pending })),
         );
@@ -559,7 +558,7 @@ impl Connection {
         scoped: Vec<Scoped>,
         pending_replies: Vec<String>,
     ) {
-        logging::info(
+        xynolog_logging::info(
             "SSE subscribe",
             bus(json!({
                 "connectionId": self.id,
@@ -589,7 +588,7 @@ impl Connection {
             let scope = match frame.scope.map(ResourceId::new).transpose() {
                 Ok(scope) => scope,
                 Err(error) => {
-                    logging::error(
+                    xynolog_logging::error(
                         "[bus FRAME-UNWRITTEN] a frame's scope is no ResourceId",
                         bus(
                             json!({ "connectionId": connection.id, "channel": frame.channel, "error": error.to_string() }),
@@ -643,7 +642,7 @@ impl Connection {
                 }
             }
             Err(error) => {
-                logging::error(
+                xynolog_logging::error(
                     "the signal plane refused a subscription",
                     bus(json!({ "connectionId": self.id, "error": error })),
                 );
@@ -711,7 +710,7 @@ impl Connection {
                             }
                         }
                         Err(error) => {
-                            logging::warn(
+                            xynolog_logging::warn(
                                 "bus resume query failed",
                                 bus(
                                     json!({ "scope": entry.scope, "fromSequence": from, "error": error }),

@@ -10,7 +10,8 @@ The first three are the Rust SDK's crates, which live in the [SDK repository](ht
 | [xynolog-bolt](./bolt/README.md) | Not published | Neo4j's Bolt protocol, as a graph store speaks it: a connection over TCP, plain or TLS, the handshake, PackStream, a statement and a transaction, and a bounded pool of connections. The client is the workspace's own |
 | [xynolog-core](./core/README.md) | Not published | What the Rust services share and no client needs: the embedded spec and its validators, the configuration documents, the reach to the messaging broker |
 | [xynolog-http-service](./http-service/README.md) | Not published | What the Rust services that serve HTTP share: connections a service can close from its side, the bearer credential, and the verifier of tokens from the trusted issuer |
-| [xynolog-observability](./observability/README.md) | Not published | What a Rust service writes about itself: telemetry exported over OTLP, and log lines |
+| [xynolog-logging](./logging/README.md) | Not published | A Rust service's log lines, on stdout, at the level and in the format its configuration document names. It links no network crate |
+| [xynolog-observability](./observability/README.md) | Not published | What a Rust service reports about itself: telemetry exported over OTLP, and the readings it takes of itself |
 | [xynolog-service](./service/README.md) | Not published | What a Rust service of a knowledge base does beside the Archivist: it follows the record, works in lanes, reads the catalog and the Archivist's own surface, confirms its knowledge base, and answers for its health |
 | [xynolog-supervisor](./supervisor/README.md) | Not published | A program, linked by no crate: the supervisor of a service in its container, which restarts it when it dies, kills it when it hangs, gives up on it when it refuses to boot, and passes a stop on to it |
 | [xynolog-vectors](./vectors/README.md) | Not published | What a service asks of a vector index and an embedding provider, with no vendor in it: the traits, what a point is, and how a provider is asked |
@@ -19,6 +20,6 @@ The first three are the Rust SDK's crates, which live in the [SDK repository](ht
 ## Where things are
 
 - One Cargo workspace, rooted here: [`Cargo.toml`](./Cargo.toml) names these crates and the Rust images' (`gateway`, `dispatcher`, `archivist`), beside [`Cargo.lock`](./Cargo.lock), cargo-deny's [`deny.toml`](./deny.toml) and the [`rust-toolchain.toml`](./rust-toolchain.toml) every Rust build takes its compiler from. Run `cargo` here; its build output is `target/`.
-- `cargo test --workspace` here runs every crate's tests. The three services, and the crates built into them (`xynolog-core`, `xynolog-http-service` and `xynolog-observability`), are also held to the protocol by its [conformance suites](https://github.com/xynolog/protocol/blob/main/conformance/README.md), which run against the built binaries.
+- `cargo test --workspace` here runs every crate's tests. The three services, and the crates built into them (`xynolog-core`, `xynolog-http-service`, `xynolog-logging` and `xynolog-observability`), are also held to the protocol by its [conformance suites](https://github.com/xynolog/protocol/blob/main/conformance/README.md), which run against the built binaries.
 
 The other languages, and which SDK a program installs, are in the [SDK repository](https://github.com/xynolog/sdk/blob/main/README.md).

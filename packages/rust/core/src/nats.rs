@@ -11,7 +11,6 @@ use serde_json::json;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use xynolog_observability::logging;
 
 /// What a service's broker log lines say: its tag (`[<tag> BROKER-DOWN]`),
 /// what stops while the broker is away, and who the broker refused.
@@ -68,19 +67,19 @@ pub async fn connect(
                 match event {
                     async_nats::Event::Disconnected => {
                         reconnecting.store(true, Ordering::SeqCst);
-                        logging::warn(
+                        xynolog_logging::warn(
                             &format!("[{tag} BROKER-DOWN] NATS connection lost; {while_down}"),
                             json!({ "component": tag, "servers": servers }),
                         );
                     }
                     async_nats::Event::Connected if reconnecting.swap(false, Ordering::SeqCst) => {
-                        logging::info(
+                        xynolog_logging::info(
                             &format!("[{tag} BROKER-RECONNECTED] NATS connection restored"),
                             json!({ "component": tag, "servers": servers }),
                         );
                     }
                     async_nats::Event::ServerError(error) => {
-                        logging::error(
+                        xynolog_logging::error(
                             &format!("[{tag} BROKER-REFUSED] the broker refused {refused}"),
                             json!({ "component": tag, "servers": servers, "reason": error.to_string() }),
                         );
@@ -118,7 +117,7 @@ pub async fn read_then_watch(
     store: &kv::Store,
     on_entry: Arc<dyn Fn(String, Option<Bytes>) + Send + Sync>,
 ) -> Result<tokio::task::JoinHandle<()>, BrokerError> {
-    let failed = |e: &dyn std::error::Error| BrokerError::Watch(logging::chain(e));
+    let failed = |e: &dyn std::error::Error| BrokerError::Watch(xynolog_logging::chain(e));
     let last = store
         .stream
         .get_info()

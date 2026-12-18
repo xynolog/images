@@ -32,7 +32,6 @@ use xynolog::types::{
     PrincipalProfileCommand, ServiceTelemetryLogLinesBusOpsItem,
 };
 use xynolog_core::spec::spec;
-use xynolog_observability::logging;
 use xynolog_observability::telemetry;
 
 const OPERATION: &str = "POST /bus/emit";
@@ -147,7 +146,7 @@ async fn carry_out(
     if let Some(schema) = declared.schema {
         let candidate = Value::Object(payload.clone());
         if let Some(problems) = xynolog_core::spec::problems(schema, &candidate) {
-            logging::warn(
+            xynolog_logging::warn(
                 "Bus emit validation failed",
                 bus(
                     json!({ "channel": channel, "scope": scope, "schemaName": schema, "errorMessage": problems }),
@@ -193,7 +192,7 @@ async fn carry_out(
         {
             ClaimOutcome::Ok => claimed = Some(cid.clone()),
             ClaimOutcome::Conflict => {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus CLAIM-CONFLICT] correlationId already claimed",
                     bus(json!({ "channel": channel, "correlationId": cid })),
                 );
@@ -239,12 +238,12 @@ async fn carry_out(
                 .await?
         };
         telemetry::record_bus_emit(&channel, scope.as_deref());
-        logging::info(
+        xynolog_logging::info(
             "emit",
             bus(json!({ "channel": channel, "scope": scope, "subscribers": receipt.observers, "clientId": client_id, "correlationId": correlation_id })),
         );
         if receipt.observers == Some(0) {
-            logging::warn(
+            xynolog_logging::warn(
                 "emit reached no subscribers",
                 bus(json!({ "channel": channel, "scope": scope, "hint": "Nothing on this gateway subscribes to that channel. For a UI signal meant to cross to a participant, check that a client subscribed to it." })),
             );
@@ -265,7 +264,7 @@ async fn carry_out(
             if let Some(cid) = claimed
                 && let Err(error) = composition.ledger.let_go(&cid).await
             {
-                logging::warn(
+                xynolog_logging::warn(
                     "[bus CLAIM-KEPT] a claim whose request was not carried out could not be let go",
                     bus(json!({ "channel": channel, "correlationId": cid, "error": error })),
                 );
@@ -321,7 +320,7 @@ async fn answer_unanswerable(
     .expect("a CommandError serializes as an object");
     failure.extend(refusal);
     metrics::record_unanswerable(channel);
-    logging::warn(
+    xynolog_logging::warn(
         "[bus UNANSWERABLE] synthesizing failure for an unsubscribed request",
         bus(json!({ "channel": channel, "failureChannel": failure_channel, "correlationId": cid })),
     );

@@ -79,7 +79,6 @@ use xynolog::types::{
     SmelterReconcileSummary, StoredEventResponse,
 };
 use xynolog::{Held, read_as};
-use xynolog_observability::logging;
 use xynolog_observability::telemetry::resident_bytes;
 use xynolog_service::archivist::AnnotationReads;
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
@@ -397,7 +396,7 @@ impl<K: Kit> Smelter<K> {
                     let smelter = starting
                         .upgrade()
                         .ok_or_else(|| Box::new(Failed::Stopping) as Failure)?;
-                    logging::info(
+                    xynolog_logging::info(
                         "Starting by a reconcile the resources the record holds and no cursor names",
                         json!({"resources": logs.len()}),
                     );
@@ -477,7 +476,7 @@ impl<K: Kit> Smelter<K> {
                         // Frames were let go of before they were read: the events among them are taken by a
                         // sweep. The stream did not drop, so no drop is counted. A rebuild command among them
                         // is not answered.
-                        logging::warn(
+                        xynolog_logging::warn(
                             "The Smelter fell behind its stream and frames were lost: the record is swept again, and a rebuild commanded among them is not answered",
                             json!({"error": format!("{lagged:?}")}),
                         );
@@ -622,7 +621,7 @@ impl<K: Kit> Inner<K> {
     /// and pass it by. The record holds the event: the follower reads it
     /// there if a later one shows it was missed.
     fn unrecorded(channel: &str, unread: &str) {
-        logging::error(
+        xynolog_logging::error(
             "A frame on a channel of the record carries no recorded event",
             json!({"channel": channel, "error": unread}),
         );
@@ -674,7 +673,7 @@ impl<K: Kit> Inner<K> {
         self.index
             .delete_annotation_vectors_for_resource(&resource)
             .await?;
-        logging::info(
+        xynolog_logging::info(
             "Took out a resource's points, to take its record again from its first event",
             json!({"resourceId": resource.as_str()}),
         );
@@ -684,7 +683,7 @@ impl<K: Kit> Inner<K> {
     /// Say that a recorded event was refused: its payload is not its
     /// event's. It is taken as nothing.
     fn refused(event: &StoredEventResponse, unread: &str) {
-        logging::error(
+        xynolog_logging::error(
             "A recorded event was refused: its payload is not its event's",
             json!({
                 "type": event.r#type,
@@ -726,7 +725,7 @@ impl<K: Kit> Inner<K> {
                 self.index
                     .delete_annotation_vectors_for_resource(resource)
                     .await?;
-                logging::info(
+                xynolog_logging::info(
                     "Deleted vectors for archived resource",
                     json!({"resourceId": resource.as_str()}),
                 );
@@ -884,7 +883,7 @@ impl<K: Kit> Inner<K> {
             reason: None,
         })
         .await;
-        logging::info(
+        xynolog_logging::info(
             "Indexed resource",
             json!({"resourceId": resource.as_str(), "chunks": points.len(), "residentBytes": resident_bytes()}),
         );
@@ -945,7 +944,7 @@ impl<K: Kit> Inner<K> {
                             .filter(|confidence| confidence.low_confidence_words > 0)
                         {
                             // How well the pixels were read, which no reader of the index can work out again.
-                            logging::info(
+                            xynolog_logging::info(
                                 "OCR read words it was unsure of",
                                 json!({
                                     "resourceId": resource.as_str(),
@@ -962,7 +961,7 @@ impl<K: Kit> Inner<K> {
                             .filter(|pages| !pages.is_empty())
                         {
                             // The resource is indexed, and a search cannot see these pages.
-                            logging::info(
+                            xynolog_logging::info(
                                 "Partial extraction coverage",
                                 json!({
                                     "resourceId": resource.as_str(),
@@ -1003,7 +1002,7 @@ impl<K: Kit> Inner<K> {
         }
         let outcome = self.extractor.extract(data).await?;
         if let Err(unkept) = self.anchored.write(resource, checksum, &outcome).await {
-            logging::warn(
+            xynolog_logging::warn(
                 "An anchored-text entry could not be written",
                 json!({"resourceId": resource.as_str(), "contentChecksum": checksum, "error": unkept.to_string()}),
             );
@@ -1020,7 +1019,7 @@ impl<K: Kit> Inner<K> {
             .emit::<channels::SmeltSettled>(&settled, Envelope::default())
             .await;
         if let Err(unsent) = sent {
-            logging::warn(
+            xynolog_logging::warn(
                 "Failed to emit smelt:settled",
                 json!({
                     "resourceId": settled.resource_id.as_str(),
@@ -1038,7 +1037,7 @@ impl<K: Kit> Inner<K> {
         self.index
             .update_resource_entity_types(resource, &types)
             .await?;
-        logging::info(
+        xynolog_logging::info(
             "Restamped resource entity types",
             json!({"resourceId": resource.as_str(), "entityTypes": types}),
         );
@@ -1049,7 +1048,7 @@ impl<K: Kit> Inner<K> {
     /// resources with text, or what is remembered of its decline.
     async fn purge(&self, resource: &ResourceId) -> Result<(), Failed> {
         self.index.delete_resource_vectors(resource).await?;
-        logging::info(
+        xynolog_logging::info(
             "Reconcile deleted orphan resource vectors",
             json!({"resourceId": resource.as_str()}),
         );
@@ -1074,7 +1073,7 @@ impl<K: Kit> Inner<K> {
         let content = self.archivist.read(resource).await?;
         if !yields_geometry_of(&content.content_type) {
             // Planned from what the catalog said, which the bytes no longer are: there is nothing to derive.
-            logging::info(
+            xynolog_logging::info(
                 "Re-anchor found no text with places on a page",
                 json!({"resourceId": resource.as_str(), "contentType": content.content_type}),
             );
@@ -1090,7 +1089,7 @@ impl<K: Kit> Inner<K> {
             ExtractionOutcome::ExtractedText(_) => "extracted",
             ExtractionOutcome::ExtractionDeclined(_) => "declined",
         };
-        logging::info(
+        xynolog_logging::info(
             "Re-anchored resource",
             json!({
                 "resourceId": resource.as_str(),
@@ -1145,7 +1144,7 @@ impl<K: Kit> Inner<K> {
             self.index
                 .upsert_annotation_vector(&embedding, &payload)
                 .await?;
-            logging::info(
+            xynolog_logging::info(
                 "Indexed annotation",
                 json!({"annotationId": annotation.id.as_str()}),
             );
@@ -1169,7 +1168,7 @@ impl<K: Kit> Inner<K> {
                 self.index
                     .update_annotation_entity_types(&annotation.id, &types)
                     .await?;
-                logging::info(
+                xynolog_logging::info(
                     "Restamped annotation entity types",
                     json!({"annotationId": annotation.id.as_str(), "entityTypes": types}),
                 );
@@ -1182,7 +1181,7 @@ impl<K: Kit> Inner<K> {
     /// changes nothing.
     async fn unindex_annotation(&self, annotation: &AnnotationId) -> Result<(), Failed> {
         self.index.delete_annotation_vector(annotation).await?;
-        logging::info(
+        xynolog_logging::info(
             "Deleted annotation vector",
             json!({"annotationId": annotation.as_str()}),
         );
@@ -1214,7 +1213,7 @@ impl<K: Kit> Inner<K> {
                     summary: None,
                     error: Some(failure.to_string()),
                 };
-                logging::error(
+                xynolog_logging::error(
                     "Reconcile failed",
                     json!({"error": said::words_of(&failure)}),
                 );
@@ -1226,7 +1225,7 @@ impl<K: Kit> Inner<K> {
                     summary: Some(summary.clone()),
                     error: None,
                 };
-                logging::info("Reconcile complete", json!(summary));
+                xynolog_logging::info("Reconcile complete", json!(summary));
                 Ok(summary)
             }
         }
@@ -1252,7 +1251,7 @@ impl<K: Kit> Inner<K> {
             async { self.anchored.list().await.map_err(Failed::from) },
         )?;
         let resources = self.reads.resources().await?;
-        logging::info(
+        xynolog_logging::info(
             "Reconcile started",
             json!({
                 "indexedResources": resources_held.len(),
@@ -1340,7 +1339,7 @@ impl<K: Kit> Inner<K> {
     /// Say that a piece of planned work was not done, the record having moved
     /// since it was planned.
     fn unwanted(kind: &str, about: &str) -> Came {
-        logging::info(
+        xynolog_logging::info(
             "Reconcile left planned work undone, which a later event made unwanted",
             json!({"kind": kind, "about": about}),
         );
@@ -1477,7 +1476,7 @@ impl<K: Kit> Inner<K> {
                     said["model"] = json!(refused.model);
                     said["status"] = json!(refused.status);
                 }
-                logging::error("Smelter failed to do planned work", said);
+                xynolog_logging::error("Smelter failed to do planned work", said);
                 Came::Failed
             }
         }
@@ -1498,7 +1497,7 @@ impl<K: Kit> Inner<K> {
         let asked = match heard::<SmeltRebuildAnchors>(carried) {
             Ok(asked) => asked,
             Err(misread) => {
-                logging::error(
+                xynolog_logging::error(
                     "A frame was taken for a rebuild command that is none",
                     json!({"error": said::words_of(&misread)}),
                 );
@@ -1511,7 +1510,7 @@ impl<K: Kit> Inner<K> {
             .answer::<SmeltRebuildAnchors, _>(asked, |request| self.rebuild(request.payload))
             .await;
         if let Err(unsent) = answered {
-            logging::error(
+            xynolog_logging::error(
                 "The rebuild could not be answered",
                 json!({"error": said::words_of(&unsent)}),
             );
@@ -1532,7 +1531,7 @@ impl<K: Kit> Inner<K> {
                     .map(|(resource, _)| resource)
                     .collect(),
                 Err(failure) => {
-                    logging::error(
+                    xynolog_logging::error(
                         "Anchored-text rebuild failed",
                         json!({"resourceId": scoped, "error": said::words_of(&failure)}),
                     );
@@ -1541,7 +1540,7 @@ impl<K: Kit> Inner<K> {
             },
         };
         let total = resources.len();
-        logging::info(
+        xynolog_logging::info(
             "Anchored-text rebuild started",
             json!({"scoped": scoped, "resources": total}),
         );
@@ -1559,7 +1558,7 @@ impl<K: Kit> Inner<K> {
                 details: None,
             }));
         }
-        logging::info(
+        xynolog_logging::info(
             "Anchored-text rebuild complete",
             json!({"scoped": scoped, "resources": total}),
         );
@@ -1633,7 +1632,7 @@ pub async fn points_held<S: VectorStore>(index: &S) -> Option<u64> {
     match index.count().await {
         Ok(count) => Some(count),
         Err(failure) => {
-            logging::warn(
+            xynolog_logging::warn(
                 "Could not count the points of the vector index",
                 json!({"error": said::words_of(&failure)}),
             );

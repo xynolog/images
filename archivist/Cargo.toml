@@ -25,6 +25,7 @@ xynolog-archivist-staging.workspace = true
 xynolog-core.workspace = true
 xynolog-http-service.workspace = true
 xynolog-http-transport.workspace = true
+xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-telemetry.workspace = true
 serde.workspace = true

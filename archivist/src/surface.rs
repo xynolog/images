@@ -41,7 +41,6 @@ use xynolog::types::{
 };
 use xynolog_archivist_record::{Object, ids};
 use xynolog_http_service::{IssuerVerifier, bearer_token};
-use xynolog_observability::logging;
 
 pub struct Surface {
     pub archivist: Arc<Archivist>,
@@ -257,7 +256,7 @@ async fn events(
     match read {
         Ok(answer) => json_reply(StatusCode::OK, &answer),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Event read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
@@ -289,7 +288,7 @@ async fn streams(State(surface): Shared, headers: HeaderMap) -> Response {
     match listed {
         Ok(listed) => json_reply(StatusCode::OK, &listed),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Stream listing failed",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
@@ -346,7 +345,7 @@ async fn content(
     let file = match opened {
         Ok(file) => file,
         Err(why) => {
-            logging::error(
+            xynolog_logging::error(
                 "Content read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
             );
@@ -422,7 +421,7 @@ async fn annotations(
             &archivist_messages_http_annotations_not_found(),
         ),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Annotations read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
@@ -454,7 +453,7 @@ async fn anchored_text(
     {
         Ok(answer) => json_reply(StatusCode::OK, &answer),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Anchored-text read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
@@ -662,7 +661,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
             &archivist_messages_http_upload_key_reused(),
         ),
         Err(refusal) => {
-            logging::warn(
+            xynolog_logging::warn(
                 "Upload not recorded",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
@@ -753,7 +752,7 @@ async fn store_anchored_text(
         ),
         Ok(anchored::Checked::Stale(has)) => stale(has.as_deref(), checksum),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Anchored-text entry not stored",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
@@ -810,7 +809,7 @@ async fn stored_anchored_text(
         ),
         Ok(anchored::Checked::Stale(has)) => stale(has.as_deref(), &checksum),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Anchored-text entry read failed",
                 json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
             );
@@ -826,7 +825,7 @@ async fn anchored_text_keys(State(surface): Shared, headers: HeaderMap) -> Respo
     match anchored::keys(&surface.archivist) {
         Ok(checksums) => json_reply(StatusCode::OK, &AnchoredTextEntries { checksums }),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Anchored-text keys not listed",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
@@ -849,7 +848,7 @@ async fn state_anchored_text_stamp(State(surface): Shared, request: Request) -> 
     match anchored::state_stamp(&surface.archivist, stamp) {
         Ok(()) => no_content(),
         Err(refusal) => {
-            logging::error(
+            xynolog_logging::error(
                 "Anchored-text stamp not stated",
                 json!({ "component": "archivist", "stamp": stamp, "error": refusal.message }),
             );
