@@ -16,7 +16,7 @@ configuration: a caller hands it plain values.
 | `pool` | `Pool`: at most a fixed number of connections to one server, lent to one task at a time |
 | `connection` | `Connection`: a statement on its own (RUN and PULL), answered as `Committed`: its `Answer` (fields and records) and its bookmark; and a `Transaction` (BEGIN, statements each answered as an `Answer`, then COMMIT, which hands back a bookmark, or ROLLBACK) |
 | `bookmark` | `Bookmark`: Neo4j's bookmark, as Neo4j wrote it, never parsed |
-| `value` | `Value`: PackStream's values, and the `Node` and `Relationship` Bolt 5 answers |
+| `value` | `Value`: PackStream's values, and the `Node`, `Relationship` and `Path` Bolt 5 answers |
 | `version` | `Version`: Bolt 5.0, 5.1, 5.2, 5.3, 5.4, 5.6, 5.7 and 5.8, every Bolt 5 version Neo4j 5.26 offers; `Versions`: the range proposed |
 | `error` | `BoltError`, and `Failure`: Neo4j's code and message |
 | `tls` (private) | The TLS connector for `bolt+s`, and its handshake |
@@ -60,10 +60,26 @@ configuration: a caller hands it plain values.
   (`code` until 5.6, `neo4j_code` from 5.7) and message, once RESET has made
   the connection ready again. A failure in a transaction ends it: the RESET
   rolled it back.
-- **A structure an answer holds** is read if it is a node or a relationship,
-  and refused by its signature otherwise (a date, a point, a path…), never
-  dropped. That connection, with its answer's rest unread, is not lent
-  again.
+- **A structure an answer holds** is read if it is a node, a relationship
+  or a path, and refused by its signature otherwise (a date, a point…),
+  never dropped. That connection, with its answer's rest unread, is not
+  lent again.
+- **A path** is answered as a `Path`: the node it starts at, then its
+  `steps` in the order it walks, each a `Relationship` and the node the
+  path reaches by it. A path of no relationship is its start alone.
+  - Bolt sends a path as its nodes, its relationships unbound from their
+    nodes (UnboundRelationship), and indices that walk them. Each step's
+    relationship is made whole from those: its start and end, ids and
+    element ids, are the nodes it joins, in its own direction. One walked
+    against its direction starts at the node the step reaches. It equals
+    the relationship Neo4j answers on its own, as `relationships(p)` does.
+  - Indices that walk the lists otherwise than Bolt states are refused as
+    `BoltError::Protocol`, never read as a path they might have meant: an
+    odd number of them, a relationship index of 0, one past either list, a
+    relationship walked again between other nodes or the other way, or a
+    node or relationship listed that the path never walks.
+  - An UnboundRelationship anywhere but in a path is refused by its
+    signature, as any structure not read is.
 - **Bookmarks** are handed back and handed on, never read.
   - `Transaction::commit` hands back the bookmark COMMIT's SUCCESS
     carries. A statement on its own is answered `Committed`: its answer,
@@ -108,11 +124,11 @@ Each of these is absent or refused. None is pretended.
 - **A certificate authority or client certificate handed to it.** `bolt+s`
   trusts the system's store and nothing else, and no client certificate is
   ever presented: the server's `client_auth` must be `NONE` or `OPTIONAL`.
-- **Temporal, spatial and path values.** In an answer, Date, Time,
-  LocalTime, DateTime, DateTimeZoneId, LocalDateTime, Duration, Point2D,
-  Point3D, Path and UnboundRelationship are refused by their signature.
-  `Value` has no variant to send one as a parameter. A store converts them
-  in its Cypher, for example `toString(n.created)`.
+- **Temporal and spatial values.** In an answer, Date, Time, LocalTime,
+  DateTime, DateTimeZoneId, LocalDateTime, Duration, Point2D and Point3D
+  are refused by their signature. `Value` has no variant to send one as a
+  parameter. A store converts them in its Cypher, for example
+  `toString(n.created)`.
 - **Streaming.** PULL asks for every record (`n` of -1), and the answer is
   held whole in memory. There is no DISCARD and no fetching in batches.
 - **Other auth.** Only the `basic` scheme is spoken: no bearer, Kerberos or
@@ -135,8 +151,9 @@ Each of these is absent or refused. None is pretended.
 - `src/packstream/tests.rs`: every byte string of Neo4j's PackStream
   documentation, written and read; every value, every integer and every
   size at each edge of its forms (tiny, 8, 16 and 32 bits) round trips, as
-  property tests; what isn't PackStream, and the structures not read, are
-  refused.
+  property tests; paths, from bytes built here, read in the order they
+  walk, and every index list that walks nothing Bolt states refused; what
+  isn't PackStream, and the structures not read, are refused.
 - `src/chunk.rs`: the documentation's chunking examples, and messages longer
   than a chunk.
 - `src/message/tests.rs`: BEGIN and RUN byte for byte, with the bookmarks
@@ -157,12 +174,13 @@ Each of these is absent or refused. None is pretended.
     hold over `bolt` and `bolt+s`.
 
   Over each it proposes every version, then each alone, and holds every
-  message and marker this crate writes against that Neo4j, including
-  answers longer than a TLS record and GOODBYE over TLS, and bookmarks:
-  handed back by COMMIT (after a write, a further write, a read and no
-  statement) and by a statement on its own (after a write and a read),
-  waited for by BEGIN and by RUN on another connection of the pool, several
-  at once, and one Neo4j can't read refused with its code. It is what holds
+  message and marker this crate writes, and the nodes, relationships and
+  paths it reads, against that Neo4j, including answers longer than a TLS
+  record and GOODBYE over TLS, and bookmarks: handed back by COMMIT (after a
+  write, a further write, a read and no statement) and by a statement on its
+  own (after a write and a read), waited for by BEGIN and by RUN on another
+  connection of the pool, several at once, and one Neo4j can't read refused
+  with its code. It is what holds
   the byte shapes restated here from Neo4j's documentation. Against a Neo4j
   of your own, which it deletes every `BoltLive` node of, with the last
   argument saying whether `bolt+s` should trust its certificate:
