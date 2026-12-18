@@ -25,7 +25,16 @@ pub enum Folded {
 
 impl Folded {
     /// Every event the fold applies.
-    pub const EVERY: &'static [Folded] = &[];
+    pub const EVERY: &'static [Folded] = &[
+        Folded::Created,
+        Folded::Archived,
+        Folded::Unarchived,
+        Folded::Added,
+        Folded::Removed,
+        Folded::BodyUpdated,
+        Folded::EntityTagAdded,
+        Folded::EntityTagRemoved,
+    ];
 
     /// The event's type, as the record names it: its channel's name.
     pub fn name(self) -> &'static str {
