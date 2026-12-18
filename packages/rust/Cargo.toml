@@ -7,6 +7,7 @@ members = [
     "bolt",
     "core",
     "http-service",
+    "logging",
     "observability",
     "service",
     "supervisor",
@@ -37,6 +38,7 @@ xynolog-dispatcher-jetstream = { path = "../../dispatcher/jetstream" }
 xynolog-core = { path = "core" }
 xynolog-http-service = { path = "http-service" }
 xynolog-http-transport = "=0.8.4-dev.20261217000213.gdd5802f"
+xynolog-logging = { path = "logging" }
 xynolog-observability = { path = "observability" }
 xynolog-service = { path = "service" }
 xynolog-smelter-extraction = { path = "../../smelter/extraction" }

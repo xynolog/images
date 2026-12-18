@@ -3454,6 +3454,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-logging"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "opentelemetry",
+ "serde_json",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-observability"
 version = "0.0.0"
 dependencies = [
