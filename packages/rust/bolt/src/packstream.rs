@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::BoltError;
-use crate::value::{Node, Relationship, Value};
+use crate::value::{Node, Path, Relationship, Step, Value};
 
 const NULL: u8 = 0xC0;
 const FLOAT: u8 = 0xC1;
@@ -33,6 +33,8 @@ const TINY_STRUCT: u8 = 0xB0;
 const NODE: u8 = 0x4E;
 const RELATIONSHIP: u8 = 0x52;
 const PATH: u8 = 0x50;
+/// Read only as one of a path's relationships, the one place Bolt uses it.
+const UNBOUND_RELATIONSHIP: u8 = 0x72;
 
 /// How the size of bytes, a string, a list or a dictionary is written: in a
 /// tiny form's low nibble up to 15 (bytes have none), then after the marker
@@ -101,7 +103,11 @@ pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
                 "a relationship, which only Neo4j answers,".to_owned(),
             ));
         }
-        Value::Path(_) => todo!("a path refused before it is sent"),
+        Value::Path(_) => {
+            return Err(BoltError::Unsendable(
+                "a path, which only Neo4j answers,".to_owned(),
+            ));
+        }
     }
     Ok(())
 }
@@ -235,7 +241,7 @@ impl<'a> Unpacker<'a> {
         let marker = self.byte()?;
         if marker & 0xF0 != TINY_STRUCT {
             return Err(BoltError::Protocol(format!(
-                "a message led by 0x{marker:02X}, which is not a structure"
+                "the marker 0x{marker:02X} where a structure is due"
             )));
         }
         Ok((marker & 0x0F, self.byte()?))
@@ -247,7 +253,10 @@ impl<'a> Unpacker<'a> {
             0x00..=0x7F => Ok(Value::Integer(i64::from(marker))),
             0xF0..=0xFF => Ok(Value::Integer(i64::from(i8::from_be_bytes([marker])))),
             0x80..=0x8F => self.string(usize::from(marker & 0x0F)),
-            0x90..=0x9F => self.list(usize::from(marker & 0x0F)),
+            0x90..=0x9F | LIST_8 | LIST_16 | LIST_32 => {
+                let size = self.list_size(marker)?;
+                self.list(size)
+            }
             0xA0..=0xAF => self.dictionary(usize::from(marker & 0x0F)),
             0xB0..=0xBF => {
                 let signature = self.byte()?;
@@ -285,18 +294,6 @@ impl<'a> Unpacker<'a> {
                 let size = self.size_32()?;
                 self.string(size)
             }
-            LIST_8 => {
-                let size = self.size_8()?;
-                self.list(size)
-            }
-            LIST_16 => {
-                let size = self.size_16()?;
-                self.list(size)
-            }
-            LIST_32 => {
-                let size = self.size_32()?;
-                self.list(size)
-            }
             MAP_8 => {
                 let size = self.size_8()?;
                 self.dictionary(size)
@@ -320,6 +317,19 @@ impl<'a> Unpacker<'a> {
         let string = std::str::from_utf8(bytes)
             .map_err(|error| BoltError::Protocol(format!("a string that is not UTF-8: {error}")))?;
         Ok(Value::String(string.to_owned()))
+    }
+
+    /// The size of the list `marker` leads.
+    fn list_size(&mut self, marker: u8) -> Result<usize, BoltError> {
+        match marker {
+            0x90..=0x9F => Ok(usize::from(marker & 0x0F)),
+            LIST_8 => self.size_8(),
+            LIST_16 => self.size_16(),
+            LIST_32 => self.size_32(),
+            other => Err(BoltError::Protocol(format!(
+                "the marker 0x{other:02X} where a list is due"
+            ))),
+        }
     }
 
     fn list(&mut self, size: usize) -> Result<Value, BoltError> {
@@ -365,12 +375,60 @@ impl<'a> Unpacker<'a> {
                 start_node_element_id: self.text()?,
                 end_node_element_id: self.text()?,
             })),
-            (PATH, _) => todo!("a path read as it walks"),
-            (NODE | RELATIONSHIP, fields) => Err(BoltError::Protocol(format!(
+            (PATH, 3) => Ok(Value::Path(self.path()?)),
+            (NODE | RELATIONSHIP | PATH, fields) => Err(BoltError::Protocol(format!(
                 "a structure of signature 0x{signature:02X} with {fields} fields, which Bolt 5 does not state"
             ))),
             (signature, _) => Err(BoltError::UnsupportedStructure(signature)),
         }
+    }
+
+    /// Path, `B3 50`: its nodes, its relationships unbound from their nodes,
+    /// and the indices that walk them.
+    fn path(&mut self) -> Result<Path, BoltError> {
+        let nodes = self
+            .items()?
+            .into_iter()
+            .map(|item| match item {
+                Value::Node(node) => Ok(node),
+                other => Err(unexpected("a path's node", &other)),
+            })
+            .collect::<Result<Vec<Node>, BoltError>>()?;
+        let relationships = self.unbound_relationships()?;
+        let indices = self
+            .items()?
+            .into_iter()
+            .map(|item| match item {
+                Value::Integer(index) => Ok(index),
+                other => Err(unexpected("a path's index", &other)),
+            })
+            .collect::<Result<Vec<i64>, BoltError>>()?;
+        walk(&nodes, &relationships, &indices)
+    }
+
+    /// A path's relationships, each an UnboundRelationship, `B4 72`: id,
+    /// type, properties, element_id (Bolt 5's).
+    fn unbound_relationships(&mut self) -> Result<Vec<Unbound>, BoltError> {
+        let marker = self.byte()?;
+        let size = self.list_size(marker)?;
+        // Every relationship is a byte at least, as in `list`.
+        let mut relationships = Vec::with_capacity(size.min(self.bytes.len()));
+        for _ in 0..size {
+            match self.structure()? {
+                (4, UNBOUND_RELATIONSHIP) => relationships.push(Unbound {
+                    id: self.integer()?,
+                    r#type: self.text()?,
+                    properties: self.entries()?,
+                    element_id: self.text()?,
+                }),
+                (fields, signature) => {
+                    return Err(BoltError::Protocol(format!(
+                        "a path's relationship of signature 0x{signature:02X} with {fields} fields, where Bolt 5 states an UnboundRelationship of 4"
+                    )));
+                }
+            }
+        }
+        Ok(relationships)
     }
 
     fn integer(&mut self) -> Result<i64, BoltError> {
@@ -413,6 +471,94 @@ impl<'a> Unpacker<'a> {
             other => Err(unexpected("a list", &other)),
         }
     }
+}
+
+/// A path's relationship, its nodes left for the path's indices to give.
+struct Unbound {
+    id: i64,
+    r#type: String,
+    properties: BTreeMap<String, Value>,
+    element_id: String,
+}
+
+/// The path `indices` walk through `nodes` and `relationships`. It starts at
+/// the first node; then each pair of indices is a relationship, counted
+/// from 1 and negative when walked against its direction, and the node it
+/// reaches, counted from 0. Indices that walk the lists otherwise are
+/// refused: an odd number of them, one past either list or a relationship
+/// index of 0, a relationship that joins its nodes otherwise when walked
+/// again, or a node or a relationship listed and never walked.
+fn walk(nodes: &[Node], relationships: &[Unbound], indices: &[i64]) -> Result<Path, BoltError> {
+    let malformed = |what: String| BoltError::Protocol(format!("a path {what}"));
+    let Some(first) = nodes.first() else {
+        return Err(malformed("of no node".to_owned()));
+    };
+    let (pairs, []) = indices.as_chunks::<2>() else {
+        return Err(malformed(format!(
+            "of {} indices, where each relationship walked has its node",
+            indices.len()
+        )));
+    };
+    let mut reached = vec![false; nodes.len()];
+    reached[0] = true;
+    // Each relationship walked: the indices of its start and end nodes.
+    let mut joins: Vec<Option<(usize, usize)>> = vec![None; relationships.len()];
+    let mut at = 0;
+    let mut steps = Vec::with_capacity(pairs.len());
+    for &[walked, to] in pairs {
+        let Some(relationship) = usize::try_from(walked.unsigned_abs())
+            .ok()
+            .and_then(|walked| walked.checked_sub(1))
+            .filter(|walked| *walked < relationships.len())
+        else {
+            return Err(malformed(format!(
+                "walking relationship {walked}, where it lists {}, counted from 1",
+                relationships.len()
+            )));
+        };
+        let Some(to) = usize::try_from(to).ok().filter(|to| *to < nodes.len()) else {
+            return Err(malformed(format!(
+                "reaching node {to}, where it lists {}, counted from 0",
+                nodes.len()
+            )));
+        };
+        let joined = if walked > 0 { (at, to) } else { (to, at) };
+        match joins[relationship] {
+            None => joins[relationship] = Some(joined),
+            Some(before) if before == joined => {}
+            Some(_) => {
+                return Err(malformed(format!(
+                    "walking relationship {walked} between other nodes, or the other way, than before"
+                )));
+            }
+        }
+        let unbound = &relationships[relationship];
+        let (start, end) = (&nodes[joined.0], &nodes[joined.1]);
+        steps.push(Step {
+            relationship: Relationship {
+                id: unbound.id,
+                start_node_id: start.id,
+                end_node_id: end.id,
+                r#type: unbound.r#type.clone(),
+                properties: unbound.properties.clone(),
+                element_id: unbound.element_id.clone(),
+                start_node_element_id: start.element_id.clone(),
+                end_node_element_id: end.element_id.clone(),
+            },
+            node: nodes[to].clone(),
+        });
+        reached[to] = true;
+        at = to;
+    }
+    if reached.contains(&false) || joins.contains(&None) {
+        return Err(malformed(
+            "listing a node or a relationship it never walks".to_owned(),
+        ));
+    }
+    Ok(Path {
+        start: first.clone(),
+        steps,
+    })
 }
 
 fn unexpected(wanted: &str, found: &Value) -> BoltError {
