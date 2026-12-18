@@ -20,13 +20,14 @@ from typing import Final, Self, final, get_args
 
 import pytest
 from pydantic import JsonValue
-from test_config import DOCUMENT, ENGINE, VOYAGE, written
+from test_config import DOCUMENT, ENGINE, GRAPH_WAIT_MS, VOYAGE, written
 from xynolog import service_texts
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import KbDid, UserId
 from xynolog.identity import kb_did
+from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.testing import FaultyTransport
-from xynolog.timing import TransportTiming
+from xynolog.timing import HELD_JOB_STALL_MS, TransportTiming
 from xynolog.types import GraphConfig, LibrarianHealth, LibrarianHealthActorsItem, VectorsConfig
 from xynolog.watched import Variable, Watched
 from xynolog_graph.neo4j import Neo4jGraphReader
@@ -171,11 +172,13 @@ def test_a_store_held_in_the_librarians_own_memory_and_a_settle_bound_past_the_s
     tmp_path: Path,
 ) -> None:
     in_memory = written(tmp_path, {**DOCUMENT, "graph": {"type": "memory"}})
-    assert refusal(["--config", in_memory], {}).startswith("graph.type is memory: ")
+    assert refusal(["--config", in_memory], {}) == service_texts.librarian_messages_boot_graph_in_memory()
     in_memory = written(tmp_path, {**DOCUMENT, "vectors": {"type": "memory"}})
-    assert refusal(["--config", in_memory], {}).startswith("vectors.type is memory: ")
+    assert refusal(["--config", in_memory], {}) == service_texts.librarian_messages_boot_vectors_in_memory()
     too_long = written(tmp_path, {**DOCUMENT, "gather": {"settleTimeoutMs": 900_000}})
-    assert refusal(["--config", too_long], {}).startswith("gather.settleTimeoutMs must be less than ")
+    assert refusal(["--config", too_long], {}) == service_texts.librarian_messages_boot_settle_too_long(
+        bound=str(HELD_JOB_STALL_MS - GRAPH_WAIT_MS), graph_wait_ms=str(GRAPH_WAIT_MS), held_job_stall_ms=str(HELD_JOB_STALL_MS)
+    )
 
 
 def test_the_document_is_settled_before_the_account_and_the_account_before_each_secret_the_document_names(tmp_path: Path) -> None:
@@ -183,33 +186,23 @@ def test_the_document_is_settled_before_the_account_and_the_account_before_each_
         service_texts.worker_messages_reasons_missing(member="vectors")
     )
     keyed = written(tmp_path, KEYED)
-    assert refusal(["--config", keyed], {}) == (
-        "XYNOLOG_OIDC_CLIENT_ID is not set in the librarian's environment: a librarian signs in as a service account"
+    assert refusal(["--config", keyed], {}) == service_texts.librarian_messages_boot_service_account_unset(
+        variable="XYNOLOG_OIDC_CLIENT_ID"
     )
-    assert refusal(["--config", keyed], {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-librarian", "XYNOLOG_OIDC_CLIENT_SECRET": ""}) == (
-        "XYNOLOG_OIDC_CLIENT_SECRET is not set in the librarian's environment: a librarian signs in as a service account"
-    )
+    assert refusal(
+        ["--config", keyed], {"XYNOLOG_OIDC_CLIENT_ID": "xynolog-librarian", "XYNOLOG_OIDC_CLIENT_SECRET": ""}
+    ) == service_texts.librarian_messages_boot_service_account_unset(variable="XYNOLOG_OIDC_CLIENT_SECRET")
     # Then the graph database's password, the embedding provider's key, the vector index's token, the Matcher's key and the Gatherer's.
     environment = dict(ACCOUNT)
-    assert refusal(["--config", keyed], environment) == (
-        "graph.passwordEnv names NEO4J_PASSWORD, which is not set in the librarian's environment"
-    )
+    assert refusal(["--config", keyed], environment) == service_texts.librarian_messages_boot_secret_unset(member="graph.passwordEnv")
     environment["NEO4J_PASSWORD"] = "n30"
-    assert refusal(["--config", keyed], environment) == (
-        "embedding.apiKeyEnv names VOYAGE_API_KEY, which is not set in the librarian's environment"
-    )
+    assert refusal(["--config", keyed], environment) == service_texts.librarian_messages_boot_secret_unset(member="embedding.apiKeyEnv")
     environment["VOYAGE_API_KEY"] = "v-key"
-    assert refusal(["--config", keyed], environment) == (
-        "vectors.tokenEnv names QDRANT_TOKEN, which is not set in the librarian's environment"
-    )
+    assert refusal(["--config", keyed], environment) == service_texts.librarian_messages_boot_secret_unset(member="vectors.tokenEnv")
     environment["QDRANT_TOKEN"] = "a-token"
-    assert refusal(["--config", keyed], environment) == (
-        "matcher.apiKeyEnv names MATCHER_KEY, which is not set in the librarian's environment"
-    )
+    assert refusal(["--config", keyed], environment) == service_texts.librarian_messages_boot_secret_unset(member="matcher.apiKeyEnv")
     environment["MATCHER_KEY"] = "m-key"
-    assert refusal(["--config", keyed], environment) == (
-        "gatherer.apiKeyEnv names GATHERER_KEY, which is not set in the librarian's environment"
-    )
+    assert refusal(["--config", keyed], environment) == service_texts.librarian_messages_boot_secret_unset(member="gatherer.apiKeyEnv")
     environment["GATHERER_KEY"] = "g-key"
     started = boot(["--config", keyed], environment)
     assert isinstance(started.embedding, VoyageEmbeddingProvider)
@@ -219,15 +212,12 @@ def test_a_provider_that_takes_a_key_is_refused_by_the_member_where_the_document
     anthropic: dict[str, JsonValue] = {"engine": {"provider": "anthropic", "model": "a-model"}, "baseUrl": "http://127.0.0.1:1"}
     environment = STARTED
 
-    keyless_matcher = written(tmp_path, {**DOCUMENT, "matcher": anthropic})
-    assert refusal(["--config", keyless_matcher], environment) == (
-        "matcher.apiKeyEnv is not stated, and matcher.engine.provider is anthropic: api_key is required for the Anthropic inference client"
-    )
-    keyless_gatherer = written(tmp_path, {**DOCUMENT, "gatherer": anthropic})
-    assert refusal(["--config", keyless_gatherer], environment) == (
-        "gatherer.apiKeyEnv is not stated, and gatherer.engine.provider is anthropic: "
-        "api_key is required for the Anthropic inference client"
-    )
+    key_required = service_texts.worker_messages_factory_key_required(called=INFERENCE_PROVIDER_KEYS.providers["anthropic"].called)
+    for actor in ("matcher", "gatherer"):
+        keyless = written(tmp_path, {**DOCUMENT, actor: anthropic})
+        assert refusal(["--config", keyless], environment) == service_texts.librarian_messages_boot_api_key_unnamed(
+            actor=actor, provider="anthropic", refused=key_required
+        )
 
 
 def test_a_model_whose_facts_are_a_catalogue_s_is_refused_by_the_member_without_them_and_a_server_a_deployment_runs_reads_none(
@@ -241,7 +231,11 @@ def test_a_model_whose_facts_are_a_catalogue_s_is_refused_by_the_member_without_
     }
     nowhere = tmp_path / "none.json"
     absent = refusal(["--config", written(tmp_path, {**DOCUMENT, "gatherer": openai, "modelCatalogue": str(nowhere)})], environment)
-    assert absent.startswith(f"modelCatalogue names {nowhere}, which does not serve the gatherer: the model catalogue cannot be read: ")
+    assert absent.startswith(
+        service_texts.librarian_messages_boot_catalogue_refused(
+            catalogue=str(nowhere), actor="gatherer", refused=service_texts.worker_messages_factory_catalogue_unreadable(why="")
+        )
+    )
 
     # The document names a catalogue file that is not there, as every document here does: nothing reads it for these.
     vllm: dict[str, JsonValue] = {"engine": {"provider": "vllm", "model": "a-model"}, "baseUrl": "http://127.0.0.1:1/v1"}
@@ -260,7 +254,7 @@ def test_a_refusal_is_one_line_on_stderr_and_status_1_and_nothing_on_stdout(
 
     said = capsys.readouterr()
     assert said.out == ""
-    unset = "XYNOLOG_OIDC_CLIENT_ID is not set in the librarian's environment: a librarian signs in as a service account"
+    unset = service_texts.librarian_messages_boot_service_account_unset(variable="XYNOLOG_OIDC_CLIENT_ID")
     assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unset)}\n"
 
 

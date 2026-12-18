@@ -294,12 +294,16 @@ def test_a_prompt_and_answer_over_the_window_are_refused_and_nothing_is_asked_of
     async def scenario() -> None:
         async with Ollama(2048) as ollama:
             client = OllamaInferenceClient(model="llama3", base_url=ollama.origin)
-            with pytest.raises(
-                ValueError, match=re.escape("Prompt (~10000 tokens) + output budget (500) exceed the 'llama3' context window (2048 tokens)")
-            ):
+            over = service_texts.worker_messages_errors_over_window(
+                prompt_tokens="10000", max_tokens="500", model="llama3", context_tokens="2048"
+            )
+            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 40_000, 500, 0.3)
             # One token over is over.
-            with pytest.raises(ValueError, match="exceed"):
+            over = service_texts.worker_messages_errors_over_window(
+                prompt_tokens="1549", max_tokens="500", model="llama3", context_tokens="2048"
+            )
+            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 6196, 500, 0.3)
             assert ollama.generations == []
 
@@ -447,6 +451,9 @@ def test_an_answer_that_is_not_a_json_object_could_not_be_read(said: Answer) -> 
             with pytest.raises(StructuredReadError) as unread:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_text("p", 100, 0)
             assert unread.value.stop_reason == "unknown"
+            assert str(unread.value) == service_texts.worker_messages_errors_unreadable(
+                detail=service_texts.worker_messages_details_not_an_object(), stop_reason="unknown"
+            )
 
     run(scenario())
 

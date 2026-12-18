@@ -222,8 +222,11 @@ class Unlearned:
 
 
 def test_a_model_whose_limits_cannot_be_learned_is_not_asked_and_the_failure_is_the_provider_s_own() -> None:
+    refused = service_texts.worker_messages_errors_anthropic_refused(
+        said=service_texts.worker_messages_said_anthropic(status="401", message="invalid x-api-key")
+    )
     failure = ProviderStatusError(
-        service_texts.worker_messages_errors_anthropic_limits_refused(model="unlearned-model", status="401", said="invalid x-api-key"), 401
+        service_texts.worker_messages_errors_anthropic_limits_refused(model="unlearned-model", status="401", said=refused), 401
     )
     client = Unlearned(failure)
 
