@@ -72,6 +72,9 @@ jobs:
           docker run --rm "$JANUSGRAPH" janusgraph show-config
           echo "--- show-config, with gremlinserver.channelizer=$HTTP"
           docker run --rm --env "gremlinserver.channelizer=$HTTP" "$JANUSGRAPH" janusgraph show-config
+          echo "--- show-config, with string vertex ids and in-memory storage"
+          docker run --rm --env JANUS_PROPS_TEMPLATE=inmemory --env janusgraph.graph.set-vertex-id=true \
+            --env janusgraph.graph.allow-custom-vid-types=true "$JANUSGRAPH" janusgraph show-config
 
       - name: The image as shipped, asked over HTTP
         run: |
@@ -103,10 +106,41 @@ jobs:
         if: success() || failure()
         run: python3 .github/graph-spike/janusgraph.py lang http://localhost:8183
 
+      - name: Stop those two, keeping their logs
+        if: success() || failure()
+        run: docker stop spike-janusgraph-http spike-janusgraph-lang
+
+      # String vertex ids, as Neptune's documentation keys an element:
+      # JanusGraph takes them only when the graph is made with them switched
+      # on, and not on Berkeley DB, so these two hold their graph in memory.
+      # The first keeps the relation delimiter as shipped (`-`, which a string
+      # id may not contain); the second moves it to `@`.
+      - name: Start JanusGraph with string vertex ids, by variables
+        if: success() || failure()
+        run: |
+          for server in "ids-dash 8184" "ids 8185"; do
+            set -- $server
+            delimiter=""
+            [ "$1" = ids ] && delimiter="--env JANUSGRAPH_RELATION_DELIMITER=@"
+            docker run --detach --name "spike-janusgraph-$1" --publish "$2:8182" \
+              --env JANUS_PROPS_TEMPLATE=inmemory \
+              --env janusgraph.graph.set-vertex-id=true --env janusgraph.graph.allow-custom-vid-types=true \
+              $delimiter \
+              --volume "$RUNNER_TEMP/janusgraph-server.yaml:/opt/janusgraph/conf/janusgraph-server.yaml:ro" "$JANUSGRAPH"
+          done
+
+      - name: Ask the one with string ids, the delimiter as shipped
+        if: success() || failure()
+        run: python3 .github/graph-spike/janusgraph.py ids-dash http://localhost:8184
+
+      - name: Ask the one with string ids, the delimiter moved to @
+        if: success() || failure()
+        run: python3 .github/graph-spike/janusgraph.py ids http://localhost:8185
+
       - name: JanusGraph's logs
         if: always()
         run: |
-          for name in spike-janusgraph-http spike-janusgraph-lang; do
+          for name in spike-janusgraph-http spike-janusgraph-lang spike-janusgraph-ids-dash spike-janusgraph-ids; do
             echo "===== $name"
             docker logs "$name" 2>&1 | tail -n 400 || true
           done

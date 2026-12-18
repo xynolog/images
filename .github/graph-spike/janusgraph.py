@@ -10,7 +10,13 @@
 - `lang`: the image told to serve HTTP, with the `gremlin-lang` script
   engine added, by a mounted server file: the same statements and strings
   asked in `gremlin-lang` (TinkerPop's grammar, nearer to what Neptune
-  parses than Groovy is) and in Groovy.
+  parses than Groovy is) and in Groovy;
+- `ids-dash` and `ids`: the image with string vertex ids switched on
+  (`graph.set-vertex-id`, `graph.allow-custom-vid-types`, in-memory
+  storage), with the relation delimiter as shipped (`-`) and moved to `@`:
+  the forms Neptune's documentation gives, keyed on the element's own string
+  id (`property(id, 'x')`, `V('x')`), each one traversal, in Groovy and in
+  `gremlin-lang`.
 
 Every value is written into the script, never bound, except in the one
 probe that asks whether bindings are taken. Every probe keys its vertices on
@@ -395,6 +401,101 @@ def strings(language: str | None = None) -> None:
     result(f"strings ({tag}): Str count", str(answer.status), data(answer))
 
 
+def string_ids(language: str | None, dash_only: bool) -> None:
+    """Vertex ids the store gives, as strings: what JanusGraph takes and refuses."""
+    tag = language or "groovy"
+    p = "gr_" if language is None else "gl_"
+    cases = [
+        ("property(id, x)", f"g.addV('Res').property(id, '{p}r1').property(single, 'name', 'one').elementMap()"),
+        ("property(T.id, x)", f"g.addV('Res').property(T.id, '{p}r2').elementMap()"),
+        ("addV with no id", "g.addV('Res').elementMap()"),
+        ("V(x)", f"g.V('{p}r1').elementMap()"),
+        ("hasId(x)", f"g.V().hasId('{p}r1').count()"),
+        ("the same id again", f"g.addV('Res').property(id, '{p}r1').elementMap()"),
+        ("an id with a dash, as ResourceId allows", f"g.addV('Res').property(id, '{p}with-dash').id()"),
+        ("the dashed id read back", f"g.V('{p}with-dash').id()"),
+        ("an id with a colon and an underscore", f"g.addV('Res').property(id, '{p}resource:abc_DEF').id()"),
+        ("an id of 128 characters", "g.addV('Res').property(id, '" + p + "x" * 125 + "').id().count()"),
+        ("an id that is not ASCII", f"g.addV('Res').property(id, '{p}café').id()"),
+        ("an edge with an id of its own", f"g.addE('REL3').from(V('{p}r1')).to(V('{p}r2')).property(id, '{p}e1').elementMap()"),
+        ("an edge's id as answered", f"g.V('{p}r1').outE().limit(1).id()"),
+    ]
+    for label, script in cases[: 11 if dash_only else len(cases)]:
+        answer = gremlin(f"string ids ({tag}): {label}", script, language=language)
+        result(f"string ids ({tag}): {label}", str(answer.status), data(answer) if answer.status == 200 else answer.json())
+    if dash_only:
+        return
+    for index, text in enumerate(["it's", "back\\slash", 'say "hi"', "$x ${1 + 1}", "a b", "a@b", "'); g.V().drop(); ('"]):
+        written = gremlin(f"string ids ({tag}) #{index}: write {text!r}", f"g.addV('StrId').property(id, {L(p + text)}).id()", language=language)
+        found = gremlin(f"string ids ({tag}) #{index}: V(x)", f"g.V({L(p + text)}).id()", language=language)
+        same = data(found) == [p + text]
+        result(f"string ids ({tag}) #{index}", "PASS" if same else "FAIL", {"text": p + text, "write": written.status, "read": data(found)})
+
+
+def neptune_forms(language: str | None) -> None:
+    """'Stored again replaces' in the forms Neptune's documentation gives: keyed on the element's own string id,
+    one traversal each, anonymous steps and tokens written bare as Neptune's examples write them."""
+    tag = language or "groovy"
+    p = "gr_" if language is None else "gl_"
+
+    def ask_one(label: str, script: str) -> Answer:
+        answer = gremlin(f"neptune forms ({tag}): {label}", script, language=language)
+        result(f"neptune forms ({tag}): {label}", str(answer.status), data(answer) if answer.status == 200 else answer.json())
+        return answer
+
+    ask_one("ends", f"g.addV('Res').property(id, '{p}n1').property(single, 'name', 'one').addV('Res').property(id, '{p}n2').property(single, 'name', 'two').count()")
+
+    upsert = "g.V('{x}').fold().coalesce(unfold(), addV('Res').property(id, '{x}')).sideEffect(properties().drop()){steps}.valueMap()"
+    ask_one("V(x).fold().coalesce, first {a, b}", upsert.format(x=p + "u1", steps=".property(single, 'a', '1').property(single, 'b', '2')"))
+    ask_one("V(x).fold().coalesce, again {a'}", upsert.format(x=p + "u1", steps=".property(single, 'a', '1 again')"))
+    ask_one("V(x).fold().coalesce, what is held (b gone, one vertex)", f"g.V().hasId('{p}u1').project('count', 'row').by(count()).by(valueMap())")
+
+    merge = "g.mergeV([(T.id): '{x}']).option(onCreate, [(T.label): 'Res', 'a': '1', 'b': '2']).option(onMatch, {match}).valueMap()"
+    ask_one("mergeV by T.id, first {a, b}", merge.format(x=p + "m1", match="['a': '1 again']"))
+    ask_one("mergeV by T.id, again: onMatch ['a': ...]", merge.format(x=p + "m1", match="['a': '1 again']"))
+    ask_one("mergeV by T.id: what is held (b stays: onMatch adds)", f"g.V('{p}m1').valueMap()")
+    ask_one("mergeV by T.id, onMatch with single()", merge.format(x=p + "m1", match="['a': single('1 single')]"))
+    ask_one("mergeV by T.id, onMatch a traversal that drops first, first", merge.format(x=p + "m2", match="sideEffect(properties().drop()).constant(['a': '1 again'])"))
+    ask_one("mergeV by T.id, onMatch a traversal that drops first, again", merge.format(x=p + "m2", match="sideEffect(properties().drop()).constant(['a': '1 again'])"))
+    ask_one("mergeV by T.id, onMatch a traversal: what is held", f"g.V('{p}m2').valueMap()")
+
+    for spelling in ("(from): '{a}', (to): '{b}'", "(Direction.from): '{a}', (Direction.to): '{b}'", "(Direction.OUT): '{a}', (Direction.IN): '{b}'"):
+        ends = spelling.format(a=p + "n1", b=p + "n2")
+        ask_one(f"mergeE by string ids [{spelling}], first", f"g.mergeE([(T.label): 'REL', {ends}]).elementMap()")
+        ask_one(f"mergeE by string ids [{spelling}], again", f"g.mergeE([(T.label): 'REL', {ends}]).elementMap()")
+    ask_one("mergeE: how many REL", f"g.V('{p}n1').outE('REL').count()")
+
+    edge = f"g.V('{p}n1').outE('REL2').where(inV().hasId('{p}n2')).fold().coalesce(unfold(), addE('REL2').from(V('{p}n1')).to(V('{p}n2'))).elementMap()"
+    ask_one("edge by its ends, fold().coalesce, first", edge)
+    ask_one("edge by its ends, fold().coalesce, again", edge)
+    ask_one("edge by its ends: how many REL2", f"g.V('{p}n1').outE('REL2').count()")
+    ask_one("edge to a vertex that is not there, by g.addE().from(V()).to(V())", f"g.addE('REL4').from(V('{p}n1')).to(V('{p}nowhere')).elementMap()")
+    ask_one("edge to a vertex that is not there: what it left", f"g.V('{p}n1').outE('REL4').count()")
+
+    def annotation(x: str, on: str, motivation: str, to: str) -> str:
+        return (
+            f"g.V('{x}').fold().coalesce(unfold(), addV('Ann').property(id, '{x}'))"
+            ".sideEffect(properties().drop()).sideEffect(outE().drop())"
+            f".property(single, 'motivation', '{motivation}')"
+            f".addE('BELONGS_TO').to(V('{on}')).outV()"
+            f".addE('REFERENCES').to(V('{to}').fold().coalesce(unfold(), addV('Res').property(id, '{to}').property(single, 'stub', true))).outV()"
+            ".elementMap()"
+        )
+
+    held = f"g.V('{p}an1').project('row', 'edges').by(valueMap()).by(outE().project('label', 'to').by(label()).by(inV().id()).fold())"
+    ask_one("annotation, first: linking to t1", annotation(p + "an1", p + "n1", "linking", p + "t1"))
+    ask_one("annotation, again: commenting, linking to t2", annotation(p + "an1", p + "n1", "commenting", p + "t2"))
+    ask_one("annotation: what is held (one BELONGS_TO, one REFERENCES to t2)", held)
+    ask_one("annotation: the stubs t1 and t2", f"g.V('{p}t1', '{p}t2').valueMap(true)")
+    ask_one("annotation on a resource that is not there", annotation(p + "an2", p + "missing", "linking", p + "t3"))
+    ask_one("annotation on a resource that is not there: what it left", f"g.V('{p}an2', '{p}t3').count()")
+
+    ask_one("single twice in one traversal", f"g.addV('Card').property(id, '{p}c1').property(single, 'k', 'one').property(single, 'k', 'two').values('k').fold()")
+    ask_one("two traversals and ';', iterate()", f"g.addV('Semi').property(id, '{p}s1').iterate(); g.V('{p}s1').count()")
+    ask_one("two traversals and ';', next()", f"g.addV('Semi').property(id, '{p}s2').next(); g.V('{p}s2').count()")
+    ask_one("two traversals and a newline", f"g.addV('Semi').property(id, '{p}s3').iterate()\ng.V('{p}s3').count()")
+
+
 def languages() -> None:
     for language in ("gremlin-groovy", "gremlin-lang"):
         answer = gremlin(f"language {language}: g.inject", "g.inject('x', 1, 2.5).fold()", language=language)
@@ -423,5 +524,16 @@ elif mode == "lang":
     section("a property named id, gremlin-lang", lambda: property_named_id("gremlin-lang"))
     section("stored again replaces, gremlin-lang", lambda: replaces("gremlin-lang"))
     section("strings written into a script, gremlin-lang", lambda: strings("gremlin-lang"))
+elif mode == "ids-dash":
+    section("ready", ready)
+    section("string ids, the delimiter as shipped", lambda: string_ids(None, dash_only=True))
+    section("string ids, the delimiter as shipped, gremlin-lang", lambda: string_ids("gremlin-lang", dash_only=True))
+elif mode == "ids":
+    section("ready", ready)
+    section("languages", languages)
+    section("string ids", lambda: string_ids(None, dash_only=False))
+    section("string ids, gremlin-lang", lambda: string_ids("gremlin-lang", dash_only=False))
+    section("the forms Neptune's documentation gives", lambda: neptune_forms(None))
+    section("the forms Neptune's documentation gives, gremlin-lang", lambda: neptune_forms("gremlin-lang"))
 else:
     raise SystemExit(f"unknown mode {mode}")
