@@ -13,9 +13,10 @@ use std::sync::Mutex;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio_rustls::TlsConnector;
 
-use crate::connection::{Connection, tls_connector};
+use crate::connection::Connection;
 use crate::error::BoltError;
-use crate::server::{Server, Transport};
+use crate::server::Server;
+use crate::tls;
 
 pub struct Pool {
     server: Server,
@@ -27,10 +28,7 @@ pub struct Pool {
 impl Pool {
     /// A pool of at most `size` connections to `server`. None is opened yet.
     pub fn new(server: Server, size: NonZeroUsize) -> Result<Pool, BoltError> {
-        let tls = match server.transport {
-            Transport::Plain => None,
-            Transport::Tls => Some(tls_connector()?),
-        };
+        let tls = tls::connector(server.transport)?;
         Ok(Pool {
             server,
             tls,

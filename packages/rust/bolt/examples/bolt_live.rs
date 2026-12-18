@@ -1,35 +1,46 @@
 //! The Bolt client, held against a real Neo4j: every message and marker it
-//! writes, and every answer it reads, in each version it speaks.
+//! writes, and every answer it reads, in each version it speaks, over plain
+//! Bolt and over TLS.
 //!
 //! `make test-bolt-live` (scripts/test-bolt-live.sh) runs it against a Neo4j
 //! of the run's own, and CI's `bolt-live` job runs that target. The Neo4j is
-//! the image the launcher runs, run as the launcher runs one: its password
-//! set by `NEO4J_AUTH`, and its default database named by
-//! `NEO4J_initial_dbms_default__database`. The example takes the Neo4j's
-//! host, Bolt port, user and database as arguments, and the password on
-//! standard input:
+//! the image the launcher runs, with its password set by `NEO4J_AUTH` and
+//! its default database named by `NEO4J_initial_dbms_default__database`, as
+//! the launcher runs one, and with Bolt over TLS optional: its certificate
+//! signed by a certificate authority of the run's own, issued for the host's
+//! name. The example takes the Neo4j's host, Bolt port, user and database as
+//! arguments, the password on standard input, and last whether the run's
+//! certificate authority is in the system's certificate store yet:
 //!
 //! ```text
-//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb
+//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb untrusted
+//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb trusted
 //! ```
 //!
 //! Every node labelled `BoltLive` is deleted before each check: point it at
 //! no Neo4j that holds any to keep.
 //!
-//! What is held, proposing every version at once and then each version
-//! alone: the handshake and signing in; a statement on its own, in the
+//! `untrusted`, before the certificate authority is added to the store:
+//! `bolt+s` refuses the server's certificate, as one no root vouches for.
+//!
+//! `trusted`, once it is added: every check below holds over `bolt` and
+//! `bolt+s`, proposing every version at once and then each version alone: the handshake and signing in; a statement on its own, in the
 //! database named; a value of every PackStream marker and size form, sent
 //! and answered back, past a chunk's 65,535 bytes both ways; a transaction
 //! committed, and one rolled back that leaves nothing; a failing statement,
 //! on RUN and on PULL, answered with Neo4j's code, and the same connection
 //! ready after the RESET; a failure in a transaction, which ends it and
-//! leaves nothing; a node and a relationship answered; a structure not read
+//! leaves nothing; a node and a relationship answered; a path walked
+//! against its relationship's direction, a path of no relationship, and a
+//! longer path through a node twice, whose nodes and relationships are those
+//! Neo4j answers for `nodes(p)` and `relationships(p)`; a structure not read
 //! refused by its signature, and that connection not lent again; a
 //! transaction dropped open, whose connection is not lent again and whose
 //! writes don't stay; a database that is not there; many tasks at once
 //! through a pool of a few connections; and GOODBYE, answered by the server
-//! closing. Once, last: a password Neo4j refuses (once, so that Neo4j's lock
-//! on repeated failures can't touch the checks before it).
+//! closing. Once, last, over `bolt` in `trusted`: a password Neo4j refuses
+//! (once, so that Neo4j's lock on repeated failures can't touch the checks
+//! before it).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -42,24 +53,49 @@ use xynolog_bolt::connection::Answer;
 use xynolog_bolt::error::BoltError;
 use xynolog_bolt::pool::Pool;
 use xynolog_bolt::server::{Server, Transport};
-use xynolog_bolt::value::Value;
+use xynolog_bolt::value::{Path, Step, Value};
 use xynolog_bolt::version::{Version, Versions};
 
-/// The Neo4j, as the arguments and standard input name it.
+/// The Neo4j, as the arguments and standard input name it, and how it is
+/// reached.
+#[derive(Clone)]
 struct Live {
     host: String,
     port: u16,
     user: String,
     password: String,
     database: String,
+    transport: Transport,
+}
+
+/// Whether the run's certificate authority is in the system's certificate
+/// store, which `bolt+s` trusts.
+#[derive(Clone, Copy)]
+enum Stage {
+    Untrusted,
+    Trusted,
+}
+
+fn scheme(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Plain => "bolt",
+        Transport::Tls => "bolt+s",
+    }
 }
 
 impl Live {
+    fn over(&self, transport: Transport) -> Live {
+        Live {
+            transport,
+            ..self.clone()
+        }
+    }
+
     fn server(&self, versions: Versions) -> Server {
         Server {
             host: self.host.clone(),
             port: self.port,
-            transport: Transport::Plain,
+            transport: self.transport,
             user: self.user.clone(),
             password: self.password.clone(),
             database: self.database.clone(),
@@ -404,6 +440,131 @@ async fn a_node_and_a_relationship_are_answered(live: Arc<Live>, versions: Versi
     assert_eq!(one(&answer), &Value::Relationship(r.clone()));
 }
 
+/// The answer's one record.
+fn record(answer: &Answer) -> &[Value] {
+    assert_eq!(answer.records.len(), 1, "{answer:?}");
+    &answer.records[0]
+}
+
+/// A path walked against its one relationship's direction starts at that
+/// relationship's end, and its step holds the relationship as Neo4j answers
+/// it on its own: from its start, which the path reaches, to its end.
+async fn a_path_walked_against_its_relationship_keeps_its_direction(
+    live: Arc<Live>,
+    versions: Versions,
+) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run(
+            "CREATE (a:BoltLive {name: 'a'})-[r:BOLT_LIVE {weight: 2}]->(b:BoltLive {name: 'b'}) RETURN a, r, b",
+            &none(),
+        )
+        .await
+        .expect("a node, a relationship and a node");
+    let [Value::Node(a), Value::Relationship(r), Value::Node(b)] = record(&answer) else {
+        panic!("{answer:?}");
+    };
+    let answer = connection
+        .run(
+            "MATCH p = (:BoltLive {name: 'b'})<-[:BOLT_LIVE]-(:BoltLive {name: 'a'}) RETURN p",
+            &none(),
+        )
+        .await
+        .expect("a path");
+    assert_eq!(
+        one(&answer),
+        &Value::Path(Path {
+            start: b.clone(),
+            steps: vec![Step {
+                relationship: r.clone(),
+                node: a.clone(),
+            }],
+        })
+    );
+}
+
+/// A path of no relationship is the node it starts at.
+async fn a_path_of_no_relationship_is_its_start(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run("CREATE (a:BoltLive {name: 'alone'}) RETURN a", &none())
+        .await
+        .expect("a node");
+    let Value::Node(a) = one(&answer) else {
+        panic!("{answer:?}");
+    };
+    let answer = connection
+        .run("MATCH p = (:BoltLive {name: 'alone'}) RETURN p", &none())
+        .await
+        .expect("a path");
+    assert_eq!(
+        one(&answer),
+        &Value::Path(Path {
+            start: a.clone(),
+            steps: vec![],
+        })
+    );
+}
+
+/// `a -> b <- c -> a -> d`: a path through `a` twice, against one
+/// relationship's direction. Its nodes and its relationships, rebuilt from
+/// the path's indices, are those Neo4j answers for `nodes(p)` and
+/// `relationships(p)` in the same record.
+async fn a_longer_path_holds_the_relationships_neo4j_answers(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    connection
+        .run(
+            "CREATE (a:BoltLive {name: 'a'}), (b:BoltLive {name: 'b'}), (c:BoltLive {name: 'c'}), (d:BoltLive {name: 'd'}), \
+             (a)-[:BOLT_LIVE {step: 1}]->(b), (c)-[:BOLT_LIVE {step: 2}]->(b), \
+             (c)-[:BOLT_LIVE {step: 3}]->(a), (a)-[:BOLT_LIVE {step: 4}]->(d)",
+            &none(),
+        )
+        .await
+        .expect("four nodes and four relationships");
+    let answer = connection
+        .run(
+            "MATCH p = (a:BoltLive {name: 'a'})-[:BOLT_LIVE]->(:BoltLive {name: 'b'})<-[:BOLT_LIVE]-(:BoltLive {name: 'c'})-[:BOLT_LIVE]->(a)-[:BOLT_LIVE]->(:BoltLive {name: 'd'}) \
+             RETURN p, nodes(p) AS nodes, relationships(p) AS relationships",
+            &none(),
+        )
+        .await
+        .expect("a path, its nodes and its relationships");
+    let [
+        Value::Path(path),
+        Value::List(nodes),
+        Value::List(relationships),
+    ] = record(&answer)
+    else {
+        panic!("{answer:?}");
+    };
+    let walked: Vec<Value> = std::iter::once(&path.start)
+        .chain(path.steps.iter().map(|step| &step.node))
+        .map(|node| Value::Node(node.clone()))
+        .collect();
+    assert_eq!(&walked, nodes);
+    let walked: Vec<Value> = path
+        .steps
+        .iter()
+        .map(|step| Value::Relationship(step.relationship.clone()))
+        .collect();
+    assert_eq!(&walked, relationships);
+    // The path is the one meant: through `a` twice, and against `c -> b`.
+    let names: Vec<&Value> = std::iter::once(&path.start)
+        .chain(path.steps.iter().map(|step| &step.node))
+        .map(|node| &node.properties["name"])
+        .collect();
+    assert_eq!(
+        names,
+        [&text("a"), &text("b"), &text("c"), &text("a"), &text("d")]
+    );
+    let against = &path.steps[1];
+    assert_eq!(against.relationship.start_node_id, against.node.id);
+    assert_eq!(against.relationship.properties["step"], Value::Integer(2));
+}
+
 /// A date is a structure this client does not read: refused by its
 /// signature, `D`, and the connection, with the answer's rest unread, is
 /// not lent again.
@@ -504,6 +665,22 @@ async fn many_tasks_share_a_few_connections(live: Arc<Live>, versions: Versions)
     pool.close().await.expect("GOODBYE to every connection");
 }
 
+/// `bolt+s`, before the run's certificate authority is in the system's
+/// store: the server's certificate is refused, as one no root vouches for.
+async fn a_certificate_no_root_vouches_for_is_refused(live: Arc<Live>) {
+    let pool = live.over(Transport::Tls).pool(Versions::ALL, 1);
+    let refused = pool.get().await.map(|_| ());
+    assert!(
+        matches!(
+            refused,
+            Err(BoltError::TlsHandshake(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            )))
+        ),
+        "{refused:?}"
+    );
+}
+
 /// LOGON with a password Neo4j does not hold: its code, as a FAILURE.
 async fn a_password_refused_is_answered_with_its_code(live: Arc<Live>) {
     let mut server = live.server(Versions::ALL);
@@ -518,27 +695,51 @@ async fn a_password_refused_is_answered_with_its_code(live: Arc<Live>) {
 
 type Check = fn(Arc<Live>, Versions) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// `check` in a task of its own, so that one that fails is reported and the
+/// others still run.
+async fn held(named: String, check: Pin<Box<dyn Future<Output = ()> + Send>>) -> Option<String> {
+    match tokio::spawn(check).await {
+        Ok(()) => {
+            println!("ok      {named}");
+            None
+        }
+        Err(_) => {
+            println!("FAILED  {named}");
+            Some(named)
+        }
+    }
+}
+
 async fn run() -> bool {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [host, port, user, database] = arguments.as_slice() else {
+    let [host, port, user, database, stage] = arguments.as_slice() else {
         eprintln!(
-            "usage: bolt_live <host> <bolt port> <user> <database>, with the password on standard input"
+            "usage: bolt_live <host> <bolt port> <user> <database> <untrusted|trusted>, with the password on standard input"
         );
         return false;
+    };
+    let stage = match stage.as_str() {
+        "untrusted" => Stage::Untrusted,
+        "trusted" => Stage::Trusted,
+        other => {
+            eprintln!("the stage is untrusted or trusted, not {other}");
+            return false;
+        }
     };
     let mut password = String::new();
     std::io::stdin()
         .lock()
         .read_line(&mut password)
         .expect("the password on standard input");
-    let live = Arc::new(Live {
+    let live = Live {
         host: host.clone(),
         port: port.parse().expect("a port"),
         user: user.clone(),
         password: password.trim_end_matches('\n').to_owned(),
         database: database.clone(),
-    });
-    let checks: [(&str, Check); 12] = [
+        transport: Transport::Plain,
+    };
+    let checks: [(&str, Check); 15] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
         }),
@@ -572,6 +773,26 @@ async fn run() -> bool {
             |live, versions| Box::pin(a_node_and_a_relationship_are_answered(live, versions)),
         ),
         (
+            "a path walked against its relationship keeps its direction",
+            |live, versions| {
+                Box::pin(a_path_walked_against_its_relationship_keeps_its_direction(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "a path of no relationship is its start",
+            |live, versions| Box::pin(a_path_of_no_relationship_is_its_start(live, versions)),
+        ),
+        (
+            "a longer path holds the relationships Neo4j answers",
+            |live, versions| {
+                Box::pin(a_longer_path_holds_the_relationships_neo4j_answers(
+                    live, versions,
+                ))
+            },
+        ),
+        (
             "a structure not read is refused by its signature",
             |live, versions| {
                 Box::pin(a_structure_not_read_is_refused_by_its_signature(
@@ -590,42 +811,43 @@ async fn run() -> bool {
             Box::pin(many_tasks_share_a_few_connections(live, versions))
         }),
     ];
-    let wiping = live.pool(Versions::ALL, 1);
-    let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
+    if let Stage::Untrusted = stage {
+        let named = "bolt+s: a certificate no root vouches for is refused".to_owned();
+        let check = a_certificate_no_root_vouches_for_is_refused(Arc::new(live));
+        return held(named, Box::pin(check)).await.is_none();
+    }
     let mut failed = BTreeSet::new();
-    for versions in proposals {
-        for (name, check) in checks {
-            wipe(&wiping).await;
-            // Each in a task of its own, so that one that fails is reported and the others still run.
-            let named = format!("{versions}: {name}");
-            match tokio::spawn(check(Arc::clone(&live), versions)).await {
-                Ok(()) => println!("ok      {named}"),
-                Err(_) => {
-                    println!("FAILED  {named}");
-                    failed.insert(named);
-                }
+    let wiping = live.pool(Versions::ALL, 1);
+    for transport in [Transport::Plain, Transport::Tls] {
+        let over = Arc::new(live.over(transport));
+        let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
+        for versions in proposals {
+            for (name, check) in checks {
+                wipe(&wiping).await;
+                let named = format!("{}, {versions}: {name}", scheme(transport));
+                failed.extend(held(named, check(Arc::clone(&over), versions)).await);
             }
         }
     }
     wipe(&wiping).await;
     wiping.close().await.expect("GOODBYE");
-    let name = "a password refused is answered with its code";
-    match tokio::spawn(a_password_refused_is_answered_with_its_code(Arc::clone(
-        &live,
-    )))
-    .await
-    {
-        Ok(()) => println!("ok      {name}"),
-        Err(_) => {
-            println!("FAILED  {name}");
-            failed.insert(name.to_owned());
-        }
-    }
+    // Once, last, so that Neo4j's lock on repeated failures can't touch the
+    // checks before it.
+    failed.extend(
+        held(
+            "bolt: a password refused is answered with its code".to_owned(),
+            Box::pin(a_password_refused_is_answered_with_its_code(Arc::new(live))),
+        )
+        .await,
+    );
     failed.is_empty()
 }
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> std::process::ExitCode {
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("the process's crypto provider, installed once");
     if run().await {
         std::process::ExitCode::SUCCESS
     } else {

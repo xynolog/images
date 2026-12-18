@@ -41,6 +41,10 @@
 #   - xynolog-graph, the graph's concepts, links no HTTP crate, no vendor's
 #     (no Neo4j or Gremlin client, no Qdrant's) and no drivers' crate. That
 #     the check sees reqwest at all, xynolog-vectors-drivers' row proves.
+#   - xynolog-inference, what a service asks of a model, links no HTTP
+#     crate, no NATS crate and no -drivers crate: it reaches the bus through
+#     the SDK, and no provider at all. Its drivers will be
+#     xynolog-inference-drivers, which only a service's binary links.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
@@ -122,6 +126,8 @@ if [[ -n "$slim" ]]; then
   status=1
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
+
+refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"

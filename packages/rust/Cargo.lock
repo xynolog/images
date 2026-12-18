@@ -3465,6 +3465,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-inference"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "serde_json",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-observability"
 version = "0.0.0"
 dependencies = [
