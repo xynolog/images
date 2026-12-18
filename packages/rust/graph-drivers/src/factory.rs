@@ -58,14 +58,30 @@ enum Reader {
     Memory(MemoryGraphDatabase),
 }
 
-/// The store of the graph `config` names, not yet connected.
-pub fn create_graph_database(_config: &GraphConfig) -> Result<GraphStoreDriver, FactoryError> {
-    todo!()
+/// The store of the graph `config` names, not yet connected: nothing is
+/// dialled until it is.
+pub fn create_graph_database(config: &GraphConfig) -> Result<GraphStoreDriver, FactoryError> {
+    match config {
+        GraphConfig::MemoryGraphConfig(_) => {
+            Ok(GraphStoreDriver::Memory(MemoryGraphDatabase::new()))
+        }
+        GraphConfig::Neo4jGraphConfig(_) => Err(FactoryError::FeatureOff("neo4j")),
+        GraphConfig::JanusGraphConfig(_) => Err(FactoryError::FeatureOff("janusgraph")),
+    }
 }
 
-/// The reader of the graph `config` names, not yet connected.
-pub fn create_graph_reader(_config: &GraphConfig) -> Result<GraphReaderDriver, FactoryError> {
-    todo!()
+/// The reader of the graph `config` names, not yet connected: nothing is
+/// dialled until it is. A reader makes nothing in its database. A reader in
+/// memory is a graph of its own, held in the process, that nothing writes
+/// to: it answers every read with nothing.
+pub fn create_graph_reader(config: &GraphConfig) -> Result<GraphReaderDriver, FactoryError> {
+    match config {
+        GraphConfig::MemoryGraphConfig(_) => Ok(GraphReaderDriver(Reader::Memory(
+            MemoryGraphDatabase::new(),
+        ))),
+        GraphConfig::Neo4jGraphConfig(_) => Err(FactoryError::FeatureOff("neo4j")),
+        GraphConfig::JanusGraphConfig(_) => Err(FactoryError::FeatureOff("janusgraph")),
+    }
 }
 
 /// Ask whichever store it is.
