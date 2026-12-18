@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 
 import pytest
 from aio import run
-from contract import AUTHORED, annotation, link, resource, tag
+from given import AUTHORED, annotation, link, resource, tag
 from gremlin_stores import (
     HIGHLIGHT,
     ON,

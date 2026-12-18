@@ -218,7 +218,7 @@ class JanusGraphDatabase(GraphDatabase):
         await self._ask(_RESOURCE + steps, rid=resource_id, **bound)
         updated = await self.get_resource(resource_id)
         if updated is None:
-            raise LookupError("Resource not found")
+            raise LookupError(f"Resource {resource_id} not found")
         return updated
 
     @override
@@ -282,7 +282,7 @@ class JanusGraphDatabase(GraphDatabase):
     async def update_annotation(self, annotation_id: AnnotationId, updates: Mapping[str, JsonValue]) -> Annotation:
         current = await self.get_annotation(annotation_id)
         if current is None:
-            raise LookupError("Annotation not found")
+            raise LookupError(f"Annotation {annotation_id} not found")
         updated = updated_annotation(current, updates)
         # The row becomes exactly the codec's properties. What it had goes first, so a property the update took away
         # goes with it.
