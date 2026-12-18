@@ -59,15 +59,17 @@ for service in "$@"; do
     rust)
       args=(--build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" --build-arg "SDK_ARTIFACT_BUNDLE=$bundle_id")
       # A runner starts with an empty build cache, so on GitHub Actions the Rust
-      # images' layers, the compiled dependencies among them, come from and go
-      # to GitHub's cache (buildx exports it only after a build that succeeds).
-      # The workflow exposes the runtime token buildx's gha cache needs. The
-      # images whose builder stage is the same text (lint:rust-images) share a
-      # scope, named for that text: an export replaces its scope's index, so
-      # two builders in one scope would each drop the other's layers.
+      # images' layers, the compiled dependencies among them, come from
+      # GitHub's cache, and a run on main puts them there (gha-cache.sh;
+      # buildx exports only after a build that succeeds). The workflow exposes
+      # the runtime token buildx's gha cache needs. The images whose builder
+      # stage is the same text (lint:rust-images) share a scope, named for that
+      # text: an export replaces its scope's index, so two builders in one
+      # scope would each drop the other's layers.
       if [[ "${GITHUB_ACTIONS:-}" == true && "$RT" == docker ]]; then
         scope="rust-builder-$(awk '/^FROM /{ inside = / AS builder$/ } inside' "$service/Dockerfile" | sha256sum | cut -c1-12)"
-        args+=(--cache-from "type=gha,scope=$scope" --cache-to "type=gha,scope=$scope,mode=max")
+        read -r -a cache <<< "$(scripts/gha-cache.sh "$scope")"
+        args+=("${cache[@]}")
       fi
       ;;
     python) args=(--build-arg "PYTHON_FLOOR=$PYTHON_FLOOR" --build-arg "SDK_ARTIFACT_BUNDLE=$bundle_id") ;;

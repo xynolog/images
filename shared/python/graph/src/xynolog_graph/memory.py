@@ -10,15 +10,12 @@ would answer with what no database holds, and hide from every test that runs
 here what the real stores do.
 """
 
-from collections import deque
 from collections.abc import Mapping
 from typing import Final, final, override
 
 from pydantic import JsonValue
-from xynolog.annotations import body_source, entity_types, target_source
+from xynolog.annotations import body_source, target_source
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import written
-from xynolog.resources import primary_representation
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
 from xynolog_graph._query import query_resources
@@ -27,15 +24,12 @@ from xynolog_graph.codec import (
     decode_resource,
     encode_resource,
     intended_graph_annotation,
-    resolved_body,
     updated_annotation,
 )
 from xynolog_graph.interface import (
     EntityTypeCount,
     GraphConnection,
     GraphDatabase,
-    GraphPath,
-    GraphStats,
     ResourceChange,
     ResourceListing,
     ResourceQuery,
@@ -137,14 +131,6 @@ class MemoryGraphDatabase(GraphDatabase):
     async def delete_annotation(self, annotation_id: AnnotationId) -> None:
         self._annotations.pop(annotation_id, None)
 
-    @override
-    async def resolve_reference(self, annotation_id: AnnotationId, source: ResourceId) -> Annotation:
-        current = self._annotations.get(annotation_id)
-        if current is None:
-            raise LookupError("Annotation not found")
-        body: list[JsonValue] = [written(item) for item in resolved_body(current, source)]
-        return await self.update_annotation(annotation_id, {"body": body})
-
     # ── What is linked to what ─────────────────────────────────────────
 
     @override
@@ -183,26 +169,6 @@ class MemoryGraphDatabase(GraphDatabase):
             for linked, annotations in self._links_from(resource_id).items()
         ]
 
-    @override
-    async def find_path(self, from_resource_id: ResourceId, to_resource_id: ResourceId, max_depth: int) -> list[GraphPath]:
-        start = self._resources.get(from_resource_id)
-        if start is None or max_depth < 1:
-            return []
-        # Breadth first, so the first way found is a shortest one.
-        seen = {str(from_resource_id)}
-        ways: deque[tuple[str, list[ResourceDescriptor], list[Annotation]]] = deque([(from_resource_id, [start], [])])
-        while ways:
-            at, resources, annotations = ways.popleft()
-            if at == to_resource_id:
-                return [GraphPath(resources=resources, annotations=annotations)]
-            if len(resources) >= max_depth:
-                continue
-            for linked, links in self._links_from(at).items():
-                if linked not in seen:
-                    seen.add(linked)
-                    ways.append((linked, [*resources, self._resources[linked]], [*annotations, _newest_first(links)[0]]))
-        return []
-
     # ── What the graph holds, counted ──────────────────────────────────
 
     def _resources_by_entity_type(self) -> dict[str, int]:
@@ -216,25 +182,6 @@ class MemoryGraphDatabase(GraphDatabase):
     async def get_entity_type_stats(self) -> list[EntityTypeCount]:
         counts = sorted(self._resources_by_entity_type().items(), key=lambda counted: (-counted[1], counted[0]))
         return [EntityTypeCount(type=entity_type, count=count) for entity_type, count in counts]
-
-    @override
-    async def get_stats(self) -> GraphStats:
-        content_types: dict[str, int] = {}
-        for resource in self._resources.values():
-            representation = primary_representation(resource)
-            if representation is not None:
-                content_types[representation.media_type] = content_types.get(representation.media_type, 0) + 1
-        annotations = list(self._annotations.values())
-        references = [annotation for annotation in annotations if annotation.motivation == LINKING]
-        return GraphStats(
-            resource_count=len(self._resources),
-            annotation_count=len(annotations),
-            highlight_count=len([annotation for annotation in annotations if annotation.motivation == "highlighting"]),
-            reference_count=len(references),
-            entity_reference_count=len([annotation for annotation in references if entity_types(annotation)]),
-            entity_types=self._resources_by_entity_type(),
-            content_types=content_types,
-        )
 
     # ── Everything ─────────────────────────────────────────────────────
 

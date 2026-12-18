@@ -38,7 +38,7 @@ It does what its source does, and that is not everywhere what
 - annotations are answered in the order the server gives them, and those
   that link to a resource whatever motivation is asked for; a connection
   holds every annotation that is not a highlight and is never bidirectional;
-  no path is found; and entity types are counted in no order.
+  and entity types are counted in no order.
 """
 
 import asyncio
@@ -49,8 +49,7 @@ from typing import Final, final, override
 from pydantic import JsonValue, TypeAdapter
 from xynolog.annotations import body_source, entity_types
 from xynolog.identifiers import AnnotationId, ResourceId
-from xynolog.model import json_value, written
-from xynolog.resources import primary_representation
+from xynolog.model import json_value
 from xynolog.types import Annotation, Motivation, ResourceDescriptor
 
 from xynolog_graph._gremlin import GremlinClient, answered, gremlin_client
@@ -62,7 +61,6 @@ from xynolog_graph.codec import (
     encode_annotation,
     encode_resource,
     intended_graph_annotation,
-    resolved_body,
     stored_annotation_type,
     updated_annotation,
 )
@@ -70,8 +68,6 @@ from xynolog_graph.interface import (
     EntityTypeCount,
     GraphConnection,
     GraphDatabase,
-    GraphPath,
-    GraphStats,
     ResourceChange,
     ResourceListing,
     ResourceQuery,
@@ -306,14 +302,6 @@ class JanusGraphDatabase(GraphDatabase):
     async def delete_annotation(self, annotation_id: AnnotationId) -> None:
         await self._ask(_ANNOTATION + ".drop()", aid=annotation_id)
 
-    @override
-    async def resolve_reference(self, annotation_id: AnnotationId, source: ResourceId) -> Annotation:
-        current = await self.get_annotation(annotation_id)
-        if current is None:
-            raise LookupError("Annotation not found")
-        body: list[JsonValue] = [written(item) for item in resolved_body(current, source)]
-        return await self.update_annotation(annotation_id, {"body": body})
-
     # ── What is linked to what ─────────────────────────────────────────
 
     async def _list_annotations(self, resource_id: ResourceId, stored_type: str | None) -> list[Annotation]:
@@ -350,36 +338,11 @@ class JanusGraphDatabase(GraphDatabase):
             for linked, annotations in links.items()
         ]
 
-    @override
-    async def find_path(self, from_resource_id: ResourceId, to_resource_id: ResourceId, max_depth: int) -> list[GraphPath]:
-        del from_resource_id, to_resource_id, max_depth
-        return []
-
     # ── What the graph holds, counted ──────────────────────────────────
 
     @override
     async def get_entity_type_stats(self) -> list[EntityTypeCount]:
         return [EntityTypeCount(type=entity_type, count=count) for entity_type, count in _by_entity_type(await self._resources()).items()]
-
-    @override
-    async def get_stats(self) -> GraphStats:
-        resources = await self._resources()
-        content_types: dict[str, int] = {}
-        for resource in resources:
-            representation = primary_representation(resource)
-            if representation is not None:
-                content_types[representation.media_type] = content_types.get(representation.media_type, 0) + 1
-        annotations = await self._with_tags(await self._vertices("g.V().hasLabel('Annotation').valueMap()"))
-        references = [annotation for annotation in annotations if annotation.motivation == LINKING]
-        return GraphStats(
-            resource_count=len(resources),
-            annotation_count=len(annotations),
-            highlight_count=len([annotation for annotation in annotations if annotation.motivation == "highlighting"]),
-            reference_count=len(references),
-            entity_reference_count=len([annotation for annotation in references if entity_types(annotation)]),
-            entity_types=_by_entity_type(resources),
-            content_types=content_types,
-        )
 
     # ── Everything ─────────────────────────────────────────────────────
 

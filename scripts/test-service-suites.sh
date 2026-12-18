@@ -28,10 +28,11 @@
 #    run as the launcher runs it. Then each suite, in its test image, on that
 #    network. The stores and the network are removed when the run ends.
 #
-# On GitHub Actions the harness's layers come from and go to GitHub's cache,
-# as the Rust images' do (build-session.sh); the job's builder loads what it
-# builds into Docker's image store, and the test images are built by Docker's
-# own builder, the one that reads that store.
+# On GitHub Actions the harness's layers come from GitHub's cache, and a run
+# on main puts them there, as with the Rust images' (gha-cache.sh,
+# build-session.sh); the job's builder loads what it builds into Docker's
+# image store, and the test images are built by Docker's own builder, the one
+# that reads that store.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -108,7 +109,7 @@ done
 for release in $(printf '%s\n' "${releases[@]}" | sort -u); do
   harness_cache=()
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    harness_cache=(--cache-from "type=gha,scope=service-suites-harness-$release" --cache-to "type=gha,scope=service-suites-harness-$release,mode=max")
+    read -r -a harness_cache <<< "$(scripts/gha-cache.sh "service-suites-harness-$release")"
   fi
   docker build ${harness_cache[@]+"${harness_cache[@]}"} --output "type=local,dest=$work/harness-$release" \
     --build-arg "ALPINE_RELEASE=$release" \

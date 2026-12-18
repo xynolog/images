@@ -455,7 +455,6 @@ class GraphContract:
             assert read is not None
             assert read.body is None
             assert await db.get_resource_referenced_by(other.id, None) == []
-            assert (await db.get_stats()).entity_reference_count == 0
 
         self.held(scenario)
 
@@ -475,25 +474,6 @@ class GraphContract:
 
         self.held(scenario)
 
-    def test_resolving_a_reference_replaces_its_link_and_keeps_its_tags(self) -> None:
-        async def scenario(db: GraphDatabase) -> None:
-            on, first, second = resource(rid("on")), resource(rid("first")), resource(rid("second"))
-            await each_stored(db, on, first, second)
-            made = await db.create_annotation(reference(on.id, None, "Person"))
-
-            resolved = await db.resolve_reference(made.id, first.id)
-            assert written(resolved)["body"] == [tag("Person"), link(first.id)]
-            assert await db.get_annotation(made.id) == resolved
-            assert resolved.modified is None
-
-            again = await db.resolve_reference(made.id, second.id)
-            assert written(again)["body"] == [tag("Person"), link(second.id)]
-            assert await db.get_resource_referenced_by(first.id, None) == []
-            with pytest.raises(LookupError):
-                await db.resolve_reference(aid("nobody"), first.id)
-
-        self.held(scenario)
-
     # ── A link's target the graph has not been given yet ───────────────
 
     def test_a_link_to_a_resource_not_yet_held_is_kept_and_followed_once_the_resource_arrives(self) -> None:
@@ -506,12 +486,10 @@ class GraphContract:
             await db.update_annotation(bound.id, {"body": [link(later)]})
 
             assert written(made)["body"] == [link(unseen)]
-            # It is not a resource the graph has: not read, not listed, not counted, and no connection.
+            # It is not a resource the graph has: not read, not listed, and no connection.
             assert await db.get_resource(unseen) is None
             assert (await db.list_resources(ResourceQuery())).total == 1
-            assert (await db.get_stats()).resource_count == 1
             assert await db.get_resource_connections(on.id) == []
-            assert await db.find_path(on.id, unseen, 5) == []
             assert ids(await db.get_resource_referenced_by(unseen, None)) == [made.id]
 
             arrived = resource(unseen)
@@ -519,7 +497,7 @@ class GraphContract:
             await db.create_resource(resource(later))
             connections = await db.get_resource_connections(on.id)
             assert sorted(str(held.target_resource.id) for held in connections) == sorted([unseen, later])
-            assert (await db.get_stats()).resource_count == 3
+            assert (await db.list_resources(ResourceQuery())).total == 3
 
         self.held(scenario)
 
@@ -542,7 +520,7 @@ class GraphContract:
             assert await db.get_resource_annotations(gone.id) == []
             assert await db.get_resource_referenced_by(other.id, None) == []
             assert await db.get_annotation(kept.id) == kept
-            assert (await db.get_stats()).resource_count == 1
+            assert (await db.list_resources(ResourceQuery())).total == 1
 
         self.held(scenario)
 
@@ -566,7 +544,7 @@ class GraphContract:
 
         self.held(scenario)
 
-    # ── Connections and paths ──────────────────────────────────────────
+    # ── Connections ────────────────────────────────────────────────────
 
     def test_a_connection_is_one_for_each_resource_linked_to_with_every_annotation_that_links_to_it(self) -> None:
         async def scenario(db: GraphDatabase) -> None:
@@ -593,58 +571,17 @@ class GraphContract:
 
         self.held(scenario)
 
-    def test_a_path_follows_links_forwards_and_counts_the_resources_on_it_against_its_depth(self) -> None:
-        async def scenario(db: GraphDatabase) -> None:
-            a, b, c, apart = resource(rid("a")), resource(rid("b")), resource(rid("c")), resource(rid("apart"))
-            await each_stored(db, a, b, c, apart)
-            a_to_b = await db.create_annotation(reference(a.id, b.id))
-            b_to_c = await db.create_annotation(reference(b.id, c.id, "Person"))
-            # A way round: the shortest is still the one of two links.
-            await db.create_annotation(reference(c.id, a.id))
-
-            (found,) = await db.find_path(a.id, c.id, 5)
-            assert found.resources == [a, b, c]
-            assert found.annotations == [a_to_b, b_to_c]
-
-            (direct,) = await db.find_path(c.id, a.id, 2)
-            assert direct.resources == [c, a]
-            (itself,) = await db.find_path(a.id, a.id, 5)
-            assert itself.resources == [a]
-            assert itself.annotations == []
-
-            # Three resources are on the way from a to c: it is not found at a depth of two.
-            assert await db.find_path(a.id, c.id, 2) == []
-            assert len(await db.find_path(a.id, c.id, 3)) == 1
-            assert await db.find_path(a.id, apart.id, 5) == []
-            assert await db.find_path(apart.id, a.id, 5) == []
-            assert await db.find_path(rid("nobody"), a.id, 5) == []
-            assert await db.find_path(a.id, c.id, 0) == []
-
-        self.held(scenario)
-
     # ── Counting ───────────────────────────────────────────────────────
 
-    def test_what_the_graph_holds_is_counted(self) -> None:
+    def test_resources_are_counted_by_entity_type(self) -> None:
         async def scenario(db: GraphDatabase) -> None:
             person = resource(rid("person"), entityTypes=["Person", "Author"])
-            place = resource(rid("place"), entityTypes=["Place"], representations=[{"mediaType": "text/markdown", "checksum": "sha256:m"}])
+            place = resource(rid("place"), entityTypes=["Place"])
             other = resource(rid("other"), entityTypes=["Person"])
             await each_stored(db, person, place, other)
-            await db.create_annotation(highlight(person.id))
-            await db.create_annotation(highlight(person.id))
+            # A reference's entity tags are its own, and are no resource's.
             await db.create_annotation(reference(person.id, place.id, "Place"))
             await db.create_annotation(reference(person.id, None, "Person"))
-            await db.create_annotation(reference(person.id, other.id))
-            await db.create_annotation(annotation(aid("comment"), place.id, "commenting"))
-
-            stats = await db.get_stats()
-            assert stats.resource_count == 3
-            assert stats.annotation_count == 6
-            assert stats.highlight_count == 2
-            assert stats.reference_count == 3
-            assert stats.entity_reference_count == 2
-            assert stats.entity_types == {"Person": 2, "Author": 1, "Place": 1}
-            assert stats.content_types == {"text/plain": 2, "text/markdown": 1}
 
             counted = await db.get_entity_type_stats()
             assert [(held.type, held.count) for held in counted] == [("Person", 2), ("Author", 1), ("Place", 1)]
@@ -657,13 +594,12 @@ class GraphContract:
         async def scenario(db: GraphDatabase) -> None:
             on = resource(rid("on"))
             await db.create_resource(on)
-            await db.create_annotation(highlight(on.id))
+            made = await db.create_annotation(highlight(on.id))
 
             await db.clear_database()
 
-            stats = await db.get_stats()
-            assert stats.resource_count == 0
-            assert stats.annotation_count == 0
+            assert (await db.list_resources(ResourceQuery())).total == 0
+            assert await db.get_annotation(made.id) is None
             assert await db.get_annotation(aid("nobody")) is None
 
         self.held(scenario)
