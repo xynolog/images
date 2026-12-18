@@ -1,6 +1,9 @@
 //! A listing of resources, by itself: what it keeps, the one order it
-//! answers in, and its pages. No Protocol table states a listing yet; these
-//! are the rules the Python stores' listing keeps.
+//! answers in, and its pages. Protocol's graph store table states listings
+//! read through a store, and xynolog-graph-drivers' `tests/store_cases`
+//! holds every store to it. The table states no resource without an
+//! archived flag or a date, none created at what is no time, and no moment
+//! written at another offset than UTC's: those are held here alone.
 
 use serde_json::{Value, json};
 use xynolog::read_as;
