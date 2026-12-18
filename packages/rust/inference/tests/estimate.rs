@@ -3,7 +3,33 @@
 //! about four code points to a token, rounded up, and what does not fit with
 //! its budget refused.
 
+use std::path::Path;
+
+use xynolog::protocol_data::text_chunk_cases;
 use xynolog_inference::estimate::{OverWindow, estimate_that_fits};
+
+#[test]
+fn a_texts_tokens_are_estimated_as_protocols_chunk_cases_estimate_them() {
+    // The worker cuts a text into pieces by the same estimate: one rule, which Protocol's table states.
+    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
+    let cases = text_chunk_cases(&protocol)
+        .expect("the chunk cases are read as their type")
+        .cases;
+    assert!(
+        !cases.is_empty(),
+        "the table states no case: this gate reads nothing"
+    );
+    for case in cases {
+        let estimated =
+            u64::try_from(case.estimated_tokens).expect("an estimate is no fewer than none");
+        assert_eq!(
+            estimate_that_fits(&case.text, 0, estimated),
+            Ok(estimated),
+            "{}",
+            case.why
+        );
+    }
+}
 
 #[test]
 fn a_prompt_is_about_a_token_for_every_four_code_points_rounded_up() {
