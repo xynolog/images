@@ -27,7 +27,6 @@ use xynolog::timing::TransportTiming;
 use xynolog::types::ResourceId;
 use xynolog_core::spec::{Spec, spec};
 use xynolog_http_transport::service_account::{Credential, ServiceToken};
-use xynolog_observability::logging;
 
 /// The Archivist operations the gateway calls. The embedded Archivist
 /// document must declare each, or the gateway does not start.
@@ -102,7 +101,7 @@ impl Waits {
     async fn answer(self, read: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
         let begun_within = self.connect.saturating_add(self.read);
         match tokio::time::timeout(begun_within, read.send()).await {
-            Ok(answered) => answered.map_err(|error| logging::chain(&error)),
+            Ok(answered) => answered.map_err(|error| xynolog_logging::chain(&error)),
             Err(_) => Err(format!(
                 "no answer begun {}s after the read was first sent",
                 begun_within.as_secs()
@@ -124,7 +123,7 @@ impl Waits {
                 let mut parts = parts?;
                 match tokio::time::timeout(read, parts.next()).await {
                     Ok(Some(Ok(part))) => Some((Ok(part), Some(parts))),
-                    Ok(Some(Err(error))) => Some((Err(logging::chain(&error)), None)),
+                    Ok(Some(Err(error))) => Some((Err(xynolog_logging::chain(&error)), None)),
                     Ok(None) => None,
                     Err(_) => Some((
                         Err(format!(
@@ -238,7 +237,7 @@ impl Archivist {
 
     async fn authorized(&self, operation: &str) -> Result<String, ApiError> {
         self.token.authorization().await.map_err(|error| {
-            logging::error(
+            xynolog_logging::error(
                 "The gateway could not obtain its own token for the Archivist",
                 client(json!({ "operation": operation, "error": error.to_string() })),
             );
@@ -289,7 +288,7 @@ impl Archivist {
         };
         let response = in_client_span("resources.record", async {
             tokio::select! {
-                answered = request.send() => answered.map_err(|e| logging::chain(&e)),
+                answered = request.send() => answered.map_err(|e| xynolog_logging::chain(&e)),
                 () = unanswered => Err(format!(
                     "no answer {}s after the upload's last byte",
                     read.as_secs()
@@ -298,7 +297,7 @@ impl Archivist {
         })
         .await
         .map_err(|error| {
-            logging::error(
+            xynolog_logging::error(
                 "Archivist unreachable for an upload",
                 client(json!({ "error": error })),
             );
@@ -306,7 +305,7 @@ impl Archivist {
         })?;
         let status = response.status();
         let Ok(answer) = tokio::time::timeout(read, response.json::<Value>()).await else {
-            logging::error(
+            xynolog_logging::error(
                 "Archivist's answer to an upload stopped coming",
                 client(json!({ "status": status.as_u16() })),
             );
@@ -321,7 +320,7 @@ impl Archivist {
             if let Some(id) = named.and_then(|id| ResourceId::new(id).ok()) {
                 return Ok(id);
             }
-            logging::error(
+            xynolog_logging::error(
                 "Archivist recorded an upload and answered no resource id",
                 client(json!({ "status": status.as_u16(), "resourceId": named })),
             );
@@ -339,7 +338,7 @@ impl Archivist {
                 return Err(ApiError::unprocessable(message));
             }
         }
-        logging::error(
+        xynolog_logging::error(
             "Archivist upload failed",
             client(json!({ "status": status.as_u16() })),
         );
@@ -360,7 +359,7 @@ impl Archivist {
         let response = in_client_span("resources.describe", self.waits.answer(request))
             .await
             .map_err(|error| {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist unreachable for a description",
                     client(json!({ "resourceId": resource_id, "error": error })),
                 );
@@ -370,7 +369,7 @@ impl Archivist {
             StatusCode::NOT_FOUND => Ok(None),
             status if status.is_success() => {
                 self.waits.json(response).await.map(Some).map_err(|error| {
-                    logging::error(
+                    xynolog_logging::error(
                         "Archivist description is not JSON",
                         client(json!({ "resourceId": resource_id, "error": error })),
                     );
@@ -378,7 +377,7 @@ impl Archivist {
                 })
             }
             status => {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist description failed",
                     client(json!({ "resourceId": resource_id, "status": status.as_u16() })),
                 );
@@ -402,7 +401,7 @@ impl Archivist {
         let response = in_client_span("resources.annotations", self.waits.answer(request))
             .await
             .map_err(|error| {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist unreachable for a resource's annotations",
                     client(json!({ "resourceId": resource_id, "error": error })),
                 );
@@ -412,7 +411,7 @@ impl Archivist {
             StatusCode::OK => Ok(Some(Body::from_stream(self.waits.parts(response)))),
             StatusCode::NOT_FOUND => Ok(None),
             status => {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist annotations read failed",
                     client(json!({ "resourceId": resource_id, "status": status.as_u16() })),
                 );
@@ -436,7 +435,7 @@ impl Archivist {
         let response = in_client_span("resources.anchored_text", self.waits.answer(request))
             .await
             .map_err(|error| {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist unreachable for an anchored text",
                     client(json!({ "resourceId": resource_id, "error": error })),
                 );
@@ -444,7 +443,7 @@ impl Archivist {
             })?;
         let status = response.status();
         if status != StatusCode::OK {
-            logging::error(
+            xynolog_logging::error(
                 "Archivist anchored-text read failed",
                 client(json!({ "resourceId": resource_id, "status": status.as_u16() })),
             );
@@ -468,7 +467,7 @@ impl Archivist {
         let response = in_client_span("content.get", self.waits.answer(request))
             .await
             .map_err(|error| {
-                logging::error(
+                xynolog_logging::error(
                     "Archivist content read unreachable",
                     client(json!({ "resourceId": resource_id, "error": error })),
                 );
@@ -489,14 +488,14 @@ impl Archivist {
                 };
                 return Err(ApiError::new(StatusCode::NOT_FOUND, message));
             }
-            logging::error(
+            xynolog_logging::error(
                 "Archivist answered a 404 that is not a RepresentationNotFound",
                 client(json!({ "resourceId": resource_id })),
             );
             return Err(unavailable());
         }
         if !status.is_success() {
-            logging::error(
+            xynolog_logging::error(
                 "Archivist content read failed",
                 client(json!({ "resourceId": resource_id, "status": status.as_u16() })),
             );

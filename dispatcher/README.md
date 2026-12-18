@@ -39,7 +39,7 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 | --- | --- | --- |
 | `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the nine handlers, generic over the queue. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
 | `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). |
-| `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and logs, and answers `GET /health` through `xynolog-service`'s health endpoint. |
+| `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and `xynolog-logging`'s log lines, and answers `GET /health` through `xynolog-service`'s health endpoint. |
 
 ## What it talks to
 

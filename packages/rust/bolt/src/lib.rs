@@ -5,7 +5,10 @@
 //! a Bolt connection carries one exchange after another, never two at once.
 //! A connection runs a statement on its own (RUN and PULL, in a transaction
 //! the server commits) or opens a [`connection::Transaction`] (BEGIN, then
-//! statements, then COMMIT or ROLLBACK). A FAILURE comes back as
+//! statements, then COMMIT or ROLLBACK). COMMIT, and a statement on its
+//! own, hand back the [`bookmark::Bookmark`] of the transaction committed;
+//! BEGIN, and a statement on its own, wait for the bookmarks they are
+//! handed. A FAILURE comes back as
 //! [`error::BoltError::Failure`], with Neo4j's code and message, once the
 //! connection has been RESET and is ready again.
 //!
@@ -20,6 +23,7 @@
 //! (`examples/bolt_live.rs`) holds every message and marker written here
 //! against the Neo4j the launcher runs.
 
+pub mod bookmark;
 mod chunk;
 pub mod connection;
 pub mod error;

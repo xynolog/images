@@ -45,7 +45,6 @@ use xynolog::types::{
 };
 use xynolog::{Held, read_as};
 use xynolog_http_transport::service_account::{ServiceToken, SignInError};
-use xynolog_observability::logging;
 
 /// A resource's annotations could not be read: the account could not sign
 /// in, the Archivist did not answer or refused, or it holds no such
@@ -148,7 +147,7 @@ impl<A: Authorizes> Archivist<A> {
         let unanswered = |failure: reqwest::Error| {
             unread(format!(
                 "the Archivist did not answer for {what}: {}",
-                logging::chain(&failure)
+                xynolog_logging::chain(&failure)
             ))
         };
         let answer = self

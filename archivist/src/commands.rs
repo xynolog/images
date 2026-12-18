@@ -288,7 +288,7 @@ pub async fn yield_create(
         if let Err(refusal) =
             archivist.append(event(MarkBodyUpdated::NAME, Some(resource), user, link))
         {
-            xynolog_observability::logging::warn(
+            xynolog_logging::warn(
                 "A generated resource was not linked from its annotation",
                 json!({ "component": "archivist", "resourceId": resource_id, "annotationId": annotation, "error": refusal.message }),
             );
@@ -733,7 +733,7 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
         && let Some(recorded) = recorded_verb(archivist, resource_id, job_id)?
         && command.get("jobType") != Some(&recorded)
     {
-        xynolog_observability::logging::warn(
+        xynolog_logging::warn(
             "job:complete of another verb than the job's",
             json!({
                 "component": "stower",

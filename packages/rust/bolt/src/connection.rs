@@ -6,9 +6,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+use crate::bookmark::Bookmark;
 use crate::chunk;
 use crate::error::BoltError;
-use crate::message::{self, Response};
+use crate::message::{self, Response, Start};
 use crate::server::Server;
 use crate::tls;
 use crate::value::Value;
@@ -25,6 +26,16 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
 pub struct Answer {
     pub fields: Vec<String>,
     pub records: Vec<Vec<Value>>,
+}
+
+/// A statement run on its own: its answer, and the bookmark of the
+/// transaction the server committed it in. A statement in a [`Transaction`]
+/// is answered with no bookmark: its transaction's is the one
+/// [`Transaction::commit`] hands back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Committed {
+    pub answer: Answer,
+    pub bookmark: Bookmark,
 }
 
 /// A connection, signed in and ready. A [`crate::pool::Pool`] lends it to one
@@ -107,22 +118,37 @@ impl Connection {
     }
 
     /// `query` with `parameters`, as a statement on its own, which the server
-    /// commits: RUN in the database, then PULL of every record.
+    /// commits: RUN in the database, once Neo4j has reached every one of
+    /// `bookmarks`, then PULL of every record.
     pub async fn run(
         &mut self,
         query: &str,
         parameters: &BTreeMap<String, Value>,
-    ) -> Result<Answer, BoltError> {
+        bookmarks: &[Bookmark],
+    ) -> Result<Committed, BoltError> {
+        let start = Start {
+            database: &self.database,
+            bookmarks,
+        };
         let requests = [
-            message::run(query, parameters, Some(&self.database))?,
+            message::run(query, parameters, Some(&start))?,
             message::pull()?,
         ];
-        answer(self.exchange(&requests).await?)
+        let (answer, pulled) = answer(self.exchange(&requests).await?)?;
+        Ok(Committed {
+            answer,
+            bookmark: message::bookmark(&pulled, "PULL's SUCCESS")?,
+        })
     }
 
-    /// BEGIN, in the database.
-    pub async fn begin(&mut self) -> Result<Transaction<'_>, BoltError> {
-        self.exchange(&[message::begin(&self.database)?]).await?;
+    /// BEGIN, in the database, once Neo4j has reached every one of
+    /// `bookmarks`.
+    pub async fn begin(&mut self, bookmarks: &[Bookmark]) -> Result<Transaction<'_>, BoltError> {
+        let start = Start {
+            database: &self.database,
+            bookmarks,
+        };
+        self.exchange(&[message::begin(&start)?]).await?;
         self.phase = Phase::Transaction;
         Ok(Transaction {
             connection: self,
@@ -229,11 +255,14 @@ impl Transaction<'_> {
         if answered.is_err() {
             self.open = false;
         }
-        answer(answered?)
+        let (answer, _) = answer(answered?)?;
+        Ok(answer)
     }
 
-    pub async fn commit(mut self) -> Result<(), BoltError> {
-        self.end(message::commit()).await
+    /// COMMIT, which hands back the transaction's bookmark.
+    pub async fn commit(mut self) -> Result<Bookmark, BoltError> {
+        let committed = self.end(message::commit()).await?;
+        message::bookmark(&committed, "COMMIT's SUCCESS")
     }
 
     /// ROLLBACK. A transaction a failure ended was rolled back already.
@@ -241,17 +270,20 @@ impl Transaction<'_> {
         if !self.open {
             return Ok(());
         }
-        self.end(message::rollback()).await
+        self.end(message::rollback()).await?;
+        Ok(())
     }
 
-    async fn end(&mut self, request: Vec<u8>) -> Result<(), BoltError> {
+    /// COMMIT or ROLLBACK, and what its SUCCESS holds.
+    async fn end(&mut self, request: Vec<u8>) -> Result<BTreeMap<String, Value>, BoltError> {
         if !self.open {
             return Err(BoltError::TransactionEnded);
         }
         self.open = false;
-        self.connection.exchange(&[request]).await?;
+        let [ended] = <[Summary; 1]>::try_from(self.connection.exchange(&[request]).await?)
+            .map_err(|_| BoltError::Protocol("not one answer to COMMIT or ROLLBACK".to_owned()))?;
         self.connection.phase = Phase::Ready;
-        Ok(())
+        Ok(ended.metadata)
     }
 }
 
@@ -263,8 +295,9 @@ impl Drop for Transaction<'_> {
     }
 }
 
-/// RUN's SUCCESS names the columns; PULL's ends the records.
-fn answer(summaries: Vec<Summary>) -> Result<Answer, BoltError> {
+/// RUN's SUCCESS names the columns; PULL's ends the records, and is handed
+/// back beside the answer.
+fn answer(summaries: Vec<Summary>) -> Result<(Answer, BTreeMap<String, Value>), BoltError> {
     let [run, pull] = <[Summary; 2]>::try_from(summaries)
         .map_err(|_| BoltError::Protocol("not one answer to each of RUN and PULL".to_owned()))?;
     let fields = match run.metadata.get("fields") {
@@ -288,10 +321,13 @@ fn answer(summaries: Vec<Summary>) -> Result<Answer, BoltError> {
             "PULL of every record was answered that more remain".to_owned(),
         ));
     }
-    Ok(Answer {
-        fields,
-        records: pull.records,
-    })
+    Ok((
+        Answer {
+            fields,
+            records: pull.records,
+        },
+        pull.metadata,
+    ))
 }
 
 /// HELLO or LOGON, answered SUCCESS, or FAILURE, after which the server

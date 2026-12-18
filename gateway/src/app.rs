@@ -27,7 +27,7 @@ use xynolog::types::GatewayConfig;
 use xynolog_core::config;
 use xynolog_http_service::{IssuerVerifier, KeyTimings};
 use xynolog_http_transport::service_account::{Credential, SecretCredential};
-use xynolog_observability::{logging, telemetry};
+use xynolog_observability::telemetry;
 
 /// What the routes share.
 pub struct App {
@@ -79,7 +79,7 @@ fn boot() -> Result<i32, String> {
     let keys = KeyRing::new(require_jwt_secret()?, config.kb.domain.clone())?;
     let (client_id, client_secret) =
         config::service_account(&crate::config::DOCUMENT).map_err(|e| e.to_string())?;
-    logging::initialize(config.log_level, config.log_format);
+    xynolog_logging::initialize(config.log_level, config.log_format);
     let kb = identity::kb_did(&config.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         crate::config::DOCUMENT.service,
@@ -162,14 +162,14 @@ async fn run(
             )
         }
     };
-    logging::info("Signal Plane driver selected", json!({ "driver": driver }));
+    xynolog_logging::info("Signal Plane driver selected", json!({ "driver": driver }));
     let bus = within(
         "Signal Plane composition",
         "The broker did not open the gateway's tables and confirm its subscription; it must be reachable, with JetStream enabled.",
         compose(plane.clone()),
     )
     .await?;
-    logging::info("Signal Plane ready", json!({ "driver": driver }));
+    xynolog_logging::info("Signal Plane ready", json!({ "driver": driver }));
 
     let ledger = bus.ledger.clone();
     metrics::register_correlation_size(move || ledger.occupancy());
@@ -197,7 +197,7 @@ async fn run(
         queued_bytes: AtomicUsize::new(0),
     });
     let listener = listen(port).map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-    logging::info(
+    xynolog_logging::info(
         "Xynolog Gateway ready",
         json!({
             "url": format!("http://localhost:{port}/api"),
@@ -207,7 +207,7 @@ async fn run(
             },
         }),
     );
-    logging::info(
+    xynolog_logging::info(
         "Auth posture: bearer-only, open CORS",
         json!({ "cors": "any origin (*)", "credentials": "disabled", "auth": "Authorization: Bearer; media tokens via ?token= for /api/resources/:id" }),
     );
@@ -229,19 +229,19 @@ async fn run(
         },
     )
     .await;
-    logging::info("Shutting down", json!({ "signal": received }));
+    xynolog_logging::info("Shutting down", json!({ "signal": received }));
     // Drain what this connection already wrote before it goes with the
     // process: best effort, bounded, and said when it does not finish.
     if tokio::time::timeout(BROKER_DEADLINE, app.bus.plane.flush())
         .await
         .is_err()
     {
-        logging::warn(
+        xynolog_logging::warn(
             "Signal Plane drain timed out; in-flight frames may be lost",
             json!({}),
         );
     }
-    logging::info("Shutdown complete", json!({}));
+    xynolog_logging::info("Shutdown complete", json!({}));
     Ok(0)
 }
 

@@ -22,7 +22,6 @@ use xynolog::service_texts::{
     smelter_messages_refusals_rebuild_incomplete,
 };
 use xynolog::types::{LogLevel, ResourceId, SmeltSettledReason, StoredEventResponse};
-use xynolog_observability::logging;
 use xynolog_vectors::embedding::EmbeddingError;
 
 use crate::failed::Failed;
@@ -54,7 +53,7 @@ impl Line {
 
     /// Write the line to the process's log.
     pub fn write(&self) {
-        logging::log(
+        xynolog_logging::log(
             self.level,
             &self.message,
             Value::Object(self.fields.clone()),
@@ -64,7 +63,7 @@ impl Line {
 
 /// A failure, in a line: it and what caused it.
 pub fn words_of(failure: &dyn std::error::Error) -> String {
-    logging::chain(failure)
+    xynolog_logging::chain(failure)
 }
 
 /// A resource the Smelter decided not to index: `reason` is what its

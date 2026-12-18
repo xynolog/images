@@ -420,3 +420,116 @@ impl Views {
         found
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(source: &str, purpose: Option<&str>) -> Value {
+        match purpose {
+            Some(purpose) => {
+                json!({ "type": "SpecificResource", "source": source, "purpose": purpose })
+            }
+            None => json!({ "type": "SpecificResource", "source": source }),
+        }
+    }
+
+    fn tag(value: &str) -> Value {
+        json!({ "type": "TextualBody", "value": value, "purpose": "tagging" })
+    }
+
+    fn event(sequence: u64, kind: &str, payload: Value) -> Object {
+        let event = json!({
+            "type": kind,
+            "payload": payload,
+            "timestamp": format!("2026-12-18T00:00:{sequence:02}.000Z"),
+            "metadata": { "sequenceNumber": sequence },
+        });
+        event.as_object().expect("an event is an object").clone()
+    }
+
+    /// The body of `ann-1` after it is added with `body` and then updated by
+    /// each list of operations in turn.
+    fn body_after(body: Value, updates: &[Value]) -> Value {
+        let mut events = vec![event(
+            1,
+            MarkAdded::NAME,
+            json!({ "annotation": { "id": "ann-1", "motivation": "linking", "body": body } }),
+        )];
+        for (at, operations) in updates.iter().enumerate() {
+            events.push(event(
+                2 + at as u64,
+                MarkBodyUpdated::NAME,
+                json!({ "annotationId": "ann-1", "operations": operations }),
+            ));
+        }
+        let view = build("res-1", &events).expect("a stream with events has a view");
+        view["annotations"]["annotations"][0]["body"].clone()
+    }
+
+    fn add(item: Value) -> Value {
+        json!([{ "op": "add", "item": item }])
+    }
+
+    /// Protocol's Archivist suite, "holds one link" (annotations.ml): a link
+    /// the body does not hold takes the place of the one it holds, where that
+    /// one was; one that names another purpose is not the one held, and one
+    /// that names none is; removing the link leaves none.
+    #[test]
+    fn a_reference_holds_one_link_as_the_suites_rebound_history_says() {
+        let identifying = link("res-3", Some("identifying"));
+        let mut updates = vec![json!([
+            { "op": "add", "item": link("res-2", Some("linking")) },
+            { "op": "add", "item": tag("Animal") },
+        ])];
+        assert_eq!(
+            body_after(json!([]), &updates),
+            json!([link("res-2", Some("linking")), tag("Animal")]),
+            "the body bound"
+        );
+        updates.push(add(link("res-3", Some("linking"))));
+        assert_eq!(
+            body_after(json!([]), &updates),
+            json!([link("res-3", Some("linking")), tag("Animal")]),
+            "the body bound again"
+        );
+        updates.push(add(identifying.clone()));
+        assert_eq!(
+            body_after(json!([]), &updates),
+            json!([identifying, tag("Animal")]),
+            "the body bound to its link for another purpose"
+        );
+        updates.push(add(link("res-3", None)));
+        assert_eq!(
+            body_after(json!([]), &updates),
+            json!([identifying, tag("Animal")]),
+            "the body bound to its link with no purpose"
+        );
+        updates.push(json!([{ "op": "remove", "item": identifying }]));
+        assert_eq!(
+            body_after(json!([]), &updates),
+            json!([tag("Animal")]),
+            "the body unbound"
+        );
+    }
+
+    #[test]
+    fn removing_a_link_a_later_bind_replaced_finds_nothing_and_unbinding_the_later_leaves_none() {
+        let replaced = body_after(
+            json!([link("res-2", Some("linking"))]),
+            &[
+                add(link("res-3", Some("linking"))),
+                json!([{ "op": "remove", "item": link("res-2", Some("linking")) }]),
+            ],
+        );
+        assert_eq!(replaced, json!([link("res-3", Some("linking"))]));
+        let unbound = body_after(
+            json!([link("res-2", Some("linking"))]),
+            &[
+                add(link("res-3", Some("linking"))),
+                json!([{ "op": "remove", "item": link("res-3", Some("linking")) }]),
+            ],
+        );
+        assert_eq!(unbound, json!([]));
+    }
+}

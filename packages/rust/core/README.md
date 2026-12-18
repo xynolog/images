@@ -19,7 +19,7 @@ It is separate from the SDK so that a client links none of this: no
 validators, no configuration reader, no broker.
 
 A protocol type it reaches is the SDK's (`xynolog::types`): one home for
-each. What a service writes about itself is
-[`xynolog-observability`](../observability/README.md)'s, and how it
+each. The lines it logs are
+[`xynolog-logging`](../logging/README.md)'s, and how it
 reaches the bus is the SDK's client over
 [`xynolog-http-transport`](https://github.com/xynolog/sdk/tree/main/rust/http-transport).

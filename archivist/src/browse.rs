@@ -57,7 +57,7 @@ fn names(archivist: &Archivist) -> Object {
     match tokio::task::block_in_place(|| archivist.record().projections.profiles()) {
         Ok(profiles) => profiles,
         Err(error) => {
-            xynolog_observability::logging::warn(
+            xynolog_logging::warn(
                 "Profiles projection unreadable — this reply names no one",
                 json!({ "component": "browser", "error": error.to_string() }),
             );

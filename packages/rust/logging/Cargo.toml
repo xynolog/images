@@ -1,0 +1,15 @@
+[package]
+name = "xynolog-logging"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Xynolog's log lines, in Rust: on stdout, at the level and in the format a service's configuration document names, carrying the request and the trace each was logged in. No network crate."
+
+[dependencies]
+jiff = { workspace = true, features = ["std"] }
+# The active trace's context, read from whatever OpenTelemetry the process installed.
+opentelemetry = { workspace = true, features = ["trace"] }
+# A JSON line's members in the order the logger writes them.
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio = { workspace = true, features = ["rt"] }
+xynolog.workspace = true

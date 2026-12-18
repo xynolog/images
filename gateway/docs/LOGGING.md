@@ -2,7 +2,7 @@
 
 The gateway logs structured lines to stdout, which is the container's contract:
 `xynolog logs` reads the runtime's stream, and anything that ships logs reads
-the same. Its code is `xynolog-observability`'s [logging.rs](../../packages/rust/observability/src/logging.rs).
+the same. Its code is `xynolog-logging`'s [lib.rs](../../packages/rust/logging/src/lib.rs).
 
 ## Level and format
 

@@ -31,7 +31,6 @@ use xynolog::service_texts::{
 };
 use xynolog::types::{ErrorResponse, LimitRefusal, LimitRefusalCode, ResourceId};
 use xynolog_http_service::bearer_token;
-use xynolog_observability::logging;
 
 // ── Every response ───────────────────────────────────────────────────────
 
@@ -107,15 +106,15 @@ pub async fn edge(request: Request, next: Next) -> Response {
         .unwrap_or("unknown")
         .to_owned();
     let started = Instant::now();
-    let mut response = logging::REQUEST_ID
+    let mut response = xynolog_logging::REQUEST_ID
         .scope(request_id.clone(), async move {
-            logging::info(
+            xynolog_logging::info(
                 "Incoming request",
                 json!({ "type": "request_incoming", "method": method, "path": path, "query": request.uri().query(), "userAgent": user_agent }),
             );
             let response = next.run(request).await;
             let duration = started.elapsed().as_millis() as u64;
-            logging::info(
+            xynolog_logging::info(
                 "Outgoing response",
                 json!({ "type": "request_outgoing", "method": method, "path": path, "status": response.status().as_u16(), "duration": duration, "durationMs": duration }),
             );
@@ -240,7 +239,7 @@ impl ApiError {
 
     /// A 500 whose cause goes to the log and never to the caller.
     pub fn internal(what: &str, cause: impl std::fmt::Display) -> ApiError {
-        logging::error(
+        xynolog_logging::error(
             "Unhandled error during request processing",
             json!({ "type": "unhandled_error", "during": what, "error": cause.to_string() }),
         );
@@ -257,7 +256,7 @@ impl ApiError {
     /// The plane's 503, for a shared table its broker could not read or
     /// write: the broker went away. The cause goes to the log.
     pub fn unrecorded(during: &str, cause: impl std::fmt::Display) -> ApiError {
-        logging::warn(
+        xynolog_logging::warn(
             "The signal plane's broker could not read or write a shared table",
             json!({ "type": "plane_unavailable", "during": during, "error": cause.to_string() }),
         );
@@ -479,7 +478,7 @@ pub async fn authenticate(
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {
     let Some(token) = bearer_token(headers) else {
-        logging::warn(
+        xynolog_logging::warn(
             "Authentication failed: No token",
             json!({ "type": "auth_failed", "reason": Unauthenticated::MissingToken.as_str(), "path": path, "method": method.as_str() }),
         );
@@ -494,14 +493,14 @@ pub async fn authenticate(
     .await
     {
         Ok(principal) => {
-            logging::debug(
+            xynolog_logging::debug(
                 "Authentication successful",
                 json!({ "type": "auth_success", "did": principal.did, "email": principal.email, "path": path, "method": method.as_str() }),
             );
             Ok(principal)
         }
         Err(error) => {
-            logging::warn(
+            xynolog_logging::warn(
                 "Authentication failed: Invalid token",
                 json!({ "type": "auth_failed", "reason": Unauthenticated::InvalidToken.as_str(), "path": path, "method": method.as_str(), "error": error }),
             );
@@ -565,7 +564,7 @@ impl FromRequestParts<Arc<App>> for MediaOrBearer {
             return match app.keys.verify_media(&token, &resource) {
                 Ok(()) => Ok(MediaOrBearer::Media),
                 Err(error) => {
-                    logging::warn(
+                    xynolog_logging::warn(
                         "Authentication failed: Invalid media token",
                         json!({ "type": "auth_failed", "reason": Unauthenticated::InvalidMediaToken.as_str(), "path": parts.uri.path(), "error": error }),
                     );

@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 use xynolog_core::nats;
-use xynolog_observability::logging;
 
 const PREFIX: &str = "sig.";
 
@@ -122,7 +121,7 @@ fn message(
 
 /// A frame the broker cannot carry: refused as the plane's 503, and logged with why.
 fn uncarried(error: String) -> Unavailable {
-    logging::error(
+    xynolog_logging::error(
         "[signal FRAME-UNCARRIED] a frame the broker cannot carry was refused",
         json!({ "component": "signal", "error": error }),
     );
@@ -132,7 +131,7 @@ fn uncarried(error: String) -> Unavailable {
 fn decode(payload: &[u8]) -> Option<Wire> {
     let wire = serde_json::from_slice::<Wire>(payload).ok();
     if wire.is_none() {
-        logging::warn(
+        xynolog_logging::warn(
             "[signal FRAME-MALFORMED] a message with no frame shape dropped",
             json!({ "component": "signal" }),
         );
@@ -294,7 +293,7 @@ impl SignalPlane for NatsPlane {
                 .map_err(|e| {
                     format!(
                         "the broker would not open the table {name}: {}",
-                        logging::chain(&e)
+                        xynolog_logging::chain(&e)
                     )
                 })?;
             let table: Arc<dyn SharedTable> = Arc::new(NatsTable { store });
@@ -316,7 +315,7 @@ impl SharedTable for NatsTable {
             match self.store.create(b64url(&key), Bytes::from(value)).await {
                 Ok(_) => Ok(true),
                 Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => Ok(false),
-                Err(error) => Err(logging::chain(&error)),
+                Err(error) => Err(xynolog_logging::chain(&error)),
             }
         }
         .boxed()
@@ -328,7 +327,7 @@ impl SharedTable for NatsTable {
                 .put(b64url(&key), Bytes::from(value))
                 .await
                 .map(|_| ())
-                .map_err(|e| logging::chain(&e))
+                .map_err(|e| xynolog_logging::chain(&e))
         }
         .boxed()
     }
@@ -345,7 +344,7 @@ impl SharedTable for NatsTable {
                 .store
                 .entry(key.clone())
                 .await
-                .map_err(|e| logging::chain(&e))?
+                .map_err(|e| xynolog_logging::chain(&e))?
             else {
                 return Ok(false);
             };
@@ -359,7 +358,7 @@ impl SharedTable for NatsTable {
             {
                 Ok(_) => Ok(true),
                 Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(false),
-                Err(error) => Err(logging::chain(&error)),
+                Err(error) => Err(xynolog_logging::chain(&error)),
             }
         }
         .boxed()
@@ -370,7 +369,7 @@ impl SharedTable for NatsTable {
             self.store
                 .delete(b64url(&key))
                 .await
-                .map_err(|e| logging::chain(&e))
+                .map_err(|e| xynolog_logging::chain(&e))
         }
         .boxed()
     }
@@ -381,7 +380,7 @@ impl SharedTable for NatsTable {
                 .store
                 .get(b64url(&key))
                 .await
-                .map_err(|e| logging::chain(&e))?;
+                .map_err(|e| xynolog_logging::chain(&e))?;
             Ok(value.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
         }
         .boxed()
