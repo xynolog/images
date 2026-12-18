@@ -162,17 +162,18 @@ fn an_answer_withheld_carries_the_providers_word_for_what_it_did() {
 }
 
 #[test]
-fn a_request_that_went_unanswered_says_what_was_asked_and_what_ended_it_and_keeps_that_as_its_source()
- {
+fn a_request_that_went_unanswered_says_what_was_asked_and_keeps_what_ended_it_as_its_source() {
+    // Its words are its own, and the cause's are its source's alone: a log line that follows the
+    // chain says each once.
     let ended = io::Error::new(io::ErrorKind::ConnectionReset, "connection reset by peer");
     let unanswered =
         ProviderUnansweredError::new("the window of m was asked for".to_owned(), ended);
-    let said = "the window of m was asked for: connection reset by peer";
-    assert_eq!(unanswered.to_string(), said);
+    assert_eq!(unanswered.to_string(), "the window of m was asked for");
 
     let failure = InferenceError::from(unanswered);
-    assert_eq!(failure.to_string(), said);
+    assert_eq!(failure.to_string(), "the window of m was asked for");
     let cause = failure.source().expect("what ended the request is kept");
+    assert_eq!(cause.to_string(), "connection reset by peer");
     assert_eq!(
         cause.downcast_ref::<io::Error>().map(io::Error::kind),
         Some(io::ErrorKind::ConnectionReset)

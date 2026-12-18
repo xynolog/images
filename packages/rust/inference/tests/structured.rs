@@ -1,7 +1,10 @@
 //! Reading a model's reply as the array it was asked for, as Python's drivers
 //! and mock read one (`test_ollama.py`, `test_anthropic_structured.py`,
 //! `test_mock.py`): an array is its elements, and anything else fails in
-//! Protocol's words, carrying why the model stopped.
+//! Protocol's words, carrying why the model stopped, and keeping the parser's
+//! failure as its source where there was one.
+
+use std::error::Error;
 
 use serde_json::json;
 use xynolog::service_texts::{
@@ -13,15 +16,18 @@ use xynolog_inference::structured::read_array;
 #[test]
 fn an_array_is_read_as_its_elements() {
     assert_eq!(
-        read_array(r#"[{"exact":"Paris"}]"#, "end_turn"),
-        Ok(vec![json!({"exact": "Paris"})])
+        read_array(r#"[{"exact":"Paris"}]"#, "end_turn").expect("an array is read"),
+        vec![json!({"exact": "Paris"})]
     );
 }
 
 #[test]
 fn an_empty_array_is_an_answer() {
     // "The model found nothing" is a result, and does not fail.
-    assert_eq!(read_array("[]", "end_turn"), Ok(Vec::new()));
+    assert_eq!(
+        read_array("[]", "end_turn").expect("an empty array is read"),
+        Vec::<serde_json::Value>::new()
+    );
 }
 
 #[test]
@@ -40,6 +46,8 @@ fn json_that_is_not_an_array_could_not_be_read_and_says_what_it_is() {
             "{text}"
         );
         assert_eq!(unread.stop_reason, "end_turn", "{text}");
+        // It parsed: nothing failed beneath it.
+        assert!(unread.source().is_none(), "{text}: {:?}", unread.source());
     }
 }
 
@@ -63,6 +71,13 @@ fn text_that_is_no_json_could_not_be_read() {
             unread.to_string(),
             worker_messages_errors_unreadable(&worker_messages_details_not_json(), "end_turn"),
             "{text}"
+        );
+        assert!(
+            unread
+                .source()
+                .and_then(|cause| cause.downcast_ref::<serde_json::Error>())
+                .is_some(),
+            "{text}: the parser's failure is kept as the source"
         );
     }
 }
