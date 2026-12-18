@@ -5,14 +5,14 @@
 # (pytest). The projects are the directories that hold a pyproject.toml, or
 # those named.
 #
-# They run in the container scripts/python-checks.Dockerfile builds: the
-# oldest Python the pinned SDK wheel supports (shared/python/python-floor.sh),
-# uv from the image the Python images copy it from, and what the projects'
-# images run beside them. Each runs on a copy of the checkout, with the SDK
-# wheel and manifest from the SDK artifact bundle staged where each project's
-# [tool.uv.sources] and tests name them (scripts/stage-sdk-artifacts.sh). Each
-# project's environment is exactly its uv.lock (`--locked`). Every check of
-# every project runs, and the run fails if any did.
+# They run in the container scripts/python-checks-image.sh builds
+# (scripts/python-checks.Dockerfile): the oldest Python the pinned SDK wheel
+# supports, uv from the image the Python images copy it from, and what the
+# projects' images run beside them. Each runs on a copy of the checkout, with
+# the SDK wheel and manifest from the SDK artifact bundle staged where each
+# project's [tool.uv.sources] and tests name them. Each project's environment
+# is exactly its uv.lock (`--locked`). Every check of every project runs, and
+# the run fails if any did.
 #
 # uv's cache outlives the container, under the XDG cache's
 # xynolog-images/python, so a run downloads only what changed since the last
@@ -39,24 +39,10 @@ for project in "${projects[@]}"; do
   }
 done
 
-uv_image="$(scripts/tool-image.sh uv)"
-typst_image="$(scripts/tool-image.sh typst)"
-
-bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" python)"
-# Staged as the Python images stage it: the wheel, and the SDK's manifest
-# beside it, which the projects' census tests read.
-staged=".local/sdk-artifacts/$(SDK_ARTIFACTS="$bundle" bash scripts/stage-sdk-artifacts.sh python)"
-python_floor="$(shared/python/python-floor.sh "$staged")"
+staged="$(scripts/python-checks-image.sh)"
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/python"
 mkdir -p "$cache"
-
-"$RT" build \
-  --build-arg "PYTHON_FLOOR=$python_floor" \
-  --build-arg "UV_IMAGE=$uv_image" \
-  --build-arg "TYPST_IMAGE=$typst_image" \
-  --tag xynolog-images-python-checks \
-  --file scripts/python-checks.Dockerfile scripts
 
 "$RT" run --rm --memory 6g \
   --volume "$ROOT:/source:ro" \

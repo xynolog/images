@@ -177,23 +177,10 @@ remove() {
 trap remove EXIT
 docker network create "$network" >/dev/null
 
-# launcher_memory <role> <driver>: the memory the launcher runs the store in
-# (--memory), from its row of cli's internal/launcher/descriptors.go, where
-# cli's scripts read its image.
-launcher_memory() {
-  local memory
-  memory="$(sed -n "s/^.*role: \"$1\", driver: \"$2\",.* mem: \"\([^\"]*\)\".*\$/\1/p" "$cli_descriptors")"
-  [[ -n "$memory" ]] || {
-    echo "$cli_descriptors has no $1 row with driver \"$2\" and a mem" >&2
-    exit 1
-  }
-  echo "$memory"
-}
-
 needed=" $(for suite in "${suites[@]}"; do stores "$suite"; done | sort -u | paste -sd ' ' -) "
 if [[ "$needed" == *" qdrant "* ]]; then
   qdrant_image="$(sh "$cli_scripts/qdrant-image.sh")"
-  qdrant_memory="$(launcher_memory vectors qdrant)"
+  qdrant_memory="$(scripts/launcher-memory.sh vectors qdrant)"
   echo "Qdrant: $qdrant_image, in $qdrant_memory"
   docker run --detach --name "$qdrant" --network "$network" --memory "$qdrant_memory" \
     --env QDRANT__SERVICE__API_KEY="$key" --env QDRANT__SERVICE__JWT_RBAC=true \
@@ -201,7 +188,7 @@ if [[ "$needed" == *" qdrant "* ]]; then
 fi
 if [[ "$needed" == *" neo4j "* ]]; then
   neo4j_image="$(sh "$cli_scripts/neo4j-image.sh")"
-  neo4j_memory="$(launcher_memory graph neo4j)"
+  neo4j_memory="$(scripts/launcher-memory.sh graph neo4j)"
   # The database the suites keep their graph in, which their Neo4j must
   # already hold: the harness prints it, from Protocol's tables, and every
   # test image holds the same harness.
