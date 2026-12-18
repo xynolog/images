@@ -11,8 +11,8 @@
 //!
 //! Connections are direct: to the one server named, plain (`bolt`) or over
 //! TLS, the server's certificate verified against the roots the platform
-//! trusts (`bolt+s`) or any certificate taken (`bolt+ssc`). There is no
-//! routing among the members of a cluster.
+//! trusts (`bolt+s`). No certificate is taken unverified (there is no
+//! `bolt+ssc`), and there is no routing among the members of a cluster.
 //!
 //! The versions spoken are [`version::Version`]'s: the Bolt 5 versions Neo4j
 //! 5.26 offers. What Bolt and PackStream state is from Neo4j's documentation,

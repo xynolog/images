@@ -12,13 +12,13 @@ configuration: a caller hands it plain values.
 
 | Module | What it holds |
 |---|---|
-| `server` | `Server`: host, port, `Transport` (`bolt`, `bolt+s` or `bolt+ssc`), user, password, database, and the versions to propose |
+| `server` | `Server`: host, port, `Transport` (`bolt` or `bolt+s`), user, password, database, and the versions to propose |
 | `pool` | `Pool`: at most a fixed number of connections to one server, lent to one task at a time |
 | `connection` | `Connection`: a statement on its own (RUN and PULL) and a `Transaction` (BEGIN, statements, COMMIT or ROLLBACK), each answered as an `Answer`: its fields and records |
 | `value` | `Value`: PackStream's values, and the `Node` and `Relationship` Bolt 5 answers |
 | `version` | `Version`: Bolt 5.0, 5.1, 5.2, 5.3, 5.4, 5.6, 5.7 and 5.8, every Bolt 5 version Neo4j 5.26 offers; `Versions`: the range proposed |
 | `error` | `BoltError`, and `Failure`: Neo4j's code and message |
-| `tls` (private) | The TLS connector for each transport, and `bolt+ssc`'s verifier |
+| `tls` (private) | The TLS connector for `bolt+s`, and its handshake |
 
 ## What it does
 
@@ -35,12 +35,6 @@ configuration: a caller hands it plain values.
     certificate authority added after that is trusted only by a pool made
     after it. If the store holds no certificate at all, the pool is not
     made: `BoltError::Tls`.
-  - `Transport::TlsAnyCertificate` is `bolt+ssc`. It takes any certificate
-    the server presents, whoever signed it and whatever name it is for, and
-    still checks that the server holds that certificate's key. The
-    connection is encrypted, but nothing proves the server is the one named:
-    whoever stands between can pose as it and read the password signing in
-    sends.
   - A certificate refused, or any other failed handshake, is
     `BoltError::TlsHandshake`, holding rustls' own error (an unknown issuer
     is `InvalidCertificate(UnknownIssuer)`).
@@ -81,6 +75,11 @@ configuration: a caller hands it plain values.
 
 Each of these is absent or refused. None is pretended.
 
+- **`bolt+ssc`, by design.** No transport takes a certificate it has not
+  verified. Encryption to a server nobody has verified proves nothing about
+  who answers: whoever stands between can pose as Neo4j and read the
+  password LOGON sends. A self-signed or private certificate is trusted
+  through the container's system certificates instead, as above.
 - **Cluster routing**, by design. There is no `neo4j://` or `neo4j+s://`,
   no ROUTE and no routing table. A connection reaches the one server named
   and stays there.
@@ -123,20 +122,19 @@ Each of these is absent or refused. None is pretended.
   than a chunk.
 - `src/connection/tests.rs`: the handshake against a scripted peer: what is
   proposed, and every answer that is no version proposed refused by name.
-- `src/tls/tests.rs`: a refused handshake keeps rustls' error, and
-  `bolt+ssc` takes any certificate with the provider's signature schemes.
+- `src/tls/tests.rs`: a refused handshake keeps rustls' error, and a
+  connection broken in the handshake stays the connection's.
 - `examples/bolt_live.rs`: the live leg. `make test-bolt-live` runs it
   against a Neo4j of the run's own, the image the launcher runs, and CI's
   `bolt-live` job runs that. That Neo4j's Bolt TLS is optional, and its
   certificate is signed by a certificate authority the run makes. The leg
   runs twice:
   - `untrusted`, before that certificate authority is in the system's
-    store: `bolt+s` must refuse the certificate as an unknown issuer, and
-    everything must hold over `bolt+ssc`;
+    store: `bolt+s` must refuse the certificate as an unknown issuer;
   - `trusted`, after `update-ca-certificates` adds it: everything must
-    hold over `bolt`, `bolt+s` and `bolt+ssc`.
+    hold over `bolt` and `bolt+s`.
 
-  Each time it proposes every version, then each alone, and holds every
+  Over each it proposes every version, then each alone, and holds every
   message and marker this crate writes against that Neo4j, including
   answers longer than a TLS record and GOODBYE over TLS. It is what holds
   the byte shapes restated here from Neo4j's documentation. Against a Neo4j

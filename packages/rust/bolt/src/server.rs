@@ -18,7 +18,9 @@ pub struct Server {
     pub versions: Versions,
 }
 
-/// How the connection is carried: `bolt`, `bolt+s` or `bolt+ssc`.
+/// How the connection is carried: `bolt` or `bolt+s`. There is no
+/// `bolt+ssc`: a server's certificate is verified, or the connection is not
+/// made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
     Plain,
@@ -28,11 +30,6 @@ pub enum Transport {
     /// made: a private certificate authority is trusted by adding it to the
     /// container's system certificates.
     Tls,
-    /// `bolt+ssc`: TLS, any certificate the server presents taken. The
-    /// connection is encrypted, but nothing proves the server is the one
-    /// named: whoever stands between can pose as it and read the password
-    /// signing in sends.
-    TlsAnyCertificate,
 }
 
 impl fmt::Debug for Server {

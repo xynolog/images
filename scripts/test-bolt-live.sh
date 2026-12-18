@@ -11,8 +11,8 @@
 #    submodule pins, with a password made for the run (NEO4J_AUTH) and a
 #    default database of the run's own (NEO4J_initial_dbms_default__database),
 #    as the launcher runs one, on a network of the run's own; and with
-#    Bolt's TLS optional, so that one Neo4j answers `bolt`, `bolt+s` and
-#    `bolt+ssc`, its policy's directory on that volume.
+#    Bolt's TLS optional, so that one Neo4j answers `bolt` and `bolt+s`, its
+#    policy's directory on that volume.
 # 3. The example, run in the toolchain's container on that network, once the
 #    Neo4j answers on its HTTP port, as the launcher waits for one: on a copy
 #    of the checkout, against the SDK's crates from the SDK artifact bundle

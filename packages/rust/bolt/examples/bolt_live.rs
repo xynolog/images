@@ -21,12 +21,10 @@
 //! no Neo4j that holds any to keep.
 //!
 //! `untrusted`, before the certificate authority is added to the store:
-//! `bolt+s` refuses the server's certificate, as one no root vouches for,
-//! and over `bolt+ssc`, which takes it, every check below holds.
+//! `bolt+s` refuses the server's certificate, as one no root vouches for.
 //!
-//! `trusted`, once it is added: every check below holds over `bolt`,
-//! `bolt+s` and `bolt+ssc`, proposing every version at once and then each
-//! version alone: the handshake and signing in; a statement on its own, in the
+//! `trusted`, once it is added: every check below holds over `bolt` and
+//! `bolt+s`, proposing every version at once and then each version alone: the handshake and signing in; a statement on its own, in the
 //! database named; a value of every PackStream marker and size form, sent
 //! and answered back, past a chunk's 65,535 bytes both ways; a transaction
 //! committed, and one rolled back that leaves nothing; a failing statement,
@@ -79,7 +77,6 @@ fn scheme(transport: Transport) -> &'static str {
     match transport {
         Transport::Plain => "bolt",
         Transport::Tls => "bolt+s",
-        Transport::TlsAnyCertificate => "bolt+ssc",
     }
 }
 
@@ -666,51 +663,35 @@ async fn run() -> bool {
             Box::pin(many_tasks_share_a_few_connections(live, versions))
         }),
     ];
+    if let Stage::Untrusted = stage {
+        let named = "bolt+s: a certificate no root vouches for is refused".to_owned();
+        let check = a_certificate_no_root_vouches_for_is_refused(Arc::new(live));
+        return held(named, Box::pin(check)).await.is_none();
+    }
     let mut failed = BTreeSet::new();
-    let transports: &[Transport] = match stage {
-        Stage::Untrusted => {
-            failed.extend(
-                held(
-                    "bolt+s: a certificate no root vouches for is refused".to_owned(),
-                    Box::pin(a_certificate_no_root_vouches_for_is_refused(Arc::new(
-                        live.clone(),
-                    ))),
-                )
-                .await,
-            );
-            &[Transport::TlsAnyCertificate]
-        }
-        Stage::Trusted => &[
-            Transport::Plain,
-            Transport::Tls,
-            Transport::TlsAnyCertificate,
-        ],
-    };
     let wiping = live.pool(Versions::ALL, 1);
-    for transport in transports {
-        let over = Arc::new(live.over(*transport));
+    for transport in [Transport::Plain, Transport::Tls] {
+        let over = Arc::new(live.over(transport));
         let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
         for versions in proposals {
             for (name, check) in checks {
                 wipe(&wiping).await;
-                let named = format!("{}, {versions}: {name}", scheme(*transport));
+                let named = format!("{}, {versions}: {name}", scheme(transport));
                 failed.extend(held(named, check(Arc::clone(&over), versions)).await);
             }
         }
     }
     wipe(&wiping).await;
     wiping.close().await.expect("GOODBYE");
-    if let Stage::Trusted = stage {
-        // Once, last, so that Neo4j's lock on repeated failures can't touch
-        // the checks before it.
-        failed.extend(
-            held(
-                "bolt: a password refused is answered with its code".to_owned(),
-                Box::pin(a_password_refused_is_answered_with_its_code(Arc::new(live))),
-            )
-            .await,
-        );
-    }
+    // Once, last, so that Neo4j's lock on repeated failures can't touch the
+    // checks before it.
+    failed.extend(
+        held(
+            "bolt: a password refused is answered with its code".to_owned(),
+            Box::pin(a_password_refused_is_answered_with_its_code(Arc::new(live))),
+        )
+        .await,
+    );
     failed.is_empty()
 }
 
