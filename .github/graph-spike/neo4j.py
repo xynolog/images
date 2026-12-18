@@ -28,15 +28,15 @@ with open(password_file) as kept:
     password = kept.read().strip()
 LOGIN = "Basic " + base64.b64encode(f"neo4j:{password}".encode()).decode()
 QUERY = f"{base}/db/{database}/query/v2"
-PLAIN = {"Authorization": LOGIN, "Accept": "application/json"}
+PLAIN = {"Accept": "application/json"}
 
 
-def cypher(label: str, statement: str, parameters: dict | None = None, *, url: str = QUERY, headers: dict | None = None, extra: dict | None = None, quiet: bool = False) -> Answer:
+def cypher(label: str, statement: str, parameters: dict | None = None, *, url: str = QUERY, headers: dict | None = None, extra: dict | None = None, quiet: bool = False, login: str | None = LOGIN) -> Answer:
     body: dict = {"statement": statement}
     if parameters is not None:
         body["parameters"] = parameters
     body.update(extra or {})
-    return ask(label, "POST", url, body, PLAIN if headers is None else headers, quiet=quiet)
+    return ask(label, "POST", url, body, PLAIN if headers is None else headers, quiet=quiet, login=login)
 
 
 def rows(answer: Answer) -> list[dict]:
@@ -57,7 +57,7 @@ class Transaction:
             body["statement"] = statement
         if parameters is not None:
             body["parameters"] = parameters
-        self.begun = ask(f"{label}: begin, POST …/tx", "POST", f"{QUERY}/tx", body, PLAIN)
+        self.begun = ask(f"{label}: begin, POST …/tx", "POST", f"{QUERY}/tx", body, PLAIN, login=LOGIN)
         document = self.begun.json()
         transaction = document.get("transaction") if isinstance(document, dict) else None
         self.id = transaction.get("id") if isinstance(transaction, dict) else None
@@ -77,13 +77,13 @@ class Transaction:
         if self.id is None:
             print(f"SKIPPED {self.label}: commit: no transaction id was answered")
             return Answer(None)
-        return ask(f"{self.label}: commit, POST …/tx/<id>/commit", "POST", f"{QUERY}/tx/{self.id}/commit", body if body is not None else {}, self.headers)
+        return ask(f"{self.label}: commit, POST …/tx/<id>/commit", "POST", f"{QUERY}/tx/{self.id}/commit", body if body is not None else {}, self.headers, login=LOGIN)
 
     def rollback(self) -> Answer:
         if self.id is None:
             print(f"SKIPPED {self.label}: rollback: no transaction id was answered")
             return Answer(None)
-        return ask(f"{self.label}: rollback, DELETE …/tx/<id>", "DELETE", f"{QUERY}/tx/{self.id}", None, self.headers)
+        return ask(f"{self.label}: rollback, DELETE …/tx/<id>", "DELETE", f"{QUERY}/tx/{self.id}", None, self.headers, login=LOGIN)
 
 
 def count(label: str, statement: str, parameters: dict | None = None) -> object:
@@ -219,7 +219,7 @@ def one_statement() -> None:
         cypher(
             f"the same shapes, typed: Accept {accept}",
             "MATCH p = (n:Spike {name: 'n'})-[r:LINKS]->(m) RETURN n, r, p, [1, 'two', 3.5] AS list, {k: 'v', n: 1} AS map, 1 AS int, 1.5 AS float, null AS nothing",
-            headers={"Authorization": LOGIN, "Accept": accept},
+            headers={"Accept": accept},
         )
     cypher("a write's counters: includeCounters", "MATCH (n:Spike) DETACH DELETE n", extra={"includeCounters": True})
     cypher("no rows", "MATCH (n:Nothing) RETURN n")
@@ -239,11 +239,11 @@ def failures() -> None:
     result("failure: missing parameter", str(answer.status), answer.json())
     answer = cypher("failure: a database that does not exist", "RETURN 1", url=f"{base}/db/no-such-database/query/v2")
     result("failure: no such database", str(answer.status), answer.json())
-    answer = cypher("failure: a wrong password", "RETURN 1", headers={"Authorization": "Basic " + base64.b64encode(b"neo4j:wrong").decode(), "Accept": "application/json"})
+    answer = cypher("failure: a wrong password", "RETURN 1", login="Basic " + base64.b64encode(b"neo4j:wrong").decode())
     result("failure: wrong password", str(answer.status), answer.body.decode("utf-8", "replace"))
-    answer = cypher("failure: no Authorization header", "RETURN 1", headers={"Accept": "application/json"})
+    answer = cypher("failure: no Authorization header", "RETURN 1", login=None)
     result("failure: no login", str(answer.status), answer.body.decode("utf-8", "replace"))
-    answer = ask("failure: a body with no statement", "POST", QUERY, {}, PLAIN)
+    answer = ask("failure: a body with no statement", "POST", QUERY, {}, PLAIN, login=LOGIN)
     result("failure: no statement", str(answer.status), answer.body.decode("utf-8", "replace"))
     cypher("clean up", "MATCH (n:Resource {id: 'spike-duplicate'}) DELETE n")
 

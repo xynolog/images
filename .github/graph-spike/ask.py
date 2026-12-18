@@ -3,7 +3,9 @@
 Every request is printed with `>>>` and every answer with `<<<`, under a line
 `===== <label>` that names the probe. No answer stops a run: a refusal is
 printed like any other answer, and a connection that gives no HTTP answer
-is printed as that. The Authorization header is printed redacted.
+is printed as that. A login is handed apart from the headers that are
+printed, and is put on the request after they are: it is printed only as
+`Authorization: <redacted>`.
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ def _print_body(raw: bytes) -> None:
     print(text)
 
 
-def ask(label: str, method: str, url: str, body: object = None, headers: dict[str, str] | None = None, quiet: bool = False) -> Answer:
+def ask(label: str, method: str, url: str, body: object = None, headers: dict[str, str] | None = None, quiet: bool = False, login: str | None = None) -> Answer:
     sent = dict(headers or {})
     data = None
     if body is not None:
@@ -51,11 +53,15 @@ def ask(label: str, method: str, url: str, body: object = None, headers: dict[st
     if not quiet:
         print(f"\n===== {label}")
         print(f">>> {method} {url}")
+        if login is not None:
+            print(">>> Authorization: <redacted>")
         for name, value in sent.items():
-            print(f">>> {name}: {'<redacted>' if name.lower() == 'authorization' else value}")
+            print(f">>> {name}: {value}")
         if data is not None:
             print(f">>> {data.decode()}")
     request = urllib.request.Request(url, data=data, method=method, headers=sent)
+    if login is not None:
+        request.add_header("Authorization", login)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             status, reason, answered, raw = response.status, response.reason, response.headers, response.read()
