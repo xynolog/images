@@ -32,8 +32,10 @@
 //! that leaves nothing; a failing statement, on RUN and on PULL, answered
 //! with Neo4j's code, and the same connection ready after the RESET; a
 //! failure in a transaction, which ends it and leaves nothing; a node and a
-//! relationship answered; a structure not read (a path) refused by its
-//! signature, and that connection not lent again; a
+//! relationship answered; a path walked against its relationship's
+//! direction, a path of no relationship, and a longer path through a node
+//! twice, whose nodes and relationships are those Neo4j answers for
+//! `nodes(p)` and `relationships(p)`; a
 //! transaction dropped open, whose connection is not lent again and whose
 //! writes don't stay; a database that is not there; many tasks at once
 //! through a pool of a few connections; and GOODBYE, answered by the server
@@ -53,8 +55,8 @@ use xynolog_bolt::error::BoltError;
 use xynolog_bolt::pool::Pool;
 use xynolog_bolt::server::{Server, Transport};
 use xynolog_bolt::value::{
-    Date, DateTime, DateTimeZoneId, Duration, LocalDateTime, LocalTime, Point2D, Point3D, Time,
-    Value,
+    Date, DateTime, DateTimeZoneId, Duration, LocalDateTime, LocalTime, Path, Point2D, Point3D,
+    Step, Time, Value,
 };
 use xynolog_bolt::version::{Version, Versions};
 
@@ -764,30 +766,129 @@ async fn a_node_and_a_relationship_are_answered(live: Arc<Live>, versions: Versi
     assert_eq!(one(&answer), &Value::Relationship(r.clone()));
 }
 
-/// A path is a structure this client does not read: refused by its
-/// signature, `P`, and the connection, with the answer's rest unread, is
-/// not lent again.
-async fn a_structure_not_read_is_refused_by_its_signature(live: Arc<Live>, versions: Versions) {
+/// The answer's one record.
+fn record(answer: &Answer) -> &[Value] {
+    assert_eq!(answer.records.len(), 1, "{answer:?}");
+    &answer.records[0]
+}
+
+/// A path walked against its one relationship's direction starts at that
+/// relationship's end, and its step holds the relationship as Neo4j answers
+/// it on its own: from its start, which the path reaches, to its end.
+async fn a_path_walked_against_its_relationship_keeps_its_direction(
+    live: Arc<Live>,
+    versions: Versions,
+) {
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
-    let id = connection.id().to_owned();
-    let refused = connection
+    let answer = connection
         .run(
-            "CREATE p = (:BoltLive)-[:BOLT_LIVE]->(:BoltLive) RETURN p",
+            "CREATE (a:BoltLive {name: 'a'})-[r:BOLT_LIVE {weight: 2}]->(b:BoltLive {name: 'b'}) RETURN a, r, b",
             &none(),
         )
-        .await;
-    assert!(
-        matches!(refused, Err(BoltError::UnsupportedStructure(0x50))),
-        "{refused:?}"
+        .await
+        .expect("a node, a relationship and a node");
+    let [Value::Node(a), Value::Relationship(r), Value::Node(b)] = record(&answer) else {
+        panic!("{answer:?}");
+    };
+    let answer = connection
+        .run(
+            "MATCH p = (:BoltLive {name: 'b'})<-[:BOLT_LIVE]-(:BoltLive {name: 'a'}) RETURN p",
+            &none(),
+        )
+        .await
+        .expect("a path");
+    assert_eq!(
+        one(&answer),
+        &Value::Path(Path {
+            start: b.clone(),
+            steps: vec![Step {
+                relationship: r.clone(),
+                node: a.clone(),
+            }],
+        })
     );
-    assert!(matches!(
-        connection.run("RETURN 1", &none()).await,
-        Err(BoltError::Broken)
-    ));
-    drop(connection);
-    let connection = pool.get().await.expect("another connection");
-    assert_ne!(connection.id(), id);
+}
+
+/// A path of no relationship is the node it starts at.
+async fn a_path_of_no_relationship_is_its_start(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run("CREATE (a:BoltLive {name: 'alone'}) RETURN a", &none())
+        .await
+        .expect("a node");
+    let Value::Node(a) = one(&answer) else {
+        panic!("{answer:?}");
+    };
+    let answer = connection
+        .run("MATCH p = (:BoltLive {name: 'alone'}) RETURN p", &none())
+        .await
+        .expect("a path");
+    assert_eq!(
+        one(&answer),
+        &Value::Path(Path {
+            start: a.clone(),
+            steps: vec![],
+        })
+    );
+}
+
+/// `a -> b <- c -> a -> d`: a path through `a` twice, against one
+/// relationship's direction. Its nodes and its relationships, rebuilt from
+/// the path's indices, are those Neo4j answers for `nodes(p)` and
+/// `relationships(p)` in the same record.
+async fn a_longer_path_holds_the_relationships_neo4j_answers(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    connection
+        .run(
+            "CREATE (a:BoltLive {name: 'a'}), (b:BoltLive {name: 'b'}), (c:BoltLive {name: 'c'}), (d:BoltLive {name: 'd'}), \
+             (a)-[:BOLT_LIVE {step: 1}]->(b), (c)-[:BOLT_LIVE {step: 2}]->(b), \
+             (c)-[:BOLT_LIVE {step: 3}]->(a), (a)-[:BOLT_LIVE {step: 4}]->(d)",
+            &none(),
+        )
+        .await
+        .expect("four nodes and four relationships");
+    let answer = connection
+        .run(
+            "MATCH p = (a:BoltLive {name: 'a'})-[:BOLT_LIVE]->(:BoltLive {name: 'b'})<-[:BOLT_LIVE]-(:BoltLive {name: 'c'})-[:BOLT_LIVE]->(a)-[:BOLT_LIVE]->(:BoltLive {name: 'd'}) \
+             RETURN p, nodes(p) AS nodes, relationships(p) AS relationships",
+            &none(),
+        )
+        .await
+        .expect("a path, its nodes and its relationships");
+    let [
+        Value::Path(path),
+        Value::List(nodes),
+        Value::List(relationships),
+    ] = record(&answer)
+    else {
+        panic!("{answer:?}");
+    };
+    let walked: Vec<Value> = std::iter::once(&path.start)
+        .chain(path.steps.iter().map(|step| &step.node))
+        .map(|node| Value::Node(node.clone()))
+        .collect();
+    assert_eq!(&walked, nodes);
+    let walked: Vec<Value> = path
+        .steps
+        .iter()
+        .map(|step| Value::Relationship(step.relationship.clone()))
+        .collect();
+    assert_eq!(&walked, relationships);
+    // The path is the one meant: through `a` twice, and against `c -> b`.
+    let names: Vec<&Value> = std::iter::once(&path.start)
+        .chain(path.steps.iter().map(|step| &step.node))
+        .map(|node| &node.properties["name"])
+        .collect();
+    assert_eq!(
+        names,
+        [&text("a"), &text("b"), &text("c"), &text("a"), &text("d")]
+    );
+    let against = &path.steps[1];
+    assert_eq!(against.relationship.start_node_id, against.node.id);
+    assert_eq!(against.relationship.properties["step"], Value::Integer(2));
 }
 
 /// A transaction dropped open leaves its connection unlent: closed, so the
@@ -941,7 +1042,7 @@ async fn run() -> bool {
         database: database.clone(),
         transport: Transport::Plain,
     };
-    let checks: [(&str, Check); 14] = [
+    let checks: [(&str, Check); 16] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
         }),
@@ -993,9 +1094,21 @@ async fn run() -> bool {
             |live, versions| Box::pin(a_node_and_a_relationship_are_answered(live, versions)),
         ),
         (
-            "a structure not read is refused by its signature",
+            "a path walked against its relationship keeps its direction",
             |live, versions| {
-                Box::pin(a_structure_not_read_is_refused_by_its_signature(
+                Box::pin(a_path_walked_against_its_relationship_keeps_its_direction(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "a path of no relationship is its start",
+            |live, versions| Box::pin(a_path_of_no_relationship_is_its_start(live, versions)),
+        ),
+        (
+            "a longer path holds the relationships Neo4j answers",
+            |live, versions| {
+                Box::pin(a_longer_path_holds_the_relationships_neo4j_answers(
                     live, versions,
                 ))
             },
