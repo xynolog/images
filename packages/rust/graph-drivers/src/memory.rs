@@ -12,20 +12,19 @@
 //!
 //! A link is the body's own: a link to a resource the graph does not hold is
 //! kept, answered by what links to that resource, and followed once that
-//! resource is stored. A listing is `xynolog_graph::listing`'s.
+//! resource is stored. A listing, the order annotations are answered in and
+//! the count of entity types are `xynolog_graph::listing`'s.
 
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Map, Value};
 use xynolog::annotations::{body_source, target_source};
-use xynolog::resources::resource_entity_types;
 use xynolog::types::{Annotation, AnnotationId, Motivation, ResourceDescriptor, ResourceId};
 use xynolog_graph::codec::{
     decode_resource, encode_resource, intended_graph_annotation, updated_annotation,
 };
-use xynolog_graph::listing::query_resources;
+use xynolog_graph::listing::{entity_type_counts, newest_first, query_resources};
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
     ResourceListing, ResourceQuery,
@@ -60,18 +59,6 @@ impl Held {
         }
         links
     }
-}
-
-/// Annotations in the one order a store answers them: newest first, and by
-/// id where two were made at one moment.
-fn newest_first(mut annotations: Vec<Annotation>) -> Vec<Annotation> {
-    annotations.sort_by(|one, other| {
-        other
-            .created
-            .cmp(&one.created)
-            .then_with(|| one.id.as_str().cmp(other.id.as_str()))
-    });
-    annotations
 }
 
 /// A graph in the process's memory: its resources and its annotations, each
@@ -165,23 +152,7 @@ impl GraphReader for MemoryGraphDatabase {
     }
 
     async fn get_entity_type_stats(&self) -> Result<Vec<EntityTypeCount>, GraphError> {
-        let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
-        let held = self.held();
-        for resource in held.resources.values() {
-            for entity_type in resource_entity_types(resource) {
-                *counts.entry(entity_type).or_default() += 1;
-            }
-        }
-        let mut counted: Vec<EntityTypeCount> = counts
-            .into_iter()
-            .map(|(entity_type, count)| EntityTypeCount {
-                entity_type: entity_type.to_owned(),
-                count,
-            })
-            .collect();
-        // The most first; a stable sort keeps the names in order where two have as many.
-        counted.sort_by_key(|counted| Reverse(counted.count));
-        Ok(counted)
+        Ok(entity_type_counts(self.held().resources.values()))
     }
 }
 
