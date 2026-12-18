@@ -9,6 +9,8 @@ the provider's own count (`xynolog_inference._tokens`).
 import math
 from typing import Final
 
+from xynolog import service_texts
+
 # About four code points to a token, rounded up. The Python worker cuts a text
 # by the same rule, stated in its own
 # code and held by protocol/specs/src/text/chunk-cases.json. This one is held by the
@@ -30,6 +32,8 @@ def estimate_that_fits(prompt: str, max_tokens: int, *, model: str, context_toke
     prompt_tokens = math.ceil(len(prompt) / _CODE_POINTS_PER_TOKEN)
     if prompt_tokens + max_tokens > context_tokens:
         raise ValueError(
-            f"Prompt (~{prompt_tokens} tokens) + output budget ({max_tokens}) exceed the '{model}' context window ({context_tokens} tokens)"
+            service_texts.worker_messages_errors_over_window(
+                prompt_tokens=str(prompt_tokens), max_tokens=str(max_tokens), model=model, context_tokens=str(context_tokens)
+            )
         )
     return prompt_tokens

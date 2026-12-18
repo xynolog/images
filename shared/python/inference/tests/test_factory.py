@@ -9,6 +9,8 @@ import pytest
 from aio import run
 from provider import Anthropic, Ollama
 from refusals.a_provider_the_vocabulary_lacks import an_unknown_provider
+from xynolog import service_texts
+from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.types import InferenceProvider
 
 from xynolog_inference.anthropic import AnthropicInferenceClient
@@ -33,8 +35,8 @@ LISTED: Final = {
 }
 """A model the catalogue has, for each provider whose facts are read from it."""
 
-KEYED: Final = {"anthropic": "Anthropic", "google": "Google", "openai": "OpenAI", "together": "Together"}
-"""Each provider that takes a key, with what a refusal calls it."""
+ALWAYS_KEYED: Final = sorted(name for name, provider in INFERENCE_PROVIDER_KEYS.providers.items() if provider.key == "always")
+"""Each provider that always takes a key, as Protocol's `inference/provider-keys` says."""
 
 
 def test_an_anthropic_client_is_made_for_the_model_at_the_address_with_the_key() -> None:
@@ -66,11 +68,21 @@ def test_an_ollama_client_is_made_for_the_model_at_the_address_and_takes_no_key(
 
 
 @pytest.mark.parametrize("api_key", [None, "", "   "], ids=["none", "empty", "white space"])
-@pytest.mark.parametrize("provider", sorted(KEYED))
-def test_a_provider_that_takes_a_key_is_refused_without_one_by_its_name(provider: InferenceProvider, api_key: str | None) -> None:
+@pytest.mark.parametrize("provider", ALWAYS_KEYED)
+def test_a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is_called(
+    provider: InferenceProvider, api_key: str | None
+) -> None:
     model = LISTED.get(provider, "claude-haiku-4-5-20251001")
-    with pytest.raises(KeyRequired, match=f"^api_key is required for the {KEYED[provider]} inference client$"):
+    with pytest.raises(KeyRequired) as keyless:
         create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key=api_key, catalogue=CATALOGUE)
+    called = INFERENCE_PROVIDER_KEYS.providers[provider].called
+    assert str(keyless.value) == service_texts.worker_messages_factory_key_required(called=called)
+
+
+@pytest.mark.parametrize("provider", sorted(set(INFERENCE_PROVIDER_KEYS.providers) - set(ALWAYS_KEYED)))
+def test_a_provider_that_does_not_always_take_a_key_is_made_without_one(provider: InferenceProvider) -> None:
+    made = create_inference_client(provider=provider, model="m", base_url="http://127.0.0.1:1", api_key=None, catalogue=None)
+    assert made.provider == provider
 
 
 @pytest.mark.parametrize(
@@ -90,11 +102,16 @@ def test_a_provider_whose_api_is_silent_is_refused_with_no_catalogue_with_one_th
 ) -> None:
     with pytest.raises(CatalogueRequired, match=f"^a model catalogue is required for the provider {provider}, "):
         create_inference_client(provider=provider, model=LISTED[provider], base_url="http://127.0.0.1:1", api_key="k", catalogue=None)
-    with pytest.raises(CatalogueRequired, match=f"states nothing of the model no-such-model of the provider {provider}$"):
+    with pytest.raises(CatalogueRequired) as lacking:
         create_inference_client(provider=provider, model="no-such-model", base_url="http://127.0.0.1:1", api_key="k", catalogue=CATALOGUE)
+    assert str(lacking.value) == service_texts.worker_messages_factory_catalogue_lacks_model(
+        generated_at=_HELD.generated_at, model="no-such-model", provider=provider
+    )
     missing = tmp_path / "no-catalogue.json"
-    with pytest.raises(CatalogueRequired, match=r"^the model catalogue cannot be read: .*no-catalogue\.json"):
+    with pytest.raises(CatalogueRequired) as unread:
         create_inference_client(provider=provider, model=LISTED[provider], base_url="http://127.0.0.1:1", api_key="k", catalogue=missing)
+    assert str(unread.value).startswith(service_texts.worker_messages_factory_catalogue_unreadable(why=""))
+    assert "no-catalogue.json" in str(unread.value)
 
 
 @pytest.mark.parametrize("provider", ["anthropic", "llamacpp", "ollama", "vllm"])
