@@ -218,7 +218,7 @@ async fn serve(started: Started) -> Result<(), String> {
     // The agent keeps its own account's token; the Archivist's clients share another of the same account.
     let agent = AgentToken::sign_in(
         &document.gateway_url,
-        account(&started, &http, &timing),
+        Arc::new(account(&started, &http, &timing)),
         http.clone(),
         &timing,
         None,

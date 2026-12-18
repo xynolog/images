@@ -27,9 +27,8 @@ for:
 | Store | Install | What the extra brings | Run against a server |
 | --- | --- | --- | --- |
 | `memory` | `xynolog-graph` | Nothing: the graph is in the process | It needs none |
-| `neo4j` | `xynolog-graph[neo4j]` | Neo4j's `neo4j` client | Yes: every case of the store contract |
+| `neo4j` | `xynolog-graph[neo4j]` | Neo4j's `neo4j` client | Yes: every case of the graph store table |
 | `janusgraph` | `xynolog-graph[janusgraph]` | Apache TinkerPop's `gremlinpython` | **Never** |
-| `neptune` | `xynolog-graph[neptune]` | Apache TinkerPop's `gremlinpython` | **Never, nor on AWS** |
 
 An image built for one database installs that store's extra alone. One that
 may be configured for any database installs every extra. Asked for a store
@@ -37,10 +36,10 @@ or a reader whose client is not installed, `create_graph_database` and
 `create_graph_reader` raise a `ModuleNotFoundError` that names the extra to
 install.
 
-**The two Gremlin stores are kept as a reminder of other kinds of graph
-database, and nothing is known of them against a server.** Each is tested
-against a fake client alone. Each module's first lines say
-what it is known to get wrong.
+**The JanusGraph store is kept as a reminder of other kinds of graph
+database, and nothing is known of it against a server.** It is tested
+against a fake client alone. Its module's first lines say what it is known
+to get wrong.
 
 ## A first use
 
@@ -48,7 +47,9 @@ A store is made from what a service's configuration document states of its
 graph database (`GraphConfig`), and reaches the database when it is
 connected. A password is never in the document: the document names the
 environment variable that holds it, and whoever reads the environment hands
-the password over.
+the password over. Neo4j's store and reader speak Bolt, at a `bolt://` or
+`bolt+s://` uri, and refuse one at the server's Query API (`http://` or
+`https://`) when they are made, naming it.
 
 ```python
 from xynolog.types import GraphConfig, ResourceDescriptor
@@ -89,7 +90,6 @@ What `create_graph_reader` answers for each kind of database:
 | --- | --- | --- |
 | `neo4j` | `Neo4jGraphReader` | Asks the database for an answer. No schema statement is run |
 | `janusgraph` | The store, handed over as a reader | Asks the server one traversal that reads |
-| `neptune` | The store, handed over as a reader | Asks the server one traversal that reads |
 | `memory` | The store, handed over as a reader | Nothing: it is a graph of its own, which holds nothing |
 
 ## What is where
@@ -115,8 +115,8 @@ exports nothing.
 - `xynolog_graph.neo4j`: `Neo4jGraphDatabase`, which makes its constraints
   and its indexes when it connects, and `Neo4jGraphReader`, which makes
   nothing.
-- `xynolog_graph.memory`, `xynolog_graph.janusgraph`,
-  `xynolog_graph.neptune`: one store each, and so a reader too.
+- `xynolog_graph.memory`, `xynolog_graph.janusgraph`: one store each, and
+  so a reader too.
 
 ## What the graph holds
 
@@ -127,6 +127,10 @@ required and what is refused are stated once, in
 [`protocol/specs/src/graph/codec-cases.json`][codec-cases], and every implementation
 of the codecs runs that table. A store keeps its own dialect and decides
 nothing about the shape.
+
+What every store answers after a history of writes is stated once too, in
+[`protocol/specs/src/graph/store-cases.json`][store-cases]: the store in
+memory and the neo4j store against a real neo4j run every case of it.
 
 A store is given what the record says and reads no clock of its own. Every
 date in the graph is one an event carried.
@@ -148,3 +152,4 @@ them again.
 [xynolog]: https://github.com/xynolog/images
 [sdk-python]: https://github.com/xynolog/sdk/tree/main/python
 [codec-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/graph/codec_cases.ml
+[store-cases]: https://github.com/xynolog/protocol/blob/main/definitions/tables/graph/store_cases.ml
