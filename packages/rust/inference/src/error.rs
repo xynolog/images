@@ -25,20 +25,40 @@ use xynolog::service_texts::worker_messages_errors_unreadable;
 /// get an answer. An empty reply is one of these too: a model that reasons
 /// out of sight can spend the whole budget before the first character of its
 /// answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Where reading it failed beneath (a parser's failure), that is its source.
+#[derive(Debug, Clone)]
 pub struct StructuredReadError {
     message: String,
     pub stop_reason: String,
+    // Shared, not boxed: a failure here is Clone.
+    cause: Option<Arc<dyn std::error::Error + Send + Sync>>,
 }
 
 impl StructuredReadError {
-    /// The failure of a reply that could not be read: `detail` says why, in
-    /// one of Protocol's `details` where one says it, and `stop_reason` is
+    /// The failure of a reply that could not be read, where nothing failed
+    /// beneath it (JSON that is no array, an empty reply): `detail` says why,
+    /// in one of Protocol's `details` where one says it, and `stop_reason` is
     /// why the model stopped.
     pub fn new(detail: &str, stop_reason: &str) -> StructuredReadError {
         StructuredReadError {
             message: worker_messages_errors_unreadable(detail, stop_reason),
             stop_reason: stop_reason.to_owned(),
+            cause: None,
+        }
+    }
+
+    /// The failure of a reply that could not be read because `cause` failed
+    /// reading it, kept as its source.
+    pub fn caused_by(
+        detail: &str,
+        stop_reason: &str,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> StructuredReadError {
+        StructuredReadError {
+            message: worker_messages_errors_unreadable(detail, stop_reason),
+            stop_reason: stop_reason.to_owned(),
+            cause: Some(Arc::new(cause)),
         }
     }
 }
@@ -49,7 +69,13 @@ impl fmt::Display for StructuredReadError {
     }
 }
 
-impl std::error::Error for StructuredReadError {}
+impl std::error::Error for StructuredReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause
+            .as_deref()
+            .map(|cause| cause as &(dyn std::error::Error + 'static))
+    }
+}
 
 /// A structured generation asked of a model not known to hold a reply to a
 /// schema, refused before any generation is asked for.
@@ -145,8 +171,9 @@ impl std::error::Error for ProviderWithheldError {}
 /// that ran out of time.
 ///
 /// The request is a generation, or a discovery. The message is the driver's
-/// own, and says what was asked; `cause` is what ended it, kept as the
-/// failure's source, and its words follow the message's.
+/// own, and says what was asked; `cause` is what ended it, and is the
+/// failure's source alone, so that a log line that follows the source chain
+/// says each once.
 #[derive(Debug, Clone)]
 pub struct ProviderUnansweredError {
     message: String,
@@ -168,7 +195,7 @@ impl ProviderUnansweredError {
 
 impl fmt::Display for ProviderUnansweredError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.message, self.cause)
+        f.write_str(&self.message)
     }
 }
 
