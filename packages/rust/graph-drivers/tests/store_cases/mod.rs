@@ -42,6 +42,23 @@ fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
 }
 
+/// The change a row of the table states: whether the resource is archived,
+/// its entity types, or both. A row that states neither fails, since
+/// `ResourceChange` cannot state that change.
+fn change(archived: Option<bool>, entity_types: Option<&Vec<String>>, why: &str) -> ResourceChange {
+    match (archived, entity_types) {
+        (Some(archived), None) => ResourceChange::Archived(archived),
+        (None, Some(entity_types)) => ResourceChange::EntityTypes(entity_types.clone()),
+        (Some(archived), Some(entity_types)) => ResourceChange::ArchivedAndEntityTypes {
+            archived,
+            entity_types: entity_types.clone(),
+        },
+        (None, None) => panic!(
+            "{why}: the table changes a resource stating neither whether it is archived nor its entity types, a change `ResourceChange` cannot state"
+        ),
+    }
+}
+
 /// Hold `store`, and each of `readers` of the graph it writes, to every
 /// case of the table. Each is connected already. The graph is cleared before
 /// each case and after the last.
@@ -201,10 +218,7 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
             refused: refusal,
         }) => {
             let id = resource_id(id);
-            let change = ResourceChange {
-                archived: *archived,
-                entity_types: entity_types.clone(),
-            };
+            let change = change(*archived, entity_types.as_ref(), why);
             let answered = store.update_resource(&id, &change).await;
             match refusal {
                 Some(word) => refused(answered, word, why),
