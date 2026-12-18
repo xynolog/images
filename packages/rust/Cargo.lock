@@ -3670,8 +3670,10 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tokio",
  "xynolog",
  "xynolog-graph",
+ "xynolog-graph-drivers",
 ]
 
 [[package]]

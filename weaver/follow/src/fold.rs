@@ -165,7 +165,10 @@ impl Tagged {
         };
         Become::Written(Write::ChangeResource(
             resource.id.clone(),
-            ResourceChange::EntityTypes(kept),
+            ResourceChange {
+                archived: None,
+                entity_types: Some(kept),
+            },
         ))
     }
 }
@@ -208,11 +211,17 @@ pub fn fold(event: &StoredEventResponse) -> Result<Fold, Unfolded> {
         }
         Folded::Archived => written(Write::ChangeResource(
             resource_of(event)?,
-            ResourceChange::Archived(true),
+            ResourceChange {
+                archived: Some(true),
+                entity_types: None,
+            },
         )),
         Folded::Unarchived => written(Write::ChangeResource(
             resource_of(event)?,
-            ResourceChange::Archived(false),
+            ResourceChange {
+                archived: Some(false),
+                entity_types: None,
+            },
         )),
         Folded::Added => {
             let annotation = own::<MarkAdded>(event)?.annotation;

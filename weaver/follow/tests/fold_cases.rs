@@ -5,20 +5,19 @@
 //! each event is stated once and not once for each language.
 //!
 //! A case's history is folded here event by event, in the order it is
-//! delivered, into a graph of the tests' own (`rig`): what the fold asks to
-//! see is read from it, and what the fold answers is written to it. Of what
-//! the table states of the follower around the fold, this holds what the fold
-//! decides: `refused`, the events it refuses; and `applied`, which is each
-//! resource's last event where no event stops its log, as one the fold
-//! cannot read or whose write the graph refuses would. The cursor and the
-//! signal on `weave:applied` are the follower's, and its tests'.
+//! delivered, into the graph in memory of `xynolog-graph-drivers`, the store
+//! Protocol's store table holds: what the fold asks to see is read from it,
+//! and what the fold answers is written to it. Of what the table states of
+//! the follower around the fold, this holds what the fold decides:
+//! `refused`, the events it refuses; and `applied`, which is each resource's
+//! last event where no event stops its log, as one the fold cannot read or
+//! whose write the graph refuses would. The cursor and the signal on
+//! `weave:applied` are the follower's, and its tests'.
 //!
 //! Every event of the table is first shown to be one the bus could carry: a
 //! stored event, with the payload the bus registry names for its type. A
 //! fixture that is no recorded event shows nothing of what the fold does with
 //! one.
-
-mod rig;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,9 +33,9 @@ use xynolog::protocol_data::{
 };
 use xynolog::read_as;
 use xynolog::types::{Annotation, ResourceDescriptor, StoredEventResponse};
-use xynolog_weaver_follow::fold::{Become, Fold, Unfolded, fold};
-
-use rig::Graph;
+use xynolog_graph::store::{GraphDatabase, GraphError, GraphReader, ResourceQuery};
+use xynolog_graph_drivers::memory::MemoryGraphDatabase;
+use xynolog_weaver_follow::fold::{Become, Fold, Unfolded, Write, fold};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
@@ -100,28 +99,76 @@ fn ordered(resources: &[Value], annotations: &[Value]) -> Value {
     json!({"resources": resources, "annotations": annotations})
 }
 
-/// What folding a history leaves, as the table states a case's outcome: the
-/// graph, how many of its events were refused, and how far each resource's
-/// log was taken. An event that stops its resource's log stops the case.
-fn folded(history: &[Value]) -> Result<Value, String> {
-    let mut graph = Graph::default();
+/// Write what the fold answers, in the store's own terms.
+async fn write(graph: &MemoryGraphDatabase, write: Write) -> Result<(), GraphError> {
+    match write {
+        Write::StoreResource(resource) => graph.create_resource(&resource).await.map(drop),
+        Write::ChangeResource(resource_id, change) => {
+            graph.update_resource(&resource_id, &change).await.map(drop)
+        }
+        Write::StoreAnnotation(annotation) => graph.create_annotation(&annotation).await.map(drop),
+        Write::UpdateAnnotation(annotation_id, updates) => graph
+            .update_annotation(&annotation_id, &updates)
+            .await
+            .map(drop),
+        Write::DeleteAnnotation(annotation_id) => graph.delete_annotation(&annotation_id).await,
+    }
+}
+
+/// What the graph holds, as the table states a graph: every resource, and
+/// the annotations on each, as the wire writes them.
+async fn held(graph: &MemoryGraphDatabase) -> (Vec<Value>, Vec<Value>) {
+    let every = ResourceQuery {
+        entity_types: Vec::new(),
+        search: None,
+        archived: None,
+        offset: 0,
+        limit: usize::MAX,
+    };
+    let listing = graph
+        .list_resources(&every)
+        .await
+        .expect("the graph lists what it holds");
+    let mut annotations = Vec::new();
+    for resource in &listing.resources {
+        let on_it = graph
+            .get_resource_annotations(&resource.id)
+            .await
+            .expect("the graph answers the annotations on a resource it holds");
+        annotations.extend(on_it.iter().map(written));
+    }
+    (listing.resources.iter().map(written).collect(), annotations)
+}
+
+/// What folding a history into an empty graph leaves, as the table states a
+/// case's outcome: the graph, how many of its events were refused, and how
+/// far each resource's log was taken. An event that stops its resource's log
+/// stops the case.
+async fn folded(history: &[Value]) -> Result<Value, String> {
+    let graph = MemoryGraphDatabase::new();
+    graph.connect().await.expect("there is nothing to reach");
     let mut refused = 0;
     let mut applied: BTreeMap<String, u64> = BTreeMap::new();
     for given in history {
         let event = stored(given);
         let said = format!("{} {}", event.r#type, event.id);
+        let unread = |unread: GraphError| {
+            format!("{said} stopped its log: the graph was not read: {unread}")
+        };
         let answered = match fold(&event) {
             Ok(Fold::Now(answer)) => Ok(answer),
-            Ok(Fold::OnAnnotation(annotation_id, annotated)) => annotated
-                .given(graph.annotation(&annotation_id))
-                .map_err(Unfolded::Refused),
+            Ok(Fold::OnAnnotation(annotation_id, annotated)) => {
+                let held = graph.get_annotation(&annotation_id).await.map_err(unread)?;
+                annotated.given(held.as_ref()).map_err(Unfolded::Refused)
+            }
             Ok(Fold::OnResource(resource_id, tagged)) => {
-                Ok(tagged.given(graph.resource(&resource_id)))
+                let held = graph.get_resource(&resource_id).await.map_err(unread)?;
+                Ok(tagged.given(held.as_ref()))
             }
             Err(unfolded) => Err(unfolded),
         };
         match answered {
-            Ok(Become::Written(write)) => graph.write(write).map_err(|refusal| {
+            Ok(Become::Written(answer)) => write(&graph, answer).await.map_err(|refusal| {
                 format!("{said} stopped its log: the graph refused what the fold wrote: {refusal}")
             })?,
             Ok(Become::AsItIs | Become::PassedBy) => {}
@@ -141,14 +188,9 @@ fn folded(history: &[Value]) -> Result<Value, String> {
             .or_insert(event.metadata.sequence_number);
         *taken = (*taken).max(event.metadata.sequence_number);
     }
-    let held = graph.held();
-    let (Value::Array(resources), Value::Array(annotations)) =
-        (&held["resources"], &held["annotations"])
-    else {
-        panic!("the graph holds no lists: {held}");
-    };
+    let (resources, annotations) = held(&graph).await;
     Ok(json!({
-        "graph": ordered(resources, annotations),
+        "graph": ordered(&resources, &annotations),
         "refused": refused,
         "applied": applied,
     }))
@@ -201,8 +243,8 @@ fn every_event_of_the_table_is_one_the_bus_could_carry_and_every_graph_one_the_s
     }
 }
 
-#[test]
-fn a_history_leaves_the_graph_the_table_states_refuses_what_it_states_and_takes_each_log_to_its_end()
+#[tokio::test]
+async fn a_history_leaves_the_graph_the_table_states_refuses_what_it_states_and_takes_each_log_to_its_end()
  {
     let mut differ = Vec::new();
     for Case {
@@ -222,7 +264,7 @@ fn a_history_leaves_the_graph_the_table_states_refuses_what_it_states_and_takes_
             "refused": refused.unwrap_or(0),
             "applied": applied,
         });
-        match folded(&history) {
+        match folded(&history).await {
             Ok(left) if left == stated => {}
             Ok(left) => differ.push(format!("{why}\n  folded: {left}\n  stated: {stated}")),
             Err(stopped) => differ.push(format!("{why}\n  {stopped}")),

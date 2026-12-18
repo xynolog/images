@@ -14,3 +14,5 @@ xynolog-graph.workspace = true
 [dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+xynolog-graph-drivers.workspace = true
