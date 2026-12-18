@@ -122,7 +122,7 @@ installs or fetches nothing at start.
 
 The judge of all three crates is the black-box suite in
 [`protocol/conformance/ocaml/dispatcher`](https://github.com/xynolog/protocol/tree/main/conformance/ocaml/dispatcher), which drives the binary as
-a process on the wire.
+a process on the wire (`make test-service-suites`).
 
 The suite reaches the dispatcher through a gateway, which refuses a payload that is not its
 channel's before it is published. What the dispatcher does with a frame, or a stored record, that

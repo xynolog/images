@@ -162,7 +162,7 @@ cargo test -p xynolog-archivist -p xynolog-archivist-record -p xynolog-archivist
 ```
 
 runs their tests. The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/archivist/README.md) holds a
-built Archivist to [ARCHIVIST.md](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md).
+built Archivist to [ARCHIVIST.md](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md) (`make test-service-suites`).
 
 ## Building it
 

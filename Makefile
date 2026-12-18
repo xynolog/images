@@ -9,7 +9,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-smelter-suite test-qdrant-live test-bolt-live stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -66,9 +66,9 @@ test-browser:
 check-e2e:
 	@./scripts/check-e2e.sh
 
-## test-smelter-suite: Protocol's Smelter conformance suite against the smelter image, in a test image built FROM it, beside a Qdrant of the run's own (Docker)
-test-smelter-suite:
-	@./scripts/test-smelter-suite.sh
+## test-service-suites: Protocol's conformance suites for the smelter, gateway, dispatcher and archivist images, each in a test image built FROM its service's, beside the broker and the stores it needs (Docker)
+test-service-suites:
+	@./scripts/test-service-suites.sh
 
 ## test-qdrant-live: The Rust Qdrant store's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
 test-qdrant-live:

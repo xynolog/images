@@ -6,10 +6,10 @@
 
 `command` prints the command, its words separated by spaces, for a shell to
 split: the image checks run it (check-document-image.sh,
-check-python-image.sh), and test-smelter-suite.sh copies each Rust service's
+check-python-image.sh), and test-service-suites.sh copies each Rust service's
 binary to the program it names. `document` prints the path the command passes
 to `--config`, the two words a service that reads a configuration document
-ends its command with (check-gateway-image.sh). smelter-suite-implementations.py
+ends its command with (check-gateway-image.sh). service-suites-implementations.py
 imports `program`, the command without those two words.
 
 Whatever here runs or names what an image runs reads it here;

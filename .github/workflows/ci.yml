@@ -415,18 +415,20 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make check-e2e
 
-  # Protocol's Smelter conformance suite against the Smelter image, in a test
-  # image built FROM it, beside a Qdrant of the run's own (`make
-  # test-smelter-suite`, scripts/test-smelter-suite.sh). It runs on every
-  # change: a skipped job passes the gate, and what the Smelter is held to
-  # moves with Protocol, the SDK, the cli's Qdrant and every image the suite
-  # starts. Its builder loads each image it builds into Docker's store, where
-  # the test image is built from them, and reads the Rust images' layers and
-  # the harness's from GitHub's cache, which a run on main writes. The suite
-  # itself takes about a minute; the rest of the job is those builds, which
-  # have taken up to 45 minutes.
-  smelter-suite:
-    name: The Smelter image passes Protocol's Smelter suite
+  # Protocol's conformance suites for the Smelter, the gateway, the
+  # dispatcher and the Archivist, each against its service's image, in a test
+  # image built FROM it, beside the broker and the stores the suite needs
+  # (`make test-service-suites`, scripts/test-service-suites.sh). They run on
+  # every change, one after another in one job, so the images and the harness
+  # are built once: a skipped job passes the gate, and what each service is
+  # held to moves with Protocol, the SDK, the cli's broker and stores and
+  # every image a suite starts. Every suite runs whether or not one before it
+  # failed. The job's builder loads each image it builds into Docker's store,
+  # where the test images are built from them, and reads the Rust images'
+  # layers and the harness's from GitHub's cache, which a run on main writes.
+  # Those builds are most of the job, and have taken up to 45 minutes.
+  service-suites:
+    name: Each service image passes Protocol's suite for it
     needs: sdk
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -447,10 +449,10 @@ jobs:
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
-      - name: Run Protocol's Smelter suite against the Smelter image
+      - name: Run Protocol's Smelter, gateway, dispatcher and Archivist suites against their images
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make test-smelter-suite
+        run: make test-service-suites
 
   # What the ruleset requires. It waits for every other job, a census holds
   # that list to the workflow's jobs, and it fails when any of them failed or
@@ -458,7 +460,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, python, browser, e2e, smelter-suite]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, python, browser, e2e, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
