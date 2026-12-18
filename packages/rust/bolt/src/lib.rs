@@ -21,6 +21,7 @@
 mod chunk;
 pub mod connection;
 pub mod error;
+mod message;
 mod packstream;
 pub mod pool;
 pub mod server;

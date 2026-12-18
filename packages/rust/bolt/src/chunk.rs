@@ -2,18 +2,37 @@
 //! bytes, big-endian, of at most 65,535 bytes, and is ended by a chunk of
 //! size zero. An empty chunk between messages is a NOOP.
 
-use tokio::io::AsyncRead;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::error::BoltError;
 
+const MOST: usize = 0xFFFF;
+
 /// `message`, chunked, onto `out`.
-pub(crate) fn chunk(_message: &[u8], _out: &mut Vec<u8>) {
-    todo!("chunking")
+pub(crate) fn chunk(message: &[u8], out: &mut Vec<u8>) {
+    for piece in message.chunks(MOST) {
+        let size = u16::try_from(piece.len()).expect("a chunk holds at most 65,535 bytes");
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(piece);
+    }
+    out.extend_from_slice(&[0, 0]);
 }
 
 /// The next message from `reader`, its chunks joined, NOOPs before it passed over.
-pub(crate) async fn message<R: AsyncRead + Unpin>(_reader: &mut R) -> Result<Vec<u8>, BoltError> {
-    todo!("a message read")
+pub(crate) async fn message<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, BoltError> {
+    let mut message = Vec::new();
+    loop {
+        let size = usize::from(reader.read_u16().await?);
+        if size == 0 {
+            if message.is_empty() {
+                continue;
+            }
+            return Ok(message);
+        }
+        let start = message.len();
+        message.resize(start + size, 0);
+        reader.read_exact(&mut message[start..]).await?;
+    }
 }
 
 #[cfg(test)]

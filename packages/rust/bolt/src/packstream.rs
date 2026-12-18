@@ -1,10 +1,179 @@
-//! PackStream 1.0, the encoding of every value Bolt 5 carries.
+//! PackStream 1.0, the encoding of every value Bolt 5 carries. Each value is
+//! led by a marker byte, and every number after one is big-endian. A value
+//! is written in its smallest form; any form is read.
+
+use std::collections::BTreeMap;
 
 use crate::error::BoltError;
-use crate::value::Value;
+use crate::value::{Node, Relationship, Value};
 
-pub(crate) fn pack(_value: &Value, _out: &mut Vec<u8>) -> Result<(), BoltError> {
-    todo!("PackStream written")
+const NULL: u8 = 0xC0;
+const FLOAT: u8 = 0xC1;
+const FALSE: u8 = 0xC2;
+const TRUE: u8 = 0xC3;
+const INT_8: u8 = 0xC8;
+const INT_16: u8 = 0xC9;
+const INT_32: u8 = 0xCA;
+const INT_64: u8 = 0xCB;
+const BYTES_8: u8 = 0xCC;
+const BYTES_16: u8 = 0xCD;
+const BYTES_32: u8 = 0xCE;
+const STRING_8: u8 = 0xD0;
+const STRING_16: u8 = 0xD1;
+const STRING_32: u8 = 0xD2;
+const LIST_8: u8 = 0xD4;
+const LIST_16: u8 = 0xD5;
+const LIST_32: u8 = 0xD6;
+const MAP_8: u8 = 0xD8;
+const MAP_16: u8 = 0xD9;
+const MAP_32: u8 = 0xDA;
+const TINY_STRUCT: u8 = 0xB0;
+
+/// The signatures of the structures read as values.
+const NODE: u8 = 0x4E;
+const RELATIONSHIP: u8 = 0x52;
+
+/// How the size of bytes, a string, a list or a dictionary is written: in a
+/// tiny form's low nibble up to 15 (bytes have none), then after the marker
+/// of an 8-, 16- or 32-bit size, up to the most PackStream allows.
+struct Sized {
+    what: &'static str,
+    tiny: Option<u8>,
+    markers: [u8; 3],
+    most: u32,
+}
+
+const BYTES: Sized = Sized {
+    what: "bytes",
+    tiny: None,
+    markers: [BYTES_8, BYTES_16, BYTES_32],
+    most: 2_147_483_647,
+};
+const STRING: Sized = Sized {
+    what: "a string",
+    tiny: Some(0x80),
+    markers: [STRING_8, STRING_16, STRING_32],
+    most: u32::MAX,
+};
+const LIST: Sized = Sized {
+    what: "a list",
+    tiny: Some(0x90),
+    markers: [LIST_8, LIST_16, LIST_32],
+    most: u32::MAX,
+};
+const DICTIONARY: Sized = Sized {
+    what: "a dictionary",
+    tiny: Some(0xA0),
+    markers: [MAP_8, MAP_16, MAP_32],
+    most: u32::MAX,
+};
+
+pub(crate) fn pack(value: &Value, out: &mut Vec<u8>) -> Result<(), BoltError> {
+    match value {
+        Value::Null => out.push(NULL),
+        Value::Boolean(false) => out.push(FALSE),
+        Value::Boolean(true) => out.push(TRUE),
+        Value::Integer(integer) => pack_integer(*integer, out),
+        Value::Float(float) => {
+            out.push(FLOAT);
+            out.extend_from_slice(&float.to_be_bytes());
+        }
+        Value::Bytes(bytes) => {
+            pack_size(bytes.len(), &BYTES, out)?;
+            out.extend_from_slice(bytes);
+        }
+        Value::String(string) => pack_string(string, out)?,
+        Value::List(items) => {
+            pack_size(items.len(), &LIST, out)?;
+            for item in items {
+                pack(item, out)?;
+            }
+        }
+        Value::Dictionary(entries) => pack_dictionary(entries, out)?,
+        Value::Node(_) => {
+            return Err(BoltError::Unsendable(
+                "a node, which only Neo4j answers,".to_owned(),
+            ));
+        }
+        Value::Relationship(_) => {
+            return Err(BoltError::Unsendable(
+                "a relationship, which only Neo4j answers,".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn pack_string(string: &str, out: &mut Vec<u8>) -> Result<(), BoltError> {
+    pack_size(string.len(), &STRING, out)?;
+    out.extend_from_slice(string.as_bytes());
+    Ok(())
+}
+
+pub(crate) fn pack_dictionary(
+    entries: &BTreeMap<String, Value>,
+    out: &mut Vec<u8>,
+) -> Result<(), BoltError> {
+    pack_size(entries.len(), &DICTIONARY, out)?;
+    for (key, value) in entries {
+        pack_string(key, out)?;
+        pack(value, out)?;
+    }
+    Ok(())
+}
+
+/// A structure's marker, its count of fields in the low nibble, then its
+/// signature. Its fields follow.
+pub(crate) fn pack_structure(signature: u8, fields: u8, out: &mut Vec<u8>) {
+    debug_assert!(fields < 16, "a structure has at most 15 fields");
+    out.push(TINY_STRUCT | fields);
+    out.push(signature);
+}
+
+/// -16 to 127 is the marker itself; then the smallest of 8, 16, 32 and 64 bits.
+fn pack_integer(integer: i64, out: &mut Vec<u8>) {
+    if let Ok(small) = i8::try_from(integer) {
+        if small < -16 {
+            out.push(INT_8);
+        }
+        out.extend_from_slice(&small.to_be_bytes());
+    } else if let Ok(integer) = i16::try_from(integer) {
+        out.push(INT_16);
+        out.extend_from_slice(&integer.to_be_bytes());
+    } else if let Ok(integer) = i32::try_from(integer) {
+        out.push(INT_32);
+        out.extend_from_slice(&integer.to_be_bytes());
+    } else {
+        out.push(INT_64);
+        out.extend_from_slice(&integer.to_be_bytes());
+    }
+}
+
+fn pack_size(size: usize, sized: &Sized, out: &mut Vec<u8>) -> Result<(), BoltError> {
+    let [marker_8, marker_16, marker_32] = sized.markers;
+    if let Some(tiny) = sized.tiny
+        && let Ok(small) = u8::try_from(size)
+        && small < 16
+    {
+        out.push(tiny | small);
+    } else if let Ok(size) = u8::try_from(size) {
+        out.push(marker_8);
+        out.push(size);
+    } else if let Ok(size) = u16::try_from(size) {
+        out.push(marker_16);
+        out.extend_from_slice(&size.to_be_bytes());
+    } else if let Ok(size) = u32::try_from(size)
+        && size <= sized.most
+    {
+        out.push(marker_32);
+        out.extend_from_slice(&size.to_be_bytes());
+    } else {
+        return Err(BoltError::Unsendable(format!(
+            "{} of {size}, more than PackStream's {},",
+            sized.what, sized.most
+        )));
+    }
+    Ok(())
 }
 
 /// Reads values from the bytes of one message.
@@ -21,9 +190,230 @@ impl<'a> Unpacker<'a> {
         self.bytes.is_empty()
     }
 
-    pub(crate) fn value(&mut self) -> Result<Value, BoltError> {
-        todo!("PackStream read")
+    fn take(&mut self, count: usize) -> Result<&'a [u8], BoltError> {
+        if count > self.bytes.len() {
+            return Err(BoltError::Protocol(format!(
+                "a value of {count} bytes where {} remain in its message",
+                self.bytes.len()
+            )));
+        }
+        let (taken, rest) = self.bytes.split_at(count);
+        self.bytes = rest;
+        Ok(taken)
     }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], BoltError> {
+        let mut array = [0; N];
+        array.copy_from_slice(self.take(N)?);
+        Ok(array)
+    }
+
+    fn byte(&mut self) -> Result<u8, BoltError> {
+        let [byte] = self.array()?;
+        Ok(byte)
+    }
+
+    fn size_8(&mut self) -> Result<usize, BoltError> {
+        Ok(usize::from(self.byte()?))
+    }
+
+    fn size_16(&mut self) -> Result<usize, BoltError> {
+        Ok(usize::from(u16::from_be_bytes(self.array()?)))
+    }
+
+    fn size_32(&mut self) -> Result<usize, BoltError> {
+        let size = u32::from_be_bytes(self.array()?);
+        usize::try_from(size).map_err(|_| {
+            BoltError::Protocol(format!("a size of {size}, more than this machine holds"))
+        })
+    }
+
+    /// A structure's count of fields and its signature.
+    pub(crate) fn structure(&mut self) -> Result<(u8, u8), BoltError> {
+        let marker = self.byte()?;
+        if marker & 0xF0 != TINY_STRUCT {
+            return Err(BoltError::Protocol(format!(
+                "a message led by 0x{marker:02X}, which is not a structure"
+            )));
+        }
+        Ok((marker & 0x0F, self.byte()?))
+    }
+
+    pub(crate) fn value(&mut self) -> Result<Value, BoltError> {
+        let marker = self.byte()?;
+        match marker {
+            0x00..=0x7F => Ok(Value::Integer(i64::from(marker))),
+            0xF0..=0xFF => Ok(Value::Integer(i64::from(i8::from_be_bytes([marker])))),
+            0x80..=0x8F => self.string(usize::from(marker & 0x0F)),
+            0x90..=0x9F => self.list(usize::from(marker & 0x0F)),
+            0xA0..=0xAF => self.dictionary(usize::from(marker & 0x0F)),
+            0xB0..=0xBF => {
+                let signature = self.byte()?;
+                self.structure_value(marker & 0x0F, signature)
+            }
+            NULL => Ok(Value::Null),
+            FLOAT => Ok(Value::Float(f64::from_be_bytes(self.array()?))),
+            FALSE => Ok(Value::Boolean(false)),
+            TRUE => Ok(Value::Boolean(true)),
+            INT_8 => Ok(Value::Integer(i64::from(i8::from_be_bytes(self.array()?)))),
+            INT_16 => Ok(Value::Integer(i64::from(i16::from_be_bytes(self.array()?)))),
+            INT_32 => Ok(Value::Integer(i64::from(i32::from_be_bytes(self.array()?)))),
+            INT_64 => Ok(Value::Integer(i64::from_be_bytes(self.array()?))),
+            BYTES_8 => {
+                let size = self.size_8()?;
+                Ok(Value::Bytes(self.take(size)?.to_vec()))
+            }
+            BYTES_16 => {
+                let size = self.size_16()?;
+                Ok(Value::Bytes(self.take(size)?.to_vec()))
+            }
+            BYTES_32 => {
+                let size = self.size_32()?;
+                Ok(Value::Bytes(self.take(size)?.to_vec()))
+            }
+            STRING_8 => {
+                let size = self.size_8()?;
+                self.string(size)
+            }
+            STRING_16 => {
+                let size = self.size_16()?;
+                self.string(size)
+            }
+            STRING_32 => {
+                let size = self.size_32()?;
+                self.string(size)
+            }
+            LIST_8 => {
+                let size = self.size_8()?;
+                self.list(size)
+            }
+            LIST_16 => {
+                let size = self.size_16()?;
+                self.list(size)
+            }
+            LIST_32 => {
+                let size = self.size_32()?;
+                self.list(size)
+            }
+            MAP_8 => {
+                let size = self.size_8()?;
+                self.dictionary(size)
+            }
+            MAP_16 => {
+                let size = self.size_16()?;
+                self.dictionary(size)
+            }
+            MAP_32 => {
+                let size = self.size_32()?;
+                self.dictionary(size)
+            }
+            reserved => Err(BoltError::Protocol(format!(
+                "the marker 0x{reserved:02X}, which PackStream reserves"
+            ))),
+        }
+    }
+
+    fn string(&mut self, size: usize) -> Result<Value, BoltError> {
+        let bytes = self.take(size)?;
+        let string = std::str::from_utf8(bytes)
+            .map_err(|error| BoltError::Protocol(format!("a string that is not UTF-8: {error}")))?;
+        Ok(Value::String(string.to_owned()))
+    }
+
+    fn list(&mut self, size: usize) -> Result<Value, BoltError> {
+        // Every item is a byte at least, so no more than the bytes left are made room for.
+        let mut items = Vec::with_capacity(size.min(self.bytes.len()));
+        for _ in 0..size {
+            items.push(self.value()?);
+        }
+        Ok(Value::List(items))
+    }
+
+    fn dictionary(&mut self, size: usize) -> Result<Value, BoltError> {
+        let mut entries = BTreeMap::new();
+        for _ in 0..size {
+            let key = match self.value()? {
+                Value::String(key) => key,
+                other => {
+                    return Err(BoltError::Protocol(format!(
+                        "a dictionary key that is not a string: {other:?}"
+                    )));
+                }
+            };
+            entries.insert(key, self.value()?);
+        }
+        Ok(Value::Dictionary(entries))
+    }
+
+    fn structure_value(&mut self, fields: u8, signature: u8) -> Result<Value, BoltError> {
+        match (signature, fields) {
+            (NODE, 4) => Ok(Value::Node(Node {
+                id: self.integer()?,
+                labels: self.strings()?,
+                properties: self.entries()?,
+                element_id: self.text()?,
+            })),
+            (RELATIONSHIP, 8) => Ok(Value::Relationship(Relationship {
+                id: self.integer()?,
+                start_node_id: self.integer()?,
+                end_node_id: self.integer()?,
+                r#type: self.text()?,
+                properties: self.entries()?,
+                element_id: self.text()?,
+                start_node_element_id: self.text()?,
+                end_node_element_id: self.text()?,
+            })),
+            (NODE | RELATIONSHIP, fields) => Err(BoltError::Protocol(format!(
+                "a structure of signature 0x{signature:02X} with {fields} fields, which Bolt 5 does not state"
+            ))),
+            (signature, _) => Err(BoltError::UnsupportedStructure(signature)),
+        }
+    }
+
+    fn integer(&mut self) -> Result<i64, BoltError> {
+        match self.value()? {
+            Value::Integer(integer) => Ok(integer),
+            other => Err(unexpected("an integer", &other)),
+        }
+    }
+
+    fn text(&mut self) -> Result<String, BoltError> {
+        match self.value()? {
+            Value::String(string) => Ok(string),
+            other => Err(unexpected("a string", &other)),
+        }
+    }
+
+    fn strings(&mut self) -> Result<Vec<String>, BoltError> {
+        match self.value()? {
+            Value::List(items) => items
+                .into_iter()
+                .map(|item| match item {
+                    Value::String(string) => Ok(string),
+                    other => Err(unexpected("a string", &other)),
+                })
+                .collect(),
+            other => Err(unexpected("a list of strings", &other)),
+        }
+    }
+
+    pub(crate) fn entries(&mut self) -> Result<BTreeMap<String, Value>, BoltError> {
+        match self.value()? {
+            Value::Dictionary(entries) => Ok(entries),
+            other => Err(unexpected("a dictionary", &other)),
+        }
+    }
+
+    pub(crate) fn items(&mut self) -> Result<Vec<Value>, BoltError> {
+        match self.value()? {
+            Value::List(items) => Ok(items),
+            other => Err(unexpected("a list", &other)),
+        }
+    }
+}
+
+fn unexpected(wanted: &str, found: &Value) -> BoltError {
+    BoltError::Protocol(format!("{wanted} where {found:?} was answered"))
 }
 
 #[cfg(test)]
