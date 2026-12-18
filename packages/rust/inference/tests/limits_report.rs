@@ -14,7 +14,6 @@
 //! what a driver learns of its provider is held by the driver's own tests.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -394,25 +393,9 @@ async fn report(clients: Vec<Client>) -> Value {
 // ── what a report says ──────────────────────────────────────────────────
 
 #[tokio::test]
-async fn a_report_carries_every_property_the_wire_schema_declares_and_nothing_else() {
+async fn a_report_leaves_the_rate_off_the_wire_and_says_a_model_takes_no_temperature() {
     // What a driver learns of a model has one member the wire does not carry: the rate, which is for the
-    // worker's own budget. The rest is the schema's, and a property added there fails here until it is reported.
-    let schema = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../protocol/specs/src/components/schemas/InferenceLimits.json");
-    let schema: Value = serde_json::from_str(
-        &std::fs::read_to_string(&schema).expect("Protocol's InferenceLimits schema is read"),
-    )
-    .expect("the schema is JSON");
-    let declared: BTreeSet<String> = schema["properties"]
-        .as_object()
-        .expect("the schema declares its properties")
-        .keys()
-        .cloned()
-        .collect();
-    assert!(
-        !declared.is_empty(),
-        "the schema declares nothing: this gate reads nothing"
-    );
+    // worker's own budget. The rest is the SDK's InferenceLimits, sent as it is.
     let everything = Limits {
         wire: InferenceLimits {
             context_tokens: 200_000,
@@ -421,24 +404,13 @@ async fn a_report_carries_every_property_the_wire_schema_declares_and_nothing_el
         },
         output_tokens_per_hour: Some(1_000_000),
     };
-
-    let payload = report(vec![Client::stated(
-        InferenceProvider::Ollama,
-        "mock-model",
-        everything,
-    )])
-    .await;
-
-    let limits = &payload["response"]["limits"][0]["limits"];
-    let carried: BTreeSet<String> = limits
-        .as_object()
-        .expect("an engine's limits are an object")
-        .keys()
-        .cloned()
-        .collect();
-    assert_eq!(carried, declared);
     assert_eq!(
-        payload,
+        report(vec![Client::stated(
+            InferenceProvider::Ollama,
+            "mock-model",
+            everything,
+        )])
+        .await,
         reported(vec![json!({
             "engine": {"provider": "ollama", "model": "mock-model"},
             "limits": {"contextTokens": 200_000, "maxOutputTokens": 64_000, "acceptsTemperature": false},

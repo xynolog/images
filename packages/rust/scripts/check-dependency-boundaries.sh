@@ -41,8 +41,7 @@
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers will be
-#     xynolog-inference-drivers (P2 of rust-inference.md), which only a
-#     service's binary links.
+#     xynolog-inference-drivers, which only a service's binary links.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone

@@ -6,7 +6,7 @@
 //!
 //! Here a generation is recorded as a driver records one, and nothing else:
 //! that a driver records each of its generations so is the driver's own
-//! tests' to hold (P3 of `rust-inference.md`).
+//! tests' to hold.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

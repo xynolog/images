@@ -3,8 +3,7 @@
 //! case states, and the words each says (`test_interface.py`).
 //!
 //! Which class a worker reports a failure as is the worker's to hold, by the
-//! same table (P4 of `rust-inference.md`): here are only the names and the
-//! members.
+//! same table, in its own tests: here are only the names and the members.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -41,7 +41,7 @@ const BUDGET: Duration = Duration::from_millis(1500);
 /// One client's limits as the wire carries them, or `None` where they were
 /// not learned in time.
 async fn consult<C: InferenceClient>(client: &C) -> Option<InferenceLimits> {
-    // An engine left out is to be said in the log in Protocol's words, once worker/messages states them (D11 (a)).
+    // An engine left out is to be said in the log in Protocol's words, once worker/messages states them.
     match tokio::time::timeout(BUDGET, client.limits()).await {
         Ok(Ok(limits)) => Some(limits.wire),
         Ok(Err(_)) | Err(_) => None,
@@ -95,7 +95,7 @@ async fn answer<R, C>(
         })
         .await;
     // An answer that cannot be sent is to be said in the log in Protocol's words, once worker/messages states
-    // them (D11 (a)). It ends nothing: the next request is answered as this one was.
+    // them. It ends nothing: the next request is answered as this one was.
     drop(sent);
 }
 

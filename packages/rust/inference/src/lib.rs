@@ -8,8 +8,8 @@
 //! generation (`telemetry`).
 //!
 //! No network crate and no vendor's is linked here. The drivers will be
-//! `xynolog-inference-drivers` (P2 of `rust-inference.md`), which only a
-//! service's binary links, and a service's logic names only what is here.
+//! `xynolog-inference-drivers`, which only a service's binary links, and a
+//! service's logic names only what is here.
 //! `packages/rust/scripts/check-dependency-boundaries.sh` holds it.
 
 #![forbid(unsafe_code)]
