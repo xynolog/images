@@ -1,0 +1,539 @@
+//! PackStream against the byte strings of Neo4j's documentation, and every
+//! value and size class round trip.
+
+use std::collections::BTreeMap;
+
+use proptest::collection::{btree_map, vec};
+use proptest::prelude::*;
+use proptest::test_runner::Config;
+
+use super::{Unpacker, pack};
+use crate::error::BoltError;
+use crate::value::{Node, Relationship, Value};
+
+fn hex(text: &str) -> Vec<u8> {
+    text.split_whitespace()
+        .map(|byte| u8::from_str_radix(byte, 16).expect("a byte in hex"))
+        .collect()
+}
+
+fn packed(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    pack(value, &mut out).expect("a value PackStream states");
+    out
+}
+
+fn unpacked(bytes: &[u8]) -> Result<Value, BoltError> {
+    let mut unpacker = Unpacker::new(bytes);
+    let value = unpacker.value()?;
+    assert!(unpacker.finished(), "bytes left after {value:?}");
+    Ok(value)
+}
+
+fn string(text: &str) -> Value {
+    Value::String(text.to_owned())
+}
+
+fn dictionary<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    Value::Dictionary(
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+/// The value is written as the documentation writes it, and read back.
+fn documented(value: Value, bytes: &str) {
+    let bytes = hex(bytes);
+    assert_eq!(packed(&value), bytes, "{value:?}");
+    assert_eq!(unpacked(&bytes).expect("a documented value"), value);
+}
+
+// The examples of Neo4j's documentation, "PackStream".
+
+#[test]
+fn integers_as_documented() {
+    documented(Value::Integer(42), "2A");
+    for wider in [
+        "C8 2A",
+        "C9 00 2A",
+        "CA 00 00 00 2A",
+        "CB 00 00 00 00 00 00 00 2A",
+    ] {
+        assert_eq!(
+            unpacked(&hex(wider)).expect(wider),
+            Value::Integer(42),
+            "{wider}"
+        );
+    }
+    documented(Value::Integer(i64::MIN), "CB 80 00 00 00 00 00 00 00");
+    documented(Value::Integer(i64::MAX), "CB 7F FF FF FF FF FF FF FF");
+}
+
+#[test]
+fn a_float_as_documented() {
+    documented(Value::Float(1.23), "C1 3F F3 AE 14 7A E1 47 AE");
+}
+
+#[test]
+fn bytes_as_documented() {
+    documented(Value::Bytes(vec![]), "CC 00");
+    documented(Value::Bytes(vec![1, 2, 3]), "CC 03 01 02 03");
+}
+
+#[test]
+fn strings_as_documented() {
+    documented(string(""), "80");
+    documented(string("A"), "81 41");
+    documented(
+        string("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+        "D0 1A 41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54 55 56 57 58 59 5A",
+    );
+    documented(
+        string("Größenmaßstäbe"),
+        "D0 12 47 72 C3 B6 C3 9F 65 6E 6D 61 C3 9F 73 74 C3 A4 62 65",
+    );
+}
+
+#[test]
+fn lists_as_documented() {
+    documented(Value::List(vec![]), "90");
+    documented(
+        Value::List(vec![
+            Value::Integer(1),
+            Value::Integer(2),
+            Value::Integer(3),
+        ]),
+        "93 01 02 03",
+    );
+    documented(
+        Value::List(vec![Value::Integer(1), Value::Float(2.0), string("three")]),
+        "93 01 C1 40 00 00 00 00 00 00 00 85 74 68 72 65 65",
+    );
+    documented(
+        Value::List((1..=40).map(Value::Integer).collect()),
+        "D4 28 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28",
+    );
+}
+
+#[test]
+fn dictionaries_as_documented() {
+    documented(dictionary([]), "A0");
+    documented(
+        dictionary([("one", string("eins"))]),
+        "A1 83 6F 6E 65 84 65 69 6E 73",
+    );
+    let alphabet = Value::Dictionary(
+        (b'A'..=b'Z')
+            .zip(1..)
+            .map(|(letter, at)| (char::from(letter).to_string(), Value::Integer(at)))
+            .collect(),
+    );
+    documented(
+        alphabet,
+        "D8 1A 81 41 01 81 42 02 81 43 03 81 44 04 81 45 05 81 46 06 81 47 07 81 48 08 81 49 09 81 4A 0A 81 4B 0B 81 4C 0C 81 4D 0D 81 4E 0E 81 4F 0F 81 50 10 81 51 11 81 52 12 81 53 13 81 54 14 81 55 15 81 56 16 81 57 17 81 58 18 81 59 19 81 5A 1A",
+    );
+}
+
+/// The documentation's rule, `[("key_1", 1), ("key_2", 2), ("key_1", 3)]`
+/// read as `{"key_1": 3, "key_2": 2}`, in bytes written here from its markers.
+#[test]
+fn a_key_named_twice_keeps_the_last_value() {
+    let bytes = hex("A3 85 6B 65 79 5F 31 01 85 6B 65 79 5F 32 02 85 6B 65 79 5F 31 03");
+    assert_eq!(
+        unpacked(&bytes).expect("a dictionary"),
+        dictionary([("key_1", Value::Integer(3)), ("key_2", Value::Integer(2))])
+    );
+}
+
+/// Null, the booleans and the edges of the tiny integers, by the markers the
+/// documentation lists.
+#[test]
+fn the_single_byte_markers() {
+    documented(Value::Null, "C0");
+    documented(Value::Boolean(false), "C2");
+    documented(Value::Boolean(true), "C3");
+    documented(Value::Integer(-16), "F0");
+    documented(Value::Integer(-1), "FF");
+    documented(Value::Integer(0), "00");
+    documented(Value::Integer(127), "7F");
+}
+
+// Every integer in its smallest form, and any form read.
+
+/// The documentation's table of which representation an integer takes.
+fn smallest_form(integer: i64) -> u8 {
+    match integer {
+        -16..=127 => integer.to_be_bytes()[7],
+        -128..=-17 => 0xC8,
+        -32_768..=-129 | 128..=32_767 => 0xC9,
+        -2_147_483_648..=-32_769 | 32_768..=2_147_483_647 => 0xCA,
+        _ => 0xCB,
+    }
+}
+
+const INTEGER_EDGES: [i64; 20] = [
+    i64::MIN,
+    -2_147_483_649,
+    -2_147_483_648,
+    -32_769,
+    -32_768,
+    -129,
+    -128,
+    -17,
+    -16,
+    -1,
+    0,
+    127,
+    128,
+    32_767,
+    32_768,
+    2_147_483_647,
+    2_147_483_648,
+    i64::MAX - 1,
+    i64::MAX,
+    i64::MIN + 1,
+];
+
+#[test]
+fn integers_at_every_edge_take_their_smallest_form() {
+    for integer in INTEGER_EDGES {
+        let bytes = packed(&Value::Integer(integer));
+        assert_eq!(bytes[0], smallest_form(integer), "{integer}");
+        assert_eq!(
+            unpacked(&bytes).expect("an integer"),
+            Value::Integer(integer)
+        );
+    }
+}
+
+/// An integer written in a wider form than its smallest.
+fn widened(integer: i64) -> Vec<Vec<u8>> {
+    let mut forms = Vec::new();
+    if let Ok(small) = i8::try_from(integer) {
+        forms.push([&[0xC8][..], &small.to_be_bytes()].concat());
+    }
+    if let Ok(small) = i16::try_from(integer) {
+        forms.push([&[0xC9][..], &small.to_be_bytes()].concat());
+    }
+    if let Ok(small) = i32::try_from(integer) {
+        forms.push([&[0xCA][..], &small.to_be_bytes()].concat());
+    }
+    forms.push([&[0xCB][..], &integer.to_be_bytes()].concat());
+    forms
+}
+
+// Every size at the edges of its forms: tiny, 8, 16 and 32 bits.
+
+const SIZE_EDGES: [usize; 9] = [0, 1, 15, 16, 255, 256, 65_535, 65_536, 65_537];
+
+/// The marker a size takes, among a tiny form's (if any) and the 8-, 16- and 32-bit markers.
+fn size_marker(size: usize, tiny: Option<u8>, markers: [u8; 3]) -> u8 {
+    match (size, tiny) {
+        (0..=15, Some(tiny)) => tiny | u8::try_from(size).expect("a tiny size"),
+        (0..=255, _) => markers[0],
+        (256..=65_535, _) => markers[1],
+        _ => markers[2],
+    }
+}
+
+fn text_of(size: usize) -> String {
+    (0..size)
+        .map(|at| char::from(b'a' + u8::try_from(at % 26).expect("a letter")))
+        .collect()
+}
+
+fn sized_string(size: usize) -> Value {
+    Value::String(text_of(size))
+}
+
+fn sized_bytes(size: usize) -> Value {
+    Value::Bytes(
+        (0..size)
+            .map(|at| u8::try_from(at % 256).expect("a byte"))
+            .collect(),
+    )
+}
+
+fn sized_list(size: usize) -> Value {
+    Value::List(
+        (0..size)
+            .map(|at| Value::Integer(i64::try_from(at).expect("a small index")))
+            .collect(),
+    )
+}
+
+fn sized_dictionary(size: usize) -> Value {
+    Value::Dictionary(
+        (0..size)
+            .map(|at| (format!("k{at}"), Value::Boolean(at % 2 == 0)))
+            .collect(),
+    )
+}
+
+fn holds_its_size(value: &Value, size: usize, tiny: Option<u8>, markers: [u8; 3]) {
+    let bytes = packed(value);
+    assert_eq!(bytes[0], size_marker(size, tiny, markers), "size {size}");
+    assert_eq!(
+        &unpacked(&bytes).expect("a sized value"),
+        value,
+        "size {size}"
+    );
+}
+
+#[test]
+fn every_size_edge_takes_its_form() {
+    for size in SIZE_EDGES {
+        holds_its_size(&sized_string(size), size, Some(0x80), [0xD0, 0xD1, 0xD2]);
+        holds_its_size(&sized_bytes(size), size, None, [0xCC, 0xCD, 0xCE]);
+        holds_its_size(&sized_list(size), size, Some(0x90), [0xD4, 0xD5, 0xD6]);
+        holds_its_size(
+            &sized_dictionary(size),
+            size,
+            Some(0xA0),
+            [0xD8, 0xD9, 0xDA],
+        );
+    }
+}
+
+#[test]
+fn a_string_is_sized_by_its_utf8_bytes() {
+    // 15 two-byte characters: 30 bytes, so the 8-bit form, not the tiny one.
+    let value = string(&"ß".repeat(15));
+    let bytes = packed(&value);
+    assert_eq!(bytes[..2], [0xD0, 30]);
+    assert_eq!(unpacked(&bytes).expect("a string"), value);
+}
+
+// Every value round trips.
+
+fn plain() -> impl Strategy<Value = Value> {
+    let leaf = prop_oneof![
+        Just(Value::Null),
+        any::<bool>().prop_map(Value::Boolean),
+        any::<i64>().prop_map(Value::Integer),
+        any::<f64>()
+            .prop_filter("NaN is not equal to itself", |float| !float.is_nan())
+            .prop_map(Value::Float),
+        vec(any::<u8>(), 0..300).prop_map(Value::Bytes),
+        any::<String>().prop_map(Value::String),
+    ];
+    leaf.prop_recursive(4, 128, 20, |inner| {
+        prop_oneof![
+            vec(inner.clone(), 0..20).prop_map(Value::List),
+            btree_map(any::<String>(), inner, 0..20).prop_map(Value::Dictionary),
+        ]
+    })
+}
+
+/// A size in one of the forms, picked at random within it.
+fn size() -> impl Strategy<Value = usize> {
+    prop_oneof![
+        0..=15_usize,
+        16..=255_usize,
+        256..=65_535_usize,
+        65_536..=70_000_usize
+    ]
+}
+
+proptest! {
+    #![proptest_config(Config { cases: 256, failure_persistence: None, ..Config::default() })]
+
+    #[test]
+    fn every_plain_value_round_trips(value in plain()) {
+        prop_assert_eq!(unpacked(&packed(&value)).expect("a packed value"), value);
+    }
+
+    #[test]
+    fn every_integer_takes_its_smallest_form_and_reads_from_any(integer in any::<i64>()) {
+        let bytes = packed(&Value::Integer(integer));
+        prop_assert_eq!(bytes[0], smallest_form(integer));
+        prop_assert_eq!(unpacked(&bytes).expect("an integer"), Value::Integer(integer));
+        for form in widened(integer) {
+            prop_assert_eq!(unpacked(&form).expect("a wider form"), Value::Integer(integer));
+        }
+    }
+
+    #[test]
+    fn every_float_keeps_its_bits(bits in any::<u64>()) {
+        let bytes = packed(&Value::Float(f64::from_bits(bits)));
+        prop_assert_eq!(bytes.len(), 9);
+        match unpacked(&bytes).expect("a float") {
+            Value::Float(float) => prop_assert_eq!(float.to_bits(), bits),
+            other => prop_assert!(false, "{:?}", other),
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(Config { cases: 32, failure_persistence: None, ..Config::default() })]
+
+    #[test]
+    fn every_size_takes_its_form(size in size()) {
+        holds_its_size(&sized_string(size), size, Some(0x80), [0xD0, 0xD1, 0xD2]);
+        holds_its_size(&sized_bytes(size), size, None, [0xCC, 0xCD, 0xCE]);
+        holds_its_size(&sized_list(size), size, Some(0x90), [0xD4, 0xD5, 0xD6]);
+        holds_its_size(&sized_dictionary(size), size, Some(0xA0), [0xD8, 0xD9, 0xDA]);
+    }
+}
+
+// The structures read, and what is refused.
+
+fn structure(signature: u8, fields: &[Value]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xB0 | u8::try_from(fields.len()).expect("a few fields"),
+        signature,
+    ];
+    for field in fields {
+        bytes.extend(packed(field));
+    }
+    bytes
+}
+
+fn properties() -> BTreeMap<String, Value> {
+    BTreeMap::from([("name".to_owned(), string("Ada"))])
+}
+
+/// Node, `B4 4E`: id, labels, properties, element_id (Bolt 5's).
+#[test]
+fn a_node_is_read() {
+    let bytes = structure(
+        0x4E,
+        &[
+            Value::Integer(7),
+            Value::List(vec![string("Resource")]),
+            Value::Dictionary(properties()),
+            string("4:db:7"),
+        ],
+    );
+    assert_eq!(
+        unpacked(&bytes).expect("a node"),
+        Value::Node(Node {
+            id: 7,
+            labels: vec!["Resource".to_owned()],
+            properties: properties(),
+            element_id: "4:db:7".to_owned(),
+        })
+    );
+}
+
+/// Relationship, `B8 52`: id, startNodeId, endNodeId, type, properties,
+/// element_id, start_node_element_id, end_node_element_id (Bolt 5's).
+#[test]
+fn a_relationship_is_read() {
+    let bytes = structure(
+        0x52,
+        &[
+            Value::Integer(9),
+            Value::Integer(7),
+            Value::Integer(8),
+            string("REFERENCES"),
+            Value::Dictionary(properties()),
+            string("5:db:9"),
+            string("4:db:7"),
+            string("4:db:8"),
+        ],
+    );
+    assert_eq!(
+        unpacked(&bytes).expect("a relationship"),
+        Value::Relationship(Relationship {
+            id: 9,
+            start_node_id: 7,
+            end_node_id: 8,
+            r#type: "REFERENCES".to_owned(),
+            properties: properties(),
+            element_id: "5:db:9".to_owned(),
+            start_node_element_id: "4:db:7".to_owned(),
+            end_node_element_id: "4:db:8".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_structure_not_read_is_refused_by_its_signature() {
+    // Date (`D`), Path (`P`), UnboundRelationship (`r`), Point2D (`X`).
+    for (signature, fields) in [
+        (0x44, vec![Value::Integer(0)]),
+        (
+            0x50,
+            vec![
+                Value::List(vec![]),
+                Value::List(vec![]),
+                Value::List(vec![]),
+            ],
+        ),
+        (
+            0x72,
+            vec![
+                Value::Integer(1),
+                string("R"),
+                dictionary([]),
+                string("5:db:1"),
+            ],
+        ),
+        (
+            0x58,
+            vec![Value::Integer(7203), Value::Float(1.0), Value::Float(2.0)],
+        ),
+    ] {
+        let within = Value::List(vec![Value::Integer(1)]);
+        let mut bytes = vec![0x92];
+        bytes.extend(packed(&within));
+        bytes.extend(structure(signature, &fields));
+        assert!(
+            matches!(unpacked(&bytes), Err(BoltError::UnsupportedStructure(read)) if read == signature),
+            "0x{signature:02X}"
+        );
+    }
+}
+
+#[test]
+fn a_node_of_bolt_4s_shape_is_refused() {
+    let bytes = structure(
+        0x4E,
+        &[Value::Integer(7), Value::List(vec![]), dictionary([])],
+    );
+    assert!(matches!(unpacked(&bytes), Err(BoltError::Protocol(_))));
+}
+
+#[test]
+fn a_node_or_a_relationship_is_never_sent() {
+    let node = Value::Node(Node {
+        id: 1,
+        labels: vec![],
+        properties: BTreeMap::new(),
+        element_id: "4:db:1".to_owned(),
+    });
+    let mut out = Vec::new();
+    assert!(matches!(
+        pack(&Value::List(vec![node]), &mut out),
+        Err(BoltError::Unsendable(_))
+    ));
+}
+
+#[test]
+fn what_is_not_packstream_is_refused() {
+    for bytes in [
+        // Reserved markers.
+        "C4",
+        "C7",
+        "CF",
+        "D3",
+        "DB",
+        "E0 55 0E 84 00 E2 9B 41 D4 A7 16 44 66 55 44 00 00",
+        // Shorter than their sizes.
+        "CB 00 00",
+        "D0 05 41",
+        "93 01 02",
+        // A key that is not a string.
+        "A1 01 02",
+        // A string that is not UTF-8.
+        "82 C3 28",
+    ] {
+        assert!(
+            matches!(unpacked(&hex(bytes)), Err(BoltError::Protocol(_))),
+            "{bytes}"
+        );
+    }
+}

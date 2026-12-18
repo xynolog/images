@@ -302,6 +302,33 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-qdrant-live
 
+  # The Bolt client held against a real Neo4j (`make test-bolt-live`,
+  # scripts/test-bolt-live.sh): packages/rust/bolt's examples/bolt_live.rs,
+  # built in the toolchain's container against the SDK's crates from the
+  # bundle, against a Neo4j of the run's own, the image the cli submodule's
+  # neo4j-image.sh prints, with a password made for the run, in each Bolt
+  # version the client speaks.
+  bolt-live:
+    name: The Bolt client holds against the launcher's Neo4j
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Run the Bolt client's live leg against the launcher's Neo4j
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-bolt-live
+
   # Each Python project's type checks, lints, format and tests (`make
   # test-python`, scripts/test-python.sh), against the SDK's wheel from the
   # bundle.
@@ -432,7 +459,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, python, browser, e2e, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, python, browser, e2e, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

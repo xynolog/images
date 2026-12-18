@@ -9,7 +9,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -73,6 +73,10 @@ test-service-suites:
 ## test-qdrant-live: The Rust Qdrant store's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
 test-qdrant-live:
 	@./scripts/test-qdrant-live.sh
+
+## test-bolt-live: The Bolt client's live leg (packages/rust/bolt's examples/bolt_live.rs), in its toolchain's container, against a Neo4j of the run's own, the image the launcher runs (Docker)
+test-bolt-live:
+	@./scripts/test-bolt-live.sh
 
 ##@ Stack and E2E
 ## stack-up: Boot and check the SMOKE_TAG images, and leave them up

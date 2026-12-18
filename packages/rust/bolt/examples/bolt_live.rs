@@ -1,0 +1,634 @@
+//! The Bolt client, held against a real Neo4j: every message and marker it
+//! writes, and every answer it reads, in each version it speaks.
+//!
+//! `make test-bolt-live` (scripts/test-bolt-live.sh) runs it against a Neo4j
+//! of the run's own, and CI's `bolt-live` job runs that target. The Neo4j is
+//! the image the launcher runs, run as the launcher runs one: its password
+//! set by `NEO4J_AUTH`, and its default database named by
+//! `NEO4J_initial_dbms_default__database`. The example takes the Neo4j's
+//! host, Bolt port, user and database as arguments, and the password on
+//! standard input:
+//!
+//! ```text
+//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb
+//! ```
+//!
+//! Every node labelled `BoltLive` is deleted before each check: point it at
+//! no Neo4j that holds any to keep.
+//!
+//! What is held, proposing every version at once and then each version
+//! alone: the handshake and signing in; a statement on its own, in the
+//! database named; a value of every PackStream marker and size form, sent
+//! and answered back, past a chunk's 65,535 bytes both ways; a transaction
+//! committed, and one rolled back that leaves nothing; a failing statement,
+//! on RUN and on PULL, answered with Neo4j's code, and the same connection
+//! ready after the RESET; a failure in a transaction, which ends it and
+//! leaves nothing; a node and a relationship answered; a structure not read
+//! refused by its signature, and that connection not lent again; a
+//! transaction dropped open, whose connection is not lent again and whose
+//! writes don't stay; a database that is not there; many tasks at once
+//! through a pool of a few connections; and GOODBYE, answered by the server
+//! closing. Once, last: a password Neo4j refuses (once, so that Neo4j's lock
+//! on repeated failures can't touch the checks before it).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::io::BufRead;
+use std::num::NonZeroUsize;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use xynolog_bolt::connection::Answer;
+use xynolog_bolt::error::BoltError;
+use xynolog_bolt::pool::Pool;
+use xynolog_bolt::server::{Server, Transport};
+use xynolog_bolt::value::Value;
+use xynolog_bolt::version::{Version, Versions};
+
+/// The Neo4j, as the arguments and standard input name it.
+struct Live {
+    host: String,
+    port: u16,
+    user: String,
+    password: String,
+    database: String,
+}
+
+impl Live {
+    fn server(&self, versions: Versions) -> Server {
+        Server {
+            host: self.host.clone(),
+            port: self.port,
+            transport: Transport::Plain,
+            user: self.user.clone(),
+            password: self.password.clone(),
+            database: self.database.clone(),
+            versions,
+        }
+    }
+
+    fn pool(&self, versions: Versions, size: usize) -> Pool {
+        Pool::new(
+            self.server(versions),
+            NonZeroUsize::new(size).expect("a pool of one at least"),
+        )
+        .expect("a pool")
+    }
+}
+
+fn parameters<const N: usize>(entries: [(&str, Value); N]) -> BTreeMap<String, Value> {
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+}
+
+fn none() -> BTreeMap<String, Value> {
+    BTreeMap::new()
+}
+
+fn text(text: &str) -> Value {
+    Value::String(text.to_owned())
+}
+
+fn one(answer: &Answer) -> &Value {
+    assert_eq!(answer.records.len(), 1, "{answer:?}");
+    assert_eq!(answer.records[0].len(), 1, "{answer:?}");
+    &answer.records[0][0]
+}
+
+fn failure_code(error: BoltError) -> String {
+    match error {
+        BoltError::Failure(failure) => {
+            assert!(!failure.message.is_empty(), "{failure:?}");
+            failure.code
+        }
+        other => panic!("not Neo4j's FAILURE: {other}"),
+    }
+}
+
+async fn counted(pool: &Pool) -> i64 {
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("a count");
+    match one(&answer) {
+        Value::Integer(count) => *count,
+        other => panic!("a count of {other:?}"),
+    }
+}
+
+async fn wipe(pool: &Pool) {
+    let mut connection = pool.get().await.expect("a connection");
+    connection
+        .run("MATCH (n:BoltLive) DETACH DELETE n", &none())
+        .await
+        .expect("the nodes of the last check deleted");
+}
+
+/// The version proposed alone is the one chosen; with every version
+/// proposed, the newest. HELLO names the connection, and LOGON (or, in 5.0,
+/// HELLO) signs in.
+async fn the_handshake_chooses_and_signs_in(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let connection = pool.get().await.expect("a connection, signed in");
+    let expected = if versions == Versions::ALL {
+        Version::V5_8
+    } else {
+        Version::ALL
+            .into_iter()
+            .find(|version| Versions::only(*version) == versions)
+            .expect("one version")
+    };
+    assert_eq!(connection.version(), expected);
+    assert!(!connection.id().is_empty());
+    drop(connection);
+    pool.close().await.expect("GOODBYE");
+}
+
+/// RUN in the database named, then PULL of every record, across many RECORDs.
+async fn a_statement_runs_on_its_own_in_the_database(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run("RETURN 1 AS one, 'two' AS two", &none())
+        .await
+        .expect("an answer");
+    assert_eq!(answer.fields, ["one", "two"]);
+    assert_eq!(answer.records, [vec![Value::Integer(1), text("two")]]);
+    let answer = connection
+        .run("CALL db.info() YIELD name RETURN name", &none())
+        .await
+        .expect("the database's name");
+    assert_eq!(one(&answer), &text(&live.database));
+    let answer = connection
+        .run(
+            "UNWIND range(1, $n) AS i RETURN i",
+            &parameters([("n", Value::Integer(2000))]),
+        )
+        .await
+        .expect("many records");
+    let expected: Vec<Vec<Value>> = (1..=2000).map(|i| vec![Value::Integer(i)]).collect();
+    assert_eq!(answer.records, expected);
+    drop(connection);
+    pool.close().await.expect("GOODBYE");
+}
+
+fn sized_text(size: usize) -> Value {
+    Value::String(
+        (0..size)
+            .map(|at| char::from(b'a' + u8::try_from(at % 26).expect("a letter")))
+            .collect(),
+    )
+}
+
+/// A value of every marker PackStream has and of every size form: the
+/// edges of the tiny, 8-, 16- and 32-bit forms.
+fn every_marker() -> Vec<Value> {
+    let sizes = [0, 1, 15, 16, 255, 256, 65_535, 65_536];
+    let mut values = vec![
+        Value::Null,
+        Value::Boolean(false),
+        Value::Boolean(true),
+        Value::Float(1.23),
+        Value::Float(-0.5),
+        Value::Float(f64::MAX),
+        Value::Float(f64::MIN_POSITIVE),
+        Value::Float(f64::INFINITY),
+        Value::Float(f64::NEG_INFINITY),
+        text("Größenmaßstäbe"),
+        Value::List(vec![
+            Value::Integer(1),
+            Value::Float(2.0),
+            text("three"),
+            Value::List(vec![Value::Null]),
+            Value::Dictionary(parameters([("four", Value::Bytes(vec![4]))])),
+        ]),
+    ];
+    values.extend(
+        [
+            i64::MIN,
+            -2_147_483_649,
+            -2_147_483_648,
+            -32_769,
+            -32_768,
+            -129,
+            -128,
+            -17,
+            -16,
+            -1,
+            0,
+            127,
+            128,
+            32_767,
+            32_768,
+            2_147_483_647,
+            2_147_483_648,
+            i64::MAX,
+        ]
+        .map(Value::Integer),
+    );
+    for size in sizes {
+        values.push(sized_text(size));
+        values.push(Value::Bytes(
+            (0..size)
+                .map(|at| u8::try_from(at % 256).expect("a byte"))
+                .collect(),
+        ));
+        values.push(Value::List(
+            (0..size)
+                .map(|at| Value::Integer(i64::try_from(at).expect("an index")))
+                .collect(),
+        ));
+        values.push(Value::Dictionary(
+            (0..size)
+                .map(|at| (format!("k{at}"), Value::Boolean(at % 2 == 0)))
+                .collect(),
+        ));
+    }
+    values
+}
+
+/// Each value sent as a parameter and answered back as it was: RUN writes
+/// every marker, and RECORD reads the form Neo4j chose.
+async fn every_marker_is_answered_back_as_sent(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    for value in every_marker() {
+        let answer = connection
+            .run("RETURN $v AS v", &parameters([("v", value.clone())]))
+            .await
+            .expect("the value answered");
+        assert!(one(&answer) == &value, "{value:?} came back otherwise");
+    }
+}
+
+/// BEGIN in the database, RUN and PULL in it, COMMIT: it stays.
+async fn a_transaction_committed_stays(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let mut transaction = connection.begin().await.expect("BEGIN");
+    let answer = transaction
+        .run("CALL db.info() YIELD name RETURN name", &none())
+        .await
+        .expect("the database's name");
+    assert_eq!(one(&answer), &text(&live.database));
+    transaction
+        .run(
+            "CREATE (:BoltLive {name: $name})",
+            &parameters([("name", text("kept"))]),
+        )
+        .await
+        .expect("a node made");
+    transaction.commit().await.expect("COMMIT");
+    drop(connection);
+    assert_eq!(counted(&pool).await, 1);
+}
+
+/// What a transaction made is seen in it, and gone after ROLLBACK.
+async fn a_transaction_rolled_back_leaves_nothing(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let mut transaction = connection.begin().await.expect("BEGIN");
+    transaction
+        .run("CREATE (:BoltLive {name: 'undone'})", &none())
+        .await
+        .expect("a node made");
+    let answer = transaction
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("a count");
+    assert_eq!(one(&answer), &Value::Integer(1));
+    transaction.rollback().await.expect("ROLLBACK");
+    drop(connection);
+    assert_eq!(counted(&pool).await, 0);
+}
+
+/// A statement refused on RUN (PULL then IGNORED), and one that fails on
+/// PULL after records: each answered with Neo4j's code, then the same
+/// connection, RESET, runs the next.
+async fn a_failure_is_answered_with_its_code_and_reset(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let id = connection.id().to_owned();
+    let refused = connection.run("RETURN 1 +", &none()).await;
+    assert_eq!(
+        failure_code(refused.expect_err("a syntax error")),
+        "Neo.ClientError.Statement.SyntaxError"
+    );
+    let failed = connection
+        .run("UNWIND [1, 0] AS x RETURN 1 / x AS y", &none())
+        .await;
+    assert_eq!(
+        failure_code(failed.expect_err("a division by zero")),
+        "Neo.ClientError.Statement.ArithmeticError"
+    );
+    let answer = connection
+        .run("RETURN 2 AS two", &none())
+        .await
+        .expect("the connection ready again");
+    assert_eq!(one(&answer), &Value::Integer(2));
+    assert_eq!(connection.id(), id);
+    drop(connection);
+    assert_eq!(pool.get().await.expect("a connection").id(), id);
+}
+
+/// A failure in a transaction ends it: nothing more runs in it, nothing it
+/// made stays, and the connection is ready again.
+async fn a_failure_in_a_transaction_ends_it(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let id = connection.id().to_owned();
+    let mut transaction = connection.begin().await.expect("BEGIN");
+    transaction
+        .run("CREATE (:BoltLive {name: 'failed'})", &none())
+        .await
+        .expect("a node made");
+    let failed = transaction.run("RETURN 1 +", &none()).await;
+    assert_eq!(
+        failure_code(failed.expect_err("a syntax error")),
+        "Neo.ClientError.Statement.SyntaxError"
+    );
+    assert!(matches!(
+        transaction.run("RETURN 1", &none()).await,
+        Err(BoltError::TransactionEnded)
+    ));
+    assert!(matches!(
+        transaction.commit().await,
+        Err(BoltError::TransactionEnded)
+    ));
+    let answer = connection
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("the connection ready again");
+    assert_eq!(one(&answer), &Value::Integer(0));
+    assert_eq!(connection.id(), id);
+}
+
+/// A node and a relationship, as Bolt 5 answers them.
+async fn a_node_and_a_relationship_are_answered(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let answer = connection
+        .run(
+            "CREATE (a:BoltLive:Start {name: 'a'})-[r:BOLT_LIVE {weight: $weight}]->(b:BoltLive {name: 'b'}) RETURN a, r, b",
+            &parameters([("weight", Value::Integer(2))]),
+        )
+        .await
+        .expect("a node, a relationship and a node");
+    assert_eq!(answer.fields, ["a", "r", "b"]);
+    let [Value::Node(a), Value::Relationship(r), Value::Node(b)] = answer.records[0].as_slice()
+    else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(
+        a.labels.iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&"BoltLive".to_owned(), &"Start".to_owned()])
+    );
+    assert_eq!(a.properties, parameters([("name", text("a"))]));
+    assert_eq!(b.properties, parameters([("name", text("b"))]));
+    assert_eq!(r.r#type, "BOLT_LIVE");
+    assert_eq!(r.properties, parameters([("weight", Value::Integer(2))]));
+    assert_eq!((r.start_node_id, r.end_node_id), (a.id, b.id));
+    assert_eq!(r.start_node_element_id, a.element_id);
+    assert_eq!(r.end_node_element_id, b.element_id);
+    assert_ne!(a.element_id, b.element_id);
+    let answer = connection
+        .run(
+            "MATCH (a:BoltLive)-[r]->(b) WHERE elementId(r) = $id RETURN r",
+            &parameters([("id", text(&r.element_id))]),
+        )
+        .await
+        .expect("the relationship by its element id");
+    assert_eq!(one(&answer), &Value::Relationship(r.clone()));
+}
+
+/// A date is a structure this client does not read: refused by its
+/// signature, `D`, and the connection, with the answer's rest unread, is
+/// not lent again.
+async fn a_structure_not_read_is_refused_by_its_signature(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let id = connection.id().to_owned();
+    let refused = connection
+        .run("RETURN date('2026-12-17') AS d", &none())
+        .await;
+    assert!(
+        matches!(refused, Err(BoltError::UnsupportedStructure(0x44))),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        connection.run("RETURN 1", &none()).await,
+        Err(BoltError::Broken)
+    ));
+    drop(connection);
+    let connection = pool.get().await.expect("another connection");
+    assert_ne!(connection.id(), id);
+}
+
+/// A transaction dropped open leaves its connection unlent: closed, so the
+/// server rolls it back.
+async fn a_transaction_dropped_open_is_not_kept(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let id = connection.id().to_owned();
+    let mut transaction = connection.begin().await.expect("BEGIN");
+    transaction
+        .run("CREATE (:BoltLive {name: 'dropped'})", &none())
+        .await
+        .expect("a node made");
+    drop(transaction);
+    drop(connection);
+    let connection = pool.get().await.expect("another connection");
+    assert_ne!(connection.id(), id);
+    drop(connection);
+    assert_eq!(counted(&pool).await, 0);
+}
+
+/// BEGIN and RUN name the database: one that is not there is refused.
+async fn a_database_not_there_is_refused(live: Arc<Live>, versions: Versions) {
+    let mut server = live.server(versions);
+    server.database = "absent".to_owned();
+    let pool = Pool::new(server, NonZeroUsize::MIN).expect("a pool");
+    let mut connection = pool.get().await.expect("a connection");
+    let refused = connection.run("RETURN 1", &none()).await;
+    assert_eq!(
+        failure_code(refused.expect_err("no such database")),
+        "Neo.ClientError.Database.DatabaseNotFound"
+    );
+    let refused = connection.begin().await.map(|_| ());
+    assert_eq!(
+        failure_code(refused.expect_err("no such database")),
+        "Neo.ClientError.Database.DatabaseNotFound"
+    );
+}
+
+/// Many tasks through a pool of a few: each answered its own, by no more
+/// connections than the pool holds, then GOODBYE to every one.
+async fn many_tasks_share_a_few_connections(live: Arc<Live>, versions: Versions) {
+    const SIZE: usize = 4;
+    let pool = Arc::new(live.pool(versions, SIZE));
+    let mut tasks = Vec::new();
+    for task in 0..64_i64 {
+        let pool = Arc::clone(&pool);
+        tasks.push(tokio::spawn(async move {
+            let mut connection = pool.get().await.expect("a connection");
+            let mut transaction = connection.begin().await.expect("BEGIN");
+            transaction
+                .run(
+                    "CREATE (:BoltLive {task: $task})",
+                    &parameters([("task", Value::Integer(task))]),
+                )
+                .await
+                .expect("a node made");
+            let answer = transaction
+                .run(
+                    "MATCH (n:BoltLive {task: $task}) RETURN n.task AS task",
+                    &parameters([("task", Value::Integer(task))]),
+                )
+                .await
+                .expect("its own node");
+            transaction.commit().await.expect("COMMIT");
+            assert_eq!(one(&answer), &Value::Integer(task));
+            connection.id().to_owned()
+        }));
+    }
+    let mut ids = BTreeSet::new();
+    for task in tasks {
+        ids.insert(task.await.expect("a task"));
+    }
+    assert!(!ids.is_empty() && ids.len() <= SIZE, "{ids:?}");
+    assert_eq!(counted(&pool).await, 64);
+    let pool = Arc::into_inner(pool).expect("every task is done");
+    pool.close().await.expect("GOODBYE to every connection");
+}
+
+/// LOGON with a password Neo4j does not hold: its code, as a FAILURE.
+async fn a_password_refused_is_answered_with_its_code(live: Arc<Live>) {
+    let mut server = live.server(Versions::ALL);
+    server.password = format!("not {}", live.password);
+    let pool = Pool::new(server, NonZeroUsize::MIN).expect("a pool");
+    let refused = pool.get().await.map(|_| ());
+    assert_eq!(
+        failure_code(refused.expect_err("refused")),
+        "Neo.ClientError.Security.Unauthorized"
+    );
+}
+
+type Check = fn(Arc<Live>, Versions) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+
+async fn run() -> bool {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let [host, port, user, database] = arguments.as_slice() else {
+        eprintln!(
+            "usage: bolt_live <host> <bolt port> <user> <database>, with the password on standard input"
+        );
+        return false;
+    };
+    let mut password = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut password)
+        .expect("the password on standard input");
+    let live = Arc::new(Live {
+        host: host.clone(),
+        port: port.parse().expect("a port"),
+        user: user.clone(),
+        password: password.trim_end_matches('\n').to_owned(),
+        database: database.clone(),
+    });
+    let checks: [(&str, Check); 12] = [
+        ("the handshake chooses and signs in", |live, versions| {
+            Box::pin(the_handshake_chooses_and_signs_in(live, versions))
+        }),
+        (
+            "a statement runs on its own in the database",
+            |live, versions| Box::pin(a_statement_runs_on_its_own_in_the_database(live, versions)),
+        ),
+        ("every marker is answered back as sent", |live, versions| {
+            Box::pin(every_marker_is_answered_back_as_sent(live, versions))
+        }),
+        ("a transaction committed stays", |live, versions| {
+            Box::pin(a_transaction_committed_stays(live, versions))
+        }),
+        (
+            "a transaction rolled back leaves nothing",
+            |live, versions| Box::pin(a_transaction_rolled_back_leaves_nothing(live, versions)),
+        ),
+        (
+            "a failure is answered with its code and reset",
+            |live, versions| {
+                Box::pin(a_failure_is_answered_with_its_code_and_reset(
+                    live, versions,
+                ))
+            },
+        ),
+        ("a failure in a transaction ends it", |live, versions| {
+            Box::pin(a_failure_in_a_transaction_ends_it(live, versions))
+        }),
+        (
+            "a node and a relationship are answered",
+            |live, versions| Box::pin(a_node_and_a_relationship_are_answered(live, versions)),
+        ),
+        (
+            "a structure not read is refused by its signature",
+            |live, versions| {
+                Box::pin(a_structure_not_read_is_refused_by_its_signature(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "a transaction dropped open is not kept",
+            |live, versions| Box::pin(a_transaction_dropped_open_is_not_kept(live, versions)),
+        ),
+        ("a database not there is refused", |live, versions| {
+            Box::pin(a_database_not_there_is_refused(live, versions))
+        }),
+        ("many tasks share a few connections", |live, versions| {
+            Box::pin(many_tasks_share_a_few_connections(live, versions))
+        }),
+    ];
+    let wiping = live.pool(Versions::ALL, 1);
+    let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
+    let mut failed = BTreeSet::new();
+    for versions in proposals {
+        for (name, check) in checks {
+            wipe(&wiping).await;
+            // Each in a task of its own, so that one that fails is reported and the others still run.
+            let named = format!("{versions}: {name}");
+            match tokio::spawn(check(Arc::clone(&live), versions)).await {
+                Ok(()) => println!("ok      {named}"),
+                Err(_) => {
+                    println!("FAILED  {named}");
+                    failed.insert(named);
+                }
+            }
+        }
+    }
+    wipe(&wiping).await;
+    wiping.close().await.expect("GOODBYE");
+    let name = "a password refused is answered with its code";
+    match tokio::spawn(a_password_refused_is_answered_with_its_code(Arc::clone(
+        &live,
+    )))
+    .await
+    {
+        Ok(()) => println!("ok      {name}"),
+        Err(_) => {
+            println!("FAILED  {name}");
+            failed.insert(name.to_owned());
+        }
+    }
+    failed.is_empty()
+}
+
+#[tokio::main(flavor = "multi_thread")]
+async fn main() -> std::process::ExitCode {
+    if run().await {
+        std::process::ExitCode::SUCCESS
+    } else {
+        std::process::ExitCode::FAILURE
+    }
+}
