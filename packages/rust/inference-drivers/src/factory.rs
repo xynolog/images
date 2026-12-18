@@ -10,6 +10,7 @@
 //! off, by the feature's name. A refusal is a kind: the service words it,
 //! by the member of its own document that named the engine.
 
+use std::fmt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -20,12 +21,23 @@ use xynolog_inference::error::InferenceError;
 /// Why no client was made of an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryError {
+    /// The engine names a provider that always takes a key, and none was
+    /// given.
+    KeyRequired(InferenceProvider),
     /// The engine names a provider whose driver this build was made
-    /// without: the feature of that name is off.
-    FeatureOff(&'static str),
+    /// without: the feature of the provider's name is off.
+    FeatureOff(InferenceProvider),
     /// The engine names a provider this implementation makes no client of.
     NotMade(InferenceProvider),
 }
+
+impl fmt::Display for FactoryError {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+impl std::error::Error for FactoryError {}
 
 /// The client of an engine's provider: the one type a service holds,
 /// whichever provider each of its engines names.
@@ -48,11 +60,11 @@ pub fn create_inference_client(
         #[cfg(feature = "anthropic")]
         InferenceProvider::Anthropic => Err(FactoryError::NotMade(engine.provider)),
         #[cfg(not(feature = "anthropic"))]
-        InferenceProvider::Anthropic => Err(FactoryError::FeatureOff("anthropic")),
+        InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => Err(FactoryError::NotMade(engine.provider)),
         #[cfg(not(feature = "ollama"))]
-        InferenceProvider::Ollama => Err(FactoryError::FeatureOff("ollama")),
+        InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
         InferenceProvider::Google
         | InferenceProvider::Llamacpp
         | InferenceProvider::Openai
