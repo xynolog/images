@@ -17,12 +17,87 @@
 //! that holds a key: the Worker answers `job:limits-requested`, and the
 //! Librarian `gather:limits-requested` and `match:limits-requested`.
 
-use xynolog::bus::Bus;
+use std::time::Duration;
+
+use futures::StreamExt;
+use futures::future::join_all;
+use futures::stream::FuturesUnordered;
+use xynolog::bus::{Bus, HandlerError, StreamError};
 use xynolog::channels::{Channel, Request, Unscoped};
 use xynolog::errors::BusRequestError;
-use xynolog::types::{InferenceLimitsRequest, InferenceLimitsResult};
+use xynolog::types::{
+    CommandError, Delivered, Engine, EngineLimits, FrameRefusal, InferenceLimits,
+    InferenceLimitsRequest, InferenceLimitsResult, InferenceLimitsResultResponse,
+};
 
 use crate::client::InferenceClient;
+
+/// How long one client is waited on. A discovery states no bound of its own
+/// that is this short, and without one a provider that hangs would hold
+/// every report. Nothing is lost by not waiting: the client's asking goes
+/// on, and the next report has what it learned.
+const BUDGET: Duration = Duration::from_millis(1500);
+
+/// One client's limits as the wire carries them, or `None` where they were
+/// not learned in time.
+async fn consult<C: InferenceClient>(client: &C) -> Option<InferenceLimits> {
+    // An engine left out is to be said in the log in Protocol's words, once worker/messages states them (D11 (a)).
+    match tokio::time::timeout(BUDGET, client.limits()).await {
+        Ok(Ok(limits)) => Some(limits.wire),
+        Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+/// The learned limits of each distinct engine among `clients`, in the order
+/// given. The first client of an engine is the one asked.
+async fn report<C: InferenceClient>(clients: &[C]) -> Vec<EngineLimits> {
+    let mut distinct: Vec<(Engine, &C)> = Vec::new();
+    for client in clients {
+        let engine = Engine {
+            provider: client.provider(),
+            model: client.model_id().to_owned(),
+        };
+        if !distinct.iter().any(|(known, _)| *known == engine) {
+            distinct.push((engine, client));
+        }
+    }
+    let consulted = join_all(distinct.iter().map(|(_, client)| consult(*client))).await;
+    distinct
+        .into_iter()
+        .zip(consulted)
+        .filter_map(|((engine, _), limits)| {
+            Some(EngineLimits {
+                engine,
+                limits: limits?,
+            })
+        })
+        .collect()
+}
+
+/// Answer one request with a report, as `Bus::answer` answers one.
+async fn answer<R, C>(
+    bus: &Bus,
+    clients: &[C],
+    asked: Result<Delivered<InferenceLimitsRequest>, FrameRefusal>,
+) where
+    R: Request<Payload = InferenceLimitsRequest>,
+    R::Result: Channel<Payload = InferenceLimitsResult>,
+    R::Failure: Channel<Payload = CommandError>,
+    C: InferenceClient,
+{
+    let sent = bus
+        .answer::<R, _>(asked, |_| async {
+            Ok::<_, HandlerError>(InferenceLimitsResult {
+                response: InferenceLimitsResultResponse {
+                    limits: report(clients).await,
+                },
+            })
+        })
+        .await;
+    // An answer that cannot be sent is to be said in the log in Protocol's words, once worker/messages states
+    // them (D11 (a)). It ends nothing: the next request is answered as this one was.
+    drop(sent);
+}
 
 /// Answer every request of the operation `R` that `bus` delivers with the
 /// limits of `clients`, for as long as this is awaited.
@@ -45,8 +120,27 @@ pub async fn answer_limits_requests<R, C>(bus: &Bus, clients: &[C]) -> Result<()
 where
     R: Request<Payload = InferenceLimitsRequest> + Unscoped,
     R::Result: Channel<Payload = InferenceLimitsResult>,
+    R::Failure: Channel<Payload = CommandError>,
     C: InferenceClient,
 {
-    let _ = (bus, clients);
-    todo!()
+    let mut requests = bus.frames::<R>()?;
+    let mut answering = FuturesUnordered::new();
+    loop {
+        tokio::select! {
+            asked = requests.next() => {
+                let asked = match asked {
+                    None => break,
+                    Some(Ok(request)) => Ok(request),
+                    Some(Err(StreamError::Refused(refusal))) => Err(*refusal),
+                    // What the stream dropped as this reader fell behind is not known here, and its askers' own
+                    // waits end their requests.
+                    Some(Err(StreamError::Lagged(_))) => continue,
+                };
+                answering.push(answer::<R, C>(bus, clients, asked));
+            }
+            Some(()) = answering.next(), if !answering.is_empty() => {}
+        }
+    }
+    while answering.next().await.is_some() {}
+    Ok(())
 }

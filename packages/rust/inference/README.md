@@ -22,5 +22,6 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 The tests run Protocol's tables where they state what is here:
 `tests/failures.rs` the failure-class table's names and members,
 `tests/limits_report.rs` the bus's `LIMITS_OPERATIONS` and the
-`InferenceLimits` schema, and `tests/telemetry.rs` the telemetry table's
+`InferenceLimits` schema, `tests/estimate.rs` the estimated tokens of
+`text/chunk-cases.json`, and `tests/telemetry.rs` the telemetry table's
 inference rows.

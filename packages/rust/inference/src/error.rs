@@ -10,6 +10,8 @@
 
 use std::fmt;
 
+use xynolog::service_texts::worker_messages_errors_unreadable;
+
 /// A reply that could not be read as the array asked for, or that came
 /// back empty.
 ///
@@ -32,8 +34,10 @@ impl StructuredReadError {
     /// one of Protocol's `details` where one says it, and `stop_reason` is
     /// why the model stopped.
     pub fn new(detail: &str, stop_reason: &str) -> StructuredReadError {
-        let _ = (detail, stop_reason);
-        todo!()
+        StructuredReadError {
+            message: worker_messages_errors_unreadable(detail, stop_reason),
+            stop_reason: stop_reason.to_owned(),
+        }
     }
 }
 
@@ -62,8 +66,7 @@ pub struct StructuredUnsupportedError {
 
 impl StructuredUnsupportedError {
     pub fn new(message: String) -> StructuredUnsupportedError {
-        let _ = message;
-        todo!()
+        StructuredUnsupportedError { message }
     }
 }
 
@@ -93,8 +96,7 @@ pub struct ProviderStatusError {
 
 impl ProviderStatusError {
     pub fn new(message: String, status: u16) -> ProviderStatusError {
-        let _ = (message, status);
-        todo!()
+        ProviderStatusError { message, status }
     }
 }
 
@@ -123,8 +125,7 @@ pub struct ProviderWithheldError {
 
 impl ProviderWithheldError {
     pub fn new(message: String, reason: String) -> ProviderWithheldError {
-        let _ = (message, reason);
-        todo!()
+        ProviderWithheldError { message, reason }
     }
 }
 

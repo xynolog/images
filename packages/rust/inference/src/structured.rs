@@ -2,6 +2,7 @@
 //! driver, and the mock, reads one this way.
 
 use serde_json::Value;
+use xynolog::service_texts::{worker_messages_details_not_array, worker_messages_details_not_json};
 
 use crate::error::StructuredReadError;
 
@@ -13,6 +14,20 @@ use crate::error::StructuredReadError;
 /// different results. A reply cut off by its budget arrives here as JSON
 /// that does not parse, and its stop reason says so.
 pub fn read_array(text: &str, stop_reason: &str) -> Result<Vec<Value>, StructuredReadError> {
-    let _ = (text, stop_reason);
-    todo!()
+    // serde_json refuses what the Python SDK's `json_value` refuses: a bare NaN or infinity, a raw control
+    // character in a string, and a number past the greatest double.
+    let read: Value = serde_json::from_str(text)
+        .map_err(|_| StructuredReadError::new(&worker_messages_details_not_json(), stop_reason))?;
+    let kind = match read {
+        Value::Array(items) => return Ok(items),
+        Value::Object(_) => "object",
+        Value::String(_) => "string",
+        Value::Number(_) => "number",
+        Value::Bool(_) => "boolean",
+        Value::Null => "null",
+    };
+    Err(StructuredReadError::new(
+        &worker_messages_details_not_array(kind),
+        stop_reason,
+    ))
 }

@@ -34,8 +34,9 @@ use xynolog::transport::{
     BoxFuture, FailureListener, Failures, Frame, Frames, PendingReply, ResourceHold, Transport,
 };
 use xynolog::types::{
-    BusFrame, ConnectionState, Envelope, FrameRefusal, FrameRefusalReason, InferenceLimits,
-    InferenceLimitsRequest, InferenceLimitsResult, InferenceProvider, ResourceId, TraceCarrier,
+    BusFrame, CommandError, ConnectionState, Envelope, FrameRefusal, FrameRefusalReason,
+    InferenceLimits, InferenceLimitsRequest, InferenceLimitsResult, InferenceProvider, ResourceId,
+    TraceCarrier,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{InferenceError, ProviderStatusError};
@@ -288,6 +289,7 @@ fn answering<R>(
 where
     R: Request<Payload = InferenceLimitsRequest> + Unscoped + 'static,
     R::Result: Channel<Payload = InferenceLimitsResult>,
+    R::Failure: Channel<Payload = CommandError>,
 {
     let bus = Bus::new(transport, ClientTiming::default());
     tokio::spawn(async move { answer_limits_requests::<R, _>(&bus, &clients).await })
@@ -611,6 +613,7 @@ async fn answered_once<R>()
 where
     R: Request<Payload = InferenceLimitsRequest> + Unscoped + 'static,
     R::Result: Channel<Payload = InferenceLimitsResult>,
+    R::Failure: Channel<Payload = CommandError>,
 {
     let transport = transport();
     let answering = answering::<R>(Arc::new(transport.clone()), vec![mock()]);
@@ -805,7 +808,7 @@ struct Refusing {
 }
 
 impl Refusing {
-    fn refusing(faulty: &FaultyTransport, refuse: Refuse) -> Arc<Refusing> {
+    fn over(faulty: &FaultyTransport, refuse: Refuse) -> Arc<Refusing> {
         Arc::new(Refusing {
             faulty: faulty.clone(),
             refuse: Mutex::new(refuse),
@@ -879,7 +882,7 @@ impl Transport for Refusing {
 #[tokio::test]
 async fn an_answer_that_cannot_be_sent_ends_nothing() {
     let transport = transport();
-    let refusing = Refusing::refusing(
+    let refusing = Refusing::over(
         &transport,
         Refuse::On(
             <<JobLimitsRequested as Request>::Result as Channel>::NAME,
@@ -909,7 +912,7 @@ async fn an_answer_that_cannot_be_sent_ends_nothing() {
 #[tokio::test]
 async fn a_failure_that_cannot_be_sent_either_ends_nothing() {
     let transport = transport();
-    let refusing = Refusing::refusing(
+    let refusing = Refusing::over(
         &transport,
         Refuse::Everything(TransportError::without_response(
             "/bus/emit got no answer",
