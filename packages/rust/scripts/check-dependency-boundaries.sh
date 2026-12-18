@@ -38,6 +38,11 @@
 #     feature, which their default features name, so with those they do:
 #     proof the check sees what the concepts must not link. With no feature
 #     they reach no HTTP crate.
+#   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
+#     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
+#     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
+#     may link it: the graph's drivers, which are not in the workspace yet
+#     (P7 of the Weaver's port adds them), so today nothing does.
 #   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
 #     workspace links it. A service that did would read what the supervisor
 #     reads (SUPERVISE_PROBE), which no row of the service environment table
@@ -111,6 +116,14 @@ slim="$(linked xynolog-vectors-drivers 'reqwest|hyper|h2' --no-default-features)
 if [[ -n "$slim" ]]; then
   echo "xynolog-vectors-drivers links an HTTP crate with none of its vendors' features:" >&2
   sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
+
+refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
+linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
+if [[ -n "$linkers" && "$linkers" != "xynolog-graph-drivers" ]]; then
+  echo "xynolog-bolt is linked by what is not xynolog-graph-drivers:" >&2
+  sed 's/^/    /' <<<"$linkers" >&2
   status=1
 fi
 
