@@ -37,7 +37,8 @@
 //! twice, whose nodes and relationships are those Neo4j answers for
 //! `nodes(p)` and `relationships(p)`; a
 //! transaction dropped open, whose connection is not lent again and whose
-//! writes don't stay; a database that is not there; many tasks at once
+//! writes don't stay; an idle connection Neo4j killed, which the pool
+//! passes over for a new one; a database that is not there; many tasks at once
 //! through a pool of a few connections; bookmarks: the one COMMIT hands
 //! back (after a write, a further write, a read and no statement), and the
 //! one a statement on its own hands back (after a write and a read), each
@@ -53,6 +54,8 @@ use std::io::BufRead;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
+
+use tokio::time::Instant;
 
 use xynolog_bolt::bookmark::Bookmark;
 use xynolog_bolt::connection::Answer;
@@ -944,6 +947,47 @@ async fn a_transaction_dropped_open_is_not_kept(live: Arc<Live>, versions: Versi
     assert_eq!(counted(&pool).await, 0);
 }
 
+/// An idle connection Neo4j has killed is not lent again: the pool passes
+/// it over for a new one, which answers. Neo4j answers the kill before its
+/// close reaches this process, and until then the pool lends the connection
+/// still, so the check asks again until a new one is lent.
+async fn an_idle_connection_neo4j_killed_is_not_lent_again(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let killed = pool.get().await.expect("a connection").id().to_owned();
+    let killing = live.pool(versions, 1);
+    killing
+        .get()
+        .await
+        .expect("another connection")
+        .run(
+            "CALL dbms.killConnection($id)",
+            &parameters([("id", text(&killed))]),
+            &[],
+        )
+        .await
+        .expect("the connection killed");
+    killing.close().await.expect("GOODBYE");
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let mut connection = loop {
+        let connection = pool.get().await.expect("a connection");
+        if connection.id() != killed {
+            break connection;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{killed}, which Neo4j killed, is lent still"
+        );
+        drop(connection);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let answer = connection
+        .run("RETURN 1 AS one", &none(), &[])
+        .await
+        .expect("an answer")
+        .answer;
+    assert_eq!(one(&answer), &Value::Integer(1));
+}
+
 /// BEGIN and RUN name the database: one that is not there is refused.
 async fn a_database_not_there_is_refused(live: Arc<Live>, versions: Versions) {
     let mut server = live.server(versions);
@@ -1251,7 +1295,7 @@ async fn run() -> bool {
         database: database.clone(),
         transport: Transport::Plain,
     };
-    let checks: [(&str, Check); 21] = [
+    let checks: [(&str, Check); 22] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
         }),
@@ -1325,6 +1369,14 @@ async fn run() -> bool {
         (
             "a transaction dropped open is not kept",
             |live, versions| Box::pin(a_transaction_dropped_open_is_not_kept(live, versions)),
+        ),
+        (
+            "an idle connection Neo4j killed is not lent again",
+            |live, versions| {
+                Box::pin(an_idle_connection_neo4j_killed_is_not_lent_again(
+                    live, versions,
+                ))
+            },
         ),
         ("a database not there is refused", |live, versions| {
             Box::pin(a_database_not_there_is_refused(live, versions))
