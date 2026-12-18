@@ -116,8 +116,9 @@ pub trait InferenceClient: Send + Sync {
     /// fails when the ceilings cannot be learned, and there is no guessed
     /// value to fall back on: `ProviderStatus` when the provider refused with
     /// an HTTP status (a wrong key, a model the provider does not have, a
-    /// provider that is overloaded), and `Other` when there was no status (a
-    /// provider that cannot be reached, an answer that states no ceilings).
+    /// provider that is overloaded), `ProviderUnanswered` when nothing
+    /// answered (a provider that cannot be reached, a connection that ended),
+    /// and `LimitsUnstated` when the answer did not state them.
     fn limits(&self) -> impl Future<Output = Result<Limits, InferenceError>> + Send;
 
     /// The model's answer to `prompt`, in at most `max_tokens` tokens: its

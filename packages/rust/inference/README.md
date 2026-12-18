@@ -10,7 +10,7 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | Module | What it holds |
 |---|---|
 | `client` | `InferenceClient`, the client every driver is, and what it answers: a text, a structured generation's elements, the tokens a call cost, and a model's `Limits`. A service's tests implement it too, where the factory's clients go. |
-| `error` | How a call fails: the four failures Protocol's `worker/failure-class-cases.json` names of a driver, each in the words of `worker/messages.json`, and anything else as it came. |
+| `error` | How a call fails: the four failures Protocol's `worker/failure-class-cases.json` names of a driver, each in the words of `worker/messages.json`; and the two with no status, a request that went unanswered, which keeps what ended it as its source, and limits a provider did not state. |
 | `structured` | A reply read as the JSON array it was asked for, and the failure of one that is not. |
 | `tokens` | The tokens a provider says a generation cost, read from its reply under its own names, and answered as a usage only where it counted both. |
 | `estimate` | About how many tokens a prompt is, and whether it and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |

@@ -159,17 +159,24 @@ impl ProviderUnansweredError {
         message: String,
         cause: impl std::error::Error + Send + Sync + 'static,
     ) -> ProviderUnansweredError {
-        todo!("{message}{cause}")
+        ProviderUnansweredError {
+            message,
+            cause: Arc::new(cause),
+        }
     }
 }
 
 impl fmt::Display for ProviderUnansweredError {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.message, self.cause)
     }
 }
 
-impl std::error::Error for ProviderUnansweredError {}
+impl std::error::Error for ProviderUnansweredError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.cause)
+    }
+}
 
 /// The provider answered a discovery without stating the limits it was
 /// asked for: no context window, or no ceilings.
@@ -184,13 +191,13 @@ pub struct LimitsUnstatedError {
 
 impl LimitsUnstatedError {
     pub fn new(message: String) -> LimitsUnstatedError {
-        todo!("{message}")
+        LimitsUnstatedError { message }
     }
 }
 
 impl fmt::Display for LimitsUnstatedError {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
     }
 }
 
@@ -220,7 +227,18 @@ impl fmt::Display for InferenceError {
     }
 }
 
-impl std::error::Error for InferenceError {}
+impl std::error::Error for InferenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            InferenceError::StructuredRead(failure) => failure.source(),
+            InferenceError::StructuredUnsupported(failure) => failure.source(),
+            InferenceError::ProviderStatus(failure) => failure.source(),
+            InferenceError::ProviderWithheld(failure) => failure.source(),
+            InferenceError::ProviderUnanswered(failure) => failure.source(),
+            InferenceError::LimitsUnstated(failure) => failure.source(),
+        }
+    }
+}
 
 impl From<StructuredReadError> for InferenceError {
     fn from(failure: StructuredReadError) -> InferenceError {

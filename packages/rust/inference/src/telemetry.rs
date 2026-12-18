@@ -75,7 +75,6 @@ impl Drop for Generation {
         meter.u64_counter(CALLS).build().add(1, &ended);
         meter
             .f64_histogram(DURATION)
-            .with_unit("ms")
             .build()
             .record(self.begun.elapsed().as_secs_f64() * 1000.0, &ended);
         for (direction, count) in [("input", counts.input), ("output", counts.output)] {
