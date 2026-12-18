@@ -14,7 +14,7 @@ HTTP crate, no vendor's crate, and no drivers'.
 |---|---|
 | `store` | `GraphReader` and `GraphDatabase`: the graph as a service that only reads it asks it, and as the one that writes it does. A reader has no member that writes. What their members take and answer, and `GraphError`. |
 | `codec` | What a node holds of an annotation and of a resource, how a node and its tag edges are read back, what an update leaves, and what each codec refuses, by the field's name. Protocol's `graph/codec-cases.json` states each, and `tests/codec_cases.rs` runs every case. |
-| `schema` | The names of the graph every store keeps: each kind of node's label, key and lookups, each kind of relationship's type and the kinds it joins, and what marks a stub. `tests/schema.rs` holds them to Protocol's `graph/schema.json`. |
+| `schema` | The names of the graph every store keeps: each kind of node's label, key and lookups, each kind of relationship's type and the kinds it joins, and what marks a stub. They are Protocol's `graph/schema.json`, as the SDK embeds it: a store reads its unique keys and its indexes from `nodes()`. `tests/schema.rs` holds each node's key and lookups to what the codec writes. |
 | `database` | The database a knowledge base's graph is in, named from its DID. `tests/database_cases.rs` holds it to Protocol's `graph/database-cases.json`. |
 | `listing` | A listing of resources, filtered, ordered and paged, for a store whose server does not express one. `tests/listing.rs` holds it. |
 

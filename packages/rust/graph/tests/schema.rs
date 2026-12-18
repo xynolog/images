@@ -1,42 +1,19 @@
-//! The schema's names, held to Protocol's `specs/src/graph/schema.json`:
-//! each kind of node's label, key and lookups, each kind of relationship's
-//! type and the kinds of node it joins, and the stub. A node with a row
-//! holds what its codec writes, so its key and every lookup is a property
-//! this crate's codec writes of it, as the codec table's first stored case
-//! of that row has it.
-//!
-//! Every member of the table is named, with no `..`: a schema that grows a
-//! kind of node, a kind of relationship or a member of one fails to compile
-//! here.
+//! A node with a row holds what its codec writes, so its key and every
+//! lookup is a property this crate's codec writes of it, as the codec
+//! table's first stored case of that row has it. A store that keeps a key
+//! unique, or indexes a lookup, keeps it on a property it is given.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use xynolog::protocol_data::{GraphCodecCasesResourceStored, graph_codec_cases, graph_schema};
+use xynolog::protocol_data::{GraphCodecCasesResourceStored, graph_codec_cases};
 use xynolog::read_as;
-use xynolog::types::{
-    Annotation, GraphSchema, GraphSchemaNodes, GraphSchemaNodesResource as NodeStated,
-    GraphSchemaRelationships, GraphSchemaRelationshipsBelongsTo as RelationshipStated,
-    GraphSchemaStub, ResourceDescriptor,
-};
+use xynolog::types::{Annotation, GraphSchemaNodesResource, ResourceDescriptor};
 use xynolog_graph::codec::{encode_annotation, encode_resource};
-use xynolog_graph::schema::{
-    ANNOTATION, BELONGS_TO, ENTITY_TYPE, NodeKind, REFERENCES, RESOURCE, RelationshipKind, STUB,
-    TAGGED_AS,
-};
+use xynolog_graph::schema::nodes;
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
-}
-
-/// The kind of node the table names under `nodes`.
-fn kind_named(name: &str) -> NodeKind {
-    match name {
-        "resource" => RESOURCE,
-        "annotation" => ANNOTATION,
-        "entityType" => ENTITY_TYPE,
-        other => panic!("the schema names a kind of node it has no member for: {other}"),
-    }
 }
 
 /// The properties this crate's codec writes of the codec table's first
@@ -77,66 +54,24 @@ fn written_of(row: &str) -> BTreeSet<String> {
     }
 }
 
-fn holds_node(name: &str, stated: NodeStated, kind: NodeKind) {
-    let NodeStated {
+#[test]
+fn every_node_is_found_by_properties_its_codec_writes() {
+    for GraphSchemaNodesResource {
         label,
         row,
         key,
         lookups,
-    } = stated;
-    assert_eq!(label, kind.label, "{name}'s label");
-    assert_eq!(key, kind.key, "{name}'s key");
-    assert_eq!(lookups, kind.lookups, "{name}'s lookups");
-    // A node without a row holds its key alone, which its label and key above state.
-    if let Some(row) = row {
-        let written = written_of(&row);
-        for property in std::iter::once(kind.key).chain(kind.lookups.iter().copied()) {
+    } in nodes()
+    {
+        // A node without a row holds its key alone, which a store writes as
+        // the schema names it.
+        let Some(row) = row else { continue };
+        let written = written_of(row);
+        for property in std::iter::once(key).chain(lookups) {
             assert!(
                 written.contains(property),
-                "{name} is found by {property}, which its codec does not write"
+                "{label} is found by {property}, which its codec does not write"
             );
         }
     }
-}
-
-fn holds_relationship(name: &str, stated: RelationshipStated, kind: RelationshipKind) {
-    // What one says is the table's prose, and no name.
-    let RelationshipStated {
-        r#type,
-        from,
-        to,
-        says: _,
-    } = stated;
-    assert_eq!(r#type, kind.r#type, "{name}'s type");
-    assert_eq!(kind_named(&from), kind.from, "{name} goes from {from}");
-    assert_eq!(kind_named(&to), kind.to, "{name} goes to {to}");
-}
-
-#[test]
-fn every_name_of_the_schema_is_the_one_the_table_states() {
-    let GraphSchema {
-        _comment,
-        nodes,
-        relationships,
-        stub,
-    } = graph_schema(&protocol()).expect("the schema table reads as its type");
-    let GraphSchemaNodes {
-        resource,
-        annotation,
-        entity_type,
-    } = nodes;
-    holds_node("resource", resource, RESOURCE);
-    holds_node("annotation", annotation, ANNOTATION);
-    holds_node("entityType", entity_type, ENTITY_TYPE);
-    let GraphSchemaRelationships {
-        belongs_to,
-        references,
-        tagged_as,
-    } = relationships;
-    holds_relationship("belongsTo", belongs_to, BELONGS_TO);
-    holds_relationship("references", references, REFERENCES);
-    holds_relationship("taggedAs", tagged_as, TAGGED_AS);
-    let GraphSchemaStub { node, marker } = stub;
-    assert_eq!(kind_named(&node), STUB.node, "a stub is a {node}");
-    assert_eq!(marker, STUB.marker, "what marks a stub");
 }
