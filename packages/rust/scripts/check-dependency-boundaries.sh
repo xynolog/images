@@ -38,6 +38,9 @@
 #     feature, which their default features name, so with those they do:
 #     proof the check sees what the concepts must not link. With no feature
 #     they reach no HTTP crate.
+#   - xynolog-graph, the graph's concepts, links no HTTP crate, no vendor's
+#     (no Neo4j or Gremlin client, no Qdrant's) and no drivers' crate. That
+#     the check sees reqwest at all, xynolog-vectors-drivers' row proves.
 #   - xynolog-supervisor, the supervisor, is a program alone: no crate of the
 #     workspace links it. A service that did would read what the supervisor
 #     reads (SUPERVISE_PROBE), which no row of the service environment table
@@ -113,6 +116,7 @@ if [[ -n "$slim" ]]; then
   sed 's/^/    /' <<<"$slim" >&2
   status=1
 fi
+refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-supervisor --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
 if [[ -n "$linkers" ]]; then

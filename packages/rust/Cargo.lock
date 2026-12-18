@@ -3410,6 +3410,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-graph"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "sha2",
+ "xynolog",
+]
+
+[[package]]
 name = "xynolog-http-service"
 version = "0.0.0"
 dependencies = [

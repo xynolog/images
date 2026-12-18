@@ -5,6 +5,7 @@
 resolver = "3"
 members = [
     "core",
+    "graph",
     "http-service",
     "observability",
     "service",
