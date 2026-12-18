@@ -1,10 +1,10 @@
-"""What the tests of the two Gremlin stores share: a client that keeps no graph, and what the stores are given to write.
+"""What the tests of the Gremlin store use: a client that keeps no graph, and what the store is given to write.
 
 The client stands where the library's own `Client` does. It records each
 script it is asked, with what the script binds, and answers what a test says
 that script is answered. It filters nothing and follows no edge, so what a
 test reads is what a store asked, and what the store made of an answer. No
-case here says anything of a server: neither store has run against one.
+case here says anything of a server: the store has never run against one.
 
 The library's client cannot be asked on a thread whose loop is running, and
 this one refuses to be. A store that asked on its loop would pass on a
@@ -20,7 +20,7 @@ from concurrent.futures import Future
 from typing import Final, final
 
 import pytest
-from contract import annotation, link, resource
+from given import annotation, link, resource
 from pydantic import JsonValue
 from xynolog.identifiers import AnnotationId, ResourceId
 

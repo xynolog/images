@@ -215,10 +215,11 @@ async fn serve(started: Started) -> Result<(), String> {
     let extractor = PdfExtractor::new(reader, engine);
     let anchored_stamp = anchored::stamp_of(&extractor);
 
-    // The agent keeps its own account's token; the Archivist's clients share another of the same account.
+    // The agent and the Archivist's clients hold the account's one token.
+    let account = Arc::new(account(&started, &http, &timing));
     let agent = AgentToken::sign_in(
         &document.gateway_url,
-        account(&started, &http, &timing),
+        account.clone(),
         http.clone(),
         &timing,
         None,
@@ -275,7 +276,6 @@ async fn serve(started: Started) -> Result<(), String> {
         );
     }
 
-    let account = Arc::new(account(&started, &http, &timing));
     let archivist = Archivist::new(
         DOCUMENT.service,
         &document.archivist.host,
