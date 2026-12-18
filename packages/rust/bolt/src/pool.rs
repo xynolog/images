@@ -2,9 +2,10 @@
 //!
 //! A Bolt connection carries one exchange after another, so a task holds one
 //! for as long as it asks: a statement, or a whole transaction. The pool
-//! makes at most `size` connections, opening one only when every one made is
-//! lent and fewer than `size` are made; a task past that waits for one to be
-//! given back, in the order the tasks asked.
+//! holds at most `size` connections, opening one only when none is idle and
+//! fewer than `size` are lent; a task past that waits for one to be given
+//! back, in the order the tasks asked. An idle connection the server has
+//! closed is found so when it is next reached for, and dropped.
 
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
@@ -38,7 +39,8 @@ impl Pool {
     }
 
     /// A connection, ready, for this task alone until the [`Pooled`] is
-    /// dropped. It goes back to the pool only if it is ready then; one left
+    /// dropped: an idle one the server has left open, or else a new one. It
+    /// goes back to the pool only if it is ready then; one left
     /// mid-exchange, with a transaction open or broken is closed instead.
     pub async fn get(&self) -> Result<Pooled<'_>, BoltError> {
         let turn = self
@@ -46,8 +48,7 @@ impl Pool {
             .acquire()
             .await
             .expect("the pool's turns are never closed");
-        let idle = self.idle().pop();
-        let connection = match idle {
+        let connection = match self.quiet_idle() {
             Some(connection) => connection,
             None => Connection::open(&self.server, self.tls.as_ref()).await?,
         };
@@ -69,6 +70,20 @@ impl Pool {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// The idle connection given back last that the server has neither
+    /// closed nor sent anything since. Those passed over are dropped, with
+    /// no GOODBYE: none is owed to a server that has closed, or that sent
+    /// what it was not asked for.
+    fn quiet_idle(&self) -> Option<Connection> {
+        let mut idle = self.idle();
+        while let Some(mut connection) = idle.pop() {
+            if connection.quiet() {
+                return Some(connection);
+            }
+        }
+        None
     }
 
     fn idle(&self) -> std::sync::MutexGuard<'_, Vec<Connection>> {
@@ -112,3 +127,6 @@ impl Drop for Pooled<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -127,10 +127,14 @@ configuration: a caller hands it plain values.
 - **The pool** is the crate's, not the store's: a Bolt connection carries one
   exchange at a time, and every reader of a Neo4j (the Weaver's lanes, and
   the Librarian's port after it) needs the same lending. A connection is
-  opened when a task needs one and fewer than the pool's size are made, and
-  goes back only if it is ready; one left mid-exchange (a task cancelled),
-  with a transaction open, or broken, is closed instead. `Pool::close` says
-  GOODBYE to each connection it holds.
+  opened when a task needs one, none is idle, and fewer than the pool's size
+  are lent, and goes back only if it is ready; one left mid-exchange (a task
+  cancelled), with a transaction open, or broken, is closed instead. An idle
+  one is lent again only if it is quiet: one read that does not wait finds
+  that the server has neither closed it nor sent it anything since its last
+  answer. One that is not quiet is dropped, with no GOODBYE, and the next
+  idle one, or else a new one, is lent. `Pool::close` says GOODBYE to each
+  connection it holds.
 
 ## What it does not do
 
@@ -161,10 +165,13 @@ Each of these is absent or refused. None is pretended.
 - **Other versions and handshakes.** Bolt 4.x and 6.x are not spoken, and
   neither is 5.7's manifest handshake: the classic proposal reaches 5.8.
 - **Timeouts, liveness and retries.** There is no connect, read or idle
-  timeout. A caller can cut a call short with `tokio::time::timeout`; the
-  connection it was on is then closed, not lent again. An idle pooled
-  connection the server has closed fails its next statement once, then is
-  dropped. Nothing is retried.
+  timeout, and no keep-alive or RESET sent to check a connection. A caller
+  can cut a call short with `tokio::time::timeout`; the connection it was on
+  is then closed, not lent again. An idle connection is checked for being
+  quiet when it is next lent, and no more: a close the runtime has not seen
+  yet, a close between lending and use, and a server gone without closing
+  each fail the next statement once, and that connection is then dropped.
+  Nothing is retried.
 - **TELEMETRY.** It is never sent.
 
 ## Tests
@@ -187,6 +194,11 @@ Each of these is absent or refused. None is pretended.
   extra, and a SUCCESS that ends a transaction without a bookmark refused.
 - `src/connection/tests.rs`: the handshake against a scripted peer: what is
   proposed, and every answer that is no version proposed refused by name.
+- `src/pool/tests.rs`: over scripted peers, a connection is quiet while its
+  peer holds it open and says nothing, and is not once the peer has closed
+  or sent a byte unasked; the pool passes an idle connection whose server
+  closed over for one left open, and drops it; and once every idle one is
+  found closed, it opens a new one, against a listener that signs it in.
 - `src/tls/tests.rs`: a refused handshake keeps rustls' error, and a
   connection broken in the handshake stays the connection's.
 - `examples/bolt_live.rs`: the live leg. `make test-bolt-live` runs it
@@ -211,7 +223,9 @@ Each of these is absent or refused. None is pretended.
   nanosecond; and bookmarks: handed back by COMMIT (after a write, a further
   write, a read and no statement) and by a statement on its own (after a
   write and a read), waited for by BEGIN and by RUN on another connection of
-  the pool, several at once, and one Neo4j can't read refused with its code.
+  the pool, several at once, and one Neo4j can't read refused with its code;
+  and an idle connection Neo4j killed (`dbms.killConnection`), which the
+  pool passes over for a new one.
   It is what holds the byte shapes restated here from Neo4j's
   documentation. Against a Neo4j
   of your own, which it deletes every `BoltLive` node of, with the last
