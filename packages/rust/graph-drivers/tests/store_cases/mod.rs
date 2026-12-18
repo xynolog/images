@@ -3,8 +3,11 @@
 //! the readers of what it wrote.
 //!
 //! Each case runs on a graph that holds nothing: its writes in order, then
-//! its reads. A write the case says is refused must be refused, by a refusal
-//! that names the word the case states: what the codec refuses, or what the
+//! its reads. Every write and every read runs, whether or not one before it
+//! answered otherwise than the case says, and so does every case: the run
+//! fails at its end, naming every case that failed and each step of it that
+//! answered otherwise. A write the case says is refused must be refused, by
+//! a refusal that names the word the case states: what the codec refuses, or what the
 //! graph does not hold, and never a failure to ask the database. A write
 //! that is not refused answers the resource or the annotation as the store
 //! then holds it: what the store reads of it next. Each read is made by the
@@ -19,7 +22,7 @@
 //! case, or the run fails.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -42,33 +45,87 @@ fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
 }
 
+/// How a step of a case answered otherwise than the case says: the step,
+/// and what it answered.
+type Failed = String;
+
 /// Hold `store`, and each of `readers` of the graph it writes, to every
 /// case of the table. Each is connected already. The graph is cleared before
-/// each case and after the last.
+/// each case and after the last. Fails naming every case that failed, and
+/// how.
 pub async fn hold_every_case<S: GraphDatabase, R: GraphReader>(store: &S, readers: &[R]) {
     let histories = graph_store_cases(&protocol())
         .expect("the store table reads as its type")
         .cases;
     every_kind_is_run(&histories);
-    for History { why, writes, reads } in &histories {
+    let mut failures = Vec::new();
+    for history in &histories {
         store.clear_database().await.expect("the graph is cleared");
-        for (at, write) in writes.iter().enumerate() {
-            written(store, write, &format!("{why}, write {at}")).await;
+        let failed = held(store, readers, history).await;
+        if !failed.is_empty() {
+            failures.push(format!("{}\n    {}", history.why, failed.join("\n    ")));
         }
-        for (at, read) in reads.iter().enumerate() {
-            let why = format!("{why}, read {at}");
-            match read {
-                Read::AnnotationRead(read) => annotation_read(store, read, &why).await,
-                read => {
-                    answered(store, read, &why).await;
-                    for reader in readers {
-                        answered(reader, read, &format!("{why}, by a reader")).await;
-                    }
+    }
+    store.clear_database().await.expect("the graph is cleared");
+    assert!(
+        failures.is_empty(),
+        "{} of the table's {} cases failed:\n- {}",
+        failures.len(),
+        histories.len(),
+        failures.join("\n- ")
+    );
+}
+
+/// One case: its writes, then its reads, and each that answered otherwise
+/// than it says.
+async fn held<S: GraphDatabase, R: GraphReader>(
+    store: &S,
+    readers: &[R],
+    History {
+        why: _,
+        writes,
+        reads,
+    }: &History,
+) -> Vec<Failed> {
+    let mut failed = Vec::new();
+    for (at, write) in writes.iter().enumerate() {
+        failed.extend(written(store, write, &format!("write {at}")).await.err());
+    }
+    for (at, read) in reads.iter().enumerate() {
+        let step = format!("read {at}");
+        match read {
+            Read::AnnotationRead(read) => {
+                failed.extend(annotation_read(store, read, &step).await.err());
+            }
+            read => {
+                failed.extend(answered(store, read, &step).await.err());
+                for reader in readers {
+                    failed.extend(
+                        answered(reader, read, &format!("{step}, by a reader"))
+                            .await
+                            .err(),
+                    );
                 }
             }
         }
     }
-    store.clear_database().await.expect("the graph is cleared");
+    failed
+}
+
+/// That `answered` is what the table `stated`.
+fn same<T: PartialEq + Debug>(answered: T, stated: T, why: &str) -> Result<(), Failed> {
+    if answered == stated {
+        Ok(())
+    } else {
+        Err(format!(
+            "{why}: answered {answered:?}, where the table says {stated:?}"
+        ))
+    }
+}
+
+/// What a store or a reader answered, where the case says it answers.
+fn answer<T, E: Display>(answered: Result<T, E>, why: &str) -> Result<T, Failed> {
+    answered.map_err(|failed| format!("{why}: failed as \"{failed}\""))
 }
 
 /// Every kind of write and of read is run by some case: a kind the table
@@ -153,24 +210,33 @@ fn motivation(stated: GraphStoreCasesMotivation) -> Motivation {
 /// That a write was refused, naming `word`, as a store refuses one: by what
 /// the codec refuses, or by what the graph does not hold. A database that
 /// failed to answer has refused nothing.
-fn refused<T: Debug>(answered: Result<T, GraphError>, word: &str, why: &str) {
+fn refused<T: Debug>(answered: Result<T, GraphError>, word: &str, why: &str) -> Result<(), Failed> {
     match answered {
-        Ok(answered) => panic!("{why}: answered {answered:?}, where it is refused naming {word}"),
+        Ok(answered) => Err(format!(
+            "{why}: answered {answered:?}, where it is refused naming {word}"
+        )),
         Err(
             refusal @ (GraphError::ResourceAbsent(_)
             | GraphError::AnnotationAbsent(_)
             | GraphError::Codec(_)),
-        ) => assert!(
-            refusal.to_string().contains(word),
-            "{why}: refused as \"{refusal}\", which does not name {word}"
-        ),
-        Err(failed) => panic!("{why}: failed as \"{failed}\", where it is refused naming {word}"),
+        ) => {
+            if refusal.to_string().contains(word) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{why}: refused as \"{refusal}\", which does not name {word}"
+                ))
+            }
+        }
+        Err(failed) => Err(format!(
+            "{why}: failed as \"{failed}\", where it is refused naming {word}"
+        )),
     }
 }
 
 /// One write of a history. What it answers is what the store then reads of
 /// what it wrote.
-async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
+async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) -> Result<(), Failed> {
     match write {
         Write::ResourceStored(GraphStoreCasesResourceStored {
             write: _,
@@ -183,13 +249,13 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
             match refusal {
                 Some(word) => refused(answered, word, why),
                 None => {
-                    let answered = answered.expect(why);
-                    let read = store.get_resource(&resource.id).await.expect(why);
-                    assert_eq!(
-                        Some(as_json(&answered)),
+                    let answered = answer(answered, why)?;
+                    let read = answer(store.get_resource(&resource.id).await, why)?;
+                    same(
                         read.map(|read| as_json(&read)),
-                        "{why}"
-                    );
+                        Some(as_json(&answered)),
+                        &format!("{why}, read back"),
+                    )
                 }
             }
         }
@@ -209,20 +275,20 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
             match refusal {
                 Some(word) => refused(answered, word, why),
                 None => {
-                    let answered = answered.expect(why);
-                    let read = store.get_resource(&id).await.expect(why);
-                    assert_eq!(
-                        Some(as_json(&answered)),
+                    let answered = answer(answered, why)?;
+                    let read = answer(store.get_resource(&id).await, why)?;
+                    same(
                         read.map(|read| as_json(&read)),
-                        "{why}"
-                    );
+                        Some(as_json(&answered)),
+                        &format!("{why}, read back"),
+                    )
                 }
             }
         }
         Write::ResourceDeleted(GraphStoreCasesResourceDeleted {
             write: _,
             resource_id: id,
-        }) => store.delete_resource(&resource_id(id)).await.expect(why),
+        }) => answer(store.delete_resource(&resource_id(id)).await, why),
         Write::AnnotationStored(GraphStoreCasesAnnotationStored {
             write: _,
             annotation,
@@ -234,13 +300,13 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
             match refusal {
                 Some(word) => refused(answered, word, why),
                 None => {
-                    let answered = answered.expect(why);
-                    let read = store.get_annotation(&annotation.id).await.expect(why);
-                    assert_eq!(
-                        Some(as_json(&answered)),
+                    let answered = answer(answered, why)?;
+                    let read = answer(store.get_annotation(&annotation.id).await, why)?;
+                    same(
                         read.map(|read| as_json(&read)),
-                        "{why}"
-                    );
+                        Some(as_json(&answered)),
+                        &format!("{why}, read back"),
+                    )
                 }
             }
         }
@@ -258,25 +324,22 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) {
             match refusal {
                 Some(word) => refused(answered, word, why),
                 None => {
-                    let answered = answered.expect(why);
-                    let read = store.get_annotation(&id).await.expect(why);
-                    assert_eq!(
-                        Some(as_json(&answered)),
+                    let answered = answer(answered, why)?;
+                    let read = answer(store.get_annotation(&id).await, why)?;
+                    same(
                         read.map(|read| as_json(&read)),
-                        "{why}"
-                    );
+                        Some(as_json(&answered)),
+                        &format!("{why}, read back"),
+                    )
                 }
             }
         }
         Write::AnnotationDeleted(GraphStoreCasesAnnotationDeleted {
             write: _,
             annotation_id: id,
-        }) => store
-            .delete_annotation(&annotation_id(id))
-            .await
-            .expect(why),
+        }) => answer(store.delete_annotation(&annotation_id(id)).await, why),
         Write::Cleared(GraphStoreCasesCleared { write: _ }) => {
-            store.clear_database().await.expect(why);
+            answer(store.clear_database().await, why)
         }
     }
 }
@@ -286,27 +349,27 @@ async fn annotation_read<S: GraphDatabase>(
     store: &S,
     read: &GraphStoreCasesAnnotationRead,
     why: &str,
-) {
+) -> Result<(), Failed> {
     let GraphStoreCasesAnnotationRead {
         read: _,
         annotation_id: id,
         answers,
     } = read;
-    let held = store.get_annotation(&annotation_id(id)).await.expect(why);
-    assert_eq!(held.map(|held| as_json(&held)), *answers, "{why}");
+    let held = answer(store.get_annotation(&annotation_id(id)).await, why)?;
+    same(held.map(|held| as_json(&held)), answers.clone(), why)
 }
 
 /// One read of a history, made by a reader of the graph, which a store is
 /// too: it answers what the case says.
-async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
+async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) -> Result<(), Failed> {
     match read {
         Read::ResourceRead(GraphStoreCasesResourceRead {
             read: _,
             resource_id: id,
             answers,
         }) => {
-            let held = reader.get_resource(&resource_id(id)).await.expect(why);
-            assert_eq!(held.map(|held| as_json(&held)), *answers, "{why}");
+            let held = answer(reader.get_resource(&resource_id(id)).await, why)?;
+            same(held.map(|held| as_json(&held)), answers.clone(), why)
         }
         Read::ResourcesListed(GraphStoreCasesResourcesListed {
             read: _,
@@ -324,7 +387,7 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
                 offset: usize::try_from(*offset).expect("an offset"),
                 limit: usize::try_from(*limit).expect("a limit"),
             };
-            let listing = reader.list_resources(&query).await.expect(why);
+            let listing = answer(reader.list_resources(&query).await, why)?;
             let listed: Vec<&str> = listing
                 .resources
                 .iter()
@@ -332,7 +395,7 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
                 .collect();
             let stated: Vec<&str> = resources.iter().map(String::as_str).collect();
             let total_stated = usize::try_from(*total).expect("a total");
-            assert_eq!((listed, listing.total), (stated, total_stated), "{why}");
+            same((listed, listing.total), (stated, total_stated), why)
         }
         Read::AnnotationRead(_) => {
             unreachable!("{why}: an annotation by its id is read by the store alone")
@@ -342,11 +405,12 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
             resource_id: id,
             answers,
         }) => {
-            let on_it = reader
-                .get_resource_annotations(&resource_id(id))
-                .await
-                .expect(why);
-            assert_eq!(ids(&on_it), *answers, "{why}");
+            let on_it = answer(reader.get_resource_annotations(&resource_id(id)).await, why)?;
+            same(
+                ids(&on_it),
+                answers.iter().map(String::as_str).collect(),
+                why,
+            )
         }
         Read::ReferencedBy(GraphStoreCasesReferencedBy {
             read: _,
@@ -354,21 +418,24 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
             motivation: of,
             answers,
         }) => {
-            let linking = reader
-                .get_resource_referenced_by(&resource_id(id), of.map(motivation))
-                .await
-                .expect(why);
-            assert_eq!(ids(&linking), *answers, "{why}");
+            let linking = answer(
+                reader
+                    .get_resource_referenced_by(&resource_id(id), of.map(motivation))
+                    .await,
+                why,
+            )?;
+            same(
+                ids(&linking),
+                answers.iter().map(String::as_str).collect(),
+                why,
+            )
         }
         Read::Connections(GraphStoreCasesConnections {
             read: _,
             resource_id: id,
             answers,
         }) => {
-            let connections = reader
-                .get_resource_connections(&resource_id(id))
-                .await
-                .expect(why);
+            let connections = answer(reader.get_resource_connections(&resource_id(id)).await, why)?;
             // The connections, and the annotations of each, are sets.
             let answered: BTreeMap<&str, (BTreeSet<&str>, bool)> = connections
                 .iter()
@@ -382,11 +449,11 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
                     )
                 })
                 .collect();
-            assert_eq!(
+            same(
                 answered.len(),
                 connections.len(),
-                "{why}: one connection for each resource linked to"
-            );
+                &format!("{why}: one connection for each resource linked to"),
+            )?;
             let stated: BTreeMap<&str, (BTreeSet<&str>, bool)> = answers
                 .iter()
                 .map(
@@ -407,10 +474,10 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
                     },
                 )
                 .collect();
-            assert_eq!(answered, stated, "{why}");
+            same(answered, stated, why)
         }
         Read::EntityTypesCounted(GraphStoreCasesEntityTypesCounted { read: _, answers }) => {
-            let counted = reader.get_entity_type_stats().await.expect(why);
+            let counted = answer(reader.get_entity_type_stats().await, why)?;
             let answered: Vec<(&str, u64)> = counted
                 .iter()
                 .map(|each| (each.entity_type.as_str(), each.count))
@@ -421,7 +488,7 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) {
                     (r#type.as_str(), u64::try_from(*count).expect("a count"))
                 })
                 .collect();
-            assert_eq!(answered, stated, "{why}");
+            same(answered, stated, why)
         }
     }
 }
