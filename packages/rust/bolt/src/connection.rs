@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rustls::ClientConfig;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream};
 use tokio::net::TcpStream;
@@ -14,7 +14,7 @@ use tokio_rustls::TlsConnector;
 use crate::chunk;
 use crate::error::BoltError;
 use crate::message::{self, Response};
-use crate::server::Server;
+use crate::server::{Server, Transport};
 use crate::value::Value;
 use crate::version::Version;
 
@@ -23,18 +23,32 @@ pub(crate) trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
 
-/// TLS as the workspace makes it: the provider the process installed, and
-/// the platform's verifier.
-pub(crate) fn tls_connector() -> Result<TlsConnector, BoltError> {
-    let provider = CryptoProvider::get_default().ok_or_else(|| {
-        BoltError::Tls("no crypto provider is installed for the process".to_owned())
-    })?;
-    let config = ClientConfig::builder_with_provider(Arc::clone(provider))
+/// TLS as the workspace makes it, with the provider the process installed;
+/// none for a plain connection.
+pub(crate) fn tls_connector(transport: Transport) -> Result<Option<TlsConnector>, BoltError> {
+    let config = match transport {
+        Transport::Plain => return Ok(None),
+        Transport::Tls => tls_builder(&installed_provider()?)?
+            .with_platform_verifier()
+            .map_err(|error| BoltError::Tls(error.to_string()))?,
+        Transport::TlsAnyCertificate => todo!("bolt+ssc"),
+    }
+    .with_no_client_auth();
+    Ok(Some(TlsConnector::from(Arc::new(config))))
+}
+
+fn installed_provider() -> Result<Arc<CryptoProvider>, BoltError> {
+    CryptoProvider::get_default()
+        .cloned()
+        .ok_or_else(|| BoltError::Tls("no crypto provider is installed for the process".to_owned()))
+}
+
+fn tls_builder(
+    provider: &Arc<CryptoProvider>,
+) -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, BoltError> {
+    ClientConfig::builder_with_provider(Arc::clone(provider))
         .with_safe_default_protocol_versions()
-        .and_then(|builder| builder.with_platform_verifier())
-        .map_err(|error| BoltError::Tls(error.to_string()))?
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
+        .map_err(|error| BoltError::Tls(error.to_string()))
 }
 
 /// A statement's answer: the names of its columns, and its records, each a

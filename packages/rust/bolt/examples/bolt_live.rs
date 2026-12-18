@@ -1,23 +1,32 @@
 //! The Bolt client, held against a real Neo4j: every message and marker it
-//! writes, and every answer it reads, in each version it speaks.
+//! writes, and every answer it reads, in each version it speaks, over plain
+//! Bolt and over TLS.
 //!
 //! `make test-bolt-live` (scripts/test-bolt-live.sh) runs it against a Neo4j
 //! of the run's own, and CI's `bolt-live` job runs that target. The Neo4j is
-//! the image the launcher runs, run as the launcher runs one: its password
-//! set by `NEO4J_AUTH`, and its default database named by
-//! `NEO4J_initial_dbms_default__database`. The example takes the Neo4j's
-//! host, Bolt port, user and database as arguments, and the password on
-//! standard input:
+//! the image the launcher runs, with its password set by `NEO4J_AUTH` and
+//! its default database named by `NEO4J_initial_dbms_default__database`, as
+//! the launcher runs one, and with Bolt over TLS optional: its certificate
+//! signed by a certificate authority of the run's own, issued for the host's
+//! name. The example takes the Neo4j's host, Bolt port, user and database as
+//! arguments, the password on standard input, and last whether the run's
+//! certificate authority is in the system's certificate store yet:
 //!
 //! ```text
-//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb
+//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb untrusted
+//! printf '%s\n' "$password" | cargo run --example bolt_live -- 127.0.0.1 7687 neo4j kb trusted
 //! ```
 //!
 //! Every node labelled `BoltLive` is deleted before each check: point it at
 //! no Neo4j that holds any to keep.
 //!
-//! What is held, proposing every version at once and then each version
-//! alone: the handshake and signing in; a statement on its own, in the
+//! `untrusted`, before the certificate authority is added to the store:
+//! `bolt+s` refuses the server's certificate, as one no root vouches for,
+//! and over `bolt+ssc`, which takes it, every check below holds.
+//!
+//! `trusted`, once it is added: every check below holds over `bolt`,
+//! `bolt+s` and `bolt+ssc`, proposing every version at once and then each
+//! version alone: the handshake and signing in; a statement on its own, in the
 //! database named; a value of every PackStream marker and size form, sent
 //! and answered back, past a chunk's 65,535 bytes both ways; a transaction
 //! committed, and one rolled back that leaves nothing; a failing statement,
@@ -28,8 +37,9 @@
 //! transaction dropped open, whose connection is not lent again and whose
 //! writes don't stay; a database that is not there; many tasks at once
 //! through a pool of a few connections; and GOODBYE, answered by the server
-//! closing. Once, last: a password Neo4j refuses (once, so that Neo4j's lock
-//! on repeated failures can't touch the checks before it).
+//! closing. Once, last, over `bolt` in `trusted`: a password Neo4j refuses
+//! (once, so that Neo4j's lock on repeated failures can't touch the checks
+//! before it).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -45,21 +55,47 @@ use xynolog_bolt::server::{Server, Transport};
 use xynolog_bolt::value::Value;
 use xynolog_bolt::version::{Version, Versions};
 
-/// The Neo4j, as the arguments and standard input name it.
+/// The Neo4j, as the arguments and standard input name it, and how it is
+/// reached.
+#[derive(Clone)]
 struct Live {
     host: String,
     port: u16,
     user: String,
     password: String,
     database: String,
+    transport: Transport,
+}
+
+/// Whether the run's certificate authority is in the system's certificate
+/// store, which `bolt+s` trusts.
+#[derive(Clone, Copy)]
+enum Stage {
+    Untrusted,
+    Trusted,
+}
+
+fn scheme(transport: Transport) -> &'static str {
+    match transport {
+        Transport::Plain => "bolt",
+        Transport::Tls => "bolt+s",
+        Transport::TlsAnyCertificate => "bolt+ssc",
+    }
 }
 
 impl Live {
+    fn over(&self, transport: Transport) -> Live {
+        Live {
+            transport,
+            ..self.clone()
+        }
+    }
+
     fn server(&self, versions: Versions) -> Server {
         Server {
             host: self.host.clone(),
             port: self.port,
-            transport: Transport::Plain,
+            transport: self.transport,
             user: self.user.clone(),
             password: self.password.clone(),
             database: self.database.clone(),
@@ -504,6 +540,22 @@ async fn many_tasks_share_a_few_connections(live: Arc<Live>, versions: Versions)
     pool.close().await.expect("GOODBYE to every connection");
 }
 
+/// `bolt+s`, before the run's certificate authority is in the system's
+/// store: the server's certificate is refused, as one no root vouches for.
+async fn a_certificate_no_root_vouches_for_is_refused(live: Arc<Live>) {
+    let pool = live.over(Transport::Tls).pool(Versions::ALL, 1);
+    let refused = pool.get().await.map(|_| ());
+    assert!(
+        matches!(
+            refused,
+            Err(BoltError::TlsHandshake(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            )))
+        ),
+        "{refused:?}"
+    );
+}
+
 /// LOGON with a password Neo4j does not hold: its code, as a FAILURE.
 async fn a_password_refused_is_answered_with_its_code(live: Arc<Live>) {
     let mut server = live.server(Versions::ALL);
@@ -518,26 +570,50 @@ async fn a_password_refused_is_answered_with_its_code(live: Arc<Live>) {
 
 type Check = fn(Arc<Live>, Versions) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// `check` in a task of its own, so that one that fails is reported and the
+/// others still run.
+async fn held(named: String, check: Pin<Box<dyn Future<Output = ()> + Send>>) -> Option<String> {
+    match tokio::spawn(check).await {
+        Ok(()) => {
+            println!("ok      {named}");
+            None
+        }
+        Err(_) => {
+            println!("FAILED  {named}");
+            Some(named)
+        }
+    }
+}
+
 async fn run() -> bool {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [host, port, user, database] = arguments.as_slice() else {
+    let [host, port, user, database, stage] = arguments.as_slice() else {
         eprintln!(
-            "usage: bolt_live <host> <bolt port> <user> <database>, with the password on standard input"
+            "usage: bolt_live <host> <bolt port> <user> <database> <untrusted|trusted>, with the password on standard input"
         );
         return false;
+    };
+    let stage = match stage.as_str() {
+        "untrusted" => Stage::Untrusted,
+        "trusted" => Stage::Trusted,
+        other => {
+            eprintln!("the stage is untrusted or trusted, not {other}");
+            return false;
+        }
     };
     let mut password = String::new();
     std::io::stdin()
         .lock()
         .read_line(&mut password)
         .expect("the password on standard input");
-    let live = Arc::new(Live {
+    let live = Live {
         host: host.clone(),
         port: port.parse().expect("a port"),
         user: user.clone(),
         password: password.trim_end_matches('\n').to_owned(),
         database: database.clone(),
-    });
+        transport: Transport::Plain,
+    };
     let checks: [(&str, Check); 12] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
@@ -590,42 +666,59 @@ async fn run() -> bool {
             Box::pin(many_tasks_share_a_few_connections(live, versions))
         }),
     ];
-    let wiping = live.pool(Versions::ALL, 1);
-    let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
     let mut failed = BTreeSet::new();
-    for versions in proposals {
-        for (name, check) in checks {
-            wipe(&wiping).await;
-            // Each in a task of its own, so that one that fails is reported and the others still run.
-            let named = format!("{versions}: {name}");
-            match tokio::spawn(check(Arc::clone(&live), versions)).await {
-                Ok(()) => println!("ok      {named}"),
-                Err(_) => {
-                    println!("FAILED  {named}");
-                    failed.insert(named);
-                }
+    let transports: &[Transport] = match stage {
+        Stage::Untrusted => {
+            failed.extend(
+                held(
+                    "bolt+s: a certificate no root vouches for is refused".to_owned(),
+                    Box::pin(a_certificate_no_root_vouches_for_is_refused(Arc::new(
+                        live.clone(),
+                    ))),
+                )
+                .await,
+            );
+            &[Transport::TlsAnyCertificate]
+        }
+        Stage::Trusted => &[
+            Transport::Plain,
+            Transport::Tls,
+            Transport::TlsAnyCertificate,
+        ],
+    };
+    let wiping = live.pool(Versions::ALL, 1);
+    for transport in transports {
+        let over = Arc::new(live.over(*transport));
+        let proposals = std::iter::once(Versions::ALL).chain(Version::ALL.map(Versions::only));
+        for versions in proposals {
+            for (name, check) in checks {
+                wipe(&wiping).await;
+                let named = format!("{}, {versions}: {name}", scheme(*transport));
+                failed.extend(held(named, check(Arc::clone(&over), versions)).await);
             }
         }
     }
     wipe(&wiping).await;
     wiping.close().await.expect("GOODBYE");
-    let name = "a password refused is answered with its code";
-    match tokio::spawn(a_password_refused_is_answered_with_its_code(Arc::clone(
-        &live,
-    )))
-    .await
-    {
-        Ok(()) => println!("ok      {name}"),
-        Err(_) => {
-            println!("FAILED  {name}");
-            failed.insert(name.to_owned());
-        }
+    if let Stage::Trusted = stage {
+        // Once, last, so that Neo4j's lock on repeated failures can't touch
+        // the checks before it.
+        failed.extend(
+            held(
+                "bolt: a password refused is answered with its code".to_owned(),
+                Box::pin(a_password_refused_is_answered_with_its_code(Arc::new(live))),
+            )
+            .await,
+        );
     }
     failed.is_empty()
 }
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> std::process::ExitCode {
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .expect("the process's crypto provider, installed once");
     if run().await {
         std::process::ExitCode::SUCCESS
     } else {

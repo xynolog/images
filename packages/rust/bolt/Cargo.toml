@@ -15,5 +15,8 @@ tokio-rustls.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# The live leg installs ring as its process's provider, as the workspace's
+# binaries do.
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 # The scripted peer of the handshake's tests, and the live leg's tasks.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
