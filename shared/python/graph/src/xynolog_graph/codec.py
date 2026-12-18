@@ -25,18 +25,15 @@ from typing import Final, NotRequired, TypedDict
 
 from pydantic import JsonValue
 from xynolog.annotations import body_source, entity_types, exact_text, target_selector, target_source
-from xynolog.identifiers import ResourceId
 from xynolog.model import json_value, written
 from xynolog.resources import primary_representation
 from xynolog.types import (
     Agent,
     AgentPerson,
     Annotation,
-    AnnotationBody,
     AnnotationSelector,
     Motivation,
     ResourceDescriptor,
-    SpecificResource,
 )
 
 __all__ = [
@@ -47,7 +44,6 @@ __all__ = [
     "encode_annotation",
     "encode_resource",
     "intended_graph_annotation",
-    "resolved_body",
     "stored_annotation_type",
     "updated_annotation",
 ]
@@ -234,14 +230,6 @@ def updated_annotation(current: Annotation, updates: Mapping[str, JsonValue]) ->
     if was_on != now_on:
         raise ValueError(f"Annotation {current.id} belongs to {was_on}; an update cannot move it to {now_on}")
     return updated
-
-
-def resolved_body(current: Annotation, source: ResourceId) -> list[AnnotationBody]:
-    """The body of a reference resolved to `source`: its link replaced by one to `source`, and its entity tags kept."""
-    body = current.body
-    items = [] if body is None else body if isinstance(body, list) else [body]
-    kept: list[AnnotationBody] = [item for item in items if not isinstance(item, SpecificResource)]
-    return [*kept, SpecificResource(type="SpecificResource", source=source, purpose="linking")]
 
 
 # ── A resource ─────────────────────────────────────────────────────────

@@ -132,7 +132,11 @@ async fn serve(
     let timing = TransportTiming::default();
     let agent = AgentToken::sign_in(
         &document.gateway_url,
-        ServiceToken::new(Credential::Secret(credential), http.clone(), &timing),
+        Arc::new(ServiceToken::new(
+            Credential::Secret(credential),
+            http.clone(),
+            &timing,
+        )),
         http.clone(),
         &timing,
         None,

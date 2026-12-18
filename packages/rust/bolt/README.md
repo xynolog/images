@@ -15,7 +15,7 @@ configuration: a caller hands it plain values.
 | `server` | `Server`: host, port, `Transport` (`bolt` or `bolt+s`), user, password, database, and the versions to propose |
 | `pool` | `Pool`: at most a fixed number of connections to one server, lent to one task at a time |
 | `connection` | `Connection`: a statement on its own (RUN and PULL) and a `Transaction` (BEGIN, statements, COMMIT or ROLLBACK), each answered as an `Answer`: its fields and records |
-| `value` | `Value`: PackStream's values, and the `Node`, `Relationship` and `Path` Bolt 5 answers |
+| `value` | `Value`: PackStream's values; the `Node`, `Relationship` and `Path` Bolt 5 answers; and its temporal and spatial values, `Date`, `Time`, `LocalTime`, `DateTime`, `DateTimeZoneId`, `LocalDateTime`, `Duration`, `Point2D` and `Point3D`, each a plain struct of its structure's fields |
 | `version` | `Version`: Bolt 5.0, 5.1, 5.2, 5.3, 5.4, 5.6, 5.7 and 5.8, every Bolt 5 version Neo4j 5.26 offers; `Versions`: the range proposed |
 | `error` | `BoltError`, and `Failure`: Neo4j's code and message |
 | `tls` (private) | The TLS connector for `bolt+s`, and its handshake |
@@ -59,10 +59,12 @@ configuration: a caller hands it plain values.
   (`code` until 5.6, `neo4j_code` from 5.7) and message, once RESET has made
   the connection ready again. A failure in a transaction ends it: the RESET
   rolled it back.
-- **A structure an answer holds** is read if it is a node, a relationship
-  or a path, and refused by its signature otherwise (a date, a point…),
+- **A structure an answer holds** is read if it is a node, a relationship,
+  a path, or a temporal or spatial value, and refused by its signature
+  otherwise (an UnboundRelationship outside a path, Bolt 4's date-times),
   never dropped. That connection, with its answer's rest unread, is not
-  lent again.
+  lent again. A structure read with another count of fields than Bolt 5
+  states for it, or a field of another type, is `BoltError::Protocol`.
 - **A path** is answered as a `Path`: the node it starts at, then its
   `steps` in the order it walks, each a `Relationship` and the node the
   path reaches by it. A path of no relationship is its start alone.
@@ -79,6 +81,27 @@ configuration: a caller hands it plain values.
     node or relationship listed that the path never walks.
   - An UnboundRelationship anywhere but in a path is refused by its
     signature, as any structure not read is.
+- **Temporal and spatial values** are answered and sent alike, each as a
+  struct of its structure's fields, named and ordered as Neo4j's structure
+  semantics state them: `Date` (`D`: days), `Time` (`T`: nanoseconds,
+  tz_offset_seconds), `LocalTime` (`t`: nanoseconds), `DateTime` (`I`:
+  seconds, nanoseconds, tz_offset_seconds), `DateTimeZoneId` (`i`: seconds,
+  nanoseconds, tz_id), `LocalDateTime` (`d`: seconds, nanoseconds),
+  `Duration` (`E`: months, days, seconds, nanoseconds), `Point2D` (`X`:
+  srid, x, y) and `Point3D` (`Y`: srid, x, y, z).
+  - Integers are `i64` and coordinates `f64`, as PackStream carries them.
+    No date library is linked, and no calendar, time zone or coordinate
+    reference system is applied or checked: a store converts the fields to
+    its own types.
+  - A `DateTime` or `DateTimeZoneId`'s seconds are since the Unix epoch in
+    UTC, as Bolt 5 states (Bolt 4 added the offset to them); its offset or
+    time zone only says where it is told. A `Time`'s nanoseconds are since
+    midnight at its offset, not in UTC.
+  - Neo4j answers a `Duration` with its nanoseconds within a second, 0 to
+    999,999,999, so a negative part of a second borrows a second: less one
+    nanosecond is seconds -1 and nanoseconds 999,999,999. It answers a time
+    zone named by an offset (`+01:00`) as a `DateTime`, not a
+    `DateTimeZoneId`.
 - **The pool** is the crate's, not the store's: a Bolt connection carries one
   exchange at a time, and every reader of a Neo4j (the Weaver's lanes, and
   the Librarian's port after it) needs the same lending. A connection is
@@ -105,11 +128,9 @@ Each of these is absent or refused. None is pretended.
 - **A certificate authority or client certificate handed to it.** `bolt+s`
   trusts the system's store and nothing else, and no client certificate is
   ever presented: the server's `client_auth` must be `NONE` or `OPTIONAL`.
-- **Temporal and spatial values.** In an answer, Date, Time, LocalTime,
-  DateTime, DateTimeZoneId, LocalDateTime, Duration, Point2D and Point3D
-  are refused by their signature. `Value` has no variant to send one as a
-  parameter. A store converts them in its Cypher, for example
-  `toString(n.created)`.
+- **Bolt 4's date-times.** Its DateTime (`F`) and DateTimeZoneId (`f`),
+  whose seconds add the offset, are refused by their signature: Bolt 5
+  never sends them.
 - **Streaming.** PULL asks for every record (`n` of -1), and the answer is
   held whole in memory. There is no DISCARD and no fetching in batches.
 - **Other auth.** Only the `basic` scheme is spoken: no bearer, Kerberos or
@@ -133,8 +154,13 @@ Each of these is absent or refused. None is pretended.
   documentation, written and read; every value, every integer and every
   size at each edge of its forms (tiny, 8, 16 and 32 bits) round trips, as
   property tests; paths, from bytes built here, read in the order they
-  walk, and every index list that walks nothing Bolt states refused; what
-  isn't PackStream, and the structures not read, are refused.
+  walk, and every index list that walks nothing Bolt states refused; each
+  temporal and spatial structure written and read as its signature and
+  fields state, in bytes written from PackStream's markers (the
+  documentation gives none for them), and round tripping, alone and within
+  lists and dictionaries, as property tests; what isn't PackStream, a
+  structure of another count of fields or of a field of another type, and
+  the structures not read (Bolt 4's date-times among them), are refused.
 - `src/chunk.rs`: the documentation's chunking examples, and messages longer
   than a chunk.
 - `src/connection/tests.rs`: the handshake against a scripted peer: what is
@@ -154,8 +180,14 @@ Each of these is absent or refused. None is pretended.
   Over each it proposes every version, then each alone, and holds every
   message and marker this crate writes, and the nodes, relationships and
   paths it reads, against that Neo4j, including answers longer than a TLS
-  record and GOODBYE over TLS. It is what holds
-  the byte shapes restated here from Neo4j's documentation. Against a Neo4j
+  record and GOODBYE over TLS; a value of every temporal and spatial
+  structure sent and answered back as sent; and those Neo4j makes (`date`,
+  `localtime`, `time` and `datetime` at offsets ahead of and behind UTC,
+  `datetime` in Europe/Paris, `localdatetime`, a `duration` of negative
+  parts, and a `point` in each of its four coordinate reference systems,
+  7203, 9157, 4326 and 4979) read as their fields, before 1970 and to the
+  nanosecond. It is what holds the byte shapes restated here from Neo4j's
+  documentation. Against a Neo4j
   of your own, which it deletes every `BoltLive` node of, with the last
   argument saying whether `bolt+s` should trust its certificate:
 
