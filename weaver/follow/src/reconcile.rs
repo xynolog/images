@@ -10,8 +10,11 @@
 //! that storing more of an annotation, or less, changes what is compared
 //! with no second list to keep.
 
-use xynolog::types::{Annotation, ResourceDescriptor};
-use xynolog_graph::codec::CodecError;
+use std::collections::{BTreeMap, BTreeSet};
+
+use xynolog::resources::resource_entity_types;
+use xynolog::types::{Annotation, AnnotationId, ResourceDescriptor};
+use xynolog_graph::codec::{CodecError, intended_graph_annotation};
 
 /// How the graph differs from the record in what it holds of a resource. One
 /// that differs in several ways is given the first of them, in this order.
@@ -52,7 +55,19 @@ pub fn of_resource(
     listed: &ResourceDescriptor,
     held: Option<&ResourceDescriptor>,
 ) -> Option<Divergence> {
-    let _ = (listed, held);
+    let Some(held) = held else {
+        return Some(Divergence::MissingNode);
+    };
+    // A resource that states nothing of it is not archived.
+    if (held.archived == Some(true)) != (listed.archived == Some(true)) {
+        return Some(Divergence::ArchivedMismatch);
+    }
+    // A resource's entity types are a set.
+    let entity_types =
+        |resource| -> BTreeSet<&String> { resource_entity_types(resource).iter().collect() };
+    if entity_types(held) != entity_types(listed) {
+        return Some(Divergence::EntityTypesMismatch);
+    }
     None
 }
 
@@ -64,6 +79,26 @@ pub fn of_annotations(
     recorded: &[Annotation],
     held: &[Annotation],
 ) -> Result<Option<Divergence>, CodecError> {
-    let _ = (recorded, held);
+    let recorded: BTreeMap<&AnnotationId, &Annotation> = recorded
+        .iter()
+        .map(|annotation| (&annotation.id, annotation))
+        .collect();
+    let held: BTreeMap<&AnnotationId, &Annotation> = held
+        .iter()
+        .map(|annotation| (&annotation.id, annotation))
+        .collect();
+    if !held.keys().eq(recorded.keys()) {
+        return Ok(Some(Divergence::AnnotationSetMismatch));
+    }
+    for (in_graph, of_record) in held.values().zip(recorded.values()) {
+        // One the graph cannot hold at all. It is named as that, and is no
+        // failure of the pass.
+        if of_record.creator.is_none() {
+            return Ok(Some(Divergence::AnnotationCreatorUnrecorded));
+        }
+        if **in_graph != intended_graph_annotation(of_record)? {
+            return Ok(Some(Divergence::AnnotationContentMismatch));
+        }
+    }
     Ok(None)
 }

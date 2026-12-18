@@ -49,9 +49,9 @@
 #   - xynolog-weaver-follow, what the Weaver does as it follows the record,
 #     links no driver: no -drivers crate, not the Bolt client, and no
 #     vendor's crate (no Neo4j or Gremlin client, and neither NATS's nor
-#     Qdrant's). It answers in xynolog-graph's terms, and the binary,
-#     xynolog-weaver, writes that to the store its configuration names. Its
-#     tests fold into xynolog-graph-drivers' store in memory, a
+#     Qdrant's). It writes through xynolog-graph's traits, to the store the
+#     binary, xynolog-weaver, hands it: the one its configuration names. Its
+#     tests write to xynolog-graph-drivers' store in memory, a
 #     dev-dependency, which a check of normal dependencies does not see.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
