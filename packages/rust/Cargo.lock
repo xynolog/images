@@ -3310,6 +3310,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-bolt"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "rustls",
+ "rustls-platform-verifier",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "xynolog-core"
 version = "0.0.0"
 dependencies = [
