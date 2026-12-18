@@ -1,6 +1,8 @@
 //! Neo4j's Query API, over HTTP: a statement is `POST /db/<database>/query/v2`,
-//! which the server runs in a transaction of its own. Every request signs in
-//! with HTTP's basic scheme and asks for plain JSON.
+//! which the server runs in a transaction of its own; a transaction is begun
+//! with its first statement at `…/query/v2/tx`, committed with its last at
+//! `…/tx/<id>/commit`, and rolled back by `DELETE …/tx/<id>`. Every request
+//! signs in with HTTP's basic scheme and asks for plain JSON.
 //!
 //! Neo4j answers a statement that failed while it ran with 202, as it does
 //! one that ran, and puts the failure in `errors`; one it could not compile
@@ -8,7 +10,7 @@
 //! whatever its status.
 
 use reqwest::header::{ACCEPT, HeaderValue};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, Method, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xynolog_graph::store::GraphError;
@@ -31,6 +33,7 @@ pub(crate) struct QueryApi {
 struct Answered {
     data: Option<Data>,
     errors: Option<Vec<Said>>,
+    transaction: Option<Begun>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +48,31 @@ struct Said {
     message: String,
 }
 
+/// The Query API's endpoint for `database`, on the server at `root`.
+fn endpoint(root: &Url, database: &str) -> Result<Url, GraphError> {
+    let mut query = root.clone();
+    query
+        .path_segments_mut()
+        .map_err(|()| GraphError::Unreached(format!("{root} is no server's root")))?
+        .clear()
+        .extend(["db", database, "query", "v2"]);
+    Ok(query)
+}
+
+/// `query`'s path, and `tail` after it.
+fn at(query: &Url, tail: &[&str]) -> Url {
+    let mut url = query.clone();
+    url.path_segments_mut()
+        .expect("the Query API's path was made of segments")
+        .extend(tail);
+    url
+}
+
+#[derive(Deserialize)]
+struct Begun {
+    id: String,
+}
+
 impl QueryApi {
     /// The Query API of the server at `root`, for `database`. Nothing is
     /// asked of it yet.
@@ -54,12 +82,7 @@ impl QueryApi {
         password: &str,
         database: &str,
     ) -> Result<QueryApi, GraphError> {
-        let mut query = root.clone();
-        query
-            .path_segments_mut()
-            .map_err(|()| GraphError::Unreached(format!("{root} is no server's root")))?
-            .clear()
-            .extend(["db", database, "query", "v2"]);
+        let query = endpoint(&root, database)?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -79,6 +102,41 @@ impl QueryApi {
     pub(crate) async fn run(&self, statement: &Statement) -> Result<Vec<Row>, GraphError> {
         let answered = self.ask(self.query.clone(), statement).await?;
         rows(answered.data)
+    }
+
+    /// `read`, then what `then` computes from its records, in one
+    /// transaction: begun with the read, and committed with the write.
+    /// Where `then` refuses, the transaction is rolled back.
+    pub(crate) async fn read_then_write<T>(
+        &self,
+        read: &Statement,
+        then: impl FnOnce(Vec<Row>) -> Result<(Statement, T), GraphError>,
+    ) -> Result<T, GraphError> {
+        let begun = self.ask(at(&self.query, &["tx"]), read).await?;
+        let Some(Begun { id }) = begun.transaction else {
+            return Err(GraphError::Answered(format!(
+                "{} began no transaction",
+                at(&self.query, &["tx"])
+            )));
+        };
+        match rows(begun.data).and_then(then) {
+            Ok((write, answer)) => {
+                self.ask(at(&self.query, &["tx", &id, "commit"]), &write)
+                    .await?;
+                Ok(answer)
+            }
+            Err(refused) => {
+                // The refusal is the answer. A transaction the rollback
+                // misses expires on the server, rolled back.
+                let _rolled_back = self
+                    .client
+                    .request(Method::DELETE, at(&self.query, &["tx", &id]))
+                    .basic_auth(&self.user, Some(&self.password))
+                    .send()
+                    .await;
+                Err(refused)
+            }
+        }
     }
 
     async fn ask(&self, url: Url, statement: &Statement) -> Result<Answered, GraphError> {
@@ -164,7 +222,7 @@ mod tests {
     use reqwest::{StatusCode, Url};
     use serde_json::{Value, json};
 
-    use super::{QueryApi, read, rows};
+    use super::{at, endpoint, read, rows};
 
     fn answered(status: u16, body: &Value) -> Result<Vec<Value>, String> {
         read(
@@ -259,18 +317,12 @@ mod tests {
 
     #[test]
     fn the_database_is_one_segment_of_every_path() {
-        // reqwest's TLS takes the process's provider, which a binary installs.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let api = QueryApi::new(
-            Url::parse("http://neo4j:7474/").expect("a root"),
-            "neo4j",
-            "secret",
-            "kb-a/b c",
-        )
-        .expect("a client");
+        let root = Url::parse("http://neo4j:7474/").expect("a root");
+        let query = endpoint(&root, "kb-a/b c").expect("an endpoint");
+        assert_eq!(query.as_str(), "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2");
         assert_eq!(
-            api.query.as_str(),
-            "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2"
+            at(&query, &["tx", "ab30", "commit"]).as_str(),
+            "http://neo4j:7474/db/kb-a%2Fb%20c/query/v2/tx/ab30/commit"
         );
     }
 }
