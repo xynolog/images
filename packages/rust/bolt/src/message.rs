@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::bookmark::Bookmark;
 use crate::error::{BoltError, Failure};
 use crate::packstream::{Unpacker, pack_dictionary, pack_string, pack_structure};
 use crate::server::Server;
@@ -80,20 +81,45 @@ fn credentials(server: &Server) -> BTreeMap<String, Value> {
     ])
 }
 
-/// BEGIN, in `database`.
-pub(crate) fn begin(database: &str) -> Result<Vec<u8>, BoltError> {
-    with_dictionary(BEGIN, &dictionary([("db", text(database))]))
+/// What starts a transaction: the database it runs in, and the bookmarks
+/// it waits for. BEGIN carries it, and so does a RUN on its own, whose
+/// transaction the server begins and commits.
+pub(crate) struct Start<'a> {
+    pub(crate) database: &'a str,
+    pub(crate) bookmarks: &'a [Bookmark],
 }
 
-/// RUN: the query, its parameters, and its extra: the database for a
-/// statement on its own, nothing for one in a transaction.
+impl Start<'_> {
+    /// `db`, and `bookmarks` when there are any: Neo4j reads a `bookmarks`
+    /// left out as none, as Bolt states its default, `[]`.
+    fn extra(&self) -> BTreeMap<String, Value> {
+        let mut extra = dictionary([("db", text(self.database))]);
+        if !self.bookmarks.is_empty() {
+            let bookmarks = self
+                .bookmarks
+                .iter()
+                .map(|bookmark| text(bookmark.as_str()))
+                .collect();
+            extra.insert("bookmarks".to_owned(), Value::List(bookmarks));
+        }
+        extra
+    }
+}
+
+/// BEGIN, as `start` says.
+pub(crate) fn begin(start: &Start) -> Result<Vec<u8>, BoltError> {
+    with_dictionary(BEGIN, &start.extra())
+}
+
+/// RUN: the query, its parameters, and its extra: what starts the
+/// transaction of a statement on its own, nothing for one in a transaction.
 pub(crate) fn run(
     query: &str,
     parameters: &BTreeMap<String, Value>,
-    database: Option<&str>,
+    start: Option<&Start>,
 ) -> Result<Vec<u8>, BoltError> {
-    let extra = match database {
-        Some(database) => dictionary([("db", text(database))]),
+    let extra = match start {
+        Some(start) => start.extra(),
         None => BTreeMap::new(),
     };
     let mut out = Vec::new();
@@ -178,6 +204,17 @@ pub(crate) fn failure(
     })
 }
 
+/// The bookmark the SUCCESS that ended a transaction carries: COMMIT's, or
+/// the last PULL's of a statement run on its own. Neo4j writes one for
+/// every transaction it commits, one that only read or ran no statement
+/// included, so one missing breaks Bolt.
+pub(crate) fn bookmark(
+    metadata: &BTreeMap<String, Value>,
+    answer: &str,
+) -> Result<Bookmark, BoltError> {
+    string(metadata, "bookmark", answer).map(Bookmark::new)
+}
+
 /// The string `metadata` holds under `key`, which `answer` must hold.
 pub(crate) fn string(
     metadata: &BTreeMap<String, Value>,
@@ -191,3 +228,6 @@ pub(crate) fn string(
         ))),
     }
 }
+
+#[cfg(test)]
+mod tests;

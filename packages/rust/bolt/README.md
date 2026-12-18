@@ -14,7 +14,8 @@ configuration: a caller hands it plain values.
 |---|---|
 | `server` | `Server`: host, port, `Transport` (`bolt` or `bolt+s`), user, password, database, and the versions to propose |
 | `pool` | `Pool`: at most a fixed number of connections to one server, lent to one task at a time |
-| `connection` | `Connection`: a statement on its own (RUN and PULL) and a `Transaction` (BEGIN, statements, COMMIT or ROLLBACK), each answered as an `Answer`: its fields and records |
+| `connection` | `Connection`: a statement on its own (RUN and PULL), answered as `Committed`: its `Answer` (fields and records) and its bookmark; and a `Transaction` (BEGIN, statements each answered as an `Answer`, then COMMIT, which hands back a bookmark, or ROLLBACK) |
+| `bookmark` | `Bookmark`: Neo4j's bookmark, as Neo4j wrote it, never parsed |
 | `value` | `Value`: PackStream's values; the `Node`, `Relationship` and `Path` Bolt 5 answers; and its temporal and spatial values, `Date`, `Time`, `LocalTime`, `DateTime`, `DateTimeZoneId`, `LocalDateTime`, `Duration`, `Point2D` and `Point3D`, each a plain struct of its structure's fields |
 | `version` | `Version`: Bolt 5.0, 5.1, 5.2, 5.3, 5.4, 5.6, 5.7 and 5.8, every Bolt 5 version Neo4j 5.26 offers; `Versions`: the range proposed |
 | `error` | `BoltError`, and `Failure`: Neo4j's code and message |
@@ -102,6 +103,27 @@ configuration: a caller hands it plain values.
     nanosecond is seconds -1 and nanoseconds 999,999,999. It answers a time
     zone named by an offset (`+01:00`) as a `DateTime`, not a
     `DateTimeZoneId`.
+- **Bookmarks** are handed back and handed on, never read.
+  - `Transaction::commit` hands back the bookmark COMMIT's SUCCESS
+    carries. A statement on its own is answered `Committed`: its answer,
+    and the bookmark its last PULL's SUCCESS carries. A statement in a
+    transaction is answered with no bookmark: its transaction's is the one
+    COMMIT hands back.
+  - `begin`, and a statement on its own, take the bookmarks to wait for,
+    sent as `bookmarks` in BEGIN's or RUN's extra; with none, the key is
+    left out, which Bolt reads as `[]`.
+  - A `Bookmark` holds the string Neo4j wrote. The client never parses
+    one, and a caller keeps one elsewhere by its `as_str` and hands it
+    back with `Bookmark::new`.
+  - Bolt's documentation lists the `bookmark` without saying whether it
+    can be missing. Neo4j 5.26 writes one for every transaction it
+    commits, one that only read or ran no statement included, and the live
+    leg holds that; so one missing is `BoltError::Protocol`.
+  - A bookmark Neo4j can't read is refused by BEGIN or RUN with
+    `Neo.ClientError.Transaction.InvalidBookmark`.
+  - **Against one server, bookmarks change nothing a reader sees**: the
+    one Neo4j that committed a transaction has reached its bookmark
+    already. They are kept so that a store can pass them along.
 - **The pool** is the crate's, not the store's: a Bolt connection carries one
   exchange at a time, and every reader of a Neo4j (the Weaver's lanes, and
   the Librarian's port after it) needs the same lending. A connection is
@@ -122,9 +144,6 @@ Each of these is absent or refused. None is pretended.
 - **Cluster routing**, by design. There is no `neo4j://` or `neo4j+s://`,
   no ROUTE and no routing table. A connection reaches the one server named
   and stays there.
-- **Bookmarks.** BEGIN and RUN send none, and the `bookmark` that COMMIT and
-  PULL answer with is not kept. Against one server this changes nothing a
-  reader sees. Across a cluster's members it would.
 - **A certificate authority or client certificate handed to it.** `bolt+s`
   trusts the system's store and nothing else, and no client certificate is
   ever presented: the server's `client_auth` must be `NONE` or `OPTIONAL`.
@@ -163,6 +182,9 @@ Each of these is absent or refused. None is pretended.
   the structures not read (Bolt 4's date-times among them), are refused.
 - `src/chunk.rs`: the documentation's chunking examples, and messages longer
   than a chunk.
+- `src/message/tests.rs`: BEGIN and RUN byte for byte, with the bookmarks
+  they wait for and without, RUN in a transaction with nothing in its
+  extra, and a SUCCESS that ends a transaction without a bookmark refused.
 - `src/connection/tests.rs`: the handshake against a scripted peer: what is
   proposed, and every answer that is no version proposed refused by name.
 - `src/tls/tests.rs`: a refused handshake keeps rustls' error, and a
@@ -186,7 +208,11 @@ Each of these is absent or refused. None is pretended.
   `datetime` in Europe/Paris, `localdatetime`, a `duration` of negative
   parts, and a `point` in each of its four coordinate reference systems,
   7203, 9157, 4326 and 4979) read as their fields, before 1970 and to the
-  nanosecond. It is what holds the byte shapes restated here from Neo4j's
+  nanosecond; and bookmarks: handed back by COMMIT (after a write, a further
+  write, a read and no statement) and by a statement on its own (after a
+  write and a read), waited for by BEGIN and by RUN on another connection of
+  the pool, several at once, and one Neo4j can't read refused with its code.
+  It is what holds the byte shapes restated here from Neo4j's
   documentation. Against a Neo4j
   of your own, which it deletes every `BoltLive` node of, with the last
   argument saying whether `bolt+s` should trust its certificate:
