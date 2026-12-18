@@ -823,6 +823,12 @@ async fn a_rebuild_that_stops_at_an_event_it_could_not_apply_answers_that_it_fai
     assert!(rig.answered("weave:rebuild-ok").is_empty());
     assert_eq!(rig.answered("weave:rebuild-failed"), ["c-1", "c-2"]);
     assert_eq!(rig.health().following.stopped, 1);
+    for failure in rig.failures() {
+        assert!(
+            failure.contains("the rebuild stopped at an event"),
+            "{failure}"
+        );
+    }
     rig.stop().await;
 }
 
@@ -843,6 +849,15 @@ async fn a_rebuild_the_record_cannot_be_read_for_answers_that_it_failed() {
     assert!(rig.answered("weave:rebuild-ok").is_empty());
     assert_eq!(rig.answered("weave:rebuild-failed"), ["c-1", "c-2"]);
     assert_eq!(rig.health().following.stopped, 1);
+    // The one says why the record could not be read. The other's log stopped at its first event.
+    let [unread, stopped] = &rig.failures()[..] else {
+        panic!("two rebuilds failed")
+    };
+    assert!(unread.contains("the Archivist did not answer"), "{unread}");
+    assert!(
+        stopped.contains("the rebuild stopped at an event"),
+        "{stopped}"
+    );
     rig.stop().await;
 }
 

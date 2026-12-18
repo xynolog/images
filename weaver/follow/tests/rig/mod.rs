@@ -932,6 +932,17 @@ impl Rig {
             .collect()
     }
 
+    /// What each rebuild that failed was answered with, in order.
+    pub fn failures(&self) -> Vec<String> {
+        self.emitted("weave:rebuild-failed")
+            .iter()
+            .map(|frame| {
+                let message = frame.payload["message"].as_str();
+                message.expect("a failure says why").to_owned()
+            })
+            .collect()
+    }
+
     /// How many times the Weaver asked for the catalog.
     pub fn catalogs(&self) -> usize {
         self.emitted(CATALOG).len()
