@@ -7,9 +7,10 @@
 #
 #   scripts/test-service-suites.sh [suite ...]
 #
-# A suite is named as its service and its image are. With none named, every
-# suite SUITES lists runs, in that order. Each suite runs whether or not one
-# before it failed, and the run fails when any did, naming which.
+# A suite is named here as its service and its image are, and the harness
+# names each so too, but for the Worker's (harness_suite). With none named,
+# every suite SUITES lists runs, in that order. Each suite runs whether or
+# not one before it failed, and the run fails when any did, naming which.
 #
 # 1. The suites' images and the Rust services' (build-session.sh), which
 #    stages the SDK bundle and checks Protocol out at protocol/.
@@ -48,7 +49,7 @@ RT="$(detect_container_runtime)"
 }
 
 # The suites, in the order they run.
-SUITES=(smelter gateway dispatcher archivist weaver)
+SUITES=(smelter gateway dispatcher archivist weaver worker)
 # The Rust services the suites start beside the one each holds. Each binary is
 # static, so every test image carries all three.
 STARTED=(gateway archivist dispatcher)
@@ -58,7 +59,17 @@ stores() {
   case "$1" in
     smelter) echo qdrant ;;
     weaver) echo neo4j ;;
-    gateway | dispatcher | archivist) ;;
+    gateway | dispatcher | archivist | worker) ;;
+  esac
+}
+
+# harness_suite <suite>: what the harness calls the suite. Its `worker` suite
+# holds an SDK's claiming, and the one that holds the Worker is
+# `worker-service`.
+harness_suite() {
+  case "$1" in
+    worker) echo worker-service ;;
+    *) echo "$1" ;;
   esac
 }
 
@@ -252,7 +263,7 @@ run() {
     esac
   done
   docker run --rm --network "$network" ${environment[@]+"${environment[@]}"} "$(test_image "$suite")" \
-    xynolog-conformance "$suite" --implementations /opt/xynolog/service-suites/implementations.json
+    xynolog-conformance "$(harness_suite "$suite")" --implementations /opt/xynolog/service-suites/implementations.json
 }
 
 failed=()
