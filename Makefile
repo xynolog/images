@@ -9,7 +9,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -77,6 +77,10 @@ test-qdrant-live:
 ## test-bolt-live: The Bolt client's live leg (packages/rust/bolt's examples/bolt_live.rs), in its toolchain's container, against a Neo4j of the run's own, the image the launcher runs, over plain Bolt and TLS (Docker)
 test-bolt-live:
 	@./scripts/test-bolt-live.sh
+
+## test-neo4j-live: The graph's Neo4j stores' live legs (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
+test-neo4j-live:
+	@./scripts/test-neo4j-live.sh
 
 ##@ Stack and E2E
 ## stack-up: Boot and check the SMOKE_TAG images, and leave them up

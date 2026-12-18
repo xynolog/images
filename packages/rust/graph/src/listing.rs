@@ -1,7 +1,7 @@
 //! A listing of resources, filtered, ordered and paged, for a store whose
 //! database does not express it. The memory store and the Gremlin stores
 //! answer a listing from here, so they cannot drift apart; Neo4j's store
-//! says the same in Cypher.
+//! says the same in Cypher, of the words and the phrase read here.
 
 use std::cmp::Reverse;
 
@@ -13,12 +13,18 @@ use crate::store::{GraphError, ResourceListing, ResourceQuery};
 
 /// The words every match must have, in lower case. None for a search of
 /// only white space, which is then no search at all.
-fn search_terms(search: &str) -> Vec<String> {
+pub fn search_terms(search: &str) -> Vec<String> {
     search
         .to_lowercase()
         .split_whitespace()
         .map(str::to_owned)
         .collect()
+}
+
+/// The search as a name that answers it exactly or begins with it is
+/// compared to: in lower case, without the white space around it.
+pub fn search_phrase(search: &str) -> String {
+    search.trim().to_lowercase()
 }
 
 /// How directly a resource answers a search: 0 named exactly that, 1 its
@@ -27,7 +33,7 @@ fn search_terms(search: &str) -> Vec<String> {
 /// they rank last on purpose: whoever searches for "Marathon" wants the
 /// document called Marathon before every file under a folder of that name.
 fn search_rank(resource: &ResourceDescriptor, search: &str, terms: &[String]) -> u8 {
-    let whole = search.trim().to_lowercase();
+    let whole = search_phrase(search);
     let name = resource.name.to_lowercase();
     if name == whole {
         0

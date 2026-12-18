@@ -72,6 +72,9 @@ status=0
     # The vector drivers with no vendor feature on: what a build without them compiles, and refuses.
     cargo clippy -p xynolog-vectors-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
     cargo test -p xynolog-vectors-drivers --no-default-features --locked --no-fail-fast || status=1
+    # The graph drivers with no server feature on: the memory store alone, and the refusals.
+    cargo clippy -p xynolog-graph-drivers --all-targets --no-default-features --locked -- -D warnings || status=1
+    cargo test -p xynolog-graph-drivers --no-default-features --locked --no-fail-fast || status=1
     bash scripts/check-dependency-boundaries.sh || status=1
     exit "$status"' bash "${alpine_only[@]}" || status=1
 
