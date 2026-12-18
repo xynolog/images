@@ -3651,6 +3651,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-weaver-follow"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "xynolog",
+ "xynolog-graph",
+]
+
+[[package]]
 name = "yoke"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

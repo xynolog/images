@@ -1,0 +1,16 @@
+[package]
+name = "xynolog-weaver-follow"
+workspace = "../../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "What the Weaver does as it follows the record: which events its fold applies, and what each asks of the graph, in xynolog-graph's terms. No graph server's driver, no store and no clock."
+
+[dependencies]
+serde_json.workspace = true
+xynolog.workspace = true
+xynolog-graph.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
