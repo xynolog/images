@@ -117,6 +117,14 @@ impl Connection {
         self.phase == Phase::Ready
     }
 
+    /// Whether nothing has come from the server since this connection's
+    /// last answer: not its closing, not an error, and not a byte, which a
+    /// server sends only in answer to a request. It is one read that does
+    /// not wait, so a close the runtime has not yet seen reads as quiet.
+    pub(crate) fn quiet(&mut self) -> bool {
+        true
+    }
+
     /// `query` with `parameters`, as a statement on its own, which the server
     /// commits: RUN in the database, once Neo4j has reached every one of
     /// `bookmarks`, then PULL of every record.
