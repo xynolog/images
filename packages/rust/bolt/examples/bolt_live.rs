@@ -34,8 +34,12 @@
 //! refused by its signature, and that connection not lent again; a
 //! transaction dropped open, whose connection is not lent again and whose
 //! writes don't stay; a database that is not there; many tasks at once
-//! through a pool of a few connections; and GOODBYE, answered by the server
-//! closing. Once, last, over `bolt` in `trusted`: a password Neo4j refuses
+//! through a pool of a few connections; bookmarks: the one COMMIT hands
+//! back (after a write, a further write, a read and no statement), and the
+//! one a statement on its own hands back (after a write and a read), each
+//! waited for by BEGIN and by a RUN on its own on another connection of the
+//! pool, several at once, and one Neo4j can't read refused with its code;
+//! and GOODBYE, answered by the server closing. Once, last, over `bolt` in `trusted`: a password Neo4j refuses
 //! (once, so that Neo4j's lock on repeated failures can't touch the checks
 //! before it).
 
@@ -46,6 +50,7 @@ use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use xynolog_bolt::bookmark::Bookmark;
 use xynolog_bolt::connection::Answer;
 use xynolog_bolt::error::BoltError;
 use xynolog_bolt::pool::Pool;
@@ -143,9 +148,10 @@ fn failure_code(error: BoltError) -> String {
 async fn counted(pool: &Pool) -> i64 {
     let mut connection = pool.get().await.expect("a connection");
     let answer = connection
-        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none(), &[])
         .await
-        .expect("a count");
+        .expect("a count")
+        .answer;
     match one(&answer) {
         Value::Integer(count) => *count,
         other => panic!("a count of {other:?}"),
@@ -155,7 +161,7 @@ async fn counted(pool: &Pool) -> i64 {
 async fn wipe(pool: &Pool) {
     let mut connection = pool.get().await.expect("a connection");
     connection
-        .run("MATCH (n:BoltLive) DETACH DELETE n", &none())
+        .run("MATCH (n:BoltLive) DETACH DELETE n", &none(), &[])
         .await
         .expect("the nodes of the last check deleted");
 }
@@ -185,23 +191,27 @@ async fn a_statement_runs_on_its_own_in_the_database(live: Arc<Live>, versions: 
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
     let answer = connection
-        .run("RETURN 1 AS one, 'two' AS two", &none())
+        .run("RETURN 1 AS one, 'two' AS two", &none(), &[])
         .await
-        .expect("an answer");
+        .expect("an answer")
+        .answer;
     assert_eq!(answer.fields, ["one", "two"]);
     assert_eq!(answer.records, [vec![Value::Integer(1), text("two")]]);
     let answer = connection
-        .run("CALL db.info() YIELD name RETURN name", &none())
+        .run("CALL db.info() YIELD name RETURN name", &none(), &[])
         .await
-        .expect("the database's name");
+        .expect("the database's name")
+        .answer;
     assert_eq!(one(&answer), &text(&live.database));
     let answer = connection
         .run(
             "UNWIND range(1, $n) AS i RETURN i",
             &parameters([("n", Value::Integer(2000))]),
+            &[],
         )
         .await
-        .expect("many records");
+        .expect("many records")
+        .answer;
     let expected: Vec<Vec<Value>> = (1..=2000).map(|i| vec![Value::Integer(i)]).collect();
     assert_eq!(answer.records, expected);
     drop(connection);
@@ -290,9 +300,10 @@ async fn every_marker_is_answered_back_as_sent(live: Arc<Live>, versions: Versio
     let mut connection = pool.get().await.expect("a connection");
     for value in every_marker() {
         let answer = connection
-            .run("RETURN $v AS v", &parameters([("v", value.clone())]))
+            .run("RETURN $v AS v", &parameters([("v", value.clone())]), &[])
             .await
-            .expect("the value answered");
+            .expect("the value answered")
+            .answer;
         assert!(one(&answer) == &value, "{value:?} came back otherwise");
     }
 }
@@ -301,7 +312,7 @@ async fn every_marker_is_answered_back_as_sent(live: Arc<Live>, versions: Versio
 async fn a_transaction_committed_stays(live: Arc<Live>, versions: Versions) {
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
-    let mut transaction = connection.begin().await.expect("BEGIN");
+    let mut transaction = connection.begin(&[]).await.expect("BEGIN");
     let answer = transaction
         .run("CALL db.info() YIELD name RETURN name", &none())
         .await
@@ -323,7 +334,7 @@ async fn a_transaction_committed_stays(live: Arc<Live>, versions: Versions) {
 async fn a_transaction_rolled_back_leaves_nothing(live: Arc<Live>, versions: Versions) {
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
-    let mut transaction = connection.begin().await.expect("BEGIN");
+    let mut transaction = connection.begin(&[]).await.expect("BEGIN");
     transaction
         .run("CREATE (:BoltLive {name: 'undone'})", &none())
         .await
@@ -345,22 +356,23 @@ async fn a_failure_is_answered_with_its_code_and_reset(live: Arc<Live>, versions
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
     let id = connection.id().to_owned();
-    let refused = connection.run("RETURN 1 +", &none()).await;
+    let refused = connection.run("RETURN 1 +", &none(), &[]).await;
     assert_eq!(
         failure_code(refused.expect_err("a syntax error")),
         "Neo.ClientError.Statement.SyntaxError"
     );
     let failed = connection
-        .run("UNWIND [1, 0] AS x RETURN 1 / x AS y", &none())
+        .run("UNWIND [1, 0] AS x RETURN 1 / x AS y", &none(), &[])
         .await;
     assert_eq!(
         failure_code(failed.expect_err("a division by zero")),
         "Neo.ClientError.Statement.ArithmeticError"
     );
     let answer = connection
-        .run("RETURN 2 AS two", &none())
+        .run("RETURN 2 AS two", &none(), &[])
         .await
-        .expect("the connection ready again");
+        .expect("the connection ready again")
+        .answer;
     assert_eq!(one(&answer), &Value::Integer(2));
     assert_eq!(connection.id(), id);
     drop(connection);
@@ -373,7 +385,7 @@ async fn a_failure_in_a_transaction_ends_it(live: Arc<Live>, versions: Versions)
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
     let id = connection.id().to_owned();
-    let mut transaction = connection.begin().await.expect("BEGIN");
+    let mut transaction = connection.begin(&[]).await.expect("BEGIN");
     transaction
         .run("CREATE (:BoltLive {name: 'failed'})", &none())
         .await
@@ -392,9 +404,10 @@ async fn a_failure_in_a_transaction_ends_it(live: Arc<Live>, versions: Versions)
         Err(BoltError::TransactionEnded)
     ));
     let answer = connection
-        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none(), &[])
         .await
-        .expect("the connection ready again");
+        .expect("the connection ready again")
+        .answer;
     assert_eq!(one(&answer), &Value::Integer(0));
     assert_eq!(connection.id(), id);
 }
@@ -407,9 +420,11 @@ async fn a_node_and_a_relationship_are_answered(live: Arc<Live>, versions: Versi
         .run(
             "CREATE (a:BoltLive:Start {name: 'a'})-[r:BOLT_LIVE {weight: $weight}]->(b:BoltLive {name: 'b'}) RETURN a, r, b",
             &parameters([("weight", Value::Integer(2))]),
+            &[],
         )
         .await
-        .expect("a node, a relationship and a node");
+        .expect("a node, a relationship and a node")
+        .answer;
     assert_eq!(answer.fields, ["a", "r", "b"]);
     let [Value::Node(a), Value::Relationship(r), Value::Node(b)] = answer.records[0].as_slice()
     else {
@@ -431,9 +446,11 @@ async fn a_node_and_a_relationship_are_answered(live: Arc<Live>, versions: Versi
         .run(
             "MATCH (a:BoltLive)-[r]->(b) WHERE elementId(r) = $id RETURN r",
             &parameters([("id", text(&r.element_id))]),
+            &[],
         )
         .await
-        .expect("the relationship by its element id");
+        .expect("the relationship by its element id")
+        .answer;
     assert_eq!(one(&answer), &Value::Relationship(r.clone()));
 }
 
@@ -445,14 +462,14 @@ async fn a_structure_not_read_is_refused_by_its_signature(live: Arc<Live>, versi
     let mut connection = pool.get().await.expect("a connection");
     let id = connection.id().to_owned();
     let refused = connection
-        .run("RETURN date('2026-12-17') AS d", &none())
+        .run("RETURN date('2026-12-17') AS d", &none(), &[])
         .await;
     assert!(
         matches!(refused, Err(BoltError::UnsupportedStructure(0x44))),
         "{refused:?}"
     );
     assert!(matches!(
-        connection.run("RETURN 1", &none()).await,
+        connection.run("RETURN 1", &none(), &[]).await,
         Err(BoltError::Broken)
     ));
     drop(connection);
@@ -466,7 +483,7 @@ async fn a_transaction_dropped_open_is_not_kept(live: Arc<Live>, versions: Versi
     let pool = live.pool(versions, 1);
     let mut connection = pool.get().await.expect("a connection");
     let id = connection.id().to_owned();
-    let mut transaction = connection.begin().await.expect("BEGIN");
+    let mut transaction = connection.begin(&[]).await.expect("BEGIN");
     transaction
         .run("CREATE (:BoltLive {name: 'dropped'})", &none())
         .await
@@ -485,12 +502,12 @@ async fn a_database_not_there_is_refused(live: Arc<Live>, versions: Versions) {
     server.database = "absent".to_owned();
     let pool = Pool::new(server, NonZeroUsize::MIN).expect("a pool");
     let mut connection = pool.get().await.expect("a connection");
-    let refused = connection.run("RETURN 1", &none()).await;
+    let refused = connection.run("RETURN 1", &none(), &[]).await;
     assert_eq!(
         failure_code(refused.expect_err("no such database")),
         "Neo.ClientError.Database.DatabaseNotFound"
     );
-    let refused = connection.begin().await.map(|_| ());
+    let refused = connection.begin(&[]).await.map(|_| ());
     assert_eq!(
         failure_code(refused.expect_err("no such database")),
         "Neo.ClientError.Database.DatabaseNotFound"
@@ -507,7 +524,7 @@ async fn many_tasks_share_a_few_connections(live: Arc<Live>, versions: Versions)
         let pool = Arc::clone(&pool);
         tasks.push(tokio::spawn(async move {
             let mut connection = pool.get().await.expect("a connection");
-            let mut transaction = connection.begin().await.expect("BEGIN");
+            let mut transaction = connection.begin(&[]).await.expect("BEGIN");
             transaction
                 .run(
                     "CREATE (:BoltLive {task: $task})",
@@ -535,6 +552,181 @@ async fn many_tasks_share_a_few_connections(live: Arc<Live>, versions: Versions)
     assert_eq!(counted(&pool).await, 64);
     let pool = Arc::into_inner(pool).expect("every task is done");
     pool.close().await.expect("GOODBYE to every connection");
+}
+
+/// COMMIT hands back the transaction's bookmark, and a transaction that
+/// writes again hands back another. One that only reads, and one with no
+/// statement at all, hand one back too.
+async fn a_commit_hands_back_its_bookmark(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let mut written = Vec::new();
+    for name in ["first", "second"] {
+        let mut transaction = connection.begin(&[]).await.expect("BEGIN");
+        transaction
+            .run(
+                "CREATE (:BoltLive {name: $name})",
+                &parameters([("name", text(name))]),
+            )
+            .await
+            .expect("a node made");
+        written.push(transaction.commit().await.expect("COMMIT, with a bookmark"));
+    }
+    assert!(!written[0].as_str().is_empty(), "{written:?}");
+    assert_ne!(written[0], written[1]);
+    let mut transaction = connection.begin(&[]).await.expect("BEGIN");
+    let answer = transaction
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("a count");
+    assert_eq!(one(&answer), &Value::Integer(2));
+    let read = transaction
+        .commit()
+        .await
+        .expect("COMMIT of a read, with a bookmark");
+    assert!(!read.as_str().is_empty());
+    let transaction = connection.begin(&[]).await.expect("BEGIN");
+    let empty = transaction
+        .commit()
+        .await
+        .expect("COMMIT of no statement, with a bookmark");
+    assert!(!empty.as_str().is_empty());
+}
+
+/// A statement on its own hands back the bookmark of the transaction the
+/// server committed it in: one that writes, one that writes again (another
+/// bookmark), and one that only reads.
+async fn a_statement_on_its_own_hands_back_its_bookmark(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let first = connection
+        .run("CREATE (:BoltLive {name: 'first'})", &none(), &[])
+        .await
+        .expect("a node made, with a bookmark");
+    let second = connection
+        .run("CREATE (:BoltLive {name: 'second'})", &none(), &[])
+        .await
+        .expect("another node made, with a bookmark");
+    assert!(!first.bookmark.as_str().is_empty(), "{first:?}");
+    assert_ne!(first.bookmark, second.bookmark);
+    let read = connection
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none(), &[])
+        .await
+        .expect("a count, with a bookmark");
+    assert_eq!(one(&read.answer), &Value::Integer(2));
+    assert!(!read.bookmark.as_str().is_empty());
+}
+
+/// The bookmark one connection of the pool was handed back is waited for
+/// on another, by BEGIN and by a RUN on its own, which then see the write.
+async fn a_bookmark_is_waited_for_on_another_connection(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 2);
+    let mut writer = pool.get().await.expect("a connection");
+    let mut reader = pool.get().await.expect("another connection");
+    assert_ne!(writer.id(), reader.id());
+    let mut transaction = writer.begin(&[]).await.expect("BEGIN");
+    transaction
+        .run("CREATE (:BoltLive {name: 'committed'})", &none())
+        .await
+        .expect("a node made");
+    let committed = transaction.commit().await.expect("COMMIT");
+    let mut transaction = reader
+        .begin(&[committed])
+        .await
+        .expect("BEGIN, waiting for the commit");
+    let answer = transaction
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("a count");
+    assert_eq!(one(&answer), &Value::Integer(1));
+    transaction.commit().await.expect("COMMIT");
+    let written = writer
+        .run("CREATE (:BoltLive {name: 'on its own'})", &none(), &[])
+        .await
+        .expect("a node made")
+        .bookmark;
+    let read = reader
+        .run(
+            "MATCH (n:BoltLive) RETURN count(n) AS n",
+            &none(),
+            &[written],
+        )
+        .await
+        .expect("a count, waiting for the statement");
+    assert_eq!(one(&read.answer), &Value::Integer(2));
+}
+
+/// A bookmark Neo4j can't read is refused with its code, by BEGIN and by a
+/// RUN on its own, and the connection is ready again. Neo4j skips a
+/// bookmark's first three characters unread (its `FB:`), so this one is
+/// longer than that.
+async fn a_malformed_bookmark_is_refused_with_its_code(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 1);
+    let mut connection = pool.get().await.expect("a connection");
+    let id = connection.id().to_owned();
+    let malformed = [Bookmark::new("not a bookmark".to_owned())];
+    let refused = connection.begin(&malformed).await.map(|_| ());
+    assert_eq!(
+        failure_code(refused.expect_err("a bookmark Neo4j can't read")),
+        "Neo.ClientError.Transaction.InvalidBookmark"
+    );
+    let refused = connection.run("RETURN 1", &none(), &malformed).await;
+    assert_eq!(
+        failure_code(refused.expect_err("a bookmark Neo4j can't read")),
+        "Neo.ClientError.Transaction.InvalidBookmark"
+    );
+    let answer = connection
+        .run("RETURN 2 AS two", &none(), &[])
+        .await
+        .expect("the connection ready again")
+        .answer;
+    assert_eq!(one(&answer), &Value::Integer(2));
+    assert_eq!(connection.id(), id);
+}
+
+/// Several bookmarks at once, from two connections (a commit's, and a
+/// write's and a read's on their own): BEGIN and a RUN on its own wait for
+/// every one, and see both writes.
+async fn several_bookmarks_are_waited_for_at_once(live: Arc<Live>, versions: Versions) {
+    let pool = live.pool(versions, 2);
+    let mut first = pool.get().await.expect("a connection");
+    let mut second = pool.get().await.expect("another connection");
+    let mut transaction = first.begin(&[]).await.expect("BEGIN");
+    transaction
+        .run("CREATE (:BoltLive {name: 'committed'})", &none())
+        .await
+        .expect("a node made");
+    let committed = transaction.commit().await.expect("COMMIT");
+    let written = second
+        .run("CREATE (:BoltLive {name: 'on its own'})", &none(), &[])
+        .await
+        .expect("a node made")
+        .bookmark;
+    let read = second
+        .run("RETURN 1", &none(), &[])
+        .await
+        .expect("a read")
+        .bookmark;
+    let bookmarks = [committed, written, read];
+    let mut transaction = first
+        .begin(&bookmarks)
+        .await
+        .expect("BEGIN, waiting for every bookmark");
+    let answer = transaction
+        .run("MATCH (n:BoltLive) RETURN count(n) AS n", &none())
+        .await
+        .expect("a count");
+    assert_eq!(one(&answer), &Value::Integer(2));
+    transaction.commit().await.expect("COMMIT");
+    let read = second
+        .run(
+            "MATCH (n:BoltLive) RETURN count(n) AS n",
+            &none(),
+            &bookmarks,
+        )
+        .await
+        .expect("a count, waiting for every bookmark");
+    assert_eq!(one(&read.answer), &Value::Integer(2));
 }
 
 /// `bolt+s`, before the run's certificate authority is in the system's
@@ -611,7 +803,7 @@ async fn run() -> bool {
         database: database.clone(),
         transport: Transport::Plain,
     };
-    let checks: [(&str, Check); 12] = [
+    let checks: [(&str, Check); 17] = [
         ("the handshake chooses and signs in", |live, versions| {
             Box::pin(the_handshake_chooses_and_signs_in(live, versions))
         }),
@@ -662,6 +854,37 @@ async fn run() -> bool {
         ("many tasks share a few connections", |live, versions| {
             Box::pin(many_tasks_share_a_few_connections(live, versions))
         }),
+        ("a commit hands back its bookmark", |live, versions| {
+            Box::pin(a_commit_hands_back_its_bookmark(live, versions))
+        }),
+        (
+            "a statement on its own hands back its bookmark",
+            |live, versions| {
+                Box::pin(a_statement_on_its_own_hands_back_its_bookmark(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "a bookmark is waited for on another connection",
+            |live, versions| {
+                Box::pin(a_bookmark_is_waited_for_on_another_connection(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "a malformed bookmark is refused with its code",
+            |live, versions| {
+                Box::pin(a_malformed_bookmark_is_refused_with_its_code(
+                    live, versions,
+                ))
+            },
+        ),
+        (
+            "several bookmarks are waited for at once",
+            |live, versions| Box::pin(several_bookmarks_are_waited_for_at_once(live, versions)),
+        ),
     ];
     if let Stage::Untrusted = stage {
         let named = "bolt+s: a certificate no root vouches for is refused".to_owned();

@@ -20,6 +20,7 @@
 //! (`examples/bolt_live.rs`) holds every message and marker written here
 //! against the Neo4j the launcher runs.
 
+pub mod bookmark;
 mod chunk;
 pub mod connection;
 pub mod error;
