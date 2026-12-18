@@ -553,7 +553,7 @@ async fn temporal_and_spatial_values_neo4j_makes_are_read_as_their_fields(
         ),
         // The documentation's example in Europe/Paris, where it is +01:00.
         (
-            "datetime({year: 1970, month: 1, day: 1, hour: 2, minute: 15, nanosecond: 42, timezone: 'Europe/Paris'})",
+            "datetime({year: 1970, month: 1, day: 1, hour: 2, minute: 15, second: 0, nanosecond: 42, timezone: 'Europe/Paris'})",
             zoned(4500, 42, "Europe/Paris"),
         ),
         // Summer time in Paris, +02:00: 10:00 in UTC.
