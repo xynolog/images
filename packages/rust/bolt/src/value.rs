@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 /// A value of PackStream, or a structure of Bolt's that this client reads.
 ///
-/// A [`Node`] or a [`Relationship`] is only ever answered: one in a
-/// statement's parameters is refused before anything is sent.
+/// A [`Node`], a [`Relationship`] or a [`Path`] is only ever answered: one in
+/// a statement's parameters is refused before anything is sent.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
@@ -20,6 +20,7 @@ pub enum Value {
     Dictionary(BTreeMap<String, Value>),
     Node(Node),
     Relationship(Relationship),
+    Path(Path),
 }
 
 /// A node, as Bolt 5 answers one.
@@ -42,4 +43,22 @@ pub struct Relationship {
     pub element_id: String,
     pub start_node_element_id: String,
     pub end_node_element_id: String,
+}
+
+/// A path, in the order it walks: the node it starts at, then each
+/// relationship it walks and the node it reaches by that. A path of no
+/// relationship is its start alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    pub start: Node,
+    pub steps: Vec<Step>,
+}
+
+/// A relationship a path walks, and the node the path reaches by it. The
+/// relationship keeps its own direction: one walked against it starts at
+/// [`Step::node`] and ends at the node the path left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub relationship: Relationship,
+    pub node: Node,
 }
