@@ -1,0 +1,22 @@
+[package]
+name = "xynolog-inference"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "What a Xynolog service asks of a model, with no provider in it: the client every driver is, what it answers and how it fails, reading a reply and its counts, the estimate of a prompt, the discovery a driver's callers share, the answer to the bus's limits requests, and the counts of each generation. No network crate and no vendor's."
+
+[dependencies]
+# An asking every caller shares, and the reports under way at once.
+futures.workspace = true
+# The meter of the counts, taken from whatever provider the process installed.
+opentelemetry = { workspace = true, features = ["metrics"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+xynolog.workspace = true
+
+[dev-dependencies]
+# The counts read back, from a reader in memory.
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
+# The budget of a limits report and the waits of a discovery, on a paused clock.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+xynolog = { workspace = true, features = ["testing"] }
