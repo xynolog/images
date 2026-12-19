@@ -32,6 +32,7 @@ use xynolog_inference::error::{
     ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
 };
 use xynolog_inference::once::Once;
+use xynolog_inference::said::unreadable;
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 
@@ -199,7 +200,7 @@ impl InferenceClient for AnthropicInferenceClient {
         said::asked_structured(model, prompt, max_tokens, temperature).write();
         self.generated(&request, |reply, text| {
             let items = read_array(text, reply.stop_reason()).inspect_err(|unread| {
-                crate::said::unreadable(model, text, unread).write();
+                unreadable(model, text, unread).write();
             })?;
             said::answered_structured(model, items.len(), reply).write();
             Ok(StructuredResponse {
