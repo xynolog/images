@@ -106,6 +106,10 @@ same):
   until the model finishes, and the replies are merged. That is turned off
   (`automatic_continuation`): one generation is one request, and its reason
   for stopping is the provider's word.
+- It writes a thinking setting it is given as its own type in names of its
+  own, and that type lists no `XHIGH` among the levels. The setting is
+  handed to it as a part of the request's body, which it sends as it is, in
+  the names the API's reference gives.
 - It builds a reply into typed models, takes the first of several
   candidates, and warns of a finish reason it does not know. A generation's
   reply is asked for as the HTTP response it was, and read here as the JSON
