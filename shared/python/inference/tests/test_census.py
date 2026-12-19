@@ -54,7 +54,7 @@ SURFACE = {
     "together": ["TogetherInferenceClient"],
     "vllm": ["VllmInferenceClient"],
     "mock": ["MockInferenceClient"],
-    "factory": ["CatalogueRequired", "KeyRequired", "create_inference_client"],
+    "factory": ["KeyRequired", "create_inference_client"],
     "limits_report": ["answer_limits_requests", "report_limits"],
     "catalogue": [
         "BudgetTokensOption",
@@ -62,6 +62,7 @@ SURFACE = {
         "CatalogueFacts",
         "CatalogueLimit",
         "CatalogueProvider",
+        "CatalogueRequired",
         "EffortOption",
         "ModelStatus",
         "ReasoningEffort",
