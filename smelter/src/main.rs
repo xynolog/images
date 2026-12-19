@@ -13,16 +13,15 @@
 //! It starts in the order SMELTER.md § Boot states: it signs in, asks the
 //! knowledge base which it is on a stream that names no command, reaches its
 //! vector index, which asks its provider how wide a vector is where the index
-//! has to be made, holds the index to what it makes one by and forgets its
-//! cursors where it made it again, follows the record, and opens its health
-//! port. Told to stop while it signs in, asks, or connects to its index, it
-//! gives that up and closes what it opened; once it follows the record, it
-//! stops following and writes its cursors. Either way it exits with status 0.
+//! has to be made, holds the index to what it makes one by, forgetting its
+//! cursors where it makes it again, follows the record, and opens its health
+//! port. Told to stop while it signs in, asks, or readies its index, it gives
+//! that up and closes what it opened; once it follows the record, it stops
+//! following and writes its cursors. Either way it exits with status 0.
 
 #![forbid(unsafe_code)]
 
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -225,46 +224,28 @@ async fn serve(started: Started) -> Result<(), String> {
     log_confirmed(&document.kb.domain, agent.did().as_ref());
 
     let stamp = stamp_of(&document.embedding, &document.chunking);
+    let cursors = Cursors::new(PathBuf::from(&document.cursors_path.0));
     let provider = started.provider.clone();
     let dimensions: Dimensions = Arc::new(move || {
         let provider = provider.clone();
         Box::pin(async move { provider.dimensions().await })
     });
-    let reached = connected("vector index and the embedding provider", async {
-        let connecting =
-            create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions);
-        let Some(index) = stopping.run_until_cancelled(connecting).await else {
-            return Ok(None);
-        };
-        let index = index.map_err(|e| e.to_string())?;
-        // Not given up when told to stop: an index made anew states its stamp before the cursors are forgotten, and
-        // the next start would find the stamp it expects on an index that holds nothing of what the cursors say.
-        let made_anew = hold_to(&index, &stamp).await.map_err(|e| e.to_string())?;
-        Ok::<_, String>(Some((index, made_anew)))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    let Some((index, made_anew)) = reached else {
+    let reaching = connected("vector index and the embedding provider", async {
+        let index = create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions)
+            .await
+            .map_err(|e| e.to_string())?;
+        let made_anew = hold_to(&index, &stamp, &cursors)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((index, made_anew))
+    });
+    let Some(reached) = stopping.run_until_cancelled(reaching).await else {
         shutting_down();
         return Ok(());
     };
+    let (index, made_anew) = reached.map_err(|e| e.to_string())??;
     let index = Arc::new(index);
     xynolog_logging::info("Vector index ready", json!({ "type": started.index_kind }));
-
-    let cursors = Cursors::new(PathBuf::from(&document.cursors_path.0));
-    if made_anew {
-        // An index made anew holds nothing the cursors say was taken: every resource is started by a reconcile.
-        cursors.keep(&BTreeMap::new()).map_err(|e| {
-            format!(
-                "cannot forget the cursors at {}: {e}",
-                document.cursors_path.0
-            )
-        })?;
-        xynolog_logging::info(
-            "The index was made anew: the cursors are forgotten, and every resource is started by a reconcile",
-            json!({}),
-        );
-    }
 
     let archivist = Archivist::new(
         DOCUMENT.service,
