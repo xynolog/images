@@ -251,6 +251,25 @@ async fn a_kind_of_graph_database_the_schema_does_not_name_is_refused_without_sa
 }
 
 #[tokio::test]
+async fn an_address_that_holds_its_graphs_password_is_refused_by_its_member_and_not_said() {
+    let nowhere = Silent::new();
+    let graph = neo4j("bolt://ada:hunter2@graphbox:7687");
+    let path = written(
+        "password-in-the-address",
+        &with(document(nowhere.port()), "graph", graph),
+    );
+    let arguments = ["--config", path.to_str().expect("a path")];
+    let refusal = refused(&nowhere, &arguments, &EVERYTHING).await;
+    assert!(
+        refusal.starts_with("[fatal] graph.uri holds a user or a password"),
+        "{refusal}"
+    );
+    for written in ["ada", "hunter2", "graphbox"] {
+        assert!(!refusal.contains(written), "{written}: {refusal}");
+    }
+}
+
+#[tokio::test]
 async fn a_graph_held_in_the_weavers_own_memory_is_refused_before_its_environment_is_read() {
     let nowhere = Silent::new();
     let path = written(
