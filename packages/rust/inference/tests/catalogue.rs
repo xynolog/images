@@ -96,37 +96,45 @@ fn without(mut entry: Value, within: &str, member: &str) -> Value {
     entry
 }
 
-/// The model whose entry a test writes in place of the file's own.
-const REPLACED: &str = "gpt-5";
+/// The repository's catalogue with `entry` in place of what it says of one of
+/// OpenAI's models: the file, that model, and the line it is on.
+struct Saying {
+    text: String,
+    model: String,
+    line: usize,
+}
 
-/// The repository's catalogue with `entry` as what it says of `REPLACED`,
-/// and the line that is on.
-fn saying(entry: &Value) -> (String, usize) {
+fn saying(entry: &Value) -> Saying {
     let kept = fs::read_to_string(KEPT).expect("the catalogue is there");
-    let opening = format!("        \"{REPLACED}\": ");
-    let line = kept
+    let model = written()["providers"]["openai"]["models"]
+        .as_object()
+        .and_then(|models| models.keys().next().cloned())
+        .expect("the catalogue has a model of OpenAI's");
+    let opening = format!("        \"{model}\": ");
+    // Another provider may serve a model of the same name, on a line of its own.
+    let section = kept
         .lines()
-        .position(|line| line.starts_with(&opening))
-        .expect("the catalogue has the model on a line of its own");
-    let said: Vec<String> = kept
-        .lines()
-        .enumerate()
-        .map(|(at, text)| {
-            if at == line {
-                format!("{opening}{entry},")
-            } else {
-                text.to_owned()
-            }
-        })
-        .collect();
-    (said.join("\n"), line + 1)
+        .position(|line| line == "    \"openai\": {")
+        .expect("OpenAI's models begin on a line of their own");
+    let mut lines: Vec<String> = kept.lines().map(str::to_owned).collect();
+    let at = (section..lines.len())
+        .find(|at| lines[*at].starts_with(&opening))
+        .expect("the model is on a line of its own");
+    let comma = if lines[at].ends_with(',') { "," } else { "" };
+    lines[at] = format!("{opening}{entry}{comma}");
+    Saying {
+        text: lines.join("\n"),
+        model,
+        line: at + 1,
+    }
 }
 
 /// What is read of `entry`, as one model of a catalogue.
 fn facts_of(scratch: &Scratch, entry: &Value) -> ModelFacts {
-    let catalogue = read_catalogue(&scratch.holding(&saying(entry).0))
-        .expect("the entry is one of a catalogue");
-    catalogue.openai[REPLACED].clone()
+    let Saying { text, model, .. } = saying(entry);
+    let catalogue =
+        read_catalogue(&scratch.holding(&text)).expect("the entry is one of a catalogue");
+    catalogue.openai[&model].clone()
 }
 
 /// What an entry's JSON states, in the reader's own words for it.
@@ -414,7 +422,7 @@ fn an_entry_that_is_not_one_is_refused_by_the_line_its_model_is_on() {
             "unknown field `values`",
         ),
     ] {
-        let (text, line) = saying(&entry);
+        let Saying { text, line, .. } = saying(&entry);
         let refused = refusal(&scratch, &text, what);
         assert!(refused.contains(said), "{what}: {refused}");
         assert!(
