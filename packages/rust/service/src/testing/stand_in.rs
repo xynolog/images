@@ -9,8 +9,9 @@
 //! as § Wire framing states. Its routes, what it is sent and what it answers
 //! are the SDK's (`xynolog::gateway_http`, `xynolog::types`); the issuer's
 //! are OIDC's. The knowledge base answers `browse:kb-requested` on the stream
-//! that asked it, as the domain a test says, or, while it is away, with the
-//! `peer-unavailable` failure the gateway answers where nothing answers.
+//! that asked it, as the domain a test says. While it is away, the gateway
+//! answers as it does where nothing answers, with the `peer-unavailable`
+//! failure. While it is silent, it takes the request, and nothing answers it.
 //!
 //! The knowledge base holds nothing: its catalog is empty, and so is the list
 //! of its record's streams, which the Archivist's own surface answers on the
@@ -64,7 +65,14 @@ const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 /// The knowledge base at the gateway, as a test says it answers which it is.
 pub struct KnowledgeBase {
     domain: &'static str,
-    away: bool,
+    answering: Answering,
+}
+
+#[derive(PartialEq, Eq)]
+enum Answering {
+    AsItself,
+    Away,
+    Silent,
 }
 
 impl KnowledgeBase {
@@ -72,14 +80,26 @@ impl KnowledgeBase {
     pub fn as_domain(domain: &'static str) -> KnowledgeBase {
         KnowledgeBase {
             domain,
-            away: false,
+            answering: Answering::AsItself,
         }
     }
 
     /// One nothing answers for yet. A service that asks it is told to stop,
     /// as a supervisor tells it, the first time it asks.
     pub fn away(domain: &'static str) -> KnowledgeBase {
-        KnowledgeBase { domain, away: true }
+        KnowledgeBase {
+            domain,
+            answering: Answering::Away,
+        }
+    }
+
+    /// One that takes a request and never answers it. A service that asks it
+    /// is told to stop the first time it asks, as at one that is away.
+    pub fn silent(domain: &'static str) -> KnowledgeBase {
+        KnowledgeBase {
+            domain,
+            answering: Answering::Silent,
+        }
     }
 }
 
@@ -330,12 +350,10 @@ async fn answered(mut connection: TcpStream, status: u16, media: &str, body: &[u
     )
     .into_bytes();
     whole.extend_from_slice(body);
-    connection
-        .write_all(&whole)
-        .await
-        .expect("the answer is written");
-    // The asker may be gone already.
-    let _ = connection.shutdown().await;
+    // An asker told to stop may be gone already.
+    if connection.write_all(&whole).await.is_ok() {
+        let _ = connection.shutdown().await;
+    }
 }
 
 /// Answer a request of `route` with `status` and `answer`.
@@ -465,12 +483,20 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
             == 1
     };
     let knowledge_base = &shared.knowledge_base;
-    let (reply, said) = if knowledge_base.away {
-        if first {
-            let process = shared.seen().process;
-            tell_to_stop(process.expect("the service is known by its process before it asks"))
-                .await;
-        }
+    let away = knowledge_base.answering == Answering::Away;
+    let accepted = BusEmitAccepted {
+        subscribers: Some(u64::from(!away)),
+    };
+    let accepted = serde_json::to_value(accepted).expect("an answer is written");
+    if first && knowledge_base.answering != Answering::AsItself {
+        let process = shared.seen().process;
+        tell_to_stop(process.expect("the service is known by its process before it asks")).await;
+    }
+    if knowledge_base.answering == Answering::Silent {
+        answered_as(connection, &EMIT_ON_BUS, 202, accepted).await;
+        return;
+    }
+    let (reply, said) = if away {
         let nobody: <Failed as Channel>::Payload = CommandError {
             code: Some(CommandErrorCode::PeerUnavailable),
             message: "nothing answers".to_owned(),
@@ -497,10 +523,6 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     } else {
         panic!("nothing here answers {}", emit.channel);
     };
-    let accepted = BusEmitAccepted {
-        subscribers: Some(u64::from(!knowledge_base.away)),
-    };
-    let accepted = serde_json::to_value(accepted).expect("an answer is written");
     answered_as(connection, &EMIT_ON_BUS, 202, accepted).await;
     let frame = BusFrame {
         channel: reply.to_owned(),

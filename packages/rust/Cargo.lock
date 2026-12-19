@@ -3688,6 +3688,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-weaver"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-weaver-follow",
+]
+
+[[package]]
 name = "xynolog-weaver-follow"
 version = "0.0.0"
 dependencies = [
