@@ -18,7 +18,7 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | `catalogue` | `read_catalogue`: what models.dev says of each model of Google, OpenAI and Together, whose APIs do not say it, from the file at the path it is given. It is strict: a member missing, one it does not know, or a word it does not know of a fact it answers is refused. The members no caller reads are held to be there and to nothing more. |
 | `once` | `Once`, what a driver learns once for every caller: shared by the callers that ask at once, ended by none of them, and not kept when it fails. |
 | `limits_report` | `answer_limits_requests`: a service's answer to the bus's requests for its models' limits, on the `{Job,Gather,Match}LimitsRequested` operations. |
-| `said` | `Line`, a line of the log at the level and in the message Protocol's `worker/messages.json` states under `logged`, written through `xynolog-logging`; the limits report's lines, and the one every driver says of a reply that could not be read. A driver builds its own provider's with `Line::of`. |
+| `said` | The lines logged of a model asked something, each at the level and in the message its row of Protocol's `worker/messages.json` states under `logged`: the limits report's, and the one every driver says of a reply that could not be read. A driver builds its own provider's with `line`, as an `xynolog_logging::Line`. |
 | `telemetry` | `Generation`, the counts of each generation: the `xynolog.inference.*` rows of Protocol's `service-telemetry/telemetry.json`, on the meter of whatever provider the process installed. |
 
 ## The model catalogue
