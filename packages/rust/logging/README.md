@@ -17,10 +17,14 @@ service's configuration document names (`logLevel`, `logFormat`):
   `timestamp`, in UTC to the millisecond.
 - `simple`: the `logger` row's `simple` line of Protocol's
   service-telemetry log-lines table, `<timestamp> [<LEVEL>] <message>`, in
-  UTC to the second, then the event's fields as JSON when it has any.
+  UTC to the second, then the event's fields as JSON when it has any. A line
+  end inside the message is written as the two characters `\n` or `\r`, so
+  an event is one line.
 
 An event is logged at a level of its own (`error`, `warn`, `info`,
-`debug`), or at one a table states (`log`). `chain` is an error and the
+`debug`), or at one a table states (`log`). `Line` is a line as a value, its
+level, its message and its fields, which a test can hold to the row of
+Protocol's that states it before it is written. `chain` is an error and the
 errors that caused it, as one line.
 
 With the `testing` feature, `testing` is how a crate's tests read what they
