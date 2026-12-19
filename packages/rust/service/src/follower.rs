@@ -18,7 +18,8 @@
 //! passing frame, and what it does in each case is
 //! protocol/specs/src/follower/follow-cases.json. Cursors are kept in a file
 //! on the container's own disk, never in the knowledge base: losing one costs
-//! time, never correctness.
+//! time, never correctness. The file names no log whose own start has not
+//! ended: a follower made again from it starts that log again.
 //!
 //! **How it takes a log.** A log's events are taken in a lane of the log's
 //! own (`crate::lanes`), a run at a time: the delivered events that follow
@@ -172,7 +173,8 @@ pub enum WithNoCursor {
     /// Taken from its first event.
     FromTheFirst,
     /// Started the projection's own way, and followed from its last event as
-    /// it was before.
+    /// it was before. Its cursor is kept once that start has ended; where the
+    /// start fails, the next sweep begins it again.
     OwnStart(OwnStart),
 }
 
@@ -243,7 +245,12 @@ struct State {
     /// Each log's cursor. A log with none has taken nothing: it is at 0, a
     /// log's sequences beginning at 1.
     at: BTreeMap<String, u64>,
-    /// Whether a cursor has moved since the cursors were last written.
+    /// The logs whose own start has not ended. Each is followed from its
+    /// cursor, which is not written: what it says was taken is what that
+    /// start is still to read.
+    starting: BTreeSet<String>,
+    /// Whether a cursor has moved, or an own start ended, since the cursors
+    /// were last written.
     moved: bool,
     /// The logs the record had at the start, and those met since. None
     /// until the start's sweep has listed the record.
@@ -283,6 +290,15 @@ impl State {
     fn move_to(&mut self, log: &str, sequence: u64) {
         self.at.insert(log.to_owned(), sequence);
         self.moved = true;
+    }
+
+    /// Each log's cursor, as it is written.
+    fn kept(&self) -> BTreeMap<String, u64> {
+        self.at
+            .iter()
+            .filter(|(log, _)| !self.starting.contains(*log))
+            .map(|(log, sequence)| (log.clone(), *sequence))
+            .collect()
     }
 
     fn want(&mut self, log: &str, sequence: u64) {
@@ -334,6 +350,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
                 lanes: Lanes::default(),
                 state: Guarded::new(State {
                     at,
+                    starting: BTreeSet::new(),
                     moved: false,
                     known: None,
                     wanted: BTreeMap::new(),
@@ -803,27 +820,25 @@ impl<R: Record, P: Projection> Shared<R, P> {
             if let Some(known) = state.known.as_mut() {
                 known.extend(listed.keys().cloned());
             } else {
-                let unstarted: BTreeSet<String> = listed
-                    .keys()
-                    .filter(|log| !state.at.contains_key(*log))
-                    .cloned()
-                    .collect();
-                if own_start.is_some() && !unstarted.is_empty() {
+                if own_start.is_some() {
                     // Followed from its last event as it was before the
                     // projection's own start reads anything.
-                    for log in &unstarted {
-                        state.move_to(log, listed[log]);
+                    for (log, &last) in &listed {
+                        if !state.at.contains_key(log) {
+                            state.move_to(log, last);
+                            state.starting.insert(log.clone());
+                        }
                     }
-                    to_start = Some(unstarted);
+                    if !state.starting.is_empty() {
+                        to_start = Some(state.starting.clone());
+                    }
                 }
                 state.known = Some(listed.keys().cloned().collect());
             }
             state.stopped.clear();
             to_start
         };
-        let starting = to_start
-            .zip(own_start)
-            .map(|(unstarted, own)| (unstarted.clone(), own(unstarted)));
+        let own_start = to_start.zip(own_start).map(|(logs, own)| own(logs));
         let taking = async {
             for (log, &last) in &listed {
                 let cursor = self.state.lock().cursor(log);
@@ -868,29 +883,27 @@ impl<R: Record, P: Projection> Shared<R, P> {
                 .await
         };
         let started = async {
-            match starting {
-                Some((unstarted, start)) => Some((unstarted, start.await)),
-                None => None,
+            if let Some(own_start) = own_start {
+                own_start.await?;
+                let mut state = self.state.lock();
+                state.starting.clear();
+                state.moved = true;
             }
+            Ok::<(), Failure>(())
         };
         let (taken, started) = futures::join!(taking, started);
         taken.map_err(|Stopping| Unswept::Stopping)?;
-        if let Some((unstarted, Err(failure))) = started {
+        started.map_err(|failure| {
             // Those logs are started again, the projection's own way, by the
             // sweep that follows.
             let mut state = self.state.lock();
-            for log in &unstarted {
-                state.at.remove(log);
-            }
-            state.moved = true;
             state.known = None;
-            return Err(Unswept::Unread(RecordUnread(format!(
+            Unswept::Unread(RecordUnread(format!(
                 "the projection's own start of {} log(s) failed: {}",
-                unstarted.len(),
+                state.starting.len(),
                 xynolog_logging::chain(&*failure)
-            ))));
-        }
-        Ok(())
+            )))
+        })
     }
 
     async fn again_in_turn(self: Arc<Self>, log: String) -> Result<Retaken, Failure> {
@@ -924,7 +937,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
                 return;
             }
             state.moved = false;
-            state.at.clone()
+            state.kept()
         };
         let cursors = self.cursors.clone();
         let kept = tokio::task::spawn_blocking(move || cursors.keep(&at))
