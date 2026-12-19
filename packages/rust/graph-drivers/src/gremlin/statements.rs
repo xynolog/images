@@ -38,13 +38,23 @@ impl Statement {
     pub(crate) fn script(&self) -> &str {
         &self.script
     }
+
+    /// Whether the server commits what this writes, after the whole script
+    /// has run, so that a script its storage cancelled wrote nothing. Groovy
+    /// commits its own management transaction, and has more to do then: it
+    /// can be cancelled after what it wrote is there.
+    pub(crate) fn committed_by_the_server(&self) -> bool {
+        self.language == TRAVERSAL
+    }
 }
 
-/// `script`, in `gremlin-lang`: the grammar Neptune takes, and JanusGraph
-/// takes when a request names it.
+/// The grammar Neptune takes, and JanusGraph takes when a request names it.
+const TRAVERSAL: &str = "gremlin-lang";
+
+/// `script`, in `gremlin-lang`.
 fn traversal(script: String) -> Statement {
     Statement {
-        language: "gremlin-lang",
+        language: TRAVERSAL,
         script,
     }
 }
