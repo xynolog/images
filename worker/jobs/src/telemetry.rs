@@ -1,4 +1,5 @@
-//! What a job tells OpenTelemetry of the calls it makes: the `xynolog.detection.*` rows of Protocol's
+//! What a job tells OpenTelemetry of the calls it makes and of the spans it
+//! anchors: the `xynolog.detection.*` rows of Protocol's
 //! `specs/src/service-telemetry/telemetry.json`.
 //!
 //! A worker serves several knowledge bases, so its resource names none: each
@@ -8,15 +9,16 @@
 
 use opentelemetry::{KeyValue, global};
 use tokio::time::Instant;
-use xynolog::types::KbDid;
+use xynolog::types::{AnchorMethod, KbDid};
 use xynolog_inference::client::TokenUsage;
 
 const CALLS: &str = "xynolog.detection.calls";
 const CALL_DURATION: &str = "xynolog.detection.call.duration";
 const CALL_ITEMS: &str = "xynolog.detection.call.items";
 const CALL_TOKENS: &str = "xynolog.detection.call.tokens";
+const ANCHORS: &str = "xynolog.detection.anchors";
 
-/// Which kind of `mark` job a call was made for.
+/// Which kind of `mark` job a call was made for, or a span anchored for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectionLabel {
     Highlight,
@@ -27,7 +29,7 @@ pub enum DetectionLabel {
 }
 
 impl DetectionLabel {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             DetectionLabel::Highlight => "highlight",
             DetectionLabel::Comment => "comment",
@@ -153,6 +155,24 @@ impl Drop for DetectionCall<'_> {
             }
         }
     }
+}
+
+/// Count one span a `mark` job anchored in its text, by how it was found.
+///
+/// Every anchor is counted, the sure ones too: the doubtful ones are a share
+/// of them all, and a count of the doubtful alone is a share of nothing.
+pub(crate) fn record_anchor(kb: &KbDid, label: DetectionLabel, method: AnchorMethod) {
+    global::meter(xynolog::telemetry::SCOPE)
+        .u64_counter(ANCHORS)
+        .build()
+        .add(
+            1,
+            &[
+                of_kb(kb),
+                KeyValue::new("detection.label", label.as_str()),
+                KeyValue::new("anchor.method", method.as_str()),
+            ],
+        );
 }
 
 /// What names the knowledge base a data point is of.
