@@ -7,9 +7,10 @@ Its log lines are [`xynolog-logging`](../logging/README.md)'s.
 
 **Not published.** It is a crate of this workspace, built into the
 [gateway](../../../gateway/README.md), the
-[dispatcher](../../../dispatcher/README.md) and the
-[Archivist](../../../archivist/README.md). An application built on the
-SDK installs an OpenTelemetry of its own instead:
+[dispatcher](../../../dispatcher/README.md), the
+[Archivist](../../../archivist/README.md) and the
+[Smelter](../../../smelter/README.md). An application built on the SDK
+installs an OpenTelemetry of its own instead:
 [`xynolog-telemetry`](https://github.com/xynolog/sdk/tree/main/rust/telemetry) says how.
 
 | Module | What it holds |
