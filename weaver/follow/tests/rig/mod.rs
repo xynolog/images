@@ -241,8 +241,8 @@ fn read(event: &Value) -> StoredEventResponse {
 
 // ── The knowledge base ─────────────────────────────────────────────────
 
-/// A read that waits: `began` is told when it begins, and it goes on once
-/// `let_go` is told.
+/// A read or a write that waits: `began` is told when it begins to wait, and
+/// it goes on once `let_go` is told.
 #[derive(Clone, Default)]
 pub struct Held {
     began: Arc<Notify>,
@@ -479,9 +479,9 @@ impl AnnotationReads for World {
 
 // ── The graph ──────────────────────────────────────────────────────────
 
-/// A write of the graph a test has fail.
+/// A write of the graph a test has fail, or wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Fails {
+pub enum Writes {
     /// A change of whether a resource is archived.
     Archiving,
     /// The storing of a resource.
@@ -499,13 +499,14 @@ pub struct Graph {
     /// What it holds. A test that changes it here changes it behind the
     /// Weaver.
     pub memory: MemoryGraphDatabase,
-    failing: Mutex<BTreeSet<Fails>>,
+    failing: Mutex<BTreeSet<Writes>>,
     holding: Mutex<Option<Held>>,
+    answering: Mutex<Option<(Writes, Held)>>,
 }
 
 impl Graph {
     /// Fail every such write from now on.
-    pub fn fail(&self, write: Fails) {
+    pub fn fail(&self, write: Writes) {
         locked(&self.failing).insert(write);
     }
 
@@ -533,7 +534,26 @@ impl Graph {
         held
     }
 
-    fn takes(&self, write: Fails) -> Result<(), GraphError> {
+    /// Have the next such write be done, and wait before it is answered.
+    pub fn hold_the_answer_to(&self, write: Writes) -> Held {
+        let held = Held::default();
+        *locked(&self.answering) = Some((write, held.clone()));
+        held
+    }
+
+    /// Answer a write that is done, once a test that holds its answer lets
+    /// go.
+    async fn answers<T>(&self, write: Writes, done: T) -> T {
+        let held = locked(&self.answering)
+            .take_if(|(holding, _)| *holding == write)
+            .map(|(_, held)| held);
+        if let Some(held) = held {
+            held.wait().await;
+        }
+        done
+    }
+
+    fn takes(&self, write: Writes) -> Result<(), GraphError> {
         if locked(&self.failing).contains(&write) {
             return Err(GraphError::Unreached(
                 "the database did not answer".to_owned(),
@@ -600,7 +620,7 @@ impl GraphDatabase for Graph {
         &self,
         resource: &ResourceDescriptor,
     ) -> Result<ResourceDescriptor, GraphError> {
-        self.takes(Fails::Storing)?;
+        self.takes(Writes::Storing)?;
         yield_now().await;
         self.memory.create_resource(resource).await
     }
@@ -610,20 +630,26 @@ impl GraphDatabase for Graph {
         resource_id: &ResourceId,
         change: &ResourceChange,
     ) -> Result<ResourceDescriptor, GraphError> {
-        if change.archived().is_some() {
-            self.takes(Fails::Archiving)?;
+        let archives = change.archived().is_some();
+        if archives {
+            self.takes(Writes::Archiving)?;
         }
         yield_now().await;
-        self.memory.update_resource(resource_id, change).await
+        let changed = self.memory.update_resource(resource_id, change).await;
+        if archives {
+            return self.answers(Writes::Archiving, changed).await;
+        }
+        changed
     }
 
     async fn delete_resource(&self, resource_id: &ResourceId) -> Result<(), GraphError> {
-        self.takes(Fails::Removing)?;
+        self.takes(Writes::Removing)?;
         let holding = locked(&self.holding).take();
         if let Some(held) = holding {
             held.wait().await;
         }
-        self.memory.delete_resource(resource_id).await
+        let removed = self.memory.delete_resource(resource_id).await;
+        self.answers(Writes::Removing, removed).await
     }
 
     async fn create_annotation(&self, annotation: &Annotation) -> Result<Annotation, GraphError> {
@@ -654,8 +680,9 @@ impl GraphDatabase for Graph {
     }
 
     async fn clear_database(&self) -> Result<(), GraphError> {
-        self.takes(Fails::Clearing)?;
-        self.memory.clear_database().await
+        self.takes(Writes::Clearing)?;
+        let cleared = self.memory.clear_database().await;
+        self.answers(Writes::Clearing, cleared).await
     }
 }
 

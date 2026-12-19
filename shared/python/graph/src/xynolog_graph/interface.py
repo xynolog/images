@@ -1,12 +1,13 @@
-"""What a graph database is asked and answers: the reader and the store every database's module is.
+"""What a graph database is asked and answers: the reader every database's module is, and the store the one in memory is.
 
 The graph is a projection of a knowledge base's record, kept for the queries
-only a graph answers. One service writes it, and others read it: the one
-that writes is handed a `GraphDatabase`, and one that reads a `GraphReader`,
-which has the reads such a service makes and nothing that writes. What the
-graph holds of a resource and of an annotation is `xynolog_graph.codec`'s to
-say, and is the same in every store: a store keeps its own dialect and
-decides nothing about the shape.
+only a graph answers. The Weaver writes it, in Rust, and a service here reads
+it: it is handed a `GraphReader`, which has the reads such a service makes
+and nothing that writes. A `GraphDatabase` is written too: it is the graph
+in memory, which a test writes and then reads. What the graph holds of a
+resource and of an annotation is `xynolog_graph.codec`'s to say, and is the
+same in every store: a store keeps its own dialect and decides nothing about
+the shape.
 
 A store is given what the record says and reads no clock of its own. A
 resource's date and an annotation's `created` and `modified` are the ones it
@@ -14,7 +15,7 @@ is handed: a store that stamped its own would date everything again on every
 rebuild.
 
 No type of a database's client appears here. A service names this interface
-and is handed a store or a reader by `xynolog_graph.factory`.
+and is handed a reader by `xynolog_graph.factory`.
 """
 
 from collections.abc import Mapping, Sequence
@@ -113,11 +114,7 @@ class GraphReader(Protocol):
     """
 
     async def connect(self) -> None:
-        """Reach the database. Raises where it cannot be reached.
-
-        A reader makes nothing there. A store makes ready what it needs of
-        the database, which is its own module's to say.
-        """
+        """Reach the database, and make nothing there. Raises where it cannot be reached."""
         ...
 
     async def disconnect(self) -> None:
@@ -152,7 +149,7 @@ class GraphReader(Protocol):
 
 
 class GraphDatabase(GraphReader, Protocol):
-    """A graph database, as the service that writes it asks it: a reader's members, the writes, and the rest of what a graph answers.
+    """A graph that is written too: a reader's members, the writes, and the rest of what a graph answers.
 
     Every store has these members and no others.
     """

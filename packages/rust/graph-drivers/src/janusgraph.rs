@@ -11,11 +11,10 @@
 //! A failure is answered with a status that is no success and a body that
 //! names the server's exceptions. Where one of them is a lock JanusGraph's
 //! storage could not take, the write lost a race with another, and is sent
-//! again, after a wait that grows each time, a bounded number of times:
-//! every statement does the same thing twice (`gremlin::statements`).
+//! again (`race`): every statement does the same thing twice
+//! (`gremlin::statements`).
 
 use std::net::Ipv6Addr;
-use std::time::Duration;
 
 use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{Client, Url};
@@ -26,6 +25,7 @@ use xynolog_graph::store::GraphError;
 
 use crate::gremlin::answers::results;
 use crate::gremlin::statements::Statement;
+use crate::race;
 
 /// GraphSON 3.0, typed: the JSON a JanusGraph serves as shipped.
 const GRAPHSON: HeaderValue = HeaderValue::from_static("application/vnd.gremlin-v3.0+json");
@@ -34,11 +34,6 @@ const GRAPHSON: HeaderValue = HeaderValue::from_static("application/vnd.gremlin-
 /// could not take a lock: another transaction held it, or changed what it
 /// guards first.
 const LOCKING: &str = "org.janusgraph.diskstorage.locking.";
-
-/// How many times a statement that lost a race is sent, and how long the
-/// first wait before sending it again is. Each wait is twice the one before.
-const ATTEMPTS: u32 = 8;
-const FIRST_WAIT: Duration = Duration::from_millis(25);
 
 /// A JanusGraph's Gremlin server, as a store and a reader ask it.
 pub(crate) struct Connection {
@@ -95,23 +90,11 @@ impl Connection {
     /// `statement`, in a transaction of its own, and every result its last
     /// traversal answers, as plain values.
     pub(crate) async fn run(&self, statement: &Statement) -> Result<Vec<Value>, GraphError> {
-        let mut wait = FIRST_WAIT;
-        let mut attempt = 1;
-        loop {
-            match self.ask(statement).await? {
-                Ok(envelope) => return results(&envelope),
-                Err(failed) if attempt < ATTEMPTS && lost_a_race(&failed) => {
-                    tokio::time::sleep(wait).await;
-                    wait *= 2;
-                    attempt += 1;
-                }
-                Err(failed) => return Err(GraphError::Answered(failed.message)),
-            }
-        }
+        results(&race::until_not_lost(|| self.ask(statement)).await?)
     }
 
     /// One request: the server's answer, or the failure it named.
-    async fn ask(&self, statement: &Statement) -> Result<Result<Value, Failed>, GraphError> {
+    async fn ask(&self, statement: &Statement) -> Result<Value, race::Failed> {
         let answer = self
             .client
             .post(self.gremlin.clone())
@@ -133,20 +116,22 @@ impl Connection {
             ))
         })?;
         if status.is_success() {
-            return serde_json::from_slice(&body).map(Ok).map_err(|failed| {
+            return Ok(serde_json::from_slice(&body).map_err(|failed| {
                 GraphError::Answered(format!(
                     "JanusGraph answered {status} with no JSON: {failed}"
                 ))
-            });
+            })?);
         }
-        serde_json::from_slice::<Failed>(&body)
-            .map(Err)
-            .map_err(|_| {
-                GraphError::Answered(format!(
-                    "JanusGraph answered {status}: {}",
-                    String::from_utf8_lossy(&body[..body.len().min(512)])
-                ))
-            })
+        let failed: Failed = serde_json::from_slice(&body).map_err(|_| {
+            GraphError::Answered(format!(
+                "JanusGraph answered {status}: {}",
+                String::from_utf8_lossy(&body[..body.len().min(512)])
+            ))
+        })?;
+        Err(race::Failed {
+            lost_a_race: lost_a_race(&failed),
+            said: GraphError::Answered(failed.message),
+        })
     }
 }
 

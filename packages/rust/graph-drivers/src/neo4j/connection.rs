@@ -8,6 +8,11 @@
 //! A statement runs in a transaction of its own. The one write that is a
 //! read and then a write computed from it runs both in one transaction,
 //! which ends rolled back where the write is not made.
+//!
+//! Where two transactions each wait for a lock the other holds, Neo4j
+//! cancels one, rolls it back and says so. That transaction lost a race and
+//! is made again, from its start (`race`): the read and what is computed
+//! from it too. Nothing else Neo4j or the connection says is.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -15,7 +20,7 @@ use std::num::NonZeroUsize;
 
 use serde_json::{Map, Number, Value};
 use xynolog_bolt::connection::Answer;
-use xynolog_bolt::error::BoltError;
+use xynolog_bolt::error::{BoltError, Failure};
 use xynolog_bolt::pool::Pool;
 use xynolog_bolt::server::Server;
 use xynolog_bolt::value::Value as BoltValue;
@@ -24,6 +29,7 @@ use xynolog_graph::store::GraphError;
 
 use super::address::Address;
 use super::query_api::QueryApi;
+use crate::race;
 
 /// One record of an answer, by its fields' names.
 pub(crate) type Row = Map<String, Value>;
@@ -33,6 +39,10 @@ pub(crate) struct Statement {
     pub(crate) text: Cow<'static, str>,
     pub(crate) parameters: Map<String, Value>,
 }
+
+/// Neo4j's code for the failure of a transaction it cancelled to break a
+/// deadlock.
+const DEADLOCK: &str = "Neo.TransientError.Transaction.DeadlockDetected";
 
 /// How many Bolt connections a store holds at once, as the Python store's
 /// driver did.
@@ -69,7 +79,7 @@ impl Connection {
                 };
                 Pool::new(server, BOLT_CONNECTIONS)
                     .map(Connection::Bolt)
-                    .map_err(failed)
+                    .map_err(|error| failed(error).said)
             }
             Address::QueryApi(root) => {
                 QueryApi::new(root, user, password, database).map(Connection::QueryApi)
@@ -80,6 +90,10 @@ impl Connection {
     /// `statement`, in a transaction of its own, and every record it
     /// answers.
     pub(crate) async fn run(&self, statement: Statement) -> Result<Vec<Row>, GraphError> {
+        race::until_not_lost(|| self.run_once(&statement)).await
+    }
+
+    async fn run_once(&self, statement: &Statement) -> Result<Vec<Row>, race::Failed> {
         match self {
             Connection::Bolt(pool) => {
                 let parameters = sent(&statement.parameters)?;
@@ -88,9 +102,9 @@ impl Connection {
                     .run(&statement.text, &parameters, &[])
                     .await
                     .map_err(failed)?;
-                rows(committed.answer)
+                Ok(rows(committed.answer)?)
             }
-            Connection::QueryApi(api) => api.run(&statement).await,
+            Connection::QueryApi(api) => api.run(statement).await,
         }
     }
 
@@ -101,8 +115,16 @@ impl Connection {
     pub(crate) async fn read_then_write<T: Send>(
         &self,
         read: Statement,
-        then: impl FnOnce(Vec<Row>) -> Result<(Statement, T), GraphError> + Send,
+        then: impl Fn(Vec<Row>) -> Result<(Statement, T), GraphError> + Send + Sync,
     ) -> Result<T, GraphError> {
+        race::until_not_lost(|| self.read_then_write_once(&read, &then)).await
+    }
+
+    async fn read_then_write_once<T: Send>(
+        &self,
+        read: &Statement,
+        then: &(impl Fn(Vec<Row>) -> Result<(Statement, T), GraphError> + Send + Sync),
+    ) -> Result<T, race::Failed> {
         match self {
             Connection::Bolt(pool) => {
                 let parameters = sent(&read.parameters)?;
@@ -126,23 +148,30 @@ impl Connection {
                         // leaves its connection unready, and the pool closes
                         // it, which rolls the transaction back all the same.
                         let _rolled_back = transaction.rollback().await;
-                        Err(refused)
+                        Err(refused.into())
                     }
                 }
             }
-            Connection::QueryApi(api) => api.read_then_write(&read, then).await,
+            Connection::QueryApi(api) => api.read_then_write(read, then).await,
         }
     }
 }
 
+/// Whether a failure of Neo4j's, by its code, says that the transaction
+/// lost a race with another, and wrote nothing.
+pub(crate) fn lost_a_race(code: &str) -> bool {
+    code == DEADLOCK
+}
+
 /// A Bolt failure: Neo4j's, by its code, or the connection's.
-fn failed(error: BoltError) -> GraphError {
+fn failed(error: BoltError) -> race::Failed {
     match error {
-        BoltError::Failure(failure) => {
-            GraphError::Answered(format!("{}: {}", failure.code, failure.message))
-        }
-        BoltError::Protocol(said) => GraphError::Answered(said),
-        other => GraphError::Unreached(other.to_string()),
+        BoltError::Failure(Failure { code, message }) => race::Failed {
+            lost_a_race: lost_a_race(&code),
+            said: GraphError::Answered(format!("{code}: {message}")),
+        },
+        BoltError::Protocol(said) => GraphError::Answered(said).into(),
+        other => GraphError::Unreached(other.to_string()).into(),
     }
 }
 

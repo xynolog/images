@@ -3522,10 +3522,13 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "serde",
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-inference",
@@ -3711,6 +3714,27 @@ dependencies = [
  "tokio",
  "xynolog",
  "xynolog-vectors",
+]
+
+[[package]]
+name = "xynolog-weaver"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-weaver-follow",
 ]
 
 [[package]]
