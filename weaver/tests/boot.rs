@@ -384,6 +384,19 @@ fn its_graph(stood_in: &StoodIn) -> Value {
     neo4j(&format!("http://127.0.0.1:{}", stood_in.store_port()))
 }
 
+/// The document of a Weaver that gets as far as following the record at
+/// `stood_in`: its health at `port`, and its cursors in a file of its own,
+/// named for the test, that is not there yet.
+fn following_at(name: &str, stood_in: &StoodIn, port: u16) -> Value {
+    let cursors = std::env::temp_dir().join(format!(
+        "xynolog-weaver-boot-{}-{name}-cursors.json",
+        std::process::id()
+    ));
+    let mut document = with(at(stood_in, its_graph(stood_in)), "port", json!(port));
+    document["cursorsPath"] = json!(cursors);
+    document
+}
+
 /// A Weaver to be started on `document` with everything else it is started
 /// with.
 fn started_on(name: &str, document: &Value) -> Command {
@@ -558,7 +571,7 @@ async fn it_follows_the_record_answers_for_its_health_and_told_to_stop_closes_it
     let free = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a port is taken");
     let port = free.local_addr().expect("the port taken").port();
     drop(free);
-    let document = with(at(&stood_in, its_graph(&stood_in)), "port", json!(port));
+    let document = following_at("serves", &stood_in, port);
     let running = stood_in.start(started_on("serves", &document));
 
     let health = health_once_reconciled(port).await;
@@ -611,7 +624,7 @@ async fn a_health_port_that_cannot_be_taken_ends_it() {
     let held = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a port is taken");
     let port = held.local_addr().expect("the port taken").port();
     let why = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).expect_err("it is held");
-    let document = with(at(&stood_in, its_graph(&stood_in)), "port", json!(port));
+    let document = following_at("no-port", &stood_in, port);
 
     let ended = stood_in.ended(started_on("no-port", &document)).await;
 
