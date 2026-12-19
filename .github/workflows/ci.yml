@@ -34,7 +34,7 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@4831a5701b784ec6574faef075623b7893b68fad
+    uses: xynolog/sdk/.github/workflows/upstream.yml@6e03754137a67088cf24b7dead3c7b05204a5513
     with:
       languages: typescript python rust
       release: false
