@@ -91,25 +91,28 @@ pub enum CallError {
     Inference(InferenceError),
 }
 
+impl CallError {
+    /// The failure itself, which a `CallError` is read as: it adds no words
+    /// and no link to the chain of causes.
+    fn failure(&self) -> &(dyn std::error::Error + 'static) {
+        match self {
+            CallError::Deterministic(failure) => failure,
+            CallError::YieldCollapse(failure) => failure,
+            CallError::TimedOut(failure) => failure,
+            CallError::Inference(failure) => failure,
+        }
+    }
+}
+
 impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CallError::Deterministic(failure) => failure.fmt(f),
-            CallError::YieldCollapse(failure) => failure.fmt(f),
-            CallError::TimedOut(failure) => failure.fmt(f),
-            CallError::Inference(failure) => failure.fmt(f),
-        }
+        fmt::Display::fmt(self.failure(), f)
     }
 }
 
 impl std::error::Error for CallError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            CallError::Deterministic(failure) => failure.source(),
-            CallError::YieldCollapse(failure) => failure.source(),
-            CallError::TimedOut(failure) => failure.source(),
-            CallError::Inference(failure) => failure.source(),
-        }
+        self.failure().source()
     }
 }
 

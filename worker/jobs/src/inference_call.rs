@@ -2,6 +2,10 @@
 
 use std::fmt;
 
+/// How long one call to a model is given. A slow local model on a large
+/// prompt runs for minutes, and not for tens of them.
+pub(crate) const INFERENCE_TIMEOUT_SECONDS: u64 = 10 * 60;
+
 /// The bound ran out before the model answered. It says nothing about the
 /// request.
 #[derive(Debug, Clone, PartialEq, Eq)]
