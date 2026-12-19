@@ -56,6 +56,12 @@
 #     xynolog-weaver, writes that to the store its configuration names. Its
 #     tests fold into xynolog-graph-drivers' store in memory, a
 #     dev-dependency, which a check of normal dependencies does not see.
+#   - xynolog-librarian-answers, what the Librarian answers, links no driver:
+#     no -drivers crate, not the Bolt client, and no vendor's crate (no Neo4j
+#     or Gremlin client, and neither NATS's nor Qdrant's). The binary hands it
+#     the stores and the models its configuration names. Its tests fill the
+#     stores in memory, dev-dependencies, which a check of normal
+#     dependencies does not see.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers,
@@ -161,6 +167,7 @@ if [[ -n "$slim" ]]; then
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
+refuse xynolog-librarian-answers 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 reached="$(linked xynolog-inference-drivers 'reqwest')"
