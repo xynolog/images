@@ -132,7 +132,7 @@ def test_a_structured_generation_a_model_is_not_known_to_hold_to_a_schema_is_ref
 
 
 def test_a_refusal_carries_the_status_as_a_number() -> None:
-    refusal = service_texts.worker_messages_errors_ollama_refused(status="503", body="loading")
+    refusal = service_texts.worker_messages_errors_refused(called="Ollama", status="503", message="loading")
     error = ProviderStatusError(refusal, 503)
     assert str(error) == refusal
     assert error.status == 503
@@ -140,8 +140,9 @@ def test_a_refusal_carries_the_status_as_a_number() -> None:
 
 def test_an_answer_withheld_carries_the_providers_word_for_what_it_did() -> None:
     withheld = service_texts.worker_messages_errors_withheld(
+        reason="refusal",
         why=service_texts.worker_messages_stop_details_category(category="cyber")
-        + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm.")
+        + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm."),
     )
     error = ProviderWithheldError(withheld, "refusal")
     assert str(error) == withheld

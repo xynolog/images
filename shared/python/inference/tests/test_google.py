@@ -56,7 +56,6 @@ from xynolog_inference.interface import (
     ProviderWithheldError,
     StructuredReadError,
     StructuredResponse,
-    StructuredUnsupportedError,
     TokenUsage,
 )
 
@@ -145,6 +144,11 @@ async def generation(client: GoogleInferenceClient, structured: bool) -> Inferen
     if structured:
         return await client.generate_structured("p", 100, 0, ELEMENT)
     return await client.generate_text("p", 100, 0)
+
+
+def unanswered() -> str:
+    """What a generation that no whole answer came to fails with."""
+    return service_texts.worker_messages_errors_generation_unanswered(model=MODEL, called="Google")
 
 
 def ours(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -266,10 +270,12 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
             # A refused discovery is classed as a refused generation is, by its status: the library's failure is its cause.
             cause = unlearned.value.__cause__
             assert isinstance(cause, errors.ClientError)
-            assert str(unlearned.value) == (
-                f"Failed to discover model limits for 'gemini-unknown' from Google's models.get: refused with status 404: {cause}"
+            assert str(unlearned.value) == service_texts.worker_messages_errors_limits_refused(
+                model="gemini-unknown",
+                source=service_texts.worker_messages_said_limits_from_google(),
+                status="404",
+                message="models/gemini-unknown is not found for API version v1beta",
             )
-            assert "models/gemini-unknown is not found for API version v1beta" in str(unlearned.value)
             assert unlearned.value.status == 404
 
             # A later call asks again.
@@ -308,8 +314,11 @@ def test_a_model_whose_limits_the_provider_does_not_state_is_refused_and_nothing
     async def scenario() -> None:
         async with Google() as played:
             played.model = model
-            with pytest.raises(RuntimeError, match=re.escape(f"Google's models.get states no input and output token limits for '{MODEL}'")):
+            with pytest.raises(RuntimeError) as unstated:
                 await driver(played).limits()
+            assert str(unstated.value) == service_texts.worker_messages_errors_limits_unstated(
+                model=MODEL, source=service_texts.worker_messages_said_limits_from_google()
+            )
             assert len(played.retrievals) == 1
 
     run(scenario())
@@ -385,7 +394,7 @@ def test_plain_text_is_one_request_of_exactly_these_members() -> None:
             assert answer == InferenceResponse(text="The Loire.", stop_reason="end_turn", usage=COUNTED)
             # Nothing is to be kept, and the least thinking is asked for. No schema, no tool, no safety setting, no label.
             assert played.generations == [
-                asked_of("Name one river of France.", 200, temperature=0.3, thinkingConfig={"thinking_level": "MINIMAL"})
+                asked_of("Name one river of France.", 200, temperature=0.3, thinkingConfig={"thinkingLevel": "MINIMAL"})
             ]
             assert [f"{asked.method} {asked.path}" for asked in played.asked] == [f"POST /v1beta/models/{MODEL}:generateContent"]
 
@@ -406,7 +415,7 @@ def test_a_structured_generation_sends_the_schema_as_written_with_an_array_at_it
             )
             answer = await driver(played, BUDGETED).generate_structured("Extract places", 1000, 0, PERSON)
             assert played.generations == [
-                asked_of("Extract places", 1000, temperature=0, thinkingConfig={"thinking_budget": 0}, **held_to(PERSON))
+                asked_of("Extract places", 1000, temperature=0, thinkingConfig={"thinkingBudget": 0}, **held_to(PERSON))
             ]
             # The caller's schema is left as it was, and so is each element: a property left out is left out, an empty one is empty.
             assert written == PERSON
@@ -425,24 +434,25 @@ def test_a_structured_generation_sends_the_schema_as_written_with_an_array_at_it
 @pytest.mark.parametrize(
     ("options", "least"),
     [
-        (levels("minimal", "low", "medium", "high"), {"thinking_level": "MINIMAL"}),
-        (levels("low", "medium", "high"), {"thinking_level": "LOW"}),
-        (levels("high", "medium", "low"), {"thinking_level": "LOW"}),
-        (levels("high", "minimal"), {"thinking_level": "MINIMAL"}),
-        (levels("medium", "max", "xhigh"), {"thinking_level": "MEDIUM"}),
-        (levels("high"), {"thinking_level": "HIGH"}),
-        ((*levels("high"), *levels("medium", "low")), {"thinking_level": "LOW"}),
-        ((TOGGLE,), {"thinking_budget": 0}),
-        ((TOGGLE, budget(0, 24_576)), {"thinking_budget": 0}),
-        ((TOGGLE, budget(512, 24_576)), {"thinking_budget": 0}),
-        ((budget(0, 24_576),), {"thinking_budget": 0}),
-        ((budget(128, 32_768),), {"thinking_budget": 128}),
-        ((budget(512, None), budget(128, 32_768)), {"thinking_budget": 128}),
-        ((budget(-1, 32_768), budget(1024, 32_768)), {"thinking_budget": 1024}),
-        ((TOGGLE, *levels("low", "high")), {"thinking_budget": 0}),
-        ((*levels("none", "low"), TOGGLE), {"thinking_budget": 0}),
-        ((budget(128, 32_768), *levels("low", "high")), {"thinking_level": "LOW"}),
-        ((budget(0, 24_576), *levels("low", "high")), {"thinking_budget": 0}),
+        (levels("minimal", "low", "medium", "high"), {"thinkingLevel": "MINIMAL"}),
+        (levels("low", "medium", "high"), {"thinkingLevel": "LOW"}),
+        (levels("high", "medium", "low"), {"thinkingLevel": "LOW"}),
+        (levels("high", "minimal"), {"thinkingLevel": "MINIMAL"}),
+        (levels("medium", "max", "xhigh"), {"thinkingLevel": "MEDIUM"}),
+        (levels("max", "xhigh"), {"thinkingLevel": "XHIGH"}),
+        (levels("high"), {"thinkingLevel": "HIGH"}),
+        ((*levels("high"), *levels("medium", "low")), {"thinkingLevel": "LOW"}),
+        ((TOGGLE,), {"thinkingBudget": 0}),
+        ((TOGGLE, budget(0, 24_576)), {"thinkingBudget": 0}),
+        ((TOGGLE, budget(512, 24_576)), {"thinkingBudget": 0}),
+        ((budget(0, 24_576),), {"thinkingBudget": 0}),
+        ((budget(128, 32_768),), {"thinkingBudget": 128}),
+        ((budget(512, None), budget(128, 32_768)), {"thinkingBudget": 128}),
+        ((budget(-1, 32_768), budget(1024, 32_768)), {"thinkingBudget": 1024}),
+        ((TOGGLE, *levels("low", "high")), {"thinkingBudget": 0}),
+        ((*levels("none", "low"), TOGGLE), {"thinkingBudget": 0}),
+        ((budget(128, 32_768), *levels("low", "high")), {"thinkingLevel": "LOW"}),
+        ((budget(0, 24_576), *levels("low", "high")), {"thinkingBudget": 0}),
         ((budget(-1, 32_768),), None),
         ((budget(None, 32_768),), None),
         (levels(), None),
@@ -455,6 +465,7 @@ def test_a_structured_generation_sends_the_schema_as_written_with_an_array_at_it
         "levels from most to least",
         "two levels in no order",
         "levels the API has not, above one it has",
+        "a level the API has not, above its highest",
         "one level",
         "two lists of levels",
         "a toggle alone",
@@ -494,21 +505,6 @@ def test_the_least_thinking_the_facts_allow_is_asked_for_by_the_kind_of_option_t
     run(scenario())
 
 
-@pytest.mark.parametrize(
-    ("options", "named"),
-    [(levels("none", "low"), "none"), (levels("max", "xhigh"), "xhigh"), (levels("max"), "max")],
-    ids=["none", "xhigh", "max"],
-)
-def test_a_model_whose_least_level_googles_api_has_not_is_refused_when_its_client_is_made(
-    options: tuple[ReasoningOption, ...], named: str
-) -> None:
-    # No level is sent in its place: one the API does not take is refused there, and one above the least is not the least.
-    with pytest.raises(ValueError, match=re.escape(f"names `{named}` as the least reasoning effort of '{MODEL}'")):
-        GoogleInferenceClient(
-            api_key=KEY, model=MODEL, base_url="http://127.0.0.1:1", facts=dataclasses.replace(LEVELLED, reasoning_options=options)
-        )
-
-
 @pytest.mark.parametrize(("temperature", "sent"), [(True, True), (False, False), (None, False)], ids=["taken", "refused", "not stated"])
 def test_a_temperature_is_sent_only_where_the_facts_say_the_model_takes_one(temperature: bool | None, sent: bool) -> None:
     async def scenario() -> None:
@@ -544,11 +540,11 @@ def test_every_google_entry_of_a_real_catalogue_is_asked_as_the_entry_says() -> 
                 stated_leasts = [least for least in leasts if isinstance(least, int) and least >= 0]
                 thinking: JsonObject | None
                 if any(option["type"] == "toggle" for option in options) or 0 in stated_leasts:
-                    thinking = {"thinking_budget": 0}
+                    thinking = {"thinkingBudget": 0}
                 elif named:
-                    thinking = {"thinking_level": min(named, key=LEAST_FIRST.index).upper()}
+                    thinking = {"thinkingLevel": min(named, key=LEAST_FIRST.index).upper()}
                 elif stated_leasts:
-                    thinking = {"thinking_budget": min(stated_leasts)}
+                    thinking = {"thinkingBudget": min(stated_leasts)}
                 else:
                     thinking = None
                 takes_temperature = entry["temperature"]
@@ -903,36 +899,6 @@ def test_no_loop_of_function_calls_is_entered_and_the_library_says_nothing_of_on
     run(scenario())
 
 
-# ── the gate ────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("structured_output", "said_of_it"),
-    [(False, "says it does not"), (None, "does not say that it does")],
-    ids=["the catalogue says it does not", "the catalogue says nothing"],
-)
-def test_a_model_not_known_to_hold_a_reply_to_a_schema_is_refused_before_any_request(
-    structured_output: bool | None, said_of_it: str
-) -> None:
-    # A generation the provider does not hold to the schema is what turns found entities into an empty result.
-    async def scenario() -> None:
-        async with Google() as played:
-            played.script(generated("It was never built."))
-            client = driver(played, dataclasses.replace(PLAIN, structured_output=structured_output), "gemini-legacy")
-            # The interface's own failure, so a caller classes it without reading its words.
-            with pytest.raises(
-                StructuredUnsupportedError, match=re.escape("Model 'gemini-legacy' is not known to hold a reply to a JSON Schema")
-            ) as refused:
-                await client.generate_structured("p", 1000, 0.3, PERSON)
-            # Whose word it is: the catalogue's, and not the provider's, which states this of no model.
-            assert f"the model catalogue it was given {said_of_it}" in str(refused.value)
-            assert played.asked == []
-            # Plain text wants no schema, and is asked for all the same.
-            assert (await client.generate_text("p", 300, 0.2)).text == "It was never built."
-
-    run(scenario())
-
-
 # ── what comes back ─────────────────────────────────────────────────────
 
 
@@ -973,17 +939,20 @@ def test_a_reply_of_more_than_one_candidate_is_a_failure_and_none_of_them_is_cho
                 await generation(driver(played), structured)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "end_turn",
-                service_texts.worker_messages_errors_unreadable(detail="the reply holds 2 candidates, not one", stop_reason="end_turn"),
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_several(count="2"), stop_reason="end_turn"
+                ),
             )
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
     (error,) = logged_errors(caplog)
-    assert error.getMessage() == "More than one candidate from Google"
-    assert {key: vars(error)[key] for key in ("model", "stopReason", "candidates")} == {
+    assert error.getMessage() == "The provider answered with more than the one answer asked for"
+    assert {key: vars(error)[key] for key in ("provider", "model", "stopReason", "answers")} == {
+        "provider": "google",
         "model": MODEL,
         "stopReason": "end_turn",
-        "candidates": 2,
+        "answers": "2",
     }
 
 
@@ -1141,7 +1110,11 @@ def test_every_reason_the_library_lists_is_read_here_as_finished_cut_off_withhel
     [
         (None, None, ""),
         (said(text_part(array({"exact": "Paris"}))), None, ""),
-        (None, "The provider said why.", ": The provider said why."),
+        (
+            None,
+            "The provider said why.",
+            service_texts.worker_messages_stop_details_explanation(explanation="The provider said why."),
+        ),
     ],
     ids=["with no content", "beside what it had written", "with a word of why"],
 )
@@ -1157,14 +1130,21 @@ def test_a_candidate_the_provider_stopped_is_an_answer_withheld_for_the_reason_i
             )
             with pytest.raises(ProviderWithheldError) as withheld:
                 await generation(driver(played), structured)
-            assert (withheld.value.reason, str(withheld.value)) == (reason, f"The provider withheld its answer: {reason}{explained}")
+            assert (withheld.value.reason, str(withheld.value)) == (
+                reason,
+                service_texts.worker_messages_errors_withheld(reason=reason, why=explained),
+            )
             assert len(played.generating) == 1
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
     (error,) = logged_errors(caplog)
     assert error.getMessage() == "The provider withheld its answer"
-    assert {key: vars(error)[key] for key in ("model", "reason", "blocked")} == {"model": MODEL, "reason": reason, "blocked": "answer"}
+    assert {key: vars(error)[key] for key in ("model", "stopReason", "category")} == {
+        "model": MODEL,
+        "stopReason": reason,
+        "category": None,
+    }
 
 
 @pytest.mark.parametrize("structured", [False, True], ids=["text", "structured"])
@@ -1180,7 +1160,9 @@ def test_a_prompt_the_provider_blocked_is_an_answer_withheld_for_the_reason_it_s
                 await generation(driver(played), structured)
             assert (withheld.value.reason, str(withheld.value)) == (
                 reason,
-                f"The provider withheld its answer: the prompt was blocked: {reason}",
+                service_texts.worker_messages_errors_withheld(
+                    reason=reason, why=service_texts.worker_messages_stop_details_prompt_blocked()
+                ),
             )
             assert len(played.generating) == 1
 
@@ -1188,7 +1170,11 @@ def test_a_prompt_the_provider_blocked_is_an_answer_withheld_for_the_reason_it_s
     run(scenario())
     (error,) = logged_errors(caplog)
     assert error.getMessage() == "The provider withheld its answer"
-    assert {key: vars(error)[key] for key in ("model", "reason", "blocked")} == {"model": MODEL, "reason": reason, "blocked": "prompt"}
+    assert {key: vars(error)[key] for key in ("model", "stopReason", "category")} == {
+        "model": MODEL,
+        "stopReason": reason,
+        "category": None,
+    }
 
 
 def test_a_blocked_prompt_is_withheld_whatever_candidate_came_with_it() -> None:
@@ -1233,7 +1219,9 @@ def test_an_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
                 await driver(played).generate_text("p", 100, 0)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "unknown",
-                service_texts.worker_messages_errors_unreadable(detail="the provider's answer is not a JSON object", stop_reason="unknown"),
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_not_an_object(), stop_reason="unknown"
+                ),
             )
 
     run(scenario())
@@ -1346,17 +1334,17 @@ def test_a_call_logs_what_the_other_drivers_do_at_the_same_levels(caplog: pytest
         "temperature": 0.2,
     }
     # The provider's id of its answer, for telling one attempt from another in its logs and in ours.
-    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "requestId")} == {
+    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "providerRequestId")} == {
         "model": MODEL,
         "textLength": 5,
         "stopReason": "end_turn",
-        "requestId": "resp_played_1",
+        "providerRequestId": "resp_played_1",
     }
-    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "requestId")} == {
+    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "providerRequestId")} == {
         "model": MODEL,
         "items": 1,
         "stopReason": "end_turn",
-        "requestId": "resp_played_2",
+        "providerRequestId": "resp_played_2",
     }
     assert {key: vars(unread)[key] for key in ("model", "textLength", "stopReason")} == {
         "model": MODEL,
@@ -1395,10 +1383,10 @@ def test_a_refused_generation_is_a_provider_status_error_with_the_librarys_failu
                 await hurried(driver(played).generate_text("p", 100, 0))
             cause = failed.value.__cause__
             assert isinstance(cause, errors.APIError)
-            # What the library said of it, with the status, Google's word for it and the provider's own words in it.
-            assert (failed.value.status, str(failed.value)) == (status, str(cause))
-            assert str(failed.value).startswith(f"{status} {word}. ")
-            assert "what the provider said" in str(failed.value)
+            assert (failed.value.status, str(failed.value)) == (
+                status,
+                service_texts.worker_messages_errors_refused(called="Google", status=str(status), message="what the provider said"),
+            )
             # The tries are this driver's choice of three: a refusal that asking again may mend is asked three times
             # in all, and any other once.
             assert played.generations == [asked_of("p", 100, temperature=0)] * asked
@@ -1458,28 +1446,32 @@ def test_the_waits_before_asking_again_are_the_ones_this_driver_states_and_a_pro
     run(scenario())
 
 
-def test_a_connection_that_ends_unanswered_is_not_asked_again_and_is_passed_on_as_httpx_reports_it() -> None:
+def test_a_connection_that_ends_unanswered_is_not_asked_again_and_is_a_plain_failure_with_httpxs_as_its_cause() -> None:
     # A generation whose connection ends may have been made, and billed: the library's rule asks again for a
     # connection that was never made and for a refusal, and for nothing else.
     async def scenario() -> None:
         async with Google() as played:
             played.script(HANG_UP)
-            with pytest.raises(httpx.RemoteProtocolError) as ended:
+            with pytest.raises(RuntimeError) as ended:
                 await hurried(driver(played).generate_text("p", 100, 0))
-            # It carries no status: it is the HTTP library's failure, and none of those the interface declares.
+            # It carries no status: nothing refused the generation, and it is none of the failures the interface declares.
+            assert (type(ended.value), str(ended.value)) == (RuntimeError, unanswered())
             assert not hasattr(ended.value, "status")
+            assert isinstance(ended.value.__cause__, httpx.RemoteProtocolError)
             assert len(played.generations) == 1
 
     run(scenario())
 
 
-def test_a_provider_that_cannot_be_reached_is_tried_three_times_and_then_passed_on_as_httpx_reports_it() -> None:
+def test_a_provider_that_cannot_be_reached_is_tried_three_times_and_then_left_the_generation_unanswered() -> None:
     async def scenario() -> None:
         async with Google() as played:
             gone = GoogleInferenceClient(api_key=KEY, model=MODEL, base_url=played.origin, facts=PLAIN)
         began = asyncio.get_running_loop().time()
-        with pytest.raises(httpx.ConnectError):
+        with pytest.raises(RuntimeError) as unreached:
             await hurried(gone.generate_text("p", 100, 0))
+        assert str(unreached.value) == unanswered()
+        assert isinstance(unreached.value.__cause__, httpx.ConnectError)
         # The library's two pauses: nothing was sent, so nothing is asked for twice.
         assert 3.0 <= asyncio.get_running_loop().time() - began < 6.0
 
