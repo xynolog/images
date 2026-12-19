@@ -88,14 +88,14 @@ impl AnthropicInferenceClient {
     /// The model `model` of the Anthropic API at `base_url`, asked with
     /// `api_key`.
     ///
-    /// Panics where the process can make no TLS connection: it installed no
-    /// provider of rustls's, or the machine has no certificates to trust.
+    /// Fails where no client can be made to send its requests with, as
+    /// `requests::client` says.
     pub fn new(
         model: &str,
         base_url: &str,
         api_key: &str,
     ) -> Result<AnthropicInferenceClient, Box<dyn Error + Send + Sync>> {
-        let client = requests::client(TIMEOUTS).expect("the machine's certificates are read");
+        let client = requests::client(TIMEOUTS)?;
         Ok(AnthropicInferenceClient {
             api: Arc::new(Api {
                 client,

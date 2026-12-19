@@ -74,7 +74,7 @@ pub(crate) fn unreadable(model: &str, text: &str, unread: &StructuredReadError) 
                     &unread.stop_reason
                 )),
             ),
-            ("reason", json!(unread.to_string())),
+            ("reason", json!(xynolog_logging::chain(unread))),
         ],
     )
 }
