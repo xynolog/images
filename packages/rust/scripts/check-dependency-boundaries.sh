@@ -12,6 +12,9 @@
 #     link none of those logs through it. xynolog-observability exports over
 #     OTLP, and so reaches opentelemetry-otlp: proof the check sees what the
 #     logger must not link.
+#   - xynolog-text, how a text is cut and measured, links no HTTP or NATS
+#     crate and no -drivers crate, so that a crate that may link none of those
+#     cuts a text by it.
 #   - xynolog-archivist-record reaches no network and runs no git: it links no
 #     HTTP, git or NATS crate.
 #   - The Smelter's drivers each link only what they drive:
@@ -122,6 +125,7 @@ if [[ -z "$reached" ]]; then
   echo "xynolog-observability no longer reaches opentelemetry-otlp: the row that refuses it to xynolog-logging can no longer see it" >&2
   status=1
 fi
+refuse xynolog-text 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 refuse xynolog-archivist-record 'reqwest|hyper|axum|git2|gix|xynolog-http-[a-z]+|async-nats'
 refuse xynolog-smelter-pdfium 'tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|xynolog-smelter-tesseract|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
 refuse xynolog-smelter-tesseract 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|xynolog-smelter-pdfium|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
@@ -193,6 +197,12 @@ slim="$(linked xynolog-graph-drivers 'reqwest|hyper|h2|xynolog-bolt' --no-defaul
 if [[ -n "$slim" ]]; then
   echo "xynolog-graph-drivers links an HTTP crate or the Bolt client with none of its stores' features:" >&2
   sed 's/^/    /' <<<"$slim" >&2
+  status=1
+fi
+janusgraph="$(linked xynolog-graph-drivers 'xynolog-bolt|rustls|tokio-rustls' --no-default-features --features janusgraph)"
+if [[ -n "$janusgraph" ]]; then
+  echo "xynolog-graph-drivers links the Bolt client or TLS with only the janusgraph feature, whose server is asked over plain HTTP:" >&2
+  sed 's/^/    /' <<<"$janusgraph" >&2
   status=1
 fi
 

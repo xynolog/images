@@ -89,6 +89,7 @@ use xynolog_service::follower::{
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_extraction::ocr_engine::OcrEngine;
 use xynolog_smelter_extraction::pdf_reader::PdfReader;
+use xynolog_text::{Chunking, chunk_text};
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::{
     AnnotationPayload, AnnotationStamp, EmbeddingChunk, VectorReader, VectorStore,
@@ -96,7 +97,6 @@ use xynolog_vectors::store::{
 
 use crate::anchored::AnchoredTexts;
 use crate::applied::Applied;
-use crate::chunking::{Chunking, chunk_text};
 use crate::failed::Failed;
 use crate::reconcile::{Held as HeldNow, Work, classify_embeddable, plan_reconcile, quotes_text};
 use crate::record::{Reads, read_replies};

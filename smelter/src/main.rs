@@ -46,11 +46,11 @@ use xynolog_service::stopping::told_to_stop;
 use xynolog_service::stream;
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_follow::anchored::{self, AnchoredTextStore};
-use xynolog_smelter_follow::chunking::Chunking;
 use xynolog_smelter_follow::index_stamp::{hold_to, stamp_of};
 use xynolog_smelter_follow::smelter::{Kit, Parts, Smelter, channels, points_held};
 use xynolog_smelter_pdfium::PdfiumReader;
 use xynolog_smelter_tesseract::TesseractEngine;
+use xynolog_text::Chunking;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::Dimensions;
 use xynolog_vectors_drivers::factory::{

@@ -75,6 +75,11 @@ status=0
       cargo clippy -p "$drivers" --all-targets --no-default-features --locked -- -D warnings || status=1
       cargo test -p "$drivers" --no-default-features --locked --no-fail-fast || status=1
     done
+    # The graph drivers with each server feature alone, which links only what that server is reached by.
+    for feature in janusgraph neo4j; do
+      cargo clippy -p xynolog-graph-drivers --all-targets --no-default-features --features "$feature" --locked -- -D warnings || status=1
+      cargo test -p xynolog-graph-drivers --no-default-features --features "$feature" --locked --no-fail-fast || status=1
+    done
     bash scripts/check-dependency-boundaries.sh || status=1
     exit "$status"' bash "${alpine_only[@]}" || status=1
 

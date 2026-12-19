@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219012256.ge671415"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3439,6 +3439,7 @@ dependencies = [
 name = "xynolog-graph-drivers"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "reqwest",
  "rustls",
  "serde",
@@ -3466,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219012256.ge671415"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3569,6 +3570,7 @@ dependencies = [
  "xynolog-smelter-follow",
  "xynolog-smelter-pdfium",
  "xynolog-smelter-tesseract",
+ "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
 ]
@@ -3602,6 +3604,7 @@ dependencies = [
  "xynolog-observability",
  "xynolog-service",
  "xynolog-smelter-extraction",
+ "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
 ]
@@ -3642,9 +3645,16 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219012256.ge671415"
 dependencies = [
  "opentelemetry",
+ "xynolog",
+]
+
+[[package]]
+name = "xynolog-text"
+version = "0.0.0"
+dependencies = [
  "xynolog",
 ]
 

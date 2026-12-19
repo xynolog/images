@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 
 use rig::{
     CATALOG, Fails, Lasting, Rig, a_while, added, added_by_nobody, annotation_id, annotations_on,
-    archived, archiving, at, body_updated, created, event, id, link, removed, retyping, summary,
-    tag, tagged, until, within,
+    archived, at, body_updated, created, event, id, link, removed, summary, tag, tagged, until,
+    within,
 };
 use serde_json::{Value, json};
 use xynolog::channels::PERSISTED_EVENT_TYPES;
@@ -31,7 +31,7 @@ use xynolog::types::{
     Annotation, FollowerFollowingSweep, FrameRefusal, FrameRefusalReason,
     WeaverHealthReconcilePhase,
 };
-use xynolog_graph::store::GraphDatabase;
+use xynolog_graph::store::{GraphDatabase, ResourceChange};
 use xynolog_service::follower::Cursors;
 use xynolog_weaver_follow::weaver::channels;
 
@@ -549,9 +549,10 @@ async fn a_graph_changed_behind_the_weaver_is_found_and_healed_from_the_record()
         let ann_1 = annotation_id("ann-1");
         match changed {
             "missing" => graph.lost("res-1").await,
-            "archived" => graph.changed("res-1", archiving(true)).await,
+            "archived" => graph.changed("res-1", ResourceChange::Archived(true)).await,
             "retyped" => {
-                let change = retyping(&["Nothing the record says"]);
+                let change =
+                    ResourceChange::EntityTypes(vec!["Nothing the record says".to_owned()]);
                 graph.changed("res-1", change).await;
             }
             "unannotated" => {
@@ -738,9 +739,11 @@ async fn a_rebuild_of_one_resource_applies_its_record_again_and_leaves_another_s
     ])
     .await;
     let graph = &rig.graph.memory;
-    let retyped = retyping(&["Nothing the record says"]);
+    let retyped = ResourceChange::EntityTypes(vec!["Nothing the record says".to_owned()]);
     rig.graph.changed("res-1", retyped).await;
-    rig.graph.changed("res-2", archiving(true)).await;
+    rig.graph
+        .changed("res-2", ResourceChange::Archived(true))
+        .await;
 
     rig.rebuild(Some("res-1"), "c-1");
     rig.settled().await;
@@ -773,7 +776,9 @@ async fn a_rebuild_of_everything_clears_the_graph_and_applies_the_whole_record()
     ])
     .await;
     let graph = &rig.graph.memory;
-    rig.graph.changed("res-2", archiving(true)).await;
+    rig.graph
+        .changed("res-2", ResourceChange::Archived(true))
+        .await;
     // A resource the record never held: only a clearing takes it out.
     let mut stray = rig.resource("res-2").await.expect("the graph holds it");
     stray.id = id("res-stray");

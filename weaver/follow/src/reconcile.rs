@@ -18,6 +18,7 @@ use xynolog_graph::codec::{CodecError, intended_graph_annotation};
 
 /// How the graph differs from the record in what it holds of a resource. One
 /// that differs in several ways is given the first of them, in this order.
+/// The word for each is its row's in `weaver/messages` (`crate::said`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divergence {
     /// The graph has no such resource.
@@ -35,20 +36,6 @@ pub enum Divergence {
     /// An annotation in the graph is not what the graph is to hold of the
     /// record's.
     AnnotationContentMismatch,
-}
-
-impl Divergence {
-    /// The word WEAVER.md names it by.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Divergence::MissingNode => "missing-node",
-            Divergence::ArchivedMismatch => "archived-mismatch",
-            Divergence::EntityTypesMismatch => "entity-types-mismatch",
-            Divergence::AnnotationSetMismatch => "annotation-set-mismatch",
-            Divergence::AnnotationCreatorUnrecorded => "annotation-creator-unrecorded",
-            Divergence::AnnotationContentMismatch => "annotation-content-mismatch",
-        }
-    }
 }
 
 /// How the resource the graph holds differs from the one the catalog lists.
