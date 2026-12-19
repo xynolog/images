@@ -218,6 +218,7 @@ async fn a_wait_of_over_two_minutes_is_said_of_a_refusal_no_request_is_made_agai
 
 #[tokio::test(start_paused = true)]
 async fn a_date_the_provider_states_is_waited_for_within_two_minutes_and_not_when_it_is_later() {
+    let before = Timestamp::now();
     let later = seconds_from_now(300);
     let played = Anthropic::stood_in().await;
     played.script([told(
@@ -231,8 +232,13 @@ async fn a_date_the_provider_states_is_waited_for_within_two_minutes_and_not_whe
     let answer = hurried(text(&client, WHOLE)).await.expect("text");
     assert_eq!(answer.text, "first");
     let waited = waits(&played)[0];
-    // The date is of the machine's own clock, which went on while the request was made.
-    assert!((50.0..90.0).contains(&waited), "{waited}");
+    // The date is of the machine's own clock, so the wait is shorter by what
+    // that clock went on before the driver read it. It is held to half a
+    // minute all the same: `hurried` can make a driver's own short wait look
+    // nearly that long.
+    let went_on = Timestamp::now().duration_since(before).as_secs_f64();
+    let least = (59.0 - went_on).max(30.0);
+    assert!((least..90.0).contains(&waited), "{least}: {waited}");
 
     let failure = hurried(text(&client, WHOLE)).await.expect_err("no text");
     assert_eq!(
