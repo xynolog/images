@@ -35,7 +35,7 @@ use xynolog_inference::once::Once;
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 
-use crate::requests::{self, Again, Failed, GaveUp, StatedWait, Timeouts, answered};
+use crate::requests::{self, Again, Connections, Failed, GaveUp, StatedWait, Timeouts, answered};
 use reply::{Ended, Reply};
 
 /// The version of the API every request names.
@@ -95,7 +95,7 @@ impl AnthropicInferenceClient {
         base_url: &str,
         api_key: &str,
     ) -> Result<AnthropicInferenceClient, Box<dyn Error + Send + Sync>> {
-        let client = requests::client(TIMEOUTS)?;
+        let client = requests::client(TIMEOUTS, Connections::Kept)?;
         Ok(AnthropicInferenceClient {
             api: Arc::new(Api {
                 client,
