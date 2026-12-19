@@ -12,6 +12,7 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | `client` | `InferenceClient`, the client every driver is, and what it answers: a text, a structured generation's elements, the tokens a call cost, and a model's `Limits`. A service's tests implement it too, where the factory's clients go. |
 | `error` | How a call fails: the four failures Protocol's `worker/failure-class-cases.json` names of a driver, each in the words of `worker/messages.json`; and the three with no status: a request that went unanswered, which keeps what ended it as its source, limits a provider did not state, and a generation over its model's window, which is not asked for. |
 | `structured` | A reply read as the JSON array it was asked for, and the failure of one that is not. |
+| `schema` | `array_schema`: an element schema rewritten into one of the three `Dialect`s providers take one in, as what is sent for an array of such elements, and the provider's answer read back so that an element is the same whichever provider wrote it. A schema it does not know how to rewrite is refused, by the keyword and where it is. |
 | `tokens` | The tokens a provider says a generation cost, read from its reply under its own names, and answered as a usage only where it counted both. |
 | `estimate` | Whether a prompt, at `xynolog-text`'s estimate of its tokens, and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |
 | `catalogue` | `read_catalogue`: what models.dev says of each model of Google, OpenAI and Together, whose APIs do not say it, from the file at the path it is given. It is strict: a member missing, one it does not know, or a word it does not know of a fact it answers is refused. The members no caller reads are held to be there and to nothing more. |
@@ -46,3 +47,8 @@ The tests run Protocol's tables where they state what is here:
 lines of `worker/messages.json`,
 `tests/estimate.rs` the estimated tokens of `text/chunk-cases.json`, and
 `tests/telemetry.rs` the telemetry table's inference rows.
+
+`tests/schema.rs` runs `tests/schema-cases.json`, which states what the
+rewriting does, case by case. Python's `xynolog_inference` runs the same
+table while it stands, and the element schemas of a detection in it are held
+to Protocol's `worker/answer-formats.json`.

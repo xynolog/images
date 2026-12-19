@@ -252,6 +252,15 @@
       "items": [{"exact": "x"}, {"exact": "y", "weight": "low", "kind": "span"}]
     },
     {
+      "name": "an optional `enum` and an optional `const` that refuse the null their `type` names are each what they were or null",
+      "dialect": "object-root-all-required",
+      "schema": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"type": ["string", "null"], "enum": ["high", "low"]}, "kind": {"type": ["string", "null"], "const": "span"}}, "required": ["exact"], "additionalProperties": false},
+      "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"anyOf": [{"type": ["string", "null"], "enum": ["high", "low"]}, {"type": "null"}]}, "kind": {"anyOf": [{"type": ["string", "null"], "const": "span"}, {"type": "null"}]}}, "required": ["exact", "weight", "kind"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
+      "answer": {"elements": [{"exact": "a", "weight": null, "kind": null}, {"exact": "b", "weight": "low", "kind": "span"}]},
+      "stopReason": "end_turn",
+      "items": [{"exact": "a"}, {"exact": "b", "weight": "low", "kind": "span"}]
+    },
+    {
       "name": "a required `enum` and a required `const` are sent as written",
       "dialect": "object-root-all-required",
       "schema": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"type": "string", "enum": ["high", "low"]}, "kind": {"type": "string", "const": "span"}}, "required": ["exact", "weight", "kind"], "additionalProperties": false},
