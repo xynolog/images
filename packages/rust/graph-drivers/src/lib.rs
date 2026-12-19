@@ -7,6 +7,7 @@
 //! | `neo4j` | The graph in a Neo4j, over Bolt or its Query API (feature `neo4j`) |
 //! | `gremlin` | The graph in a Gremlin server: its statements, store and reader (feature `janusgraph`) |
 //! | `janusgraph` | The way to a JanusGraph's Gremlin server, over HTTP (feature `janusgraph`) |
+//! | `race` | Sending again what a server rolled back because it lost a race (either feature) |
 //! | `factory` | The store and the reader a `GraphConfig` names |
 //!
 //! A service's binary is its only crate that depends on this one: its logic
@@ -22,3 +23,5 @@ mod janusgraph;
 pub mod memory;
 #[cfg(feature = "neo4j")]
 pub mod neo4j;
+#[cfg(any(feature = "janusgraph", feature = "neo4j"))]
+mod race;
