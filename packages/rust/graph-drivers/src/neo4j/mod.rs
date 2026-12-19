@@ -409,7 +409,7 @@ pub struct Neo4jGraphReader(Reads);
 impl Neo4jGraphReader {
     /// A reader of the Neo4j `config` names, signed in as its user with
     /// `password`. Nothing is dialled until it connects. An address that
-    /// reaches no Neo4j is refused, naming it.
+    /// reaches no Neo4j is refused, naming its member.
     pub fn new(config: &Neo4jGraphConfig, password: &str) -> Result<Self, GraphError> {
         Reads::new(config, password).map(Neo4jGraphReader)
     }
@@ -422,7 +422,8 @@ pub struct Neo4jGraphDatabase(Reads);
 impl Neo4jGraphDatabase {
     /// A store in the Neo4j `config` names, signed in as its user with
     /// `password`. Nothing is dialled until it connects, which makes the
-    /// schema. An address that reaches no Neo4j is refused, naming it.
+    /// schema. An address that reaches no Neo4j is refused, naming its
+    /// member.
     pub fn new(config: &Neo4jGraphConfig, password: &str) -> Result<Self, GraphError> {
         Reads::new(config, password).map(Neo4jGraphDatabase)
     }

@@ -94,13 +94,37 @@ AT_THE_QUERY_API = """
 from xynolog.types import Neo4jGraphConfig
 from xynolog_graph.factory import create_graph_database, create_graph_reader
 
-for uri in ("http://127.0.0.1:7474", "https://graph.example:7473"):
+for uri in ("http://127.0.0.1:7474", "https://ada:hunter2@graph.example:7473"):
     config = Neo4jGraphConfig(type="neo4j", uri=uri, username="neo4j", password_env="NEO4J_PASSWORD", database="neo4j")
     for make in (create_graph_database, create_graph_reader):
         try:
             make(config, password="p")
         except ValueError as refused:
             print(refused)
+"""
+
+# A store made of one of these is connected too: where it is not refused when it is made, Neo4j's client refuses it then.
+AT_AN_ADDRESS_THE_CLIENT_REFUSES = """
+import asyncio
+from xynolog.types import Neo4jGraphConfig
+from xynolog_graph.factory import create_graph_database, create_graph_reader
+
+for uri in (
+    "bolt://ada:hunter2@127.0.0.1:1",
+    "bolt+s://hunter2@127.0.0.1:1",
+    "bolt://127.0.0.1:1?password=hunter2",
+    "bolt://127.0.0.1:hunter2",
+    "bolt://ada:hunter2/@127.0.0.1:1",
+):
+    config = Neo4jGraphConfig(type="neo4j", uri=uri, username="neo4j", password_env="NEO4J_PASSWORD", database="neo4j")
+    for make in (create_graph_database, create_graph_reader):
+        when = "made"
+        try:
+            graph = make(config, password="p")
+            when = "connected"
+            asyncio.run(graph.connect())
+        except Exception as refused:
+            print(when, "|", refused)
 """
 
 
@@ -148,10 +172,15 @@ def test_a_reader_of_each_kind_is_made_and_dials_nothing_and_neo4js_is_refused_w
     ]
 
 
-def test_the_neo4j_store_and_reader_speak_bolt_and_are_refused_a_uri_at_the_query_api_which_they_name() -> None:
-    said = "this store speaks Bolt only, at bolt:// or bolt+s://"
-    assert alone(AT_THE_QUERY_API).splitlines() == [
-        f"neo4j uri {uri} is the Query API's, over HTTP: {said}"
-        for uri in ("http://127.0.0.1:7474", "https://graph.example:7473")
-        for _ in ("store", "reader")
+def test_the_neo4j_store_and_reader_speak_bolt_and_refuse_a_uri_at_the_query_api_by_its_member_and_do_not_say_it() -> None:
+    said = "graph.uri is the Query API's, over HTTP: this store speaks Bolt only, at bolt:// or bolt+s://"
+    assert alone(AT_THE_QUERY_API).splitlines() == [said] * 4
+
+
+def test_an_address_neo4js_client_would_refuse_by_repeating_it_is_refused_when_the_store_is_made_and_is_not_said() -> None:
+    signs_in = "graph.uri holds a user or a password, where the configuration names the user and the environment holds the password"
+    query = "graph.uri has a query, where a Neo4j is named by its scheme, its host and its port alone"
+    unread = "graph.uri is no address of a server"
+    assert alone(AT_AN_ADDRESS_THE_CLIENT_REFUSES).splitlines() == [
+        f"made | {said}" for said in (signs_in, signs_in, query, unread, unread) for _ in ("store", "reader")
     ]
