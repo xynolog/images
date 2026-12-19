@@ -29,10 +29,14 @@ const STREAMED: u64 = 64_000;
 /// Eight characters, of more bytes.
 const PROMPT: &str = "p “é” 🗼.";
 const TEMPERATURE: f64 = 0.2;
+/// An array cut off where it is no JSON.
+const CUT_OFF: &str = "[“é” 🗼";
 
 /// Each generation below, by the model it asks, and the lines it is to
 /// write: the row of each, and its facts.
 fn expected() -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
+    // The failure's words, and then the parser's, which say where the JSON broke.
+    let unparsed = serde_json::from_str::<Value>(CUT_OFF).expect_err("no JSON");
     let asked = |max_tokens: u64| {
         json!({
             "promptLength": PROMPT.chars().count().to_string(),
@@ -88,9 +92,12 @@ fn expected() -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
                     json!({
                         "textLength": "6",
                         "stopReason": "end_turn",
-                        "reason": worker_messages_errors_unreadable(
-                            &worker_messages_details_not_json(),
-                            "end_turn",
+                        "reason": format!(
+                            "{}: {unparsed}",
+                            worker_messages_errors_unreadable(
+                                &worker_messages_details_not_json(),
+                                "end_turn",
+                            )
                         ),
                     }),
                 ),
@@ -157,7 +164,7 @@ fn scripted(model: &str) -> (Option<api::Scripted>, u64) {
             (Some(answer.into()), WHOLE)
         }
         "array" => (Some(reply("[{}, {}]").into()), WHOLE),
-        "array-unreadable" => (Some(reply("[“é” 🗼").into()), WHOLE),
+        "array-unreadable" => (Some(reply(CUT_OFF).into()), WHOLE),
         "array-empty" => {
             let text = json!({"type": "text", "text": ""});
             (
@@ -186,7 +193,8 @@ async fn generations_are_written_to_the_log() {
         }
         let (answer, max_tokens) = scripted(model);
         played.script(answer);
-        let client = AnthropicInferenceClient::new(model, &played.origin, "played");
+        let client = AnthropicInferenceClient::new(model, &played.origin, "played")
+            .expect("a client is made");
         // How it ended is the other tests' to hold.
         if model.starts_with("array") {
             let _ = client

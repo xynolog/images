@@ -79,6 +79,23 @@ fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryErro
     }
 }
 
+/// Whether `made` is what was `decided`: a client of the same provider, or
+/// the same kind of refusal of it.
+fn is(
+    made: &Result<InferenceProvider, FactoryError>,
+    decided: &Result<InferenceProvider, FactoryError>,
+) -> bool {
+    match (made, decided) {
+        (Ok(made), Ok(decided))
+        | (Err(FactoryError::KeyRequired(made)), Err(FactoryError::KeyRequired(decided)))
+        | (Err(FactoryError::FeatureOff(made)), Err(FactoryError::FeatureOff(decided)))
+        | (Err(FactoryError::NotMade(made)), Err(FactoryError::NotMade(decided))) => {
+            made == decided
+        }
+        _ => false,
+    }
+}
+
 /// The provider of the client made of an engine of `provider`, given
 /// `api_key`, or its refusal.
 fn asked(
@@ -116,7 +133,7 @@ fn every_provider_the_protocol_names_is_made_or_refused_by_its_name_or_by_its_fe
     );
     for provider in named {
         let made = asked(provider, Some("k"));
-        assert_eq!(made, decided(provider), "{provider:?}");
+        assert!(is(&made, &decided(provider)), "{provider:?}: {made:?}");
         if let Err(refusal) = made {
             assert_eq!(
                 refusal.to_string(),
@@ -143,10 +160,9 @@ fn a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is_calle
     for provider in keyed {
         for (given, api_key) in UNGIVEN {
             let refusal = asked(provider, api_key).expect_err("no client without a key");
-            assert_eq!(
-                refusal,
-                FactoryError::KeyRequired(provider),
-                "{provider:?} given {given}"
+            assert!(
+                matches!(refusal, FactoryError::KeyRequired(refused) if refused == provider),
+                "{provider:?} given {given}: {refusal:?}"
             );
             assert_eq!(
                 refusal.to_string(),
@@ -172,10 +188,10 @@ fn a_provider_that_does_not_always_take_a_key_is_decided_without_one_as_with_one
     );
     for provider in unkeyed {
         for (given, api_key) in UNGIVEN {
-            assert_eq!(
-                asked(provider, api_key),
-                decided(provider),
-                "{provider:?} given {given}"
+            let made = asked(provider, api_key);
+            assert!(
+                is(&made, &decided(provider)),
+                "{provider:?} given {given}: {made:?}"
             );
         }
     }

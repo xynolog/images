@@ -69,7 +69,8 @@ async fn each_generation_is_counted_once_by_how_it_ended_with_the_tokens_it_was_
         reply(text).counted(json!({"input_tokens": read, "output_tokens": written}))
     };
     let played = Anthropic::stood_in().await;
-    let client = AnthropicInferenceClient::new(COUNTED, &played.origin, PLAYED_KEY);
+    let client = AnthropicInferenceClient::new(COUNTED, &played.origin, PLAYED_KEY)
+        .expect("a client is made");
     let text = async |max_tokens: u64| client.generate_text("p", max_tokens, 0.0).await;
     let array = async || {
         client

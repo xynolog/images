@@ -336,7 +336,8 @@ async fn a_stream_that_holds_an_event_that_is_not_json_is_a_failure_and_is_not_a
 async fn a_key_no_request_can_carry_fails_each_request_at_once_and_is_said_by_neither() {
     let played = Anthropic::stood_in().await;
     let unsendable = "played\nkey";
-    let client = AnthropicInferenceClient::new(MODEL, &played.origin, unsendable);
+    let client =
+        AnthropicInferenceClient::new(MODEL, &played.origin, unsendable).expect("a client is made");
     // Neither waits to be asked again.
     let failures = [
         at_once(client.limits()).await.expect_err("no limits"),

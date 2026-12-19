@@ -42,7 +42,7 @@ const PLAYED_KEY: &str = "played";
 
 /// The driver of `MODEL`, asking the stand-in.
 fn driver(played: &Anthropic) -> AnthropicInferenceClient {
-    AnthropicInferenceClient::new(MODEL, &played.origin, PLAYED_KEY)
+    AnthropicInferenceClient::new(MODEL, &played.origin, PLAYED_KEY).expect("a client is made")
 }
 
 /// The tokens a generation that is answered whole asks for here, and the

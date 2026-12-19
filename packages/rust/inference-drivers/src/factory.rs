@@ -11,11 +11,14 @@
 //! its name, and so is one whose driver this build was made without, by
 //! turning off the feature of the provider's name. A refusal is a kind, in
 //! the words of Protocol's `factory` row, which the refusal to start of the
-//! service that asked carries.
+//! service that asked carries. A process that can make no client to send
+//! requests with is refused one too, in words of this factory's own, which
+//! Protocol has no row for.
 
+use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
 use xynolog::service_tables;
@@ -33,7 +36,7 @@ use xynolog_inference::error::InferenceError;
 use crate::anthropic::AnthropicInferenceClient;
 
 /// Why no client was made of an engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum FactoryError {
     /// The engine names a provider that always takes a key, and none was
     /// given.
@@ -43,22 +46,45 @@ pub enum FactoryError {
     FeatureOff(InferenceProvider),
     /// The engine names a provider this implementation makes no client of.
     NotMade(InferenceProvider),
+    /// The process can make no client to send the provider's requests with:
+    /// it installed no crypto provider, or the machine has no certificates
+    /// to trust. `cause` says which, and is the failure's source.
+    Unready {
+        provider: InferenceProvider,
+        // Shared, not boxed: a refusal is Clone.
+        cause: Arc<dyn Error + Send + Sync>,
+    },
 }
 
 impl fmt::Display for FactoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&match *self {
+        f.write_str(&match self {
             FactoryError::KeyRequired(provider) => {
-                worker_messages_factory_key_required(&keys(provider).called)
+                worker_messages_factory_key_required(&keys(*provider).called)
             }
             FactoryError::FeatureOff(provider) | FactoryError::NotMade(provider) => {
                 worker_messages_factory_not_made(provider.as_str())
+            }
+            FactoryError::Unready { provider, .. } => {
+                format!(
+                    "no client can be made to ask {} with",
+                    keys(*provider).called
+                )
             }
         })
     }
 }
 
-impl std::error::Error for FactoryError {}
+impl Error for FactoryError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            FactoryError::Unready { cause, .. } => Some(&**cause),
+            FactoryError::KeyRequired(_)
+            | FactoryError::FeatureOff(_)
+            | FactoryError::NotMade(_) => None,
+        }
+    }
+}
 
 /// Whether `provider` takes a key, and what it is called, as Protocol's
 /// provider-keys table says.
@@ -106,8 +132,12 @@ pub fn create_inference_client(
         #[cfg(feature = "anthropic")]
         InferenceProvider::Anthropic => {
             let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
-            let client = AnthropicInferenceClient::new(&engine.model, base_url, api_key);
-            Ok(InferenceDriver::Anthropic(client))
+            AnthropicInferenceClient::new(&engine.model, base_url, api_key)
+                .map(InferenceDriver::Anthropic)
+                .map_err(|cause| FactoryError::Unready {
+                    provider: engine.provider,
+                    cause: cause.into(),
+                })
         }
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),

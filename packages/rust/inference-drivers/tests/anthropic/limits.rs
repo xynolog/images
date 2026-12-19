@@ -77,7 +77,8 @@ async fn each_model_is_one_request_whose_path_holds_its_name_as_one_segment() {
         let played = Anthropic::stood_in().await;
         // An address that ends in a slash is the same address.
         let address = format!("{}/", played.origin);
-        let client = AnthropicInferenceClient::new(model, &address, PLAYED_KEY);
+        let client =
+            AnthropicInferenceClient::new(model, &address, PLAYED_KEY).expect("a client is made");
         assert_eq!(
             client.limits().await.expect("limits"),
             limits(200_000, 64_000)
