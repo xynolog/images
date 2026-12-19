@@ -96,29 +96,6 @@ pub async fn a_while() {
     }
 }
 
-// ── Changes to a resource of the graph ─────────────────────────────────
-
-/// The change that archives a resource, or takes it out of the archive.
-pub fn archiving(archived: bool) -> ResourceChange {
-    ResourceChange {
-        archived: Some(archived),
-        entity_types: None,
-    }
-}
-
-/// The change that gives a resource these entity types.
-pub fn retyping(entity_types: &[&str]) -> ResourceChange {
-    ResourceChange {
-        archived: None,
-        entity_types: Some(entity_types.iter().map(ToString::to_string).collect()),
-    }
-}
-
-/// Whether a change says whether a resource is archived.
-fn archives(change: &ResourceChange) -> bool {
-    change.archived.is_some()
-}
-
 // ── Recorded events ────────────────────────────────────────────────────
 
 /// When an event here was recorded, where a scenario does not say.
@@ -633,7 +610,7 @@ impl GraphDatabase for Graph {
         resource_id: &ResourceId,
         change: &ResourceChange,
     ) -> Result<ResourceDescriptor, GraphError> {
-        if archives(change) {
+        if change.archived().is_some() {
             self.takes(Fails::Archiving)?;
         }
         yield_now().await;
