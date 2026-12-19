@@ -137,6 +137,16 @@ mod tests {
     }
 
     #[test]
+    fn a_server_named_by_its_ipv6_address_is_dialled_at_the_address_without_a_urls_brackets() {
+        assert_eq!(of("bolt://[::1]:7688"), bolt("::1", 7688, Transport::Plain));
+        assert_eq!(
+            of("bolt+s://[2001:db8::7]"),
+            bolt("2001:db8::7", 7687, Transport::Tls)
+        );
+        assert_eq!(of("http://[::1]:7474"), query_api("http://[::1]:7474/"));
+    }
+
+    #[test]
     fn an_address_that_is_more_than_a_server_is_refused_by_what_was_expected() {
         let signs_in = "graph.uri holds a user or a password, where the configuration names the user and the environment holds the password";
         let more = "graph.uri has a path, a query or a fragment, where a Neo4j is named by its scheme, its host and its port alone";
