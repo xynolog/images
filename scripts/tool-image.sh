@@ -6,8 +6,9 @@
 #
 # Those Dockerfile lines are the one place the tools' versions are written,
 # and the lines Dependabot bumps. What runs a tool outside an image asks here,
-# so the lines are read in one place and one way: scripts/test-python.sh (uv
-# and typst) and scripts/build-shared-python.sh (uv).
+# so the lines are read in one place and one way: scripts/python-checks-image.sh
+# (uv and typst), scripts/test-rust.sh (typst) and
+# scripts/build-shared-python.sh (uv).
 #
 # A Dockerfile with no such line or more than one, or Dockerfiles that name
 # different images, print nothing and fail.

@@ -3,7 +3,7 @@ name = "xynolog-core"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "What Xynolog's Rust services share and no client needs: the spec each is built against, its configuration document, and its reach to the messaging broker."
+description = "What Xynolog's Rust services share and no client needs: the spec each is built against, its configuration document, how the principals a reply mentions are named, and its reach to the messaging broker."
 
 [features]
 # Reaching the messaging broker (src/nats.rs). Off unless a crate asks: one that
