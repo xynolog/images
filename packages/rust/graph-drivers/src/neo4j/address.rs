@@ -56,8 +56,13 @@ pub(crate) fn address(uri: &Neo4jUri) -> Result<Address, GraphError> {
         .host_str()
         .filter(|host| !host.is_empty())
         .ok_or_else(|| refused("names no host"))?;
+    // The brackets round an IPv6 address are a URL's, and no part of it.
+    let dialled = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
     let bolt = |transport| Address::Bolt {
-        host: host.to_owned(),
+        host: dialled.to_owned(),
         port: url.port().unwrap_or(BOLT_PORT),
         transport,
     };
@@ -134,6 +139,16 @@ mod tests {
             panic!("the Query API");
         };
         assert_eq!(secure.port_or_known_default(), Some(443));
+    }
+
+    #[test]
+    fn a_server_named_by_its_ipv6_address_is_dialled_at_the_address_without_a_urls_brackets() {
+        assert_eq!(of("bolt://[::1]:7688"), bolt("::1", 7688, Transport::Plain));
+        assert_eq!(
+            of("bolt+s://[2001:db8::7]"),
+            bolt("2001:db8::7", 7687, Transport::Tls)
+        );
+        assert_eq!(of("http://[::1]:7474"), query_api("http://[::1]:7474/"));
     }
 
     #[test]
