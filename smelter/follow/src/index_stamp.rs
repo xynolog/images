@@ -91,9 +91,14 @@ impl From<StoreError> for NotHeld {
     }
 }
 
-/// Hold a connected index to `stamp`: where it states another, or none, make
-/// it again, empty, and forget the cursors. Answers whether it was made
+/// Hold a connected index to `stamp`: where it states another, or none,
+/// forget the cursors and make it again, empty. Answers whether it was made
 /// again.
+///
+/// It can fail, or be given up, at any point. An index being made again
+/// states its stamp before it is whole, and the next start does not make it
+/// again. The cursors are forgotten first, so that start has none, and starts
+/// every resource by a reconcile.
 ///
 /// Called before anything is followed: nothing is applied to an index that is
 /// about to be made again.
@@ -123,14 +128,13 @@ pub async fn hold_to<S: VectorStore>(
             json!({"stated": stated, "stamp": stamp}),
         );
     }
-    index.make_anew(&stamp).await?;
-    // An index made anew holds nothing the cursors say was taken: every resource is started by a reconcile.
     cursors
         .keep(&BTreeMap::new())
         .map_err(|failed| NotHeld::Cursors {
             path: cursors.path().to_owned(),
             failed,
         })?;
+    index.make_anew(&stamp).await?;
     xynolog_logging::info(
         "The index was made anew: the cursors are forgotten, and every resource is started by a reconcile",
         json!({}),
