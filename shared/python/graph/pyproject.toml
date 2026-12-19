@@ -5,11 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "xynolog-graph"
 dynamic = ["version"]
-description = "The graph databases Xynolog's Python services write and read, behind one interface: what the graph holds of a resource and of an annotation"
+description = "The graph database Xynolog's Python services read, behind an interface: what the graph holds of a resource and of an annotation"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-keywords = ["xynolog", "graph", "neo4j", "janusgraph"]
+keywords = ["xynolog", "graph", "neo4j"]
 classifiers = [
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
@@ -30,14 +30,10 @@ dependencies = [
 ]
 
 # A database's own client is not required: it comes with the extra named for
-# the store, and is imported only when that store's module is. An image built
-# for one database installs that store's extra alone.
+# the database, and is imported only when that database's reader is asked for.
 [project.optional-dependencies]
 # Neo4j's client, from the version the neo4j store was written against.
 neo4j = ["neo4j>=6.4,<7"]
-# Apache TinkerPop's Gremlin client, which both Gremlin stores ask through.
-# Neither store has been run against a server.
-janusgraph = ["gremlinpython>=3.8,<4"]
 
 [project.urls]
 Homepage = "https://github.com/xynolog/images"
@@ -53,8 +49,8 @@ xynolog = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.d
 # the pinned SDK artifact bundle.
 [dependency-groups]
 dev = [
-    # Every extra: the checkers and the tests read every store.
-    "xynolog-graph[janusgraph,neo4j]",
+    # The extra too: the checkers and the tests read every module.
+    "xynolog-graph[neo4j]",
     "mypy==2.4.1",
     "pyright==1.1.414",
     "pytest>=9.1,<10",

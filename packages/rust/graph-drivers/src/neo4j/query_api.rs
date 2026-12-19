@@ -15,7 +15,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use xynolog_graph::store::GraphError;
 
-use super::connection::{Row, Statement};
+use super::connection::{Row, Statement, lost_a_race};
+use crate::race;
 
 const JSON: HeaderValue = HeaderValue::from_static("application/json");
 
@@ -99,9 +100,9 @@ impl QueryApi {
 
     /// `statement`, in a transaction of its own, and every record it
     /// answers.
-    pub(crate) async fn run(&self, statement: &Statement) -> Result<Vec<Row>, GraphError> {
+    pub(crate) async fn run(&self, statement: &Statement) -> Result<Vec<Row>, race::Failed> {
         let answered = self.ask(self.query.clone(), statement).await?;
-        rows(answered.data)
+        Ok(rows(answered.data)?)
     }
 
     /// `read`, then what `then` computes from its records, in one
@@ -110,14 +111,15 @@ impl QueryApi {
     pub(crate) async fn read_then_write<T>(
         &self,
         read: &Statement,
-        then: impl FnOnce(Vec<Row>) -> Result<(Statement, T), GraphError>,
-    ) -> Result<T, GraphError> {
+        then: impl Fn(Vec<Row>) -> Result<(Statement, T), GraphError>,
+    ) -> Result<T, race::Failed> {
         let begun = self.ask(at(&self.query, &["tx"]), read).await?;
         let Some(Begun { id }) = begun.transaction else {
             return Err(GraphError::Answered(format!(
                 "{} began no transaction",
                 at(&self.query, &["tx"])
-            )));
+            ))
+            .into());
         };
         match rows(begun.data).and_then(then) {
             Ok((write, answer)) => {
@@ -134,12 +136,12 @@ impl QueryApi {
                     .basic_auth(&self.user, Some(&self.password))
                     .send()
                     .await;
-                Err(refused)
+                Err(refused.into())
             }
         }
     }
 
-    async fn ask(&self, url: Url, statement: &Statement) -> Result<Answered, GraphError> {
+    async fn ask(&self, url: Url, statement: &Statement) -> Result<Answered, race::Failed> {
         let answer = self
             .client
             .post(url.clone())
@@ -168,12 +170,13 @@ impl QueryApi {
 
 /// An answer's status and body, as the answer the store can take, or what
 /// is wrong with it: Neo4j's errors first, whatever the status.
-fn read(status: StatusCode, body: &[u8]) -> Result<Answered, GraphError> {
+fn read(status: StatusCode, body: &[u8]) -> Result<Answered, race::Failed> {
     let Ok(answered) = serde_json::from_slice::<Answered>(body) else {
         return Err(GraphError::Answered(format!(
             "the Query API answered {status} with no answer of Neo4j's: {}",
             String::from_utf8_lossy(&body[..body.len().min(512)])
-        )));
+        ))
+        .into());
     };
     if let Some(errors) = answered
         .errors
@@ -184,12 +187,16 @@ fn read(status: StatusCode, body: &[u8]) -> Result<Answered, GraphError> {
             .iter()
             .map(|error| format!("{}: {}", error.code, error.message))
             .collect();
-        return Err(GraphError::Answered(said.join("; ")));
+        return Err(race::Failed {
+            lost_a_race: errors.iter().all(|error| lost_a_race(&error.code)),
+            said: GraphError::Answered(said.join("; ")),
+        });
     }
     if !status.is_success() {
         return Err(GraphError::Answered(format!(
             "the Query API answered {status} and named no error"
-        )));
+        ))
+        .into());
     }
     Ok(answered)
 }
@@ -229,6 +236,7 @@ mod tests {
             StatusCode::from_u16(status).expect("a status"),
             body.to_string().as_bytes(),
         )
+        .map_err(|failed| failed.said)
         .and_then(|answered| rows(answered.data))
         .map(|rows| rows.into_iter().map(Value::Object).collect())
         .map_err(|refused| refused.to_string())
@@ -295,6 +303,7 @@ mod tests {
         let refused = read(StatusCode::BAD_GATEWAY, b"<html>Bad Gateway</html>")
             .err()
             .expect("refused")
+            .said
             .to_string();
         assert!(
             refused.starts_with("the Query API answered 502 Bad Gateway with no answer of Neo4j's"),

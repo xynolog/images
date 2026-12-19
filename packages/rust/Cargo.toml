@@ -31,6 +31,7 @@ members = [
     "../../smelter/follow",
     "../../smelter/pdfium",
     "../../smelter/tesseract",
+    "../../weaver",
     "../../weaver/follow",
     "../../worker/jobs",
     "../../worker/typst",
@@ -63,6 +64,7 @@ xynolog-telemetry = "=0.8.4-dev.20261219023645.g812ee50"
 xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
+xynolog-weaver-follow = { path = "../../weaver/follow" }
 xynolog-worker-typst = { path = "../../worker/typst" }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }

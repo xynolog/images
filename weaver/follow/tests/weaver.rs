@@ -11,17 +11,17 @@
 //! account for, and what is kept across a restart.
 //!
 //! What the Weaver logs goes to the process's standard output, which no test
-//! reads. Where a Python test held a line of the log, the port holds what
-//! was done.
+//! reads, so a case holds what was done and not what was logged.
 
 mod rig;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use rig::{
-    CATALOG, Fails, Lasting, Rig, a_while, added, added_by_nobody, annotation_id, annotations_on,
-    archived, at, body_updated, created, event, id, link, removed, summary, tag, tagged, until,
-    within,
+    CATALOG, Lasting, Rig, Writes, a_while, added, added_by_nobody, annotation_id, annotations_on,
+    archived, at, body_updated, created, event, id, link, removed, resources_of, summary, tag,
+    tagged, until, within,
 };
 use serde_json::{Value, json};
 use xynolog::channels::PERSISTED_EVENT_TYPES;
@@ -285,7 +285,7 @@ async fn frames_a_weaver_fell_behind_and_lost_are_taken_by_a_sweep_though_no_str
 #[tokio::test(start_paused = true)]
 async fn a_store_that_fails_stops_the_resource_s_log_where_it_is_and_the_next_sweep_takes_it_on() {
     let rig = Rig::start().await;
-    rig.graph.fail(Fails::Archiving);
+    rig.graph.fail(Writes::Archiving);
     rig.happened(&[
         created("res-1", &[]),
         archived("res-1", 2),
@@ -321,7 +321,7 @@ async fn a_stopped_log_holds_no_other_resource_s() {
         tagged("res-2", 2, "Place"),
     ];
     lasting.world.recorded(&recorded).await;
-    lasting.graph.fail(Fails::Archiving);
+    lasting.graph.fail(Writes::Archiving);
     let rig = Rig::start_on(lasting).await;
 
     assert_eq!(rig.applied(), places([("res-1", 1), ("res-2", 2)]));
@@ -380,6 +380,32 @@ async fn a_start_with_nothing_kept_takes_the_whole_record_and_keeps_its_cursors(
     assert_eq!(rig.signalled(), marks([("res-1", &[2]), ("res-2", &[2])]));
     assert_eq!(rig.applied(), places([("res-1", 2), ("res-2", 2)]));
     rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_start_still_taking_a_log_keeps_no_cursor_for_it() {
+    let lasting = Lasting::new();
+    let recorded = [
+        created("res-1", &[]),
+        archived("res-1", 2),
+        created("res-2", &[]),
+    ];
+    lasting.world.recorded(&recorded).await;
+    let cursors = Cursors::new(lasting.cursors.clone());
+    let archiving = lasting.graph.hold_the_answer_to(Writes::Archiving);
+    let first = Rig::begin(lasting);
+    archiving.began().await;
+
+    // Longer than the cursors go without being written.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(cursors.held(), places([("res-2", 1)]));
+    let lasting = first.stop().await;
+    assert_eq!(cursors.held(), places([("res-2", 1)]));
+
+    let second = Rig::start_on(lasting).await;
+    assert_eq!(second.signalled(), marks([("res-1", &[2])]));
+    second.same_as_the_views().await;
+    second.stop().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -672,7 +698,7 @@ async fn a_heal_that_stops_at_an_event_it_could_not_apply_is_no_heal() {
         .await;
     let lasting = first.stop().await;
     lasting.graph.lost("res-1").await;
-    lasting.graph.fail(Fails::Archiving);
+    lasting.graph.fail(Writes::Archiving);
 
     let second = Rig::start_on(lasting).await;
 
@@ -689,7 +715,7 @@ async fn a_heal_that_stops_at_its_first_event_is_a_failed_heal_and_no_orphan() {
     first.happened(&[created("res-1", &[])]).await;
     let lasting = first.stop().await;
     lasting.graph.lost("res-1").await;
-    lasting.graph.fail(Fails::Storing);
+    lasting.graph.fail(Writes::Storing);
 
     let second = Rig::start_on(lasting).await;
 
@@ -841,7 +867,7 @@ async fn a_rebuild_that_stops_at_an_event_it_could_not_apply_answers_that_it_fai
     let rig = Rig::start().await;
     rig.happened(&[created("res-1", &[]), archived("res-1", 2)])
         .await;
-    rig.graph.fail(Fails::Archiving);
+    rig.graph.fail(Writes::Archiving);
 
     rig.rebuild(Some("res-1"), "c-1");
     rig.rebuild(None, "c-2");
@@ -893,8 +919,8 @@ async fn a_rebuild_whose_resource_the_graph_would_not_lose_answers_that_it_faile
     let rig = Rig::start().await;
     rig.happened(&[created("res-1", &[]), tagged("res-1", 2, "Place")])
         .await;
-    rig.graph.fail(Fails::Removing);
-    rig.graph.fail(Fails::Clearing);
+    rig.graph.fail(Writes::Removing);
+    rig.graph.fail(Writes::Clearing);
 
     rig.rebuild(Some("res-1"), "c-1");
     rig.rebuild(None, "c-2");
@@ -930,6 +956,42 @@ async fn an_event_that_arrives_while_its_resource_is_rebuilt_is_not_applied_into
     // The rebuild took the whole log, the event among it, and the event's own turn found it taken.
     assert_eq!(rig.signalled(), marks([("res-1", &[2, 3])]));
     rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_weaver_stopped_as_its_graph_loses_what_it_rebuilds_is_put_right_by_the_next_start_s_reconcile()
+ {
+    // A rebuild has the graph lose what it made of a log before the log's cursor goes back: a Weaver stopped
+    // between the two leaves cursors that cover what its graph does not hold.
+    for (asked, losing, divergent) in [
+        (Some("res-1"), Writes::Removing, 1),
+        (None, Writes::Clearing, 2),
+    ] {
+        let first = Rig::start().await;
+        first
+            .happened(&[
+                created("res-1", &[]),
+                tagged("res-1", 2, "Place"),
+                created("res-2", &[]),
+                added("res-2", 2, "ann-1", &[link("res-1")]),
+            ])
+            .await;
+        let losing = first.graph.hold_the_answer_to(losing);
+        first.rebuild(asked, "c-1");
+        losing.began().await;
+        let lasting = first.stop().await;
+        assert!(resources_of(&lasting.graph.memory).await.len() < 2);
+        let kept = Cursors::new(lasting.cursors.clone()).held();
+        assert_eq!(kept, places([("res-1", 2), ("res-2", 2)]), "{asked:?}");
+
+        let second = Rig::start_on(lasting).await;
+
+        let healed = summary(2, divergent, divergent, 0, 0);
+        assert_eq!(second.reconciled(), healed, "{asked:?}");
+        second.same_as_the_views().await;
+        assert_eq!(second.linking_to("res-1").await, ["ann-1"], "{asked:?}");
+        second.stop().await;
+    }
 }
 
 // ── What it says on the bus ────────────────────────────────────────────

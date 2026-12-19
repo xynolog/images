@@ -47,6 +47,7 @@ const SERVICES = [
   { name: 'dispatcher', crate: 'dispatcher', dockerfile: 'dispatcher/Dockerfile', cases: 'protocol/conformance/ocaml/dispatcher' },
   { name: 'archivist', crate: 'archivist', dockerfile: 'archivist/Dockerfile', cases: 'protocol/conformance/ocaml/archivist' },
   { name: 'smelter', crate: 'smelter', dockerfile: 'smelter/Dockerfile', cases: 'protocol/conformance/ocaml/smelter' },
+  { name: 'weaver', crate: 'weaver', dockerfile: 'weaver/Dockerfile', cases: 'protocol/conformance/ocaml/weaver' },
 ];
 
 const READERS = new Set(['service', 'opentelemetry']);
@@ -54,7 +55,7 @@ const PROVIDERS = new Set(['launcher', 'image', 'operator']);
 
 /** Files that read by a computed name, and why each is bounded. */
 const DYNAMIC = {
-  'packages/rust/core/src/config.rs': 'from_environment reads the variables a document names (the gateway\'s signal.userEnv and signal.passwordEnv, the dispatcher\'s queue.userEnv and queue.passwordEnv, the Smelter\'s vectors.tokenEnv and embedding.apiKeyEnv)',
+  'packages/rust/core/src/config.rs': 'from_environment reads the variables a document names (the gateway\'s signal.userEnv and signal.passwordEnv, the dispatcher\'s queue.userEnv and queue.passwordEnv, the Smelter\'s vectors.tokenEnv and embedding.apiKeyEnv, the Weaver\'s graph.passwordEnv)',
 };
 
 const failures = [];

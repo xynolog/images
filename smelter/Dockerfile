@@ -18,9 +18,9 @@ ARG SDK_ARTIFACT_BUNDLE
 # The toolchain (chef), the workspace's source with cargo-chef's recipe of it
 # (planner), and the supervisor (supervisor) are the same in each Rust
 # service's Dockerfile; so is the builder of each image whose builder builds
-# the same binaries (lint:rust-images). The gateway's, the Archivist's and the
-# dispatcher's build their three binaries in one compile, and the Smelter's
-# builds its own.
+# the same binaries (lint:rust-images). The gateway's, the Archivist's, the
+# dispatcher's and the Weaver's build their four binaries in one compile, and
+# the Smelter's builds its own.
 # An image built after, or beside, another reuses what they share instead of
 # compiling it again.
 FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
@@ -68,6 +68,8 @@ COPY smelter/tesseract/Cargo.toml smelter/tesseract/
 COPY smelter/tesseract/src smelter/tesseract/src
 COPY librarian/answers/Cargo.toml librarian/answers/
 COPY librarian/answers/src librarian/answers/src
+COPY weaver/Cargo.toml weaver/
+COPY weaver/src weaver/src
 COPY weaver/follow/Cargo.toml weaver/follow/
 COPY weaver/follow/src weaver/follow/src
 COPY worker/jobs/Cargo.toml worker/jobs/
