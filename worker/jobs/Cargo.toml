@@ -11,7 +11,7 @@ description = "What the Worker does of a job: what it asks a model for, the piec
 opentelemetry = { workspace = true, features = ["metrics"] }
 # An answer's schema with its members in the order its table writes them, which a provider has its model write in.
 serde_json = { workspace = true, features = ["preserve_order"] }
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 xynolog.workspace = true
 xynolog-inference.workspace = true
 xynolog-logging.workspace = true
