@@ -126,8 +126,8 @@ launcher writes it from the knowledge base's stack documents and its committed i
 - the gateway defaults nothing.
 
 A gateway started without the launcher is given the same document. At boot the gateway
-validates it against the schema and, when it does not match, refuses to serve, naming each
-failing field by its JSON pointer.
+holds it to the schema and, when it is not the schema's, refuses to serve, in one line that
+names its first fault by the way to its member, as in ``it has no `identity.subjectClaim` ``.
 
 ```json
 {

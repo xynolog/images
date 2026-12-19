@@ -31,14 +31,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from gateways import KnowledgeBaseStoodIn, stand_in
 from holding import LIMITS, Parties, answering, job
 from pydantic import JsonValue
-from xynolog import service_texts
+from xynolog import required, service_texts
 from xynolog.errors import SignInError
 from xynolog.http import KeyCredential
 from xynolog.model import written
 from xynolog.service_tables import INFERENCE_PROVIDER_KEYS, SERVICE_TELEMETRY_MESSAGES
 from xynolog.timing import MAX_RECONNECT_MS, ClientTiming, TransportTiming
 from xynolog.transport import Frame
-from xynolog.types import WorkerHealth, WorkerKnowledgeBaseConfig
+from xynolog.types import Fault, FrameRefusalReason, WorkerHealth, WorkerKnowledgeBaseConfig
 from xynolog_inference.interface import ElementSchema, InferenceClient, InferenceLimits, InferenceResponse, StructuredResponse
 from xynolog_service.config import Refused
 from xynolog_service.knowledge_base import CONFIRMING_CHANNELS
@@ -111,6 +111,14 @@ def refusal(arguments: list[str], environment: dict[str, str]) -> str:
     with pytest.raises(Refused) as refused:
         boot(arguments, environment)
     return str(refused.value)
+
+
+def faulty(path: str, member: str, reason: FrameRefusalReason) -> str:
+    """The whole of what the document at `path` is refused with, where its first fault is `reason` at `member`."""
+    fault = required.said(Fault(member=member, reason=reason))
+    return service_texts.service_environment_boot_refusals_refusals_invalid(
+        path=path, service="worker", schema="WorkerConfig", fault=fault
+    )
 
 
 CATALOGUE: Final[dict[str, JsonValue]] = {
@@ -250,7 +258,7 @@ def test_the_document_is_refused_before_the_key_the_key_before_a_provider_s_and_
     assert refusal([], {}) == service_texts.service_environment_boot_refusals_refusals_unnamed(service="worker")
     # A document that is refused, with no key either: the document is said.
     broken = document_file(tmp_path / "..", {**DOCUMENT, "port": "24100"})
-    assert refusal(["--config", broken], {}).startswith(service_texts.worker_messages_boot_invalid(path=broken, reasons=""))
+    assert refusal(["--config", broken], {}) == faulty(broken, "port", "malformed")
     # A document that names one knowledge base twice, with no key either: it is the document's to say first.
     knowledge_bases = DOCUMENT["knowledgeBases"]
     assert isinstance(knowledge_bases, list)
@@ -314,7 +322,7 @@ def test_a_service_that_does_not_start_says_why_once_on_stderr_and_exits_with_st
 
 
 @pytest.mark.usefixtures("unconfigured")
-def test_a_document_the_schema_refuses_is_said_with_its_first_fault_on_a_line_of_its_own(
+def test_a_document_the_schema_refuses_is_said_with_its_first_fault_in_one_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lacking = {name: value for name, value in DOCUMENT.items() if name not in ("port", "knowledgeBases")}
@@ -322,10 +330,8 @@ def test_a_document_the_schema_refuses_is_said_with_its_first_fault_on_a_line_of
     monkeypatch.setattr(sys, "argv", ["xynolog_worker", f"--config={document}"])
     monkeypatch.setattr(os, "environ", dict(ACCOUNT))
     assert main() == 1
-    refusal = service_texts.worker_messages_boot_invalid(
-        path=document, reasons=service_texts.worker_messages_reasons_missing(member="knowledgeBases")
-    )
-    assert capsys.readouterr().err == f"{service_texts.service_environment_boot_refusals_line(refusal=refusal)}\n"
+    refused = service_texts.service_environment_boot_refusals_line(refusal=faulty(document, "knowledgeBases", "lacks"))
+    assert capsys.readouterr().err == f"{refused}\n"
 
 
 # ── the knowledge bases, each apart ─────────────────────────────────────
