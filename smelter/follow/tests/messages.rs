@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use xynolog::protocol_data::smelter_messages;
 use xynolog::types::{ResourceId, SmeltSettledReason, StoredEventResponse};
+use xynolog_logging::Line;
 use xynolog_smelter_follow::failed::Failed;
-use xynolog_smelter_follow::said::{self, Line};
+use xynolog_smelter_follow::said;
 use xynolog_vectors::embedding::{EmbeddingError, ProviderError, SliceRef};
 
 fn protocol() -> PathBuf {
