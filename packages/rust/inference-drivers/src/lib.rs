@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `mock` | none | A client that asks no provider: for tests |
 //! | `requests` | `ollama` or `anthropic` | The client a driver sends its requests with, and asking again for one its provider refused or left unanswered |
+//! | `anthropic` | `anthropic` | The client of a Claude model, asked over Anthropic's HTTP API |
 //! | `factory` | none | The client of the provider an engine names, or why none is made |
 //!
 //! A service's binary is its only crate that depends on this one: its logic
@@ -14,7 +15,11 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "anthropic")]
+pub mod anthropic;
 pub mod factory;
 pub mod mock;
 #[cfg(any(feature = "ollama", feature = "anthropic"))]
 pub mod requests;
+#[cfg(feature = "anthropic")]
+mod said;
