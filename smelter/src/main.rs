@@ -25,7 +25,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio_util::sync::CancellationToken;
 use xynolog::bus::Bus;
 use xynolog::identity::kb_did;
 use xynolog::service_texts::{
@@ -37,13 +36,14 @@ use xynolog::types::{EmbeddingConfig, SmelterConfig, SmelterHealthIndex, Vectors
 use xynolog_core::config::{self, Document};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
-use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::telemetry;
 use xynolog_service::archivist::Archivist;
 use xynolog_service::connect::connected;
 use xynolog_service::follower::Cursors;
 use xynolog_service::health::bind_health;
 use xynolog_service::knowledge_base::{confirmed, confirming_channels, log_confirmed};
+use xynolog_service::stopping::told_to_stop;
+use xynolog_service::stream;
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_follow::anchored::{self, AnchoredTextStore};
 use xynolog_smelter_follow::index_stamp::{hold_to, stamp_of};
@@ -170,33 +170,8 @@ fn account(started: &Started, http: &reqwest::Client, timing: &TransportTiming) 
     ServiceToken::new(Credential::Secret(credential), http.clone(), timing)
 }
 
-/// A stream at the gateway that names `channels`, as the agent.
-fn stream(
-    agent: &Arc<AgentToken>,
-    channels: Vec<&'static str>,
-    http: &reqwest::Client,
-    timing: &TransportTiming,
-) -> Arc<HttpTransport> {
-    Arc::new(HttpTransport::new(HttpTransportConfig {
-        base_url: agent.gateway().to_owned(),
-        token: agent.token(),
-        refresher: Some(agent.clone()),
-        channels: channels.into_iter().map(str::to_owned).collect(),
-        http: http.clone(),
-        timing: timing.clone(),
-        random: None,
-    }))
-}
-
 async fn serve(started: Started) -> Result<(), String> {
-    let stopping = CancellationToken::new();
-    tokio::spawn({
-        let stopping = stopping.clone();
-        async move {
-            stop_signal().await;
-            stopping.cancel();
-        }
-    });
+    let stopping = told_to_stop().map_err(|e| e.to_string())?;
     telemetry::register_supervisor_restarts();
     telemetry::sample_lag();
 
@@ -229,7 +204,7 @@ async fn serve(started: Started) -> Result<(), String> {
     xynolog_logging::info("Agent ready", json!({ "did": agent.did().to_string() }));
 
     // Nothing kept for the knowledge base is touched before it says it is the one the document names.
-    let asking = stream(&agent, confirming_channels(), &http, &timing);
+    let asking = stream::naming(confirming_channels(), &agent, &http, &timing);
     let answered = confirmed(
         &Bus::new(asking.clone() as Arc<dyn Transport>, client_timing),
         &document.kb.domain,
@@ -291,7 +266,7 @@ async fn serve(started: Started) -> Result<(), String> {
         anchored_stamp,
     )
     .map_err(|e| e.to_string())?;
-    let following = stream(&agent, channels(), &http, &timing);
+    let following = stream::naming(channels(), &agent, &http, &timing);
     let smelter = Smelter::start(Parts::<Drivers> {
         index: index.clone(),
         provider: started.provider.clone(),
@@ -336,17 +311,4 @@ async fn serve(started: Started) -> Result<(), String> {
     smelter.close().await;
     following.close().await;
     Ok(())
-}
-
-/// SIGTERM, as a supervisor stops it, or SIGINT.
-async fn stop_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
-        let _ = tokio::signal::ctrl_c().await;
-        return;
-    };
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
 }
