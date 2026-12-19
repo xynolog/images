@@ -591,6 +591,67 @@ mod live {
         );
     }
 
+    async fn annotations_are_answered_by_the_instant_each_was_made_whatever_its_offset(
+        live: Arc<Live>,
+    ) {
+        // By the text of their dates, newest first: c, a, d, b. By the
+        // instants they name: c and d at one moment and so by id, b, a.
+        let dated = [
+            ("ann-a", "2026-01-01T00:30:00.000+01:00"),
+            ("ann-b", "2025-12-31T23:45:00.000Z"),
+            ("ann-c", "2026-01-01T01:00:00.000+01:00"),
+            ("ann-d", "2026-01-01T00:00:00.000Z"),
+        ];
+        let store = live.store(&live.bolt).await;
+        for id in ["res-on", "res-to"] {
+            store
+                .create_resource(&resource(id, "Dated", "2020-03-04T05:06:07.000Z"))
+                .await
+                .expect("stored");
+        }
+        for (id, created) in dated {
+            let annotation = Annotation {
+                created: created.to_owned(),
+                ..linking(id, "res-on", "res-to")
+            };
+            store
+                .create_annotation(&annotation)
+                .await
+                .expect("annotated");
+        }
+        let [on, to] = ["res-on", "res-to"].map(|id| ResourceId::new(id).expect("an id"));
+        for (over, config) in live.over() {
+            let reader = live.reader(config).await;
+            let connections = reader.get_resource_connections(&on).await.expect("read");
+            let [connection] = connections.as_slice() else {
+                panic!("{over}: one resource is linked to: {connections:?}");
+            };
+            for (read, answered) in [
+                (
+                    "the annotations on a resource",
+                    reader.get_resource_annotations(&on).await.expect("read"),
+                ),
+                (
+                    "those that link to one",
+                    reader
+                        .get_resource_referenced_by(&to, None)
+                        .await
+                        .expect("read"),
+                ),
+                ("those of a connection", connection.annotations.clone()),
+            ] {
+                assert_eq!(
+                    answered
+                        .iter()
+                        .map(|annotation| annotation.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["ann-c", "ann-d", "ann-b", "ann-a"],
+                    "{read}, over {over}"
+                );
+            }
+        }
+    }
+
     async fn an_update_the_codec_refuses_leaves_no_transaction_open(live: Arc<Live>) {
         for (over, config) in live.over() {
             live.wipe().await;
@@ -765,7 +826,7 @@ mod live {
                 .expect("a client"),
             query,
         });
-        let checks: [(&str, Check); 10] = [
+        let checks: [(&str, Check); 11] = [
             (
                 "every case of the store table, the store over Bolt and readers over both",
                 |live| Box::pin(every_case_with_the_store_over_bolt(live)),
@@ -805,6 +866,16 @@ mod live {
                 "a listing orders by the instant a date names, whatever its offset",
                 |live| {
                     Box::pin(a_listing_orders_by_the_instant_a_date_names_whatever_its_offset(live))
+                },
+            ),
+            (
+                "annotations are answered by the instant each was made, whatever its offset",
+                |live| {
+                    Box::pin(
+                        annotations_are_answered_by_the_instant_each_was_made_whatever_its_offset(
+                            live,
+                        ),
+                    )
                 },
             ),
             (

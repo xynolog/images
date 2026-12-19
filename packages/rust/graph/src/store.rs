@@ -121,8 +121,14 @@ pub enum GraphError {
     Codec(CodecError),
     /// A resource the graph holds was created at what is no time, so a
     /// listing cannot place it.
-    Undated {
+    ResourceUndated {
         resource_id: ResourceId,
+        created: String,
+    },
+    /// An annotation the graph holds was made at what is no time, so it has
+    /// no place among others.
+    AnnotationUndated {
+        annotation_id: AnnotationId,
         created: String,
     },
     /// The database answered with what the store could not take.
@@ -141,12 +147,19 @@ impl fmt::Display for GraphError {
                 write!(f, "the graph holds no annotation {annotation_id}")
             }
             GraphError::Codec(refused) => refused.fmt(f),
-            GraphError::Undated {
+            GraphError::ResourceUndated {
                 resource_id,
                 created,
             } => write!(
                 f,
                 "resource {resource_id} was created at {created:?}, which is no time"
+            ),
+            GraphError::AnnotationUndated {
+                annotation_id,
+                created,
+            } => write!(
+                f,
+                "annotation {annotation_id} was made at {created:?}, which is no time"
             ),
             GraphError::Answered(said) | GraphError::Unreached(said) => f.write_str(said),
         }
