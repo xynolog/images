@@ -10,9 +10,11 @@ use xynolog_text::{Chunking, Cut, cut_chunk};
 use xynolog_worker_jobs::chunk_size::{CallOutcome, next_chunk_size};
 use xynolog_worker_jobs::failure::{CallError, WorkError};
 
-use crate::kinds::{HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
+use super::kinds::{HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
+use super::model::{Model, budget_of, cuts_of, room_beside};
+use super::ran::cursor;
 use crate::recorded::{calls_counted, recorded_kb};
-use crate::rig::{Model, Rig, budget_of, cursor, cuts_of, quoted, report, room_beside};
+use crate::rig::{Rig, quoted, report};
 
 /// The pieces `kind`'s job cuts of `text` with `room` for its prompt, and the
 /// size it cuts them at.

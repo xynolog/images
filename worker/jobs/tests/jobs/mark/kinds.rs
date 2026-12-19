@@ -8,7 +8,7 @@ use xynolog_worker_jobs::prompts::{
     assessment_prompt, comment_prompt, highlight_prompt, mention_prompt, tag_prompt,
 };
 
-use crate::rig::textual;
+use super::ran::textual;
 
 /// A text of many pieces, each of whose sentences names a marker no other
 /// does.

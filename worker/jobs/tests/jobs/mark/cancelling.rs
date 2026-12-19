@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::kinds::{ASSESSMENT, COMMENT, HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
-use crate::rig::{
-    Model, Rig, budget_of, count_of, cursor, cuts_of, quoted, report, room_beside, words_of,
-};
+use super::kinds::{ASSESSMENT, COMMENT, HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
+use super::model::{Model, budget_of, count_of, cuts_of, room_beside};
+use super::ran::{cursor, words_of};
+use crate::rig::{Rig, quoted, report};
 
 const ONE_UNIT: [Kind; 3] = [HIGHLIGHT, COMMENT, ASSESSMENT];
 

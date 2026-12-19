@@ -201,18 +201,6 @@ pub fn derive_detection_budget(
     })
 }
 
-/// Where a unit's walk stands once a piece is committed, and how it is
-/// cutting: the two members of a unit's cursor a walk can state.
-///
-/// The tallies of a unit's cursor are whoever makes the annotations' to
-/// count. A walk counts pieces and no annotations, and a zero it made up
-/// would read as one it had counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChunkCursor {
-    pub next: u64,
-    pub size: u64,
-}
-
 /// One piece the walk hands out, with where it stands in the text. Each
 /// position is an offset: it counts the text's code points.
 #[derive(Debug, Clone, PartialEq, Eq)]

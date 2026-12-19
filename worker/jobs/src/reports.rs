@@ -3,7 +3,7 @@
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use xynolog::claims::Held;
-use xynolog::types::JobProgress;
+use xynolog::types::{JobProgress, JobProgressMessage};
 
 /// What a job's work says its reports to. Saying one is not awaited: it is
 /// said while a model is being asked, and the work does not wait for it to be
@@ -47,6 +47,14 @@ pub(crate) async fn reported<Description, Done>(
     };
     let (ended, ()) = tokio::join!(work, sending);
     ended
+}
+
+/// A report of `percentage` that says `message`.
+pub(crate) fn report(percentage: f64, message: JobProgressMessage) -> JobProgress {
+    JobProgress {
+        message: Some(message),
+        ..JobProgress::new(percentage)
+    }
 }
 
 /// `share` of `span` more than `from`, as a report's percentage, to the

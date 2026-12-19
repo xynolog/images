@@ -8,8 +8,10 @@ use xynolog_logging::testing::{logged_by, logging};
 use xynolog_text::{Chunking, chunk_text, cut_chunk};
 use xynolog_worker_jobs::prompts::{count_prompt, mention_prompt};
 
-use crate::kinds::long_text;
-use crate::rig::{Asked, Model, Rig, budget_of, count_of, cursor, cuts_of, room_beside};
+use super::kinds::long_text;
+use super::model::{Asked, Model, budget_of, count_of, cuts_of, room_beside};
+use super::ran::cursor;
+use crate::rig::Rig;
 
 fn markers() -> Value {
     json!({ "motivation": "linking", "entityTypes": ["Marker"] })
@@ -178,7 +180,7 @@ async fn logging_a_piece_kept_though_under_reported() {
 
 #[test]
 fn a_collapse_kept_says_what_was_found_and_counted_over_how_long_a_piece() {
-    let lines = logged_by("counts::logging_a_piece_kept_though_under_reported");
+    let lines = logged_by("mark::counts::logging_a_piece_kept_though_under_reported");
     let kept = saying(
         &lines,
         "Floor-size piece still flagged as collapsed — accepting its under-reported salvage and continuing",
@@ -207,7 +209,7 @@ async fn logging_a_long_text_s_extraction() {
 fn an_extraction_says_what_it_opens_with_and_what_each_reply_carried() {
     let text = long_text();
     let budget = budget_of(&room_beside(&prompt(""), 600), &prompt(""));
-    let lines = logged_by("counts::logging_a_long_text_s_extraction");
+    let lines = logged_by("mark::counts::logging_a_long_text_s_extraction");
     assert_eq!(
         saying(&lines, "Sending entity extraction request"),
         [json!({
@@ -261,7 +263,7 @@ async fn logging_counts_that_check_nothing() {
 #[test]
 fn a_count_that_fails_or_answers_no_count_is_warned_of_and_checks_nothing() {
     let length = short_text().trim().chars().count();
-    let lines = logged_by("counts::logging_counts_that_check_nothing");
+    let lines = logged_by("mark::counts::logging_counts_that_check_nothing");
     let failed = "Count-verifier call failed — yield check skipped for this chunk";
     let no_count = "Count-verifier answer carried no count — yield check skipped for this chunk";
     assert_eq!(

@@ -20,6 +20,7 @@ pub mod chunk_size;
 pub mod citations;
 pub mod claim_search;
 pub mod failure;
+pub mod generation;
 pub mod inference_call;
 pub mod languages;
 pub mod mark;
@@ -32,3 +33,6 @@ mod said;
 mod source;
 pub mod telemetry;
 pub mod work;
+
+#[cfg(test)]
+mod python_census;

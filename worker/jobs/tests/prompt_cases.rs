@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use xynolog::protocol_data::{
     WorkerPromptCasesCasesItem as Case, WorkerPromptCasesMark as MarkCase, worker_prompt_cases,
 };
-use xynolog::types::{MarkJobParams, TagCategory, TagSchema};
+use xynolog::types::{
+    GenerationJobParams, MarkJobParams, SupportedMediaType, TagCategory, TagSchema,
+};
+use xynolog_worker_jobs::generation::prompt::generation_prompt;
 use xynolog_worker_jobs::prompts::{
     assessment_prompt, comment_prompt, count_prompt, highlight_prompt, mention_prompt, tag_prompt,
 };
@@ -136,7 +139,26 @@ fn a_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to() {
     assert!(asked.values().sum::<usize>() >= 39, "{asked:?}");
 }
 
-// ── what no case states ─────────────────────────────────────────────────
+#[test]
+fn a_generation_s_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to() {
+    let mut read = 0;
+    for case in cases() {
+        let Case::Yield(case) = case else { continue };
+        let params: GenerationJobParams =
+            serde_json::from_value(case.params).expect("a yield job's params");
+        // A job that states no format writes Markdown.
+        let written_as = params
+            .output_media_type
+            .unwrap_or(SupportedMediaType::TextMarkdown);
+        let prompt =
+            generation_prompt(&params, written_as, None).expect("the context names resources");
+        assert_eq!(prompt, case.prompt, "{} ({})", case.name, case.why);
+        read += 1;
+    }
+    assert!(read >= 4, "{read}");
+}
+
+// ── what no case states of a mark job's ─────────────────────────────────
 
 /// `case`'s prompt with the one `from` it has made `to`.
 fn with(case: &MarkCase, from: &str, to: &str) -> String {

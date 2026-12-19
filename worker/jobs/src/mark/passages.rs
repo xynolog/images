@@ -10,10 +10,10 @@ use xynolog::types::{
 use xynolog_inference::client::InferenceClient;
 
 use super::unit::{Asks, Seen, Told, Unit};
-use super::{Marking, any, report};
+use super::{Marking, any};
 use crate::failure::WorkError;
 use crate::numbers::written;
-use crate::reports::percentage;
+use crate::reports::{percentage, report};
 use crate::work::Ended;
 
 /// What a job was asked with, for every report to repeat: its instructions,

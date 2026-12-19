@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use xynolog::types::FailureClass;
 use xynolog_worker_jobs::failure::WorkError;
 
-use crate::rig::{Model, Rig, cursor, position, report, textual, words_of};
+use super::model::Model;
+use super::ran::{cursor, textual, words_of};
+use crate::rig::{Rig, position, report};
 
 const CATEGORIES: [&str; 3] = ["catA", "catB", "Issue"];
 

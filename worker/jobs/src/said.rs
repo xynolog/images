@@ -1,17 +1,21 @@
 //! The lines a job logs as it asks its model, plans its pieces, reads their
-//! replies and resolves its citations, each written here and nowhere else. A failure is
-//! said with what caused it (`xynolog_logging::chain`).
+//! replies, compiles what it generates and resolves its citations, each
+//! written here and nowhere else. A failure is said with what caused it
+//! (`xynolog_logging::chain`).
 
 use serde_json::{Value, json};
 use xynolog::text_offsets::Offsets;
-use xynolog::types::{AnchorMethod, Motivation};
-use xynolog_inference::client::StructuredResponse;
+use xynolog::types::{
+    AnchorMethod, GenerationJobParams, JobId, Motivation, ResourceId, SupportedMediaType,
+};
+use xynolog_inference::client::{InferenceResponse, StructuredResponse};
 use xynolog_logging::{chain, debug, error, warn};
 use xynolog_text::estimate_tokens;
 
 use crate::chunk_plan::{AdaptiveChunk, DetectionBudget};
-use crate::citations::DroppedCitation;
+use crate::citations::{DroppedCitation, GenerationCitation};
 use crate::failure::{CallError, YieldCollapseError};
+use crate::generation::PdfCitation;
 use crate::telemetry::DetectionLabel;
 
 /// How many of a reply's elements were proposals.
@@ -179,4 +183,153 @@ pub(crate) fn ended_at_the_bound(provider: &str, model: &str, bound_ms: u64) -> 
         json!({"provider": provider, "model": model, "label": label, "boundMs": bound_ms}),
     );
     label
+}
+
+// ── a generation ────────────────────────────────────────────────────────
+
+/// The first `count` code points of `text`: as much of it as a line carries.
+fn beginning(text: &str, count: usize) -> String {
+    text.chars().take(count).collect()
+}
+
+/// What a document is asked for by.
+pub(crate) fn generating(params: &GenerationJobParams, written_as: SupportedMediaType) {
+    debug(
+        "Generating resource from topic",
+        json!({
+            "topicPreview": beginning(&params.title, 100),
+            "entityTypes": params.entity_types,
+            "hasUserPrompt": params.prompt.as_ref().is_some_and(|prompt| !prompt.is_empty()),
+            "locale": params.language,
+            "sourceLanguage": params.source_language,
+            "temperature": params.temperature,
+            "maxTokens": params.max_tokens,
+            "outputMediaType": written_as.as_str(),
+            "task": params.task,
+            "structure": params.structure,
+        }),
+    );
+}
+
+/// A task that is none of the canonical three.
+pub(crate) fn task_of_its_own(task: &str) {
+    warn(
+        "Unknown task — using it verbatim as the framing instruction",
+        json!({"task": task}),
+    );
+}
+
+/// A structure that is none of the canonical three.
+pub(crate) fn structure_of_its_own(structure: &str) {
+    warn(
+        "Unknown structure — passing it through as freeform organization guidance",
+        json!({"structure": structure}),
+    );
+}
+
+/// A document's prompt, as it is sent.
+pub(crate) fn asking(prompt: &str, temperature: f64, max_tokens: u64) {
+    debug(
+        "Sending prompt to inference",
+        json!({
+            "promptLength": Offsets::of(prompt).len(),
+            "temperature": temperature,
+            "maxTokens": max_tokens,
+        }),
+    );
+}
+
+/// What the model answered it with.
+pub(crate) fn answered(answer: &InferenceResponse) {
+    debug(
+        "Got response from inference",
+        json!({"responseLength": Offsets::of(&answer.text).len(), "stopReason": answer.stop_reason}),
+    );
+}
+
+/// The document read out of that.
+pub(crate) fn read_out(document: &str) {
+    debug(
+        "Parsed response",
+        json!({"hasContent": !document.is_empty(), "contentLength": Offsets::of(document).len()}),
+    );
+}
+
+/// A source the compiler refused, as the model is asked for its `attempt`th
+/// repair.
+pub(crate) fn repairing(attempt: usize, refused: &str) {
+    warn(
+        "Typst compile failed — feeding the error back for repair",
+        json!({"attempt": attempt, "error": beginning(refused, 500)}),
+    );
+}
+
+/// A source that compiles, and does not with the end of each of its
+/// `citations` claims marked.
+pub(crate) fn marks_refused(citations: usize, refused: &str) {
+    warn(
+        "PDF citations dropped — the source does not compile with each claim's end marked",
+        json!({"citations": citations, "error": beginning(refused, 500)}),
+    );
+}
+
+/// A claim the compiler laid out and placed nowhere.
+pub(crate) fn claim_not_landed(citation: &GenerationCitation) {
+    warn(
+        "PDF citation dropped — the compiler gave no point on its page for where the claim ended",
+        json!({
+            "citedResourceId": citation.resource_id,
+            "exactPreview": beginning(&citation.exact, 80),
+        }),
+    );
+}
+
+/// A location whose extension is not the one its format is stored under.
+pub(crate) fn location_of_another_format(
+    job_id: &JobId,
+    storage_uri: &str,
+    format: &str,
+    extension: &str,
+) {
+    warn(
+        "Storage URI extension does not match the generated format — writing it as requested",
+        json!({
+            "jobId": job_id,
+            "storageUri": storage_uri,
+            "format": format,
+            "expectedExtension": extension,
+        }),
+    );
+}
+
+/// A PDF whose text is not to be had, which its `citations` citations needed.
+pub(crate) fn no_text_to_cite_in(
+    job_id: &JobId,
+    resource_id: &ResourceId,
+    citations: usize,
+    reason: &str,
+) {
+    warn(
+        "PDF citations dropped — the generated artifact's text is not to be had",
+        json!({
+            "jobId": job_id,
+            "resourceId": resource_id,
+            "citations": citations,
+            "reason": reason,
+        }),
+    );
+}
+
+/// A claim that is at no place of the PDF's text where it ended.
+pub(crate) fn claim_not_found(job_id: &JobId, resource_id: &ResourceId, citation: &PdfCitation) {
+    warn(
+        "PDF citation dropped — the claim is not in the rendered text where the compiler says it ended",
+        json!({
+            "jobId": job_id,
+            "resourceId": resource_id,
+            "citedResourceId": citation.resource_id,
+            "exactPreview": beginning(&citation.exact, 80),
+            "landedPage": citation.landed.page,
+        }),
+    );
 }

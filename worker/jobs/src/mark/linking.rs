@@ -20,9 +20,9 @@ use xynolog::types::{
 use xynolog_inference::client::InferenceClient;
 
 use super::unit::{Asks, Seen, Told, Unit};
-use super::{Marking, any, report};
+use super::{Marking, any};
 use crate::failure::{UnderReportedPiece, WorkError};
-use crate::reports::percentage;
+use crate::reports::{percentage, report};
 use crate::work::Ended;
 
 /// What a linking job has counted so far, over every entity type and, where

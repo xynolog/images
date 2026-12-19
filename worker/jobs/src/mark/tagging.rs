@@ -16,9 +16,9 @@ use xynolog::types::{
 use xynolog_inference::client::InferenceClient;
 
 use super::unit::{Asks, Seen, Told, Unit};
-use super::{Marking, any, report};
+use super::{Marking, any};
 use crate::failure::{UnknownCategory, WorkError};
-use crate::reports::percentage;
+use crate::reports::{percentage, report};
 use crate::work::Ended;
 
 impl<Model: InferenceClient> Marking<'_, Model> {

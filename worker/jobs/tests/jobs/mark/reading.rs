@@ -10,8 +10,10 @@ use xynolog::service_texts::{
 use xynolog::testing::ContentCall;
 use xynolog::types::FailureClass;
 
+use super::model::Model;
+use super::ran::Ran;
 use crate::recorded::{recorded_kb, spans_of};
-use crate::rig::{Model, Ran, Rig, SOURCE, position, selector};
+use crate::rig::{Rig, SOURCE, position, selector};
 
 fn highlighting() -> Value {
     json!({ "motivation": "highlighting" })

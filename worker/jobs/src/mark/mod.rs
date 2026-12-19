@@ -16,13 +16,13 @@
 mod linking;
 mod passages;
 mod tagging;
-mod unit;
+pub(crate) mod unit;
 
 use xynolog::claims::HeldMarkJob;
 use xynolog::service_texts::{worker_messages_errors_no_processor, worker_messages_job_mark};
 use xynolog::types::{
-    Annotation, AnnotationBody, BodyPurpose, JobDeclined, JobProgress, JobProgressMessage,
-    MarkJobDone, MarkJobParams, MarkJobResult, TextualBody, UnitCursor,
+    Annotation, AnnotationBody, BodyPurpose, JobDeclined, MarkJobDone, MarkJobParams,
+    MarkJobResult, SupportedMediaType, TextualBody, UnitCursor,
 };
 use xynolog_inference::client::InferenceClient;
 
@@ -137,14 +137,6 @@ impl<Model: InferenceClient> Marking<'_, Model> {
     }
 }
 
-/// A report of `percentage` that says `message`.
-fn report(percentage: f64, message: JobProgressMessage) -> JobProgress {
-    JobProgress {
-        message: Some(message),
-        ..JobProgress::new(percentage)
-    }
-}
-
 /// A body of plain text, in the job's language, or in English where the job
 /// states none.
 fn textual(value: &str, purpose: BodyPurpose, language: Option<&str>) -> AnnotationBody {
@@ -158,7 +150,7 @@ fn textual(value: &str, purpose: BodyPurpose, language: Option<&str>) -> Annotat
 fn plain(value: &str, purpose: BodyPurpose) -> TextualBody {
     TextualBody {
         purpose: Some(purpose),
-        format: Some("text/plain".to_owned()),
+        format: Some(SupportedMediaType::TextPlain.as_str().to_owned()),
         ..TextualBody::new(value)
     }
 }

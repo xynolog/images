@@ -8,7 +8,9 @@ use xynolog_inference::client::StructuredResponse;
 use xynolog_inference::error::{InferenceError, ProviderStatusError};
 use xynolog_logging::testing::{logged_by, logging};
 
-use crate::rig::{Model, Rig, SOURCE, count_of, cursor, position, report, textual, words_of};
+use super::model::{Model, count_of};
+use super::ran::{cursor, textual, words_of};
+use crate::rig::{Rig, SOURCE, position, report};
 
 fn linking(entity_types: &[&str]) -> Value {
     json!({ "motivation": "linking", "entityTypes": entity_types })
@@ -669,7 +671,7 @@ async fn logging_a_linking_job() {
 
 #[test]
 fn a_mention_the_text_does_not_have_and_one_found_in_a_doubtful_place_are_each_said() {
-    let lines = logged_by("linking::logging_a_linking_job");
+    let lines = logged_by("mark::linking::logging_a_linking_job");
     let saying = |message: &str| -> Vec<Value> {
         lines
             .iter()
