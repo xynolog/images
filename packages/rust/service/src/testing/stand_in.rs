@@ -1,7 +1,8 @@
-//! What a Smelter that starts reaches before it follows anything, stood in
+//! What a service that starts reaches before it follows anything, stood in
 //! for over real HTTP/1.1: the issuer it signs in at, the gateway that names
 //! its agent and holds its streams, the knowledge base that answers there
-//! which it is, and the vector index it reaches after.
+//! which it is, and the store it reaches after: its graph database, or its
+//! vector index.
 //!
 //! The gateway answers as `protocol/contract/TRANSPORT-HTTP.md` states it:
 //! the agent's own account, and the two wire primitives, the stream written
@@ -9,43 +10,53 @@
 //! are the SDK's (`xynolog::gateway_http`, `xynolog::types`); the issuer's
 //! are OIDC's. The knowledge base answers `browse:kb-requested` on the stream
 //! that asked it, as the domain a test says, or, while it is away, with the
-//! `peer-unavailable` failure the gateway answers where nothing answers. The
-//! vector index refuses to be reached: what is reached after it is not these
-//! tests'.
+//! `peer-unavailable` failure the gateway answers where nothing answers.
 //!
-//! `done` is what the Smelter did there, in order: its sign-in, each stream
+//! The knowledge base holds nothing: its catalog is empty, and so is the list
+//! of its record's streams, which the Archivist's own surface answers on the
+//! gateway's port. A service whose store answers it follows that record, and
+//! has nothing to take.
+//!
+//! `done` is what the service did there, in order: its sign-in, each stream
 //! it opened by the channels it named, each request it asked, each stream it
-//! closed, and its index reached.
+//! closed, and its store reached.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::process::Output;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use xynolog::channels::{BrowseKbRequested, Channel, Request};
+use xynolog::archivist_http::LIST_STREAMS;
+use xynolog::channels::{BrowseKbRequested, BrowseResourcesRequested, Channel, Request};
 use xynolog::gateway_http::{EMIT_ON_BUS, GET_CURRENT_USER, Method, Route, SUBSCRIBE_TO_BUS};
+use xynolog::identity::kb_did;
 use xynolog::read_as;
 use xynolog::types::{
-    BrowseKbResult, BusEmitAccepted, BusEmitRequest, BusEventMessageEvent, BusFrame,
-    BusSubscribeRequest, CommandError, CommandErrorCode, KbDescription, UserId, UserResponse,
+    ArchivistStreamsResponse, BrowseKbResult, BrowseResourcesRequest, BrowseResourcesResult,
+    BusEmitAccepted, BusEmitRequest, BusEventMessageEvent, BusFrame, BusSubscribeRequest,
+    CommandError, CommandErrorCode, KbDescription, ListResourcesResponse, UserId, UserResponse,
 };
+
+use super::process::{exited, tell_to_stop};
 
 /// The channel the knowledge base answers which it is on.
 type Answered = <BrowseKbRequested as Request>::Result;
 /// The channel a failure to answer which it is comes on.
 type Failed = <BrowseKbRequested as Request>::Failure;
+/// The channel a page of the catalog comes on.
+type Listed = <BrowseResourcesRequested as Request>::Result;
 
 /// The path of the issuer's realm at the stand-in.
 const REALM: &str = "/realms/xynolog";
 
 /// The token the issuer grants: opaque, so nothing schedules its renewal.
 const ISSUED: &str = "issued";
-
-/// What the gateway names the Smelter's agent.
-const AGENT: &str = "did:web:example.github.io:example-kb:agents:xynolog-smelter";
 
 /// How long a stream's close is waited for: see `StoodIn`.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
@@ -65,10 +76,33 @@ impl KnowledgeBase {
         }
     }
 
-    /// One nothing answers for yet. A Smelter that asks it is told to stop,
+    /// One nothing answers for yet. A service that asks it is told to stop,
     /// as a supervisor tells it, the first time it asks.
     pub fn away(domain: &'static str) -> KnowledgeBase {
         KnowledgeBase { domain, away: true }
+    }
+}
+
+/// What a service reaches once its knowledge base is the one its document
+/// names, and the one answer it gives whatever it is asked.
+pub struct Store {
+    /// What it is, as `done` says it was reached.
+    pub named: &'static str,
+    pub status: u16,
+    pub media: &'static str,
+    pub body: &'static str,
+}
+
+impl Store {
+    /// One that refuses whoever reaches it: what a service does after it
+    /// has reached its store is then not the test's.
+    pub fn refusing(named: &'static str) -> Store {
+        Store {
+            named,
+            status: 503,
+            media: "text/plain",
+            body: "stood in for, and refusing",
+        }
     }
 }
 
@@ -76,12 +110,17 @@ struct Seen {
     done: Vec<String>,
     /// The stream that is open, as what is written on it.
     stream: Option<mpsc::UnboundedSender<String>>,
-    /// The Smelter, once it is started.
-    smelter: Option<u32>,
+    /// The service's process, once it is started.
+    process: Option<u32>,
 }
 
 struct Shared {
+    /// The service, by its one word.
+    service: &'static str,
     knowledge_base: KnowledgeBase,
+    store: Store,
+    /// Whether the store was asked anything yet.
+    reached: AtomicBool,
     seen: Mutex<Seen>,
     /// How many streams are open.
     open: watch::Sender<usize>,
@@ -97,40 +136,48 @@ impl Shared {
     }
 }
 
-/// The issuer, the gateway and the knowledge base on one port, and the
-/// vector index on another.
+/// The issuer, the gateway, the knowledge base and its Archivist on one
+/// port, and the store on another.
 ///
-/// A stream's close and the index's being reached travel on two connections,
-/// and the first sent can be the second seen: the index says nothing until
-/// every stream opened is seen closed, or `CLOSES_WITHIN` passes. A Smelter
-/// that closed its stream before it reached its index has had it seen closed
-/// by then; one that would close it only once its index answered closes it
-/// after.
+/// A stream's close and the store's being reached travel on two connections,
+/// and the first sent can be the second seen: the store says nothing the
+/// first time it is asked until every stream opened is seen closed, or
+/// `CLOSES_WITHIN` passes. A service that closed its stream before it reached
+/// its store has had it seen closed by then; one that would close it only
+/// once its store answered closes it after.
 pub struct StoodIn {
     port: u16,
-    index_port: u16,
+    store_port: u16,
     shared: Arc<Shared>,
     serving: [JoinHandle<()>; 2],
 }
 
 impl StoodIn {
-    pub async fn new(knowledge_base: KnowledgeBase) -> StoodIn {
+    /// What `service`, by its one word, is started against.
+    pub async fn new(
+        service: &'static str,
+        knowledge_base: KnowledgeBase,
+        store: Store,
+    ) -> StoodIn {
         let shared = Arc::new(Shared {
+            service,
             knowledge_base,
+            store,
+            reached: AtomicBool::new(false),
             seen: Mutex::new(Seen {
                 done: Vec::new(),
                 stream: None,
-                smelter: None,
+                process: None,
             }),
             open: watch::Sender::new(0),
         });
         let (port, gateway) = listening(&shared, answer).await;
-        let (index_port, index) = listening(&shared, refuse_as_the_index).await;
+        let (store_port, store) = listening(&shared, answer_as_the_store).await;
         StoodIn {
             port,
-            index_port,
+            store_port,
             shared,
-            serving: [gateway, index],
+            serving: [gateway, store],
         }
     }
 
@@ -142,17 +189,29 @@ impl StoodIn {
         format!("http://127.0.0.1:{}{REALM}", self.port)
     }
 
-    pub fn index_port(&self) -> u16 {
-        self.index_port
+    /// The port the Archivist's own surface answers on: the gateway's.
+    pub fn archivist_port(&self) -> u16 {
+        self.port
     }
 
-    /// Know the Smelter by its process, to tell it to stop.
-    pub fn started(&self, smelter: u32) {
-        self.shared.seen().smelter = Some(smelter);
+    pub fn store_port(&self) -> u16 {
+        self.store_port
     }
 
-    /// What the Smelter did here, once every stream it opened is seen
-    /// closed: a Smelter that has exited has closed every one.
+    /// `service`, started, and known by its process, to be told to stop.
+    pub fn start(&self, mut service: Command) -> Child {
+        let running = service.spawn().expect("it is started");
+        self.shared.seen().process = running.id();
+        running
+    }
+
+    /// `service`, started, and what it wrote and how it exited, once it has.
+    pub async fn ended(&self, service: Command) -> Output {
+        exited(self.start(service).wait_with_output()).await
+    }
+
+    /// What the service did here, once every stream it opened is seen
+    /// closed: a service that has exited has closed every one.
     pub async fn done(&self) -> Vec<String> {
         closed(&self.shared).await;
         self.shared.seen().done.clone()
@@ -314,13 +373,16 @@ async fn answer(mut connection: TcpStream, shared: Arc<Shared>) {
         .await;
     } else if asked.of(&GET_CURRENT_USER) {
         shared.did("signed in".to_owned());
+        let domain = shared.knowledge_base.domain;
+        let kb = kb_did(domain).expect("the domain of a knowledge base");
+        let agent = format!("{kb}:agents:xynolog-{}", shared.service);
         // An agent's token carries no address, name or picture.
         let agent = UserResponse {
-            did: UserId::try_from(AGENT.to_owned()).expect("a DID"),
+            did: UserId::try_from(agent).expect("a DID"),
             email: None,
             name: None,
             image: None,
-            domain: shared.knowledge_base.domain.to_owned(),
+            domain: domain.to_owned(),
         };
         let agent = serde_json::to_value(agent).expect("an answer is written");
         answered_as(connection, &GET_CURRENT_USER, 200, agent).await;
@@ -328,12 +390,18 @@ async fn answer(mut connection: TcpStream, shared: Arc<Shared>) {
         streamed(connection, &asked, shared).await;
     } else if asked.of(&EMIT_ON_BUS) {
         emitted(connection, &asked, shared).await;
+    } else if asked.method == "GET" && asked.path == LIST_STREAMS.path {
+        let none = ArchivistStreamsResponse {
+            streams: Vec::new(),
+        };
+        let none = serde_json::to_vec(&none).expect("an answer is written");
+        answered(connection, 200, "application/json", &none).await;
     } else {
         panic!("nothing here answers {} {}", asked.method, asked.path);
     }
 }
 
-/// A stream, held open until the Smelter closes it: each frame sent on it
+/// A stream, held open until the service closes it: each frame sent on it
 /// is written as § Wire framing states.
 async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     let subscription: BusSubscribeRequest = read_as(asked.json())
@@ -384,7 +452,6 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
 async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     let emit: BusEmitRequest = read_as(asked.json())
         .unwrap_or_else(|fault| panic!("an emit that is not its shape: {fault}"));
-    assert_eq!(emit.channel, BrowseKbRequested::NAME, "{emit:?}");
     let correlation_id = emit
         .correlation_id
         .expect("a request names its correlation id");
@@ -400,7 +467,9 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     let knowledge_base = &shared.knowledge_base;
     let (reply, said) = if knowledge_base.away {
         if first {
-            told_to_stop(&shared).await;
+            let process = shared.seen().process;
+            tell_to_stop(process.expect("the service is known by its process before it asks"))
+                .await;
         }
         let nobody: <Failed as Channel>::Payload = CommandError {
             code: Some(CommandErrorCode::PeerUnavailable),
@@ -408,11 +477,25 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
             details: None,
         };
         (Failed::NAME, serde_json::to_value(nobody))
-    } else {
+    } else if emit.channel == BrowseKbRequested::NAME {
         let which: <Answered as Channel>::Payload = BrowseKbResult {
             response: KbDescription::new("Whatever it is called", knowledge_base.domain),
         };
         (Answered::NAME, serde_json::to_value(which))
+    } else if emit.channel == BrowseResourcesRequested::NAME {
+        let page: BrowseResourcesRequest = read_as(Value::Object(emit.payload))
+            .unwrap_or_else(|fault| panic!("a page asked for that is not its shape: {fault}"));
+        let none: <Listed as Channel>::Payload = BrowseResourcesResult {
+            response: ListResourcesResponse {
+                resources: Vec::new(),
+                total: 0,
+                offset: page.offset.expect("a page starts somewhere"),
+                limit: page.limit.expect("a page has an end"),
+            },
+        };
+        (Listed::NAME, serde_json::to_value(none))
+    } else {
+        panic!("nothing here answers {}", emit.channel);
     };
     let accepted = BusEmitAccepted {
         subscribers: Some(u64::from(!knowledge_base.away)),
@@ -437,24 +520,14 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     }
 }
 
-/// SIGTERM to the Smelter, as a supervisor stops it.
-async fn told_to_stop(shared: &Shared) {
-    let smelter = shared
-        .seen()
-        .smelter
-        .expect("the Smelter is known by its process before it asks");
-    let told = tokio::process::Command::new("kill")
-        .args(["-TERM", &smelter.to_string()])
-        .status()
-        .await
-        .expect("kill runs");
-    assert!(told.success(), "{told}");
-}
-
-/// The vector index: once every stream is seen closed, it refuses.
-async fn refuse_as_the_index(mut connection: TcpStream, shared: Arc<Shared>) {
+/// The store: the first time it is asked, it is reached once every stream is
+/// seen closed.
+async fn answer_as_the_store(mut connection: TcpStream, shared: Arc<Shared>) {
     asked(&mut connection).await;
-    closed(&shared).await;
-    shared.did("reached the vector index".to_owned());
-    answered(connection, 503, "text/plain", b"stood in for, and refusing").await;
+    let store = &shared.store;
+    if !shared.reached.swap(true, Ordering::SeqCst) {
+        closed(&shared).await;
+        shared.did(format!("reached the {}", store.named));
+    }
+    answered(connection, store.status, store.media, store.body.as_bytes()).await;
 }

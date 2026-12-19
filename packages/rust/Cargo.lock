@@ -3559,7 +3559,6 @@ dependencies = [
  "serde_json",
  "tikv-jemallocator",
  "tokio",
- "tokio-util",
  "xynolog",
  "xynolog-core",
  "xynolog-http-transport",
