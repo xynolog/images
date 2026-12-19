@@ -386,6 +386,33 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-janusgraph-live
 
+  # The Ollama driver held against a real Ollama (`make test-ollama-live`,
+  # scripts/test-ollama-live.sh): inference-drivers' examples/ollama_live.rs,
+  # built in the toolchain's container against the SDK's crates from the
+  # bundle, against an Ollama of the run's own, the image and the model the
+  # cli submodule's ollama-image.sh and ollama-model.sh print. It ends by
+  # saying what it spent.
+  ollama-live:
+    name: The Ollama driver holds against the launcher's Ollama
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Run the Ollama driver's live leg against the launcher's Ollama
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-ollama-live
+
   # Each Python project's type checks, lints, format and tests (`make
   # test-python`, scripts/test-python.sh), against the SDK's wheel from the
   # bundle.
@@ -526,9 +553,11 @@ jobs:
       - name: The gate waits for every other job
         run: |
           jobs="$(yq '.jobs | keys | .[] | select(. != "gate")' .github/workflows/ci.yml | sort)"
-          waits="$(yq '.jobs.gate.needs[]' .github/workflows/ci.yml | sort)"
+          # ollama-live is on trial, and not waited for, until its cost has been
+          # seen. Requiring it is adding it to needs and deleting it here.
+          waits="$({ yq '.jobs.gate.needs[]' .github/workflows/ci.yml; echo ollama-live; } | sort)"
           if [ "$jobs" != "$waits" ]; then
-            echo "CI Gate's needs differ from the workflow's jobs (< jobs, > needs):" >&2
+            echo "CI Gate's needs, with the job on trial, differ from the workflow's jobs (< jobs, > needs):" >&2
             diff <(echo "$jobs") <(echo "$waits") >&2
             exit 1
           fi
