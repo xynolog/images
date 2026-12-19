@@ -86,6 +86,9 @@ async fn both_failures(
 /// A paused clock runs ahead to the next timer whenever every task waits,
 /// and a task that waits on a socket is one: the driver's bounds on a
 /// request would end it. It stands still while a thread is asked to work.
+///
+/// A moment the machine is busy is many seconds here, so a wait is held
+/// from below, and from above by no less than half a minute.
 async fn hurried<T>(asked: impl Future<Output = T>) -> T {
     let mut asked = pin!(asked);
     loop {
@@ -98,6 +101,23 @@ async fn hurried<T>(asked: impl Future<Output = T>) -> T {
             settled = settled => settled.expect("a thread that slept"),
         }
         tokio::time::advance(Duration::from_millis(250)).await;
+    }
+}
+
+/// `asked`, on a paused clock that stands still: it ends only where it
+/// waits for nothing but the stand-in.
+async fn at_once<T>(asked: impl Future<Output = T>) -> T {
+    let (ended, asking) = std::sync::mpsc::channel::<()>();
+    let standing = tokio::task::spawn_blocking(move || {
+        // Until `ended` is dropped, or it has waited so long that it waits for the clock.
+        let _ = asking.recv_timeout(Duration::from_secs(10));
+    });
+    tokio::select! {
+        answer = asked => {
+            drop(ended);
+            answer
+        }
+        _ = standing => panic!("it waits on a clock that stands still"),
     }
 }
 

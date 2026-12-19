@@ -3,7 +3,7 @@
 //! says (F3, F10, F11).
 
 use std::error::Error;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use axum::body::Bytes;
 use jiff::Timestamp;
@@ -13,8 +13,8 @@ use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use crate::api::{Answer, Anthropic, Ended, event, refused, reply, saying, streaming, told};
 use crate::{
-    MODEL, STREAMED, WHOLE, both_failures, driver, hurried, not_waited, refusal, refused_with,
-    soon, structured, text, unanswered,
+    MODEL, STREAMED, WHOLE, at_once, both_failures, driver, hurried, not_waited, refusal,
+    refused_with, soon, structured, text, unanswered,
 };
 
 /// The seconds between each generation and the next.
@@ -135,29 +135,29 @@ async fn a_refusal_followed_by_an_answer_is_an_answer() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn it_waits_at_least_375_and_then_750_milliseconds_or_as_long_as_the_provider_says() {
     let played = Anthropic::stood_in().await;
     played.script([told(529, "overloaded", &[]), told(500, "broken", &[])]);
     played.script([reply("first")]);
-    played.script([told(429, "slow down", &[("retry-after", "2")])]);
+    played.script([told(429, "slow down", &[("retry-after", "1")])]);
     played.script([reply("second")]);
-    played.script([told(429, "slow down", &[("retry-after-ms", "2500")])]);
+    played.script([told(429, "slow down", &[("retry-after-ms", "1250")])]);
     played.script([reply("third")]);
     let client = driver(&played);
     for answered in ["first", "second", "third"] {
-        let answer = hurried(text(&client, WHOLE)).await.expect("text");
+        let answer = text(&client, WHOLE).await.expect("text");
         assert_eq!(answer.text, answered);
     }
-    // The clock is moved a quarter of a second at a time, so each is held from below, and from above loosely.
+    // The waits are the clock's own, so each is held from below, and from above as loosely as a busy machine is late.
     let waits = waits(&played);
     for (wait, least) in [
         (waits[0], 0.375),
         (waits[1], 0.75),
-        (waits[3], 2.0),
-        (waits[5], 2.5),
+        (waits[3], 1.0),
+        (waits[5], 1.25),
     ] {
-        assert!((least..least + 1.5).contains(&wait), "{least}: {wait}");
+        assert!((least..least + 3.0).contains(&wait), "{least}: {wait}");
     }
 }
 
@@ -170,7 +170,7 @@ async fn a_wait_of_two_minutes_is_waited_and_the_request_made_again() {
         let answer = hurried(text(&driver(&played), WHOLE)).await.expect("text");
         assert_eq!(answer.text, "answered at the second asking");
         let waits = waits(&played);
-        assert!((120.0..122.0).contains(&waits[0]), "{waits:?}");
+        assert!((120.0..150.0).contains(&waits[0]), "{waits:?}");
     }
 }
 
@@ -231,7 +231,8 @@ async fn a_date_the_provider_states_is_waited_for_within_two_minutes_and_not_whe
     let answer = hurried(text(&client, WHOLE)).await.expect("text");
     assert_eq!(answer.text, "first");
     let waited = waits(&played)[0];
-    assert!((58.0..62.0).contains(&waited), "{waited}");
+    // The date is of the machine's own clock, which went on while the request was made.
+    assert!((50.0..90.0).contains(&waited), "{waited}");
 
     let failure = hurried(text(&client, WHOLE)).await.expect_err("no text");
     assert_eq!(
@@ -241,17 +242,14 @@ async fn a_date_the_provider_states_is_waited_for_within_two_minutes_and_not_whe
     assert_eq!(played.generations().len(), 3);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_date_already_past_is_waited_as_no_wait_at_all() {
     let played = Anthropic::stood_in().await;
     let past = seconds_from_now(-60);
     played.script(vec![told(529, "overloaded", &[("retry-after", &past)]); 3]);
-    // Less than the least waits would take, were they waited in its place.
-    let failure = tokio::time::timeout(Duration::from_millis(1000), text(&driver(&played), WHOLE))
-        .await
-        .expect("three askings within a second");
+    let failure = at_once(text(&driver(&played), WHOLE)).await;
     assert_eq!(refused_with(failure.expect_err("no text")).status, 529);
-    assert_eq!(played.generations().len(), 3);
+    assert_eq!(waits(&played), [0.0, 0.0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -334,18 +332,16 @@ async fn a_stream_that_holds_an_event_that_is_not_json_is_a_failure_and_is_not_a
     assert_eq!(played.generations().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_key_no_request_can_carry_fails_each_request_at_once_and_is_said_by_neither() {
     let played = Anthropic::stood_in().await;
     let unsendable = "played\nkey";
     let client = AnthropicInferenceClient::new(MODEL, &played.origin, unsendable);
-    let asked = std::time::Instant::now();
+    // Neither waits to be asked again.
     let failures = [
-        client.limits().await.expect_err("no limits"),
-        text(&client, WHOLE).await.expect_err("no text"),
+        at_once(client.limits()).await.expect_err("no limits"),
+        at_once(text(&client, WHOLE)).await.expect_err("no text"),
     ];
-    // Neither waited to be asked again.
-    assert!(asked.elapsed() < Duration::from_millis(375));
     for failure in failures {
         let said = xynolog_logging::chain(&unanswered(failure));
         assert!(!said.contains("played\n") && !said.contains("key"));

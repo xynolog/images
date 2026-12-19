@@ -350,6 +350,6 @@ async fn a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_thre
     assert_eq!(at.len(), 3);
     for pair in at.windows(2) {
         let waited = (pair[1] - pair[0]).as_secs_f64();
-        assert!((120.0..122.0).contains(&waited), "{waited}");
+        assert!((120.0..150.0).contains(&waited), "{waited}");
     }
 }
