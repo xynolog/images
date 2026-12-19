@@ -2,9 +2,7 @@
 
 What a store answers after a history of writes is the table's, which
 `store_cases.py` runs. Both are run against the in-memory store
-(`test_memory.py`) and against a real neo4j (`neo4j_live.py`). A case can
-pass on a fake of a database's client and fail on the database, so nothing
-here is run against such a fake.
+(`test_memory.py`).
 """
 
 from aio import run

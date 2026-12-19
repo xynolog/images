@@ -2,16 +2,19 @@
 //! are sent with, and asking again for a request the provider refused or
 //! left unanswered.
 //!
-//! Each driver states its own timeouts and its own policy for asking again.
+//! Each driver states its own timeouts, what becomes of its connections, and
+//! its own policy for asking again.
 //! What is here holds no provider's numbers and words nothing. A driver sends
 //! each asking and reads its answer itself, so an answer read as a stream is
 //! read where it was asked for.
 
+use std::error::Error;
 use std::future::Future;
 use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use reqwest::{Client, StatusCode};
+use rustls::crypto::CryptoProvider;
 
 /// How long a driver's requests may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,19 +26,44 @@ pub struct Timeouts {
     pub read: Option<Duration>,
 }
 
-/// The client a driver sends its requests with, bounded by `timeouts`. The
-/// address a document names is the address asked: no proxy of the
-/// environment stands between, and no redirect sends a prompt elsewhere.
-pub fn client(timeouts: Timeouts) -> Result<Client, reqwest::Error> {
+/// What becomes of a driver's connections once the answer on each is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connections {
+    /// Each is kept for the next request. One that dies unseen meanwhile
+    /// fails the request sent on it, which its driver is to ask again.
+    Kept,
+    /// Each is closed, and the next request makes its own.
+    Closed,
+}
+
+/// The client a driver sends its requests with, bounded by `timeouts`, with
+/// its `connections` kept or closed. The address a document names is the
+/// address asked: no proxy of the environment stands between, and no
+/// redirect sends a prompt elsewhere.
+///
+/// Fails where the process can make no TLS connection: it installed no
+/// crypto provider, or the machine has no certificates to trust.
+pub fn client(
+    timeouts: Timeouts,
+    connections: Connections,
+) -> Result<Client, Box<dyn Error + Send + Sync>> {
+    // reqwest panics for it.
+    if CryptoProvider::get_default().is_none() {
+        return Err("no crypto provider is installed for the process".into());
+    }
     let client = Client::builder()
         .connect_timeout(timeouts.reach)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
-    match timeouts.read {
+    let client = match timeouts.read {
         Some(read) => client.read_timeout(read),
         None => client,
-    }
-    .build()
+    };
+    let client = match connections {
+        Connections::Kept => client,
+        Connections::Closed => client.pool_max_idle_per_host(0),
+    };
+    Ok(client.build()?)
 }
 
 /// When a driver asks again for a request its provider refused, or left

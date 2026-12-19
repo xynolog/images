@@ -93,11 +93,9 @@ def test_the_walk_found_the_project() -> None:
     assert sorted(path.name for path in SRC.rglob("*.py")) == [
         "__init__.py",
         "archivist.py",
-        "catalog.py",
         "config.py",
         "connect.py",
         "content.py",
-        "follower.py",
         "health.py",
         "knowledge_base.py",
         "lanes.py",
@@ -193,14 +191,14 @@ def test_a_dependency_the_sdk_bounds_is_named_here_without_a_bound_of_its_own() 
 
 def test_the_sdk_source_is_the_pinned_artifact() -> None:
     sources = table(table(table(toml(PROJECT / "pyproject.toml")["tool"], "tool")["uv"], "uv")["sources"], "sources")
-    expected = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl"
+    expected = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl"
     assert sources == {"xynolog": {"path": expected}}
     # The lockfile points to the same immutable local artifact.
     locked = toml(PROJECT / "uv.lock")["package"]
     assert isinstance(locked, list)
     taken_from = {table(package, "a package")["name"]: table(package, "a package")["source"] for package in locked}
     assert taken_from["xynolog"] == {
-        "path": "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl"
+        "path": "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl"
     }
     assert taken_from["xynolog-service"] == {"editable": "."}
 
@@ -228,18 +226,15 @@ def test_it_is_the_services_own_code_and_every_python_service_is_built_on_it() -
 def test_no_service_keeps_a_copy_of_a_module_here() -> None:
     # What a service is called and its one logger are its own, and so is what of its document only it has: a service
     # has a `config.py` and a `log.py`. How a document is read and how a log is written are stated here and nowhere else,
-    # and so are how a service follows the record, the order it does each resource's work in and how it reads the
-    # catalog whole. So are what reads a resource's bytes and the reader that asks the Archivist for them and for its
-    # annotations, what white space is, how long a start waits for what it connects to, how long a request is asked
-    # again while the Archivist is not there to answer, and how a service confirms which knowledge base it serves: no
-    # service asks it itself, by the operation or by the SDK's verb for it.
+    # and so is the order a service does each resource's work in. So are what reads a resource's bytes and the reader
+    # that asks the Archivist for them, what white space is, how long a start waits for what it connects to, how long a
+    # request is asked again while the Archivist is not there to answer, and how a service confirms which knowledge
+    # base it serves: no service asks it itself, by the operation or by the SDK's verb for it.
     stated_here = {
-        "archivist.py": ("class Archivist(", "class AnnotationReads", "class Authorizes", "class AnnotationsUnread"),
-        "catalog.py": ("BrowseResourcesRequest(archived=",),
+        "archivist.py": ("class Archivist(", "class Authorizes"),
         "config.py": ("def config_path_of(", "def read_config", "def service_account_of(", "def set_in("),
         "connect.py": ("def connected", "_CONNECT_SECONDS"),
         "content.py": ("class ContentReads", "class ContentUnread"),
-        "follower.py": ("class Follower",),
         "health.py": ("def bind_health(",),
         "knowledge_base.py": ("async def confirmed(bus: Bus", "BROWSE_KB_REQUESTED"),
         "lanes.py": ("class Lanes",),
@@ -259,7 +254,6 @@ def test_no_service_keeps_a_copy_of_a_module_here() -> None:
                 for mark in marks:
                     assert mark not in source, f"{path.relative_to(ROOT)} states {mark}, which is xynolog_service's"
             assert ".browse.kb(" not in source, f"{path.relative_to(ROOT)} asks which knowledge base it is, which is xynolog_service's"
-        assert not list((service / "src").rglob("follower.py")), service.name
         assert not list((service / "src").rglob("health.py")), service.name
         assert not list((service / "src").rglob("lanes.py")), service.name
         assert not list((service / "src").rglob("observability.py")), service.name

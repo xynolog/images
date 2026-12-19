@@ -1,119 +1,69 @@
-"""The neo4j store and the neo4j reader: a graph in a Neo4j database, asked in Cypher through Neo4j's own client.
+"""The neo4j reader: a graph in a Neo4j database, asked in Cypher through Neo4j's own client.
 
 What it leans on in the client (`neo4j`, the extra of the same name): the
-asynchronous driver, `execute_query` for a statement that stands alone, and a
-session's `execute_write` where several statements are one transaction.
+asynchronous driver, and `execute_query`, which runs a statement that stands
+alone.
 
-What it stores:
+The graph it reads is the one the Weaver keeps, in the shape Protocol states
+(`protocol/specs/src/graph/schema.json`):
 
 - a resource is a node `(:Resource)` whose properties are exactly the codec's
   (`xynolog_graph.codec.ResourceProperties`), its entity types as a list;
-- an annotation is a node `(:Annotation)` with a second label for its
-  motivation (`:Linking`, `:Highlighting`), whose properties are exactly the
+- an annotation is a node `(:Annotation)` whose properties are exactly the
   codec's; an edge `-[:BELONGS_TO]->` to the resource it is on; an edge
   `-[:REFERENCES]->` to the resource it links to; and an edge
   `-[:TAGGED_AS]->` to an `(:EntityType {name})` for each entity tag;
 - a link's target the graph has not been given yet is a **stub**: a
   `(:Resource)` with its id and `stub: true` and nothing else. It is not a
   resource the graph has: it is never read, listed, counted or followed.
-  Storing the resource fills it in, and the mark goes.
 
-The database's schema is the store's to make, and it makes it each time it
-connects: an id is unique among resources and among annotations, and what a
-reader looks a row up by is indexed. No reader of the graph makes any.
-`Neo4jGraphReader` is what a service that only reads the graph is handed: it
-has the six reads such a service makes, each the store's own, and connecting
-it asks the database for an answer and makes nothing there.
-
-Every date is stored as the text the codec gives, never as one of Neo4j's own
-temporal values: the client hands one of those back in another spelling. And
-the store reads no clock.
+It makes nothing in the database: no constraint, no index, no node, no edge,
+no property. The Weaver makes the schema, and until it has, a read is slower
+and no different.
 """
 
-from abc import abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final, LiteralString, final, override
+from urllib.parse import urlsplit
 
-from pydantic import JsonValue, TypeAdapter
-from xynolog.annotations import body_source, entity_types
-from xynolog.identifiers import AnnotationId, ResourceId
+from pydantic import TypeAdapter
+from xynolog.identifiers import ResourceId
 from xynolog.types import Annotation, Motivation, Neo4jUri, ResourceDescriptor
 
 from xynolog_graph._query import search_terms
-from xynolog_graph.codec import (
-    LINKING,
-    decode_annotation,
-    decode_resource,
-    encode_annotation,
-    encode_resource,
-    intended_graph_annotation,
-    updated_annotation,
-)
+from xynolog_graph.codec import LINKING, decode_annotation, decode_resource
 from xynolog_graph.interface import (
     EntityTypeCount,
     GraphConnection,
-    GraphDatabase,
     GraphReader,
-    ResourceChange,
     ResourceListing,
     ResourceQuery,
 )
 
 try:
-    from neo4j import AsyncDriver, AsyncGraphDatabase, AsyncManagedTransaction, Record
+    from neo4j import AsyncDriver, AsyncGraphDatabase, Record
 except ModuleNotFoundError as missing:
     if missing.name != "neo4j":
         raise
     raise ModuleNotFoundError(
-        "The neo4j store needs Neo4j's `neo4j` client, which is not installed. It comes with the extra: install `xynolog-graph[neo4j]`.",
+        "The neo4j reader needs Neo4j's `neo4j` client, which is not installed. It comes with the extra: install `xynolog-graph[neo4j]`.",
         name=missing.name,
     ) from missing
 
 if TYPE_CHECKING:
     from neo4j.graph import Node
 
-__all__ = ["Neo4jGraphDatabase", "Neo4jGraphReader"]
+__all__ = ["Neo4jGraphReader"]
 
 _NAMES: Final = TypeAdapter[list[str]](list[str])
 _COUNT: Final = TypeAdapter[int](int)
 _TEXT: Final = TypeAdapter[str](str)
-
-_SCHEMA: Final[tuple[LiteralString, ...]] = (
-    "CREATE CONSTRAINT doc_id IF NOT EXISTS FOR (d:Resource) REQUIRE d.id IS UNIQUE",
-    "CREATE CONSTRAINT sel_id IF NOT EXISTS FOR (s:Annotation) REQUIRE s.id IS UNIQUE",
-    "CREATE INDEX doc_name IF NOT EXISTS FOR (d:Resource) ON (d.name)",
-    "CREATE INDEX doc_entity_types IF NOT EXISTS FOR (d:Resource) ON (d.entityTypes)",
-    "CREATE INDEX sel_doc_id IF NOT EXISTS FOR (s:Annotation) ON (s.resourceId)",
-)
 
 # An annotation with its entity tags, however it was matched as `a`.
 _WITH_TAGS: Final[LiteralString] = "OPTIONAL MATCH (a)-[:TAGGED_AS]->(et:EntityType) RETURN a, collect(et.name) AS tags"
 
 # A stub is a link's target the graph has not been given yet. It is not a resource the graph has.
 _HELD: Final[LiteralString] = "coalesce(d.stub, false) = false"
-
-_LABELS: Final[Mapping[Motivation, LiteralString]] = {
-    "assessing": "Assessing",
-    "commenting": "Commenting",
-    "highlighting": "Highlighting",
-    "linking": "Linking",
-    "tagging": "Tagging",
-}
-"""The label that restates each motivation. A label is part of a statement's text, where Cypher takes no parameter."""
-
-# Written after the row: its tag edges, and its link. A link's target is merged, as a stub where the graph has not
-# been given the resource yet.
-_EDGES: Final[LiteralString] = """
-    FOREACH (tag IN $tags |
-      MERGE (et:EntityType {name: tag})
-      CREATE (a)-[:TAGGED_AS]->(et)
-    )
-    FOREACH (target IN $linked |
-      MERGE (to:Resource {id: target})
-      ON CREATE SET to.stub = true
-      CREATE (a)-[:REFERENCES]->(to)
-    )
-"""
 
 
 def _resource(node: "Node") -> ResourceDescriptor:
@@ -136,29 +86,44 @@ def _annotations(records: Sequence[Record]) -> list[Annotation]:
     return [_annotation(record["a"], record["tags"]) for record in records]
 
 
-def _links_of(annotation: Annotation) -> list[str]:
-    """Where an annotation's reference edge goes: to the resource it links to, or nowhere."""
-    linked = body_source(annotation.body)
-    return [] if linked is None else [linked]
+@final
+class Neo4jGraphReader(GraphReader):
+    """A graph in a Neo4j database, as a service that only reads it asks it. See the module's documentation.
 
+    `uri` is where the database is reached over Bolt (`bolt://host:7687`),
+    `username` and `password` who asks, and `database` which of the server's
+    databases holds the graph. Every one is stated. A `uri` at the server's
+    Query API (`http://` or `https://`) is refused, naming it: Neo4j's client
+    speaks Bolt only.
 
-class _Neo4jReads(GraphReader):
-    """What the reader and the store share: the way to the database, and the six reads asked over it."""
+    Connecting asks the database for an answer, which changes nothing, and
+    raises where the database cannot be reached. A read of a database
+    nothing has written to answers nothing: no resource, no annotation, no
+    count.
+    """
 
     def __init__(self, *, uri: Neo4jUri, username: str, password: str, database: str) -> None:
         # Neo4j's client speaks Bolt. An address at the server's Query API is refused when the service starts, and not
-        # at its first read.
+        # at its first read. So is one the client itself refuses, which it does by repeating all that was written: a
+        # password may be there. A refusal names the member, `graph.uri`, and never any part of what it holds.
         if uri.startswith(("http://", "https://")):
-            raise ValueError(f"neo4j uri {uri} is the Query API's, over HTTP: this store speaks Bolt only, at bolt:// or bolt+s://")
+            raise ValueError("graph.uri is the Query API's, over HTTP: this reader speaks Bolt only, at bolt:// or bolt+s://")
+        try:
+            address = urlsplit(uri)
+            _ = address.port  # reading it is what refuses one that is no number, by repeating it
+        except ValueError:
+            raise ValueError("graph.uri is no address of a server") from None
+        if address.username or address.password:
+            raise ValueError(
+                "graph.uri holds a user or a password, where the configuration names the user and the environment holds the password"
+            )
+        if address.query:
+            raise ValueError("graph.uri has a query, where a Neo4j is named by its scheme, its host and its port alone")
         self._uri: Final = uri
         self._username: Final = username
         self._password: Final = password
         self._database: Final = database
         self._driver: AsyncDriver | None = None
-
-    @abstractmethod
-    async def _ready(self, driver: AsyncDriver) -> None:
-        """Make ready what this one needs of a database that has answered. Raises where it cannot."""
 
     @override
     async def connect(self) -> None:
@@ -168,7 +133,6 @@ class _Neo4jReads(GraphReader):
         try:
             # The driver dials when it is first asked, so this is what reaches the database. It changes nothing there.
             await driver.execute_query("RETURN 1", database_=self._database)
-            await self._ready(driver)
         except BaseException:
             await driver.close()
             raise
@@ -281,168 +245,11 @@ class _Neo4jReads(GraphReader):
 
     # ── What the graph holds, counted ──────────────────────────────────
 
-    async def _counted(self, statement: LiteralString) -> dict[str, int]:
-        """A statement that answers `name` and `count`, as how many of each name."""
-        return {_TEXT.validate_python(record["name"]): _COUNT.validate_python(record["count"]) for record in await self._ask(statement)}
-
-    async def _resources_by_entity_type(self) -> dict[str, int]:
-        return await self._counted("MATCH (d:Resource) WHERE " + _HELD + " UNWIND d.entityTypes AS name RETURN name, count(*) AS count")
-
     @override
     async def get_entity_type_stats(self) -> list[EntityTypeCount]:
-        counts = sorted((await self._resources_by_entity_type()).items(), key=lambda counted: (-counted[1], counted[0]))
-        return [EntityTypeCount(type=entity_type, count=count) for entity_type, count in counts]
-
-
-@final
-class Neo4jGraphReader(_Neo4jReads):
-    """A graph in a Neo4j database, as a service that only reads it asks it.
-
-    It is made of what the store is made of: `uri`, `username`, `password`
-    and `database`, every one stated, and refuses a `uri` at the Query API,
-    as the store does.
-
-    It makes nothing in the database: no constraint, no index, no node, no
-    edge, no property. Connecting asks the database for an answer, which
-    changes nothing, and raises where the database cannot be reached. Each
-    of its reads is the store's own.
-
-    A read of a database nothing has written to answers nothing: no
-    resource, no annotation, no count. The service that writes the graph
-    makes its schema, and until it has, a read is slower and no different.
-    """
-
-    @override
-    async def _ready(self, driver: AsyncDriver) -> None:
-        """A reader needs nothing made, and makes nothing."""
-
-
-@final
-class Neo4jGraphDatabase(_Neo4jReads, GraphDatabase):
-    """A graph in a Neo4j database, as the service that writes it asks it. See the module's documentation.
-
-    `uri` is where the database is reached over Bolt (`bolt://host:7687`),
-    `username` and `password` who asks, and `database` which of the server's
-    databases holds the graph. Every one is stated. A `uri` at the server's
-    Query API (`http://` or `https://`) is refused, naming it: Neo4j's client
-    speaks Bolt only.
-
-    Connecting makes the schema: each constraint and each index that is not
-    there.
-    """
-
-    @override
-    async def _ready(self, driver: AsyncDriver) -> None:
-        for statement in _SCHEMA:
-            await driver.execute_query(statement, database_=self._database)
-
-    @override
-    def is_connected(self) -> bool:
-        return self._driver is not None
-
-    # ── Resources ──────────────────────────────────────────────────────
-
-    @override
-    async def create_resource(self, resource: ResourceDescriptor) -> ResourceDescriptor:
-        properties = encode_resource(resource)
-        # MERGE, so that the write is the same twice, and fills in a stub a link made before the resource arrived.
-        # The node becomes exactly the codec's properties, so a stub's mark goes with the rest.
-        (record,) = await self._ask("MERGE (d:Resource {id: $id}) SET d = $properties RETURN d", id=properties["id"], properties=properties)
-        return _resource(record["d"])
-
-    @override
-    async def update_resource(self, resource_id: ResourceId, change: ResourceChange) -> ResourceDescriptor:
         records = await self._ask(
-            "MATCH (d:Resource {id: $id}) WHERE " + _HELD + " "
-            "SET d.archived = coalesce($archived, d.archived), d.entityTypes = coalesce($entityTypes, d.entityTypes) "
-            "RETURN d",
-            id=resource_id,
-            archived=change.archived,
-            entityTypes=None if change.entity_types is None else list(change.entity_types),
+            "MATCH (d:Resource) WHERE " + _HELD + " UNWIND d.entityTypes AS type RETURN type, count(*) AS count ORDER BY count DESC, type"
         )
-        if not records:
-            raise LookupError(f"Resource {resource_id} not found")
-        return _resource(records[0]["d"])
-
-    @override
-    async def delete_resource(self, resource_id: ResourceId) -> None:
-        async def delete(tx: AsyncManagedTransaction) -> None:
-            await tx.run("MATCH (own:Annotation)-[:BELONGS_TO]->(:Resource {id: $id}) DETACH DELETE own", id=resource_id)
-            await tx.run(
-                "MATCH (d:Resource {id: $id}) WHERE NOT EXISTS { (:Annotation)-[:REFERENCES]->(d) } DETACH DELETE d", id=resource_id
-            )
-            # Where another resource's annotation links here the node is left as a stub, an id with the edge still
-            # on it, exactly as when a link arrives before its target.
-            await tx.run("MATCH (d:Resource {id: $id}) SET d = {id: $id, stub: true}", id=resource_id)
-
-        async with self._reached().session(database=self._database) as session:
-            await session.execute_write(delete)
-
-    # ── Annotations ────────────────────────────────────────────────────
-
-    @override
-    async def create_annotation(self, annotation: Annotation) -> Annotation:
-        stored = intended_graph_annotation(annotation)
-        properties = encode_annotation(stored)
-        # MERGE, so that an annotation stored again under its id is the one annotation: its row becomes exactly
-        # the codec's properties, and its edges exactly what it has.
-        records = await self._ask(
-            "MATCH (on:Resource {id: $on}) WHERE coalesce(on.stub, false) = false "
-            "MERGE (a:Annotation {id: $id}) "
-            "SET a = $properties, a:" + _LABELS[stored.motivation] + " "
-            "WITH a, on OPTIONAL MATCH (a)-[stale]->() DELETE stale "
-            "WITH DISTINCT a, on CREATE (a)-[:BELONGS_TO]->(on) " + _EDGES + "RETURN a",
-            on=properties["resourceId"],
-            id=stored.id,
-            properties=properties,
-            tags=entity_types(stored),
-            linked=_links_of(stored),
-        )
-        if not records:
-            raise LookupError(f"Failed to create annotation: Resource {properties['resourceId']} not found in graph database")
-        return stored
-
-    @override
-    async def get_annotation(self, annotation_id: AnnotationId) -> Annotation | None:
-        records = await self._ask("MATCH (a:Annotation {id: $id}) " + _WITH_TAGS, id=annotation_id)
-        return _annotation(records[0]["a"], records[0]["tags"]) if records else None
-
-    @override
-    async def update_annotation(self, annotation_id: AnnotationId, updates: Mapping[str, JsonValue]) -> Annotation:
-        async def update(tx: AsyncManagedTransaction) -> Annotation:
-            # One transaction: the row is replaced by what the codec says the update leaves, so the read that is
-            # computed from must be the row the write replaces.
-            found = await tx.run("MATCH (a:Annotation {id: $id}) " + _WITH_TAGS, id=annotation_id)
-            record = await found.single()
-            if record is None:
-                raise LookupError(f"Annotation {annotation_id} not found")
-            current = _annotation(record["a"], record["tags"])
-            updated = updated_annotation(current, updates)
-            # The label restates the motivation, so it follows it. The row becomes exactly the codec's properties,
-            # and its tag and reference edges exactly what the annotation has: one the update took away goes.
-            written_row = await tx.run(
-                "MATCH (a:Annotation {id: $id}) "
-                "REMOVE a:" + _LABELS[current.motivation] + " "
-                "SET a = $properties, a:" + _LABELS[updated.motivation] + " "
-                "WITH a OPTIONAL MATCH (a)-[stale:TAGGED_AS|REFERENCES]->() DELETE stale "
-                "WITH DISTINCT a " + _EDGES + "RETURN a",
-                id=annotation_id,
-                properties=encode_annotation(updated),
-                tags=entity_types(updated),
-                linked=_links_of(updated),
-            )
-            await written_row.consume()
-            return updated
-
-        async with self._reached().session(database=self._database) as session:
-            return await session.execute_write(update)
-
-    @override
-    async def delete_annotation(self, annotation_id: AnnotationId) -> None:
-        await self._ask("MATCH (a:Annotation {id: $id}) DETACH DELETE a", id=annotation_id)
-
-    # ── Everything ─────────────────────────────────────────────────────
-
-    @override
-    async def clear_database(self) -> None:
-        await self._ask("MATCH (n) DETACH DELETE n")
+        return [
+            EntityTypeCount(type=_TEXT.validate_python(record["type"]), count=_COUNT.validate_python(record["count"])) for record in records
+        ]

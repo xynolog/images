@@ -108,6 +108,27 @@ impl Logger {
     }
 }
 
+/// A line of the log, as a value: its level, its message and its facts. A
+/// service whose reader relies on a line builds it as one, so that a test
+/// holds it to the words Protocol states.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub level: LogLevel,
+    pub message: String,
+    pub fields: Map<String, Value>,
+}
+
+impl Line {
+    /// Write the line to the process's log.
+    pub fn write(&self) {
+        log(
+            self.level,
+            &self.message,
+            Value::Object(self.fields.clone()),
+        );
+    }
+}
+
 /// An error and the errors that caused it, as one line.
 pub fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
@@ -119,6 +140,9 @@ pub fn chain(error: &dyn std::error::Error) -> String {
     }
     text
 }
+
+#[cfg(feature = "testing")]
+pub mod testing;
 
 #[cfg(test)]
 mod tests;

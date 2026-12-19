@@ -21,43 +21,24 @@ use xynolog::service_texts::{
     smelter_messages_logged_not_indexed_fields_resource_id,
     smelter_messages_refusals_rebuild_incomplete,
 };
-use xynolog::types::{LogLevel, ResourceId, SmeltSettledReason, StoredEventResponse};
+use xynolog::types::{ResourceId, SmeltSettledReason, StoredEventResponse};
+use xynolog_logging::Line;
 use xynolog_vectors::embedding::EmbeddingError;
 
 use crate::failed::Failed;
 
-/// A line of the log: its level, its message and its facts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line {
-    pub level: LogLevel,
-    pub message: String,
-    pub fields: Map<String, Value>,
-}
-
-impl Line {
-    /// The line of the row named `name`, with `fields`.
-    fn of(name: &str, fields: Map<String, Value>) -> Line {
-        let messages =
-            smelter_messages().expect("the SDK holds the table of what the Smelter logs");
-        let row = messages
-            .logged
-            .into_iter()
-            .find(|row| row.name == name)
-            .unwrap_or_else(|| panic!("the table of what the Smelter logs has no {name} row"));
-        Line {
-            level: row.level,
-            message: row.message,
-            fields,
-        }
-    }
-
-    /// Write the line to the process's log.
-    pub fn write(&self) {
-        xynolog_logging::log(
-            self.level,
-            &self.message,
-            Value::Object(self.fields.clone()),
-        );
+/// The line of the row named `name`, with `fields`.
+fn line(name: &str, fields: Map<String, Value>) -> Line {
+    let messages = smelter_messages().expect("the SDK holds the table of what the Smelter logs");
+    let row = messages
+        .logged
+        .into_iter()
+        .find(|row| row.name == name)
+        .unwrap_or_else(|| panic!("the table of what the Smelter logs has no {name} row"));
+    Line {
+        level: row.level,
+        message: row.message,
+        fields,
     }
 }
 
@@ -100,7 +81,7 @@ pub fn not_indexed(
             checksum
         )),
     );
-    Line::of("not-indexed", fields)
+    line("not-indexed", fields)
 }
 
 /// A resource whose bytes the Smelter could not read, for `error`.
@@ -113,7 +94,7 @@ pub fn content_unread(resource: &ResourceId, error: &dyn std::error::Error) -> L
         )),
     );
     fields.insert("error".into(), json!(words_of(error)));
-    Line::of("content-unread", fields)
+    line("content-unread", fields)
 }
 
 /// An event of `resource`'s log the Smelter could not apply, for `failure`.
@@ -159,7 +140,7 @@ pub fn event_failed(resource: &ResourceId, event: &StoredEventResponse, failure:
         }
     }
     fields.insert("error".into(), json!(words_of(failure)));
-    Line::of("event-failed", fields)
+    line("event-failed", fields)
 }
 
 /// The message of a rebuild of anchored text that could not do `failed` of

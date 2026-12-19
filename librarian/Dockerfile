@@ -22,7 +22,7 @@ COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /build
 # Each package below takes its version from version.json when it is built.
 COPY version.json ./
-# The SDK wheel is built and pinned by the SDK repository. The graph stores,
+# The SDK wheel is built and pinned by the SDK repository. The graph reader,
 # vector stores, inference drivers and shared service packages are owned here.
 COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/python/*.whl /build/.local/sdk-artifacts/current/python/
 COPY .local/shared-python-packages/*.whl /build/.local/shared-python-packages/
@@ -50,13 +50,13 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 # tools out, and --no-editable installs the six packages above as built
 # wheels, so the environment is whole without this stage's tree.
 #
-# --all-extras is every graph database's client and every provider's library:
-# each extra of xynolog-librarian brings the extra of the same name of the
-# graph stores or of the inference drivers, and with it the client that
-# database is asked through or the library that provider is asked through. An
-# image for one database and one provider names those two extras in its place
-# (`--extra neo4j --extra anthropic`), and one whose models are Ollama's names
-# the database's alone: Ollama is asked with what every install has. The
+# --all-extras is Neo4j's client and every provider's library: each extra of
+# xynolog-librarian brings the extra of the same name of the graph package or
+# of the inference drivers, and with it the client a Neo4j is asked through or
+# the library that provider is asked through. An image for one provider names
+# Neo4j's extra and that provider's in its place (`--extra neo4j --extra
+# anthropic`), and one whose models are Ollama's names Neo4j's alone: Ollama
+# is asked with what every install has. The
 # vector index and the embedding providers are asked over HTTP, with what
 # every install has too.
 RUN uv sync --project librarian --locked --no-dev --no-editable --all-extras \
@@ -66,7 +66,7 @@ RUN uv sync --project librarian --locked --no-dev --no-editable --all-extras \
       --no-install-package xynolog-service \
       --no-install-package xynolog-vectors && \
     uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl \
+      .local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl \
       .local/shared-python-packages/xynolog_graph-*.whl \
       .local/shared-python-packages/xynolog_inference-*.whl \
       .local/shared-python-packages/xynolog_service-*.whl \

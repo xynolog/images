@@ -1,8 +1,7 @@
 """The graph's two codecs: how an annotation, and a resource, become stored properties and back.
 
-Every store keeps its own dialect: Cypher sets a map on a node, Gremlin
-chains properties and keeps a list as a JSON string, the in-memory store
-keeps a dictionary. What none of them owns is the shape: which properties a
+Every store keeps its own dialect: Cypher sets a map on a node, the in-memory
+store keeps a dictionary. What neither owns is the shape: which properties a
 row has and what each is called, which are required, how a selector is
 serialized, and how a body is read back from tag edges and a link. That is
 decided here, once, and `protocol/specs/src/graph/codec-cases.json` holds every

@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219023645.g812ee50"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219023645.g812ee50"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3493,6 +3493,8 @@ dependencies = [
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-logging",
+ "xynolog-text",
 ]
 
 [[package]]
@@ -3500,13 +3502,37 @@ name = "xynolog-inference-drivers"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "futures",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "serde_json",
  "tokio",
  "xynolog",
  "xynolog-inference",
+ "xynolog-logging",
+]
+
+[[package]]
+name = "xynolog-librarian-answers"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-inference",
+ "xynolog-logging",
+ "xynolog-service",
+ "xynolog-vectors",
+ "xynolog-vectors-drivers",
 ]
 
 [[package]]
@@ -3560,7 +3586,6 @@ dependencies = [
  "serde_json",
  "tikv-jemallocator",
  "tokio",
- "tokio-util",
  "xynolog",
  "xynolog-core",
  "xynolog-http-transport",
@@ -3646,7 +3671,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261218152907.gf7a5d98"
+version = "0.8.4-dev.20261219023645.g812ee50"
 dependencies = [
  "opentelemetry",
  "xynolog",
@@ -3689,15 +3714,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-weaver"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-weaver-follow",
+]
+
+[[package]]
 name = "xynolog-weaver-follow"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "proptest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "xynolog",
  "xynolog-graph",
  "xynolog-graph-drivers",
+ "xynolog-logging",
+ "xynolog-service",
+]
+
+[[package]]
+name = "xynolog-worker-jobs"
+version = "0.0.0"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-inference",
+ "xynolog-inference-drivers",
+ "xynolog-logging",
+ "xynolog-text",
+]
+
+[[package]]
+name = "xynolog-worker-typst"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "xynolog",
 ]
 
 [[package]]

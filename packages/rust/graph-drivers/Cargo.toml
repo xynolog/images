@@ -10,13 +10,15 @@ description = "The implementations of xynolog-graph's traits: the graph in memor
 # feature is off is refused, with the feature's name.
 [features]
 default = ["janusgraph", "neo4j"]
+# Either server's driver sends a write that lost a race again, after a wait
+# (tokio's timer).
+#
 # JanusGraph, whose Gremlin server is asked over plain HTTP (reqwest,
-# without TLS); a write that lost a race waits (tokio's timer) and is sent
-# again.
+# without TLS).
 janusgraph = ["dep:reqwest", "dep:serde", "dep:tokio"]
 # Neo4j, over Bolt (xynolog-bolt) or its Query API (reqwest, with TLS), as
 # the address's scheme says.
-neo4j = ["dep:reqwest", "reqwest/rustls-no-provider", "dep:serde", "dep:xynolog-bolt"]
+neo4j = ["dep:reqwest", "reqwest/rustls-no-provider", "dep:serde", "dep:tokio", "dep:xynolog-bolt"]
 
 [dependencies]
 reqwest = { workspace = true, optional = true, features = ["json"] }
@@ -34,5 +36,5 @@ proptest.workspace = true
 # Bolt's TLS have a provider.
 rustls = { workspace = true, features = ["ring", "std"] }
 serde.workspace = true
-# The stand-in JanusGraph the offline tests ask, and a clock that does not wait.
+# The servers the offline tests play, and a clock that does not wait.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }

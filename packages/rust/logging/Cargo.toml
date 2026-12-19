@@ -5,6 +5,10 @@ publish = false
 license = "Apache-2.0"
 description = "Xynolog's log lines, in Rust: on stdout, at the level and in the format a service's configuration document names, carrying the request and the trace each was logged in. No network crate."
 
+[features]
+# What a test logs, read back: for the tests of a crate that logs.
+testing = []
+
 [dependencies]
 jiff = { workspace = true, features = ["std"] }
 # The active trace's context, read from whatever OpenTelemetry the process installed.

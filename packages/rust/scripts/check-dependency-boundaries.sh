@@ -52,10 +52,25 @@
 #   - xynolog-weaver-follow, what the Weaver does as it follows the record,
 #     links no driver: no -drivers crate, not the Bolt client, and no
 #     vendor's crate (no Neo4j or Gremlin client, and neither NATS's nor
-#     Qdrant's). It answers in xynolog-graph's terms, and the binary,
-#     xynolog-weaver, writes that to the store its configuration names. Its
-#     tests fold into xynolog-graph-drivers' store in memory, a
+#     Qdrant's). It writes through xynolog-graph's traits, to the store the
+#     binary, xynolog-weaver, hands it: the one its configuration names. Its
+#     tests write to xynolog-graph-drivers' store in memory, a
 #     dev-dependency, which a check of normal dependencies does not see.
+#   - xynolog-librarian-answers, what the Librarian answers, links no driver:
+#     no -drivers crate, not the Bolt client, and no vendor's crate (no Neo4j
+#     or Gremlin client, and neither NATS's nor Qdrant's). The binary hands it
+#     the stores and the models its configuration names. Its tests fill the
+#     stores in memory, dev-dependencies, which a check of normal
+#     dependencies does not see.
+#   - xynolog-worker-jobs, what the Worker does of a job, links no driver: no
+#     -drivers crate, no HTTP or NATS crate and no OTLP exporter. It asks a
+#     model through xynolog-inference's client, and the binary,
+#     xynolog-worker, hands it the one a job's engine names. Its tests ask
+#     xynolog-inference-drivers' mock, a dev-dependency, which a check of
+#     normal dependencies does not see.
+#   - xynolog-worker-typst, the Worker's PDFs, runs the `typst` program: it
+#     links no library of Typst's, no HTTP or NATS crate and no -drivers
+#     crate.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers,
@@ -67,8 +82,7 @@
 #     refused, by its name.
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
-#     workspace, xynolog-weaver alone may link it. The Weaver's binary is not
-#     in the workspace yet, so today nothing does. Its Neo4j store reaches
+#     workspace, xynolog-weaver alone links it. Its Neo4j store reaches
 #     reqwest and xynolog-bolt through the `neo4j` feature, which its default
 #     features name, so with those it does: proof the next check sees them.
 #     With none of its stores' features it links no HTTP crate and no Bolt
@@ -161,6 +175,9 @@ if [[ -n "$slim" ]]; then
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
+refuse xynolog-librarian-answers 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
+refuse xynolog-worker-jobs 'xynolog-[a-z-]+-drivers|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|opentelemetry-otlp'
+refuse xynolog-worker-typst 'typst[a-z0-9_-]*|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 reached="$(linked xynolog-inference-drivers 'reqwest')"
@@ -182,8 +199,8 @@ if [[ -n "$linkers" ]]; then
 fi
 
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-graph-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ -n "$linkers" && "$linkers" != "xynolog-weaver" ]]; then
-  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver:" >&2
+if [[ "$linkers" != "xynolog-weaver" ]]; then
+  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver, or by nothing:" >&2
   sed 's/^/    /' <<<"$linkers" >&2
   status=1
 fi

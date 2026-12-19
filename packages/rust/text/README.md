@@ -4,7 +4,8 @@ Where a text is cut into chunks, and about how many tokens it is.
 
 **Not published.** It is a crate of this workspace, built into the
 [Smelter](../../../smelter/README.md), which cuts a resource's text into
-the chunks it embeds.
+the chunks it embeds, and into [`xynolog-inference`](../inference/README.md),
+which measures a prompt against a model's window.
 
 - `Chunking` is how a text is cut: a chunk's size, and how much of it the
   next repeats, both in tokens. A chunk size of 0 is refused when it is

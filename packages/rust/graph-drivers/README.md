@@ -15,13 +15,14 @@ without is refused, with the name of that store's feature.
 | `neo4j` | The graph in a Neo4j (feature `neo4j`, on by default): a store and a reader, over Bolt or the Query API |
 | `gremlin` | The graph in a Gremlin server (feature `janusgraph`, on by default): its statements, a store and a reader |
 | `janusgraph` | The way to a JanusGraph's Gremlin server, over HTTP, and nothing else |
+| `race` | Sending again what a server rolled back because it lost a race with another write: how many times, and how long between, for both servers |
 | `factory` | The store and the reader of a `GraphConfig`. Neither dials anything until it is connected. A reader has the reads and no write, and hands out nothing that writes |
 
 ## Features
 
 | Feature | Default | What it builds |
 |---|---|---|
-| `neo4j` | on | The Neo4j store and reader, with what they reach a Neo4j by: `reqwest` with TLS, and `xynolog-bolt` |
+| `neo4j` | on | The Neo4j store and reader, with what they reach a Neo4j by: `reqwest` with TLS, `xynolog-bolt`, and tokio's timer |
 | `janusgraph` | on | The JanusGraph store and reader, with what they reach a JanusGraph by: `reqwest`, over plain HTTP, and tokio's timer |
 
 With no feature the crate is the memory store and the factory, and links no
@@ -42,7 +43,8 @@ answer is asked for as plain values, so it reads the same off both.
 
 The password is never the configuration's: the configuration names where
 it is (`passwordEnv`), and the factory is handed it. An address that holds
-a user or a password is refused.
+a user or a password is refused. A refusal names the member, `graph.uri`, and
+what was expected of it, and never what was written there.
 
 When the store connects it makes the schema Protocol's graph schema table
 states, from `xynolog_graph::schema`: for each kind of node a constraint
@@ -57,12 +59,28 @@ instant it names, whatever offset it is written at. Every write is one
 statement, but an annotation's update: a read, and the write the codec
 computes from it, in one transaction, rolled back where the codec refuses.
 
+Where two transactions each wait for a lock the other holds, Neo4j cancels
+one and rolls it back. Two resources that link to each other and are deleted
+at once do that nearly every time. The store makes that transaction again
+from its start, over either connection, a bounded number of times, after a
+wait that grows (`race.rs`). When they are spent, the error is what Neo4j
+said. Nothing else is sent again: no other failure, even one Neo4j says to
+try again, and no request whose answer never came, which may have been
+written.
+
+Deleting a resource keeps its id from every other writer until the delete
+commits. So one that stores the resource again as it is deleted, or links to
+it, waits, and then makes the node it needs.
+
 ## JanusGraph
 
 The store and the reader send Gremlin to the server at the configuration's
 `host` and `port`: `POST /gremlin`, over plain HTTP, so the server's
-channelizer must serve HTTP. Each statement is `gremlin-lang`, written
-once in `gremlin/statements.rs` with every value written into it by
+channelizer must serve HTTP. The host is a name or an address, an IPv6 one
+in brackets or without. Any other is refused, one with a port beside it
+among them, naming the member, `graph.host`, and never what was written
+there. Each statement is `gremlin-lang`, written once in
+`gremlin/statements.rs` with every value written into it by
 `gremlin/literal.rs`, and answers plain values, never an element: a
 JanusGraph that answers one leaves the transaction that read it open. A
 request is one transaction, whatever traversals it holds.
@@ -70,11 +88,11 @@ request is one transaction, whatever traversals it holds.
 A vertex is found by its kind's key, never by the id the server gives it,
 and the codec's `id` is kept as `identifier`. Every write finds a vertex or
 makes it (`fold().coalesce(unfold(), addV(…))`), so it does the same thing
-twice. One that lost a race with another is sent again, up to eight times:
-one whose lock JanusGraph could not take, and one its storage cancelled to
-break a deadlock. The statement that makes the indexes is not sent again after
-a deadlock, since it may have made them. Any other failure is the store's
-answer at once.
+twice. One that lost a race with another is sent again, as often as Neo4j's
+is: one whose lock JanusGraph could not take, and one its storage cancelled
+to break a deadlock. The statement that makes the indexes is not sent again
+after a deadlock, since it may have made them. Any other failure is the
+store's answer at once.
 
 When the store connects it holds the graph to its indexes, derived from
 Protocol's graph schema table (`gremlin/indexes.rs`): a unique composite
@@ -107,13 +125,20 @@ memory store answers them.
 - The Neo4j modules' unit tests hold the address, the values each
   connection sends and reads, the Query API's answers as Neo4j 5 gives
   them, and the schema statements, which are derived from the table.
+- `tests/neo4j.rs` holds which writes the Neo4j store sends again, over each
+  connection, against a stand-in that answers as Neo4j 5 did: one cancelled
+  to break a deadlock; an update, from its read; one cancelled every time,
+  until the store gives up; and, once each, one that failed for another
+  cause and one never answered.
 - `examples/neo4j_live.rs` is the live leg (`make test-neo4j-live`, CI's
   `neo4j-live` job), against the launcher's Neo4j: the store table with the
   store over each connection and readers over both; the schema the store
   makes, made once, and one made under other names taken as it is; that a
   reader makes nothing; that what the store writes is the table's labels,
-  types and stub, each node its codec's row; a listing by instant; and that
-  an update the codec refuses leaves no transaction open.
+  types and stub, each node its codec's row; a listing by instant; that an
+  update the codec refuses leaves no transaction open; that two resources
+  that link to each other and are deleted at once are both deleted; and that
+  a resource deleted as it is stored and linked to fails neither writer.
 - The Gremlin modules' unit tests hold the literal writer, the statements,
   the answers as JanusGraph's typed GraphSON 3.0 gives them, the indexes,
   which are derived from the table with each lookup decided by name, and

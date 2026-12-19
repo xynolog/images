@@ -69,7 +69,7 @@ HANDED = [
 
 # What a database's client and a provider's library are imported as. The graph package and the inference drivers
 # import them, each in the one module that asks through it.
-VENDORS = ("neo4j", "gremlin_python", "qdrant_client", "anthropic", "openai", "google", "together")
+VENDORS = ("neo4j", "qdrant_client", "anthropic", "openai", "google", "together")
 
 FORCED = re.compile(r"\bcast\(|#\s*type:\s*ignore|#\s*pyright:\s*ignore|#\s*noqa\b|\btyping\.Any\b|^\s*from typing import [^\n]*\bAny\b")
 
@@ -149,6 +149,7 @@ def test_every_module_states_its_public_names_and_has_each() -> None:
         "SERVICE",
         "api_key_of",
         "embedding_key_of",
+        "graph_of",
         "graph_password_of",
         "read_librarian_config",
         "vectors_token_of",
@@ -252,7 +253,7 @@ def test_what_the_source_imports_the_manifest_requires() -> None:
 def test_the_sdk_and_the_packages_it_is_built_on_are_the_ones_in_this_repository() -> None:
     sources = table(table(table(MANIFEST["tool"], "tool")["uv"], "uv")["sources"], "sources")
     assert sources == {
-        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl"},
+        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl"},
         "xynolog-graph": {"path": "../shared/python/graph", "editable": True},
         "xynolog-inference": {"path": "../shared/python/inference", "editable": True},
         "xynolog-service": {"path": "../shared/python/service", "editable": True},
