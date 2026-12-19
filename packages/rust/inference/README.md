@@ -16,10 +16,12 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | `estimate` | About how many tokens a prompt is, and whether it and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |
 | `once` | `Once`, what a driver learns once for every caller: shared by the callers that ask at once, ended by none of them, and not kept when it fails. |
 | `limits_report` | `answer_limits_requests`: a service's answer to the bus's requests for its models' limits, on the `{Job,Gather,Match}LimitsRequested` operations. |
+| `said` | `Line`, a line of the log at the level and in the message Protocol's `worker/messages.json` states under `logged`, written through `xynolog-logging`; the limits report's lines, and the one every driver says of a reply that could not be read. A driver builds its own provider's with `Line::of`. |
 | `telemetry` | `Generation`, the counts of each generation: the `xynolog.inference.*` rows of Protocol's `service-telemetry/telemetry.json`, on the meter of whatever provider the process installed. |
 
 The tests run Protocol's tables where they state what is here:
 `tests/failures.rs` the failure-class table's names and members,
-`tests/limits_report.rs` the bus's `LIMITS_OPERATIONS`,
+`tests/limits_report.rs` the bus's `LIMITS_OPERATIONS` and the `limits-*`
+lines of `worker/messages.json`,
 `tests/estimate.rs` the estimated tokens of `text/chunk-cases.json`, and
 `tests/telemetry.rs` the telemetry table's inference rows.
