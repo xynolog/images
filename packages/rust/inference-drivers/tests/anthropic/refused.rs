@@ -13,8 +13,8 @@ use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use crate::api::{Answer, Anthropic, Ended, event, refused, reply, saying, streaming, told};
 use crate::{
-    MODEL, STREAMED, WHOLE, at_once, both_failures, driver, hurried, not_waited, refusal,
-    refused_with, soon, structured, text, unanswered,
+    LONG, MODEL, SHORT, STREAMED, WHOLE, at_once, both_failures, driver, hurried, not_waited,
+    refusal, refused_with, soon, structured, text, unanswered,
 };
 
 /// The seconds between each generation and the next.
@@ -135,7 +135,7 @@ async fn a_refusal_followed_by_an_answer_is_an_answer() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn it_waits_at_least_375_and_then_750_milliseconds_or_as_long_as_the_provider_says() {
     let played = Anthropic::stood_in().await;
     played.script([told(529, "overloaded", &[]), told(500, "broken", &[])]);
@@ -146,10 +146,9 @@ async fn it_waits_at_least_375_and_then_750_milliseconds_or_as_long_as_the_provi
     played.script([reply("third")]);
     let client = driver(&played);
     for answered in ["first", "second", "third"] {
-        let answer = text(&client, WHOLE).await.expect("text");
+        let answer = hurried(SHORT, text(&client, WHOLE)).await.expect("text");
         assert_eq!(answer.text, answered);
     }
-    // The waits are the clock's own, so each is held from below, and from above as loosely as a busy machine is late.
     let waits = waits(&played);
     for (wait, least) in [
         (waits[0], 0.375),
@@ -167,7 +166,9 @@ async fn a_wait_of_two_minutes_is_waited_and_the_request_made_again() {
         let played = Anthropic::stood_in().await;
         played.script([told(429, "over its rate", &[(header, stated)])]);
         played.script([reply("answered at the second asking")]);
-        let answer = hurried(text(&driver(&played), WHOLE)).await.expect("text");
+        let answer = hurried(LONG, text(&driver(&played), WHOLE))
+            .await
+            .expect("text");
         assert_eq!(answer.text, "answered at the second asking");
         let waits = waits(&played);
         assert!((120.0..150.0).contains(&waits[0]), "{waits:?}");
@@ -228,13 +229,15 @@ async fn a_date_the_provider_states_is_waited_for_within_two_minutes_and_not_whe
     played.script([reply("first")]);
     played.script([told(429, "over its rate", &[("retry-after", &later)])]);
     let client = driver(&played);
-    let answer = hurried(text(&client, WHOLE)).await.expect("text");
+    let answer = hurried(LONG, text(&client, WHOLE)).await.expect("text");
     assert_eq!(answer.text, "first");
     let waited = waits(&played)[0];
     // The date is of the machine's own clock, which went on while the request was made.
     assert!((50.0..90.0).contains(&waited), "{waited}");
 
-    let failure = hurried(text(&client, WHOLE)).await.expect_err("no text");
+    let failure = hurried(LONG, text(&client, WHOLE))
+        .await
+        .expect_err("no text");
     assert_eq!(
         refused_with(failure).to_string(),
         not_waited(&refusal(429, "over its rate"), "retry-after", &later)
@@ -257,7 +260,7 @@ async fn a_generation_whose_every_asking_ends_unanswered_is_asked_three_times_an
     for max_tokens in [WHOLE, STREAMED] {
         let played = Anthropic::stood_in().await;
         played.script([Answer::HungUp, Answer::HungUp, Answer::HungUp]);
-        let failure = hurried(text(&driver(&played), max_tokens)).await;
+        let failure = hurried(LONG, text(&driver(&played), max_tokens)).await;
         unanswered(failure.expect_err("no text"));
         assert_eq!(played.generations().len(), 3);
     }
@@ -268,7 +271,9 @@ async fn a_generation_left_unanswered_and_then_answered_is_an_answer() {
     let played = Anthropic::stood_in().await;
     played.script([Answer::HungUp]);
     played.script([reply("ok")]);
-    let answer = hurried(text(&driver(&played), WHOLE)).await.expect("text");
+    let answer = hurried(LONG, text(&driver(&played), WHOLE))
+        .await
+        .expect("text");
     assert_eq!(answer.text, "ok");
 }
 
@@ -281,7 +286,9 @@ async fn a_whole_answer_whose_connection_ends_partway_is_asked_for_again() {
         ended: Ended::Dropped,
     }]);
     played.script([reply("ok")]);
-    let answer = hurried(text(&driver(&played), WHOLE)).await.expect("text");
+    let answer = hurried(LONG, text(&driver(&played), WHOLE))
+        .await
+        .expect("text");
     assert_eq!(answer.text, "ok");
     assert_eq!(played.generations().len(), 2);
 }
