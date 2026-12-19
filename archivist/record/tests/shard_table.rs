@@ -1,7 +1,5 @@
 //! Runs every case of protocol/specs/src/archivist/shard-cases.json through this
-//! crate's reading of where a key is filed. Python, which the Librarian
-//! and the Smelter read and write the same files with, runs the same table
-//! (shared/python/service/tests/test_shard_cases.py).
+//! crate's reading of where a key is filed.
 
 use std::path::Path;
 use xynolog::protocol_data::archivist_shard_cases;
