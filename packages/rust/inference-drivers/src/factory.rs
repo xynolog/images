@@ -29,6 +29,9 @@ use xynolog::types::{
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
+#[cfg(feature = "anthropic")]
+use crate::anthropic::AnthropicInferenceClient;
+
 /// Why no client was made of an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryError {
@@ -74,7 +77,10 @@ fn keys(provider: InferenceProvider) -> &'static InferenceProviderKeysProvidersV
 
 /// The client of an engine's provider: the one type a service holds,
 /// whichever provider each of its engines names.
-pub enum InferenceDriver {}
+pub enum InferenceDriver {
+    #[cfg(feature = "anthropic")]
+    Anthropic(AnthropicInferenceClient),
+}
 
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
 ///
@@ -88,15 +94,22 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    // No provider's client is made yet, so neither of these is read.
+    // The address is read where a provider's client is made, which a build with no feature on makes none of.
+    // No provider that reads the catalogue is made yet.
     let _ = (base_url, catalogue);
-    let given = api_key.is_some_and(|key| !key.trim().is_empty());
-    if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always && !given {
+    let api_key = api_key.filter(|key| !key.trim().is_empty());
+    if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always
+        && api_key.is_none()
+    {
         return Err(FactoryError::KeyRequired(engine.provider));
     }
     match engine.provider {
         #[cfg(feature = "anthropic")]
-        InferenceProvider::Anthropic => Err(FactoryError::NotMade(engine.provider)),
+        InferenceProvider::Anthropic => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let client = AnthropicInferenceClient::new(&engine.model, base_url, api_key);
+            Ok(InferenceDriver::Anthropic(client))
+        }
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
@@ -111,43 +124,72 @@ pub fn create_inference_client(
     }
 }
 
+// A build that makes no provider's client has none to hand a generation to.
+#[cfg_attr(not(feature = "anthropic"), allow(unused_variables))]
 impl InferenceClient for InferenceDriver {
     fn provider(&self) -> InferenceProvider {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.provider(),
+        }
     }
 
     fn model_id(&self) -> &str {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.model_id(),
+        }
     }
 
     fn max_concurrency(&self) -> usize {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.max_concurrency(),
+        }
     }
 
     fn verify_detection_yield(&self) -> bool {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.verify_detection_yield(),
+        }
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.limits().await,
+        }
     }
 
     async fn generate_text(
         &self,
-        _prompt: &str,
-        _max_tokens: u64,
-        _temperature: f64,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => {
+                client.generate_text(prompt, max_tokens, temperature).await
+            }
+        }
     }
 
     async fn generate_structured(
         &self,
-        _prompt: &str,
-        _max_tokens: u64,
-        _temperature: f64,
-        _element_schema: &Map<String, Value>,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
+        element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => {
+                client
+                    .generate_structured(prompt, max_tokens, temperature, element_schema)
+                    .await
+            }
+        }
     }
 }
