@@ -903,10 +903,11 @@ async fn gathers_of_one_kind_for_one_resource_take_turns_and_no_other_gather_wai
     world.ask("gather:requested", around(LANDING, QUAY), "c-2");
     world.ask("gather:requested", around(CROSSING, FERRY), "c-3");
     world.ask("gather:resource-requested", whole(QUAY), "c-4");
+    world.ask("gather:resource-requested", whole(QUAY), "c-5");
     turns().await;
 
-    // The first gather around an annotation of the quay is in hand, and the second has not begun. The gather around
-    // the quay itself is in hand beside it, and so is the one for the ferry.
+    // The first gather around an annotation of the quay is in hand, and the second has not begun. The first gather
+    // around the quay itself is in hand beside it, the second has not begun, and the one for the ferry is in hand.
     let mut described = world.described();
     described.sort_unstable();
     assert_eq!(described, [FERRY, QUAY, QUAY]);
@@ -919,11 +920,12 @@ async fn gathers_of_one_kind_for_one_resource_take_turns_and_no_other_gather_wai
     turns().await;
     assert_eq!(world.answered_for("gather:failed"), ["c-3", "c-1"]);
     assert_eq!(world.answered_for("gather:resource-failed"), ["c-4"]);
-    assert_eq!(world.described().len(), 4, "the second gather has begun");
+    assert_eq!(world.described().len(), 5, "each second gather has begun");
 
     world.no_such(QUAY);
     turns().await;
     assert_eq!(world.answered_for("gather:failed"), ["c-3", "c-1", "c-2"]);
+    assert_eq!(world.answered_for("gather:resource-failed"), ["c-4", "c-5"]);
 }
 
 #[tokio::test]
@@ -1150,6 +1152,7 @@ async fn a_stopped_librarian_gives_up_what_is_in_hand_takes_nothing_more_and_let
     assert_eq!(waited, Ok((Ok(()), Ok(None))), "each wait is let go");
     assert_eq!(emitted(&transport, "browse:resource-requested").len(), 2);
     assert_eq!(transport.emitted().len(), 2, "what was in hand is given up");
+    assert!(transport.pending_replies().is_empty(), "and awaits nothing");
 
     deliver("gather:requested", around(CROSSING, FERRY));
     deliver("match:resources-requested", json!({"search": "quay"}));

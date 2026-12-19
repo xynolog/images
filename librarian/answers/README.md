@@ -3,9 +3,10 @@
 What the Librarian answers, worked out from what it is handed to read: the
 graph, the vector index, the record, a resource's bytes and a model.
 
-**Not published.** It is a crate of this workspace. The Librarian the image
-runs is the Python service beside it ([`librarian`](../README.md)); this is
-its logic in Rust, and no binary links it yet.
+**Not published.** It is a crate of this workspace. The binary
+`xynolog-librarian` ([`librarian`](../src/main.rs)) hands it the stores and
+the models its configuration names. The Librarian the image runs is the
+Python service beside them ([`librarian`](../README.md)).
 
 It reaches its stores and its models through traits alone, and it writes
 nothing:
@@ -15,6 +16,7 @@ that writes a store.
 
 | Module | What it is |
 |---|---|
+| `librarian` | The Librarian: it takes each frame of its stream, tells the two waits of each signal, and answers each request once |
 | `reads` | What it is handed beside the shared crates' traits: the record, the profiles, the anchored texts, the two waits, and the count of what a gather went without |
 | `record` | The record and the profiles, read over the bus |
 | `progress` | The two waits: what `weave:applied` and `smelt:settled` have signalled of each resource |
@@ -35,8 +37,7 @@ that writes a store.
 | `limit` | The least limit of a search |
 
 Of the traits in `reads`, the anchored texts have no implementation here:
-the gateway is the binary's to ask. The binary also tells the two waits of
-each signal, and stops them.
+the gateway is the binary's to ask.
 
 What refers to a resource is not answered here yet.
 
@@ -49,10 +50,11 @@ has named their principals already.
 - `tests/answers/` runs the score, search, knowledge-graph, derive-views,
   window, prompt and reply tables of Protocol's `specs/src/librarian` and the
   naming table of its `specs/src/principals`, read through the SDK, and what the contract says that no row of them states:
-  the gathers, the summary and the two waits among it.
+  the gathers, the summary and the two waits among it. `librarian` is the
+  Librarian on a bus in the process, from the frame that asks to the reply.
   The derive-views table judges the SDK's own reading, which this crate
   asks and has no second one of.
-- `tests/census.rs` holds the crate to its writing nothing.
+- `tests/census.rs` holds the crate, and the binary, to writing no store.
 - `src/python_census.rs` holds the values no case would catch (the waits for
   the graph, how long a signal is kept, a search's limits, a gather's
   defaults) to the Python Librarian's source. It goes when the Python does.
