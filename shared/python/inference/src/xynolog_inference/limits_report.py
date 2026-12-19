@@ -18,12 +18,13 @@ holds a key: the Worker answers `job:limits-requested`, and the Librarian
 
 import asyncio
 from collections.abc import Sequence
-from typing import Final
 
 from xynolog.bus import Bus, Heard
 from xynolog.channel import Operation
 from xynolog.errors import XynologError
 from xynolog.model import stated
+from xynolog.service_texts import worker_messages_logged_limits_late_fields_budget_ms
+from xynolog.timing import INFERENCE_LIMITS_TIMEOUT_MS
 from xynolog.types import (
     CommandError,
     Delivered,
@@ -40,25 +41,21 @@ from xynolog_inference.interface import InferenceClient
 
 __all__ = ["answer_limits_requests", "report_limits"]
 
-# How long one client is waited on, in seconds. A discovery states no bound of
-# its own that is this short, and without one a provider that hangs would hold
-# every report. Nothing is lost by not waiting: the client's asking goes on, and
-# the next report has what it learned.
-_BUDGET: Final = 1.5
-
 
 async def _consult(client: InferenceClient) -> InferenceLimits | None:
     """One client's limits as the wire carries them (the SDK's `InferenceLimits`), or None where they were not learned in time."""
     engine = f"{client.provider} {client.model_id}"
-    budget = asyncio.timeout(_BUDGET)
+    # A discovery states no bound of its own that is as short as Protocol's, and without one a
+    # provider that hangs would hold every report. Nothing is lost by not waiting: the client's
+    # asking goes on, and the next report has what it learned.
+    budget = asyncio.timeout(INFERENCE_LIMITS_TIMEOUT_MS / 1000)
     try:
         async with budget:
             discovered = await client.limits()
     except Exception as failed:
         if budget.expired():
-            LOG.debug(
-                "Limits report: consult exceeded budget — engine left out", extra={"engine": engine, "budgetMs": round(_BUDGET * 1000)}
-            )
+            waited = worker_messages_logged_limits_late_fields_budget_ms(budget_ms=str(INFERENCE_LIMITS_TIMEOUT_MS))
+            LOG.debug("Limits report: consult exceeded budget — engine left out", extra={"engine": engine, "budgetMs": waited})
         else:
             LOG.debug("Limits report: consult failed — engine left out", extra={"engine": engine, "reason": str(failed)})
         return None

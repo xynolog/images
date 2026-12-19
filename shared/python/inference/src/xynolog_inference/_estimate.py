@@ -11,6 +11,8 @@ from typing import Final
 
 from xynolog import service_texts
 
+from xynolog_inference.interface import OverWindowError
+
 # About four code points to a token, rounded up. The Python worker cuts a text
 # by the same rule, stated in its own
 # code and held by protocol/specs/src/text/chunk-cases.json. This one is held by the
@@ -21,7 +23,7 @@ _CODE_POINTS_PER_TOKEN: Final = 4
 def estimate_that_fits(prompt: str, max_tokens: int, *, model: str, context_tokens: int) -> int:
     """About how many tokens `prompt` is, where it and a budget of `max_tokens` fit the window of `context_tokens` that `model` has.
 
-    Raises `ValueError` where they do not. A server that is sent more than
+    Raises `OverWindowError` where they do not. A server that is sent more than
     its window holds clips the prompt or cuts the answer short, and says
     neither: so what cannot fit is refused by the driver that would send it,
     before it sends anything.
@@ -31,7 +33,7 @@ def estimate_that_fits(prompt: str, max_tokens: int, *, model: str, context_toke
     """
     prompt_tokens = math.ceil(len(prompt) / _CODE_POINTS_PER_TOKEN)
     if prompt_tokens + max_tokens > context_tokens:
-        raise ValueError(
+        raise OverWindowError(
             service_texts.worker_messages_errors_over_window(
                 prompt_tokens=str(prompt_tokens), max_tokens=str(max_tokens), model=model, context_tokens=str(context_tokens)
             )

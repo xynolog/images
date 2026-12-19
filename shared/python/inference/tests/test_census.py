@@ -39,6 +39,7 @@ SURFACE = {
         "InferenceClient",
         "InferenceLimits",
         "InferenceResponse",
+        "OverWindowError",
         "ProviderStatusError",
         "ProviderWithheldError",
         "StructuredReadError",

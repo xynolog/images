@@ -56,11 +56,12 @@ type ModelStatus = Literal["alpha", "beta", "deprecated"]
 
 @final
 class CatalogueRequired(ValueError):
-    """A provider whose API does not state a model's facts was named with no catalogue file to read them from.
+    """A provider whose API does not state a model's facts was named, and no catalogue file states ones the model can be asked by.
 
-    None was named, or the one named cannot be read, or it lacks the model.
-    Its words say which of the three, and name the provider and the model,
-    or the file.
+    None was named, or the one named cannot be read, or it lacks the model,
+    or the least effort it names for the model is one the provider's API has
+    no way to ask for. Its words say which of the four, and name the provider
+    and the model, or the file.
     """
 
 

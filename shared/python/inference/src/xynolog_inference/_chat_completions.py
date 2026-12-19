@@ -49,21 +49,23 @@ from xynolog import service_texts
 from xynolog.model import json_value
 from xynolog.types import InferenceProvider
 
+from xynolog_inference import _failures
 from xynolog_inference._log import LOG
-from xynolog_inference._once import refused_discovery
-from xynolog_inference._openai_library import open_library, refusal_words, request_headers
+from xynolog_inference._openai_library import open_library, request_headers
 from xynolog_inference._schema import array_schema
 from xynolog_inference._telemetry import record
 from xynolog_inference._tokens import Counts, as_usage, read_counts
 from xynolog_inference.interface import (
     ElementSchema,
     InferenceResponse,
-    ProviderStatusError,
     StructuredReadError,
     StructuredResponse,
 )
 
 _OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
+
+# What a model's limits are asked of.
+_LIMITS_FROM: Final = "the server's model list"
 
 # How long the request for a model list may take. A server answers it from what
 # it holds, without running a model. The bounds are those of the Ollama driver's
@@ -133,21 +135,20 @@ class ChatCompletions:
         where the server refused with a status, and a plain error where
         there was none.
         """
-        learning = f"Failed to discover model limits for '{self._model}' from the server's model list"
         try:
             async with open_library(api_key=self._api_key, base_url=self._base_url) as library:
                 headers = request_headers(library, api_key=self._api_key, with_a_body=False)
                 listed = await library.get("/models", cast_to=str, options={"headers": headers, "timeout": _LIST_TIMEOUT})
         except APIStatusError as refused:
-            raise refused_discovery(learning, refused.status_code, refusal_words(refused)) from refused
+            raise _failures.limits_refused(self._model, _LIMITS_FROM, refused.status_code, refused.response.text) from refused
         except Exception as unlearned:
-            raise RuntimeError(learning) from unlearned
+            raise _failures.limits_unanswered(self._model, _LIMITS_FROM) from unlearned
         try:
             entries = _OBJECT.validate_python(json_value(listed)).get("data")
         except ValueError:
             entries = None
         if not isinstance(entries, list):
-            raise RuntimeError(f"Failed to discover model limits for '{self._model}': the server's answer is not a model list")
+            raise _failures.limits_unstated(self._model, _LIMITS_FROM)
         return [entry for entry in entries if isinstance(entry, dict)]
 
     async def generate_text(self, prompt: str, max_tokens: int, temperature: float) -> InferenceResponse:
@@ -163,7 +164,7 @@ class ChatCompletions:
         self._record(started, "success", counts)
         LOG.info(
             "Text generation completed",
-            extra={"model": self._model, "textLength": len(text), "stopReason": stop_reason, "requestId": said.get("id")},
+            extra={"model": self._model, "textLength": len(text), "stopReason": stop_reason, "providerRequestId": said.get("id")},
         )
         return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -199,7 +200,7 @@ class ChatCompletions:
         self._record(started, "success", counts)
         LOG.info(
             "Structured generation completed",
-            extra={"model": self._model, "items": len(items), "stopReason": stop_reason, "requestId": said.get("id")},
+            extra={"model": self._model, "items": len(items), "stopReason": stop_reason, "providerRequestId": said.get("id")},
         )
         return StructuredResponse(items=items, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -207,7 +208,7 @@ class ChatCompletions:
         """The content of the reply's one choice, and why the model stopped.
 
         One answer is asked for. A reply of more than one choice is a
-        failure: none of them is chosen.
+        failure, which carries why the first stopped: none of them is chosen.
 
         The answer is the content alone. What a model thought is returned
         beside it, under the server's own name, and is not part of it. A
@@ -218,12 +219,11 @@ class ChatCompletions:
         """
         stated = said.get("choices")
         choices = [choice for choice in stated if isinstance(choice, dict)] if isinstance(stated, list) else []
-        if len(choices) > 1:
-            self._record(started, "error", counts)
-            LOG.error("More than one choice from the server", extra={"model": self._model, "choices": len(choices)})
-            raise StructuredReadError(f"the reply holds {len(choices)} choices, not one", "unknown")
         choice: dict[str, JsonValue] = choices[0] if choices else {}
         stop_reason = _stop_reason(choice.get("finish_reason"))
+        if len(choices) > 1:
+            self._record(started, "error", counts)
+            raise _failures.several(self._provider, self._model, stop_reason, len(choices))
         message = choice.get("message")
         content, thought = (message.get("content"), message.get(self._thinking)) if isinstance(message, dict) else (None, None)
         thinking_chars = len(thought) if isinstance(thought, str) and thought else None
@@ -251,12 +251,17 @@ class ChatCompletions:
             return await self._request(prompt, max_tokens, temperature, held_to)
         except APIStatusError as refused:
             self._record(started, "error", (None, None))
-            raise ProviderStatusError(refusal_words(refused), refused.status_code) from refused
+            raise _failures.refused(self._provider, self._model, refused.status_code, refused.response.text) from refused
+        except StructuredReadError:
+            self._record(started, "error", (None, None))
+            raise
+        except Exception as unanswered:
+            # A connection that ended, and a server that could not be reached.
+            self._record(started, "error", (None, None))
+            raise _failures.unanswered(self._provider, self._model, unanswered) from unanswered
         except BaseException:
-            # An answer that could not be read at all, a failure of the library's with no status (a
-            # connection that ended), which is passed on as it came, and a caller that cancelled. The
-            # library has no failure of its own for a cancelled call and catches no cancellation, so
-            # that reaches the caller as it is.
+            # A caller that cancelled. The library has no failure of its own for a cancelled call
+            # and catches no cancellation, so that reaches the caller as it is.
             self._record(started, "error", (None, None))
             raise
 
@@ -283,7 +288,7 @@ class ChatCompletions:
             try:
                 return _OBJECT.validate_python(json_value(response.parse(to=str)))
             except ValueError as not_an_object:
-                raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
+                raise _failures.not_an_object(self._provider, self._model) from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:
         input_tokens, output_tokens = counts

@@ -214,7 +214,7 @@ def test_the_source_does_nothing_by_provider() -> None:
     # what a client is, what it answers and how it fails, and names no driver.
     beyond_what_a_client_is = {
         # The module that boots the service makes each agent's client, from what the configuration document names.
-        "service.py": {"xynolog_inference.factory"},
+        "service.py": {"xynolog_inference.catalogue", "xynolog_inference.factory"},
         # The module that is one agent answers a request for the limits of the service's models.
         "agent.py": {"xynolog_inference.limits_report"},
     }

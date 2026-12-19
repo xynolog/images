@@ -127,8 +127,18 @@ library:
 - `StructuredReadError`: the reply could not be read as the array asked for,
   or had nothing in it. It carries the provider's `stop_reason`: `max_tokens`
   means the reply was cut off.
-- Anything else is passed on as it came: a connection that ended, a network
-  failure.
+- `OverWindowError`: the prompt and the length asked for are together over
+  the model's window, and nothing was asked of the provider. The Ollama and
+  llama.cpp drivers raise it, whose servers would clip the prompt and say
+  nothing.
+- Anything else is a plain `RuntimeError` that carries no status: no whole
+  answer came (a connection that ended, a network failure, a stream that
+  broke off), with the library's own failure as its cause, or the provider
+  answered that the generation failed, with the code it stated.
+
+Every failure is said in the words Protocol states for it
+(`worker/messages`), whichever provider it is, and one of a generation asked
+of the provider is logged once, by the driver that raises it.
 
 Limits that cannot be learned are not kept: the provider is asked again at
 the next call. Where the provider refused with a status, a wrong key or a

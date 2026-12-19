@@ -21,6 +21,7 @@ from xynolog import service_texts
 from xynolog_inference.interface import (
     InferenceLimits,
     InferenceResponse,
+    OverWindowError,
     ProviderStatusError,
     StructuredReadError,
     StructuredResponse,
@@ -205,8 +206,9 @@ def test_the_request_for_the_limits_gives_up_after_five_minutes() -> None:
             await pass_time(290, step=29)
             assert not asking.done()
             await pass_time(20, step=5)
-            with pytest.raises(httpx.ReadTimeout):
+            with pytest.raises(RuntimeError) as unanswered:
                 await soon(asking)
+            assert isinstance(unanswered.value.__cause__, httpx.ReadTimeout)
 
     run(scenario())
 
@@ -331,13 +333,13 @@ def test_a_prompt_and_answer_over_the_window_are_refused_and_nothing_is_asked_of
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="10000", max_tokens="500", model="llama3", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 40_000, 500, 0.3)
             # One token over is over.
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="1549", max_tokens="500", model="llama3", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 6196, 500, 0.3)
             assert ollama.generations == []
 

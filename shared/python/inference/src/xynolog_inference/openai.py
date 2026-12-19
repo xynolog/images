@@ -47,6 +47,7 @@ from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
 from xynolog.model import json_value
 
+from xynolog_inference import _failures
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
 from xynolog_inference._schema import array_schema
@@ -57,11 +58,9 @@ from xynolog_inference.interface import (
     ElementSchema,
     InferenceLimits,
     InferenceResponse,
-    ProviderStatusError,
     ProviderWithheldError,
     StructuredReadError,
     StructuredResponse,
-    StructuredUnsupportedError,
 )
 
 try:
@@ -69,7 +68,7 @@ try:
     from openai.types.responses import ResponseTextConfigParam
     from openai.types.shared_params import Reasoning
 
-    from xynolog_inference._openai_library import open_library, refusal_words, request_headers
+    from xynolog_inference._openai_library import open_library, request_headers
 except ModuleNotFoundError as missing:
     # A module the library itself lacks is another failure, and is left as it is.
     if missing.name != "openai":
@@ -209,7 +208,7 @@ class OpenAIInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Text generation completed",
-            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "requestId": request_id},
+            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "providerRequestId": request_id},
         )
         return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -220,13 +219,7 @@ class OpenAIInferenceClient:
         # refused. A generation held to nothing can come back unreadable, and an unreadable reply taken
         # for an empty one completes a job that found nothing.
         if self._holds_to_a_schema is not True:
-            said_of_it = "says it does not" if self._holds_to_a_schema is False else "does not say that it does"
-            raise StructuredUnsupportedError(
-                f"Model '{self.model_id}' is not known to hold a reply to a JSON Schema: the model catalogue it was given "
-                f"{said_of_it} (structured_output). OpenAI's API states this of no model, so the catalogue's word is all there is. "
-                "It is refused: a generation the provider does not hold to the schema can come back unreadable. "
-                "Give the agent that does this work a model the catalogue says holds a reply to a schema."
-            )
+            raise _failures.not_held_to_a_schema(self.model_id)
 
         # OpenAI's strict mode takes an object at the root, with every property of every object
         # required. So the array is asked for as the one property of an object, and a property the
@@ -258,7 +251,7 @@ class OpenAIInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Structured generation completed",
-            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "requestId": request_id},
+            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "providerRequestId": request_id},
         )
         return StructuredResponse(items=items, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -280,27 +273,24 @@ class OpenAIInferenceClient:
         """
         status = said.get("status")
         if status == "failed":
-            raise self._failed(started, counts, said.get("error"))
+            self._record(started, "error", counts)
+            raise self._failed(said.get("error"))
         details = said.get("incomplete_details")
         incomplete = details.get("reason") if isinstance(details, dict) else None
         if status == "incomplete" and incomplete == "content_filter":
-            raise self._withheld(started, counts, status, "content_filter", "content_filter")
+            self._record(started, "error", counts)
+            raise _failures.withheld(self.model_id, "content_filter", "")
         parts = _final_parts(said)
         refusals = [part.get("refusal") for part in parts if part.get("type") == "refusal"]
         if refusals:
-            explanation = refusals[0]
-            raise self._withheld(
-                started, counts, status, "refusal", f"refusal: {explanation}" if isinstance(explanation, str) and explanation else "refusal"
-            )
+            self._record(started, "error", counts)
+            raise _failures.withheld(self.model_id, "refusal", _failures.explained(refusals[0]))
 
         stop_reason = _stop_reason(status, incomplete)
         texts = [part.get("text") for part in parts if part.get("type") == "output_text"]
         if len(texts) > 1:
             self._record(started, "error", counts)
-            LOG.error(
-                "More than one final text from OpenAI", extra={"model": self.model_id, "stopReason": stop_reason, "texts": len(texts)}
-            )
-            raise StructuredReadError(f"the reply holds {len(texts)} final texts, not one", stop_reason)
+            raise _failures.several(self.provider, self.model_id, stop_reason, len(texts))
         text = texts[0] if texts else None
         if not isinstance(text, str) or not text:
             self._record(started, "error", counts)
@@ -311,13 +301,7 @@ class OpenAIInferenceClient:
             raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
         return text, stop_reason
 
-    def _withheld(self, started: float, counts: Counts, status: JsonValue, reason: str, detail: str) -> ProviderWithheldError:
-        """The failure of a reply the provider withheld, for the provider's own word `reason`. It is counted and logged here."""
-        self._record(started, "error", counts)
-        LOG.error("The provider withheld its answer", extra={"model": self.model_id, "status": status, "reason": reason})
-        return ProviderWithheldError(f"The provider withheld its answer: {detail}", reason)
-
-    def _failed(self, started: float, counts: Counts, error: JsonValue) -> ProviderWithheldError | RuntimeError:
+    def _failed(self, error: JsonValue) -> ProviderWithheldError | RuntimeError:
         """The failure of a reply whose status is `failed`, by the code it states.
 
         A code that says the provider blocked the request is an answer
@@ -325,16 +309,10 @@ class OpenAIInferenceClient:
         generation that broke: a plain failure with no status, which a caller
         may ask for again.
         """
-        code = error.get("code") if isinstance(error, dict) else None
-        explanation = error.get("message") if isinstance(error, dict) else None
-        why = f": {explanation}" if isinstance(explanation, str) and explanation else ""
+        code, explanation = (error.get("code"), error.get("message")) if isinstance(error, dict) else (None, None)
         if isinstance(code, str) and code in _BLOCKED:
-            return self._withheld(started, counts, "failed", code, f"{code}{why}")
-        self._record(started, "error", counts)
-        LOG.error("OpenAI reported that the generation failed", extra={"model": self.model_id, "code": code})
-        if not isinstance(code, str) or not code:
-            return RuntimeError("OpenAI reported that the generation failed, and stated no code")
-        return RuntimeError(f"OpenAI reported that the generation failed: {code}{why}")
+            return _failures.withheld(self.model_id, code, _failures.explained(explanation))
+        return _failures.failed(self.provider, self.model_id, code, explanation)
 
     async def _recorded(
         self, started: float, prompt: str, max_tokens: int, temperature: float, held_to: ResponseTextConfigParam | Omit
@@ -344,12 +322,17 @@ class OpenAIInferenceClient:
             return await self._request(prompt, max_tokens, temperature, held_to)
         except APIStatusError as refused:
             self._record(started, "error", (None, None))
-            raise ProviderStatusError(refusal_words(refused), refused.status_code) from refused
+            raise _failures.refused(self.provider, self.model_id, refused.status_code, refused.response.text) from refused
+        except StructuredReadError:
+            self._record(started, "error", (None, None))
+            raise
+        except Exception as unanswered:
+            # A connection that ended, and a provider that could not be reached.
+            self._record(started, "error", (None, None))
+            raise _failures.unanswered(self.provider, self.model_id, unanswered) from unanswered
         except BaseException:
-            # An answer that could not be read at all, a failure of the library's with no status (a
-            # connection that ended), which is passed on as it came, and a caller that cancelled. The
-            # library has no failure of its own for a cancelled call and catches no cancellation, so
-            # that reaches the caller as it is.
+            # A caller that cancelled. The library has no failure of its own for a cancelled call
+            # and catches no cancellation, so that reaches the caller as it is.
             self._record(started, "error", (None, None))
             raise
 
@@ -378,7 +361,7 @@ class OpenAIInferenceClient:
             try:
                 return _OBJECT.validate_python(json_value(response.parse(to=str))), response.request_id
             except ValueError as not_an_object:
-                raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
+                raise _failures.not_an_object(self.provider, self.model_id) from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:
         input_tokens, output_tokens = counts

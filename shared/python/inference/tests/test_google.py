@@ -858,8 +858,9 @@ def test_the_request_is_made_by_httpx_where_the_library_would_take_aiohttp(monke
             assert (await client.generate_text("p", 100, 0)).text == "ok"
             assert (await client.limits()).context_tokens == 1_048_576
             # And a connection that ends unanswered is HTTPX's failure, asked for once.
-            with pytest.raises(httpx.RemoteProtocolError):
+            with pytest.raises(RuntimeError) as ended:
                 await client.generate_text("p", 100, 0)
+            assert isinstance(ended.value.__cause__, httpx.RemoteProtocolError)
             assert len(played.generating) == 2
 
     run(scenario())

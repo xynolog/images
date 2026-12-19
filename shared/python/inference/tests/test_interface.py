@@ -156,7 +156,13 @@ def test_the_failures_the_failure_class_table_names_of_a_driver_are_the_ones_dec
     described = [case["failure"] for case in cases]
     named = {text(failure["name"], "a name") for failure in described if isinstance(failure, dict) and "name" in failure}
     of_the_worker = {"DeterministicJobError", "YieldCollapseError", "InferenceTimeoutError"}
-    assert named - of_the_worker == {"ProviderStatusError", "ProviderWithheldError", "StructuredReadError", "StructuredUnsupportedError"}
+    assert named - of_the_worker == {
+        "OverWindowError",
+        "ProviderStatusError",
+        "ProviderWithheldError",
+        "StructuredReadError",
+        "StructuredUnsupportedError",
+    }
     assert {name for name in interface.__all__ if name.endswith("Error")} == named - of_the_worker
 
     built = 0
