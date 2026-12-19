@@ -14,10 +14,10 @@
 //!   codec's row; a `-[:BELONGS_TO]->` to the resource it is on; a
 //!   `-[:REFERENCES]->` to the resource it links to; and a `-[:TAGGED_AS]->`
 //!   to an `(:EntityType {name})` for each entity tag;
-//! - a link's target the graph has not been given yet is a stub: a
-//!   `(:Resource)` of its id and `stub: true`, and nothing else. No read
-//!   answers it, lists it, counts it or follows it. Storing the resource
-//!   fills it in, and the mark goes.
+//! - a link's target the graph has not been given yet is a stub, and so is
+//!   a resource that was deleted: a `(:Resource)` of its id and `stub:
+//!   true`, and nothing else. No read answers it, lists it, counts it or
+//!   follows it. Storing the resource fills it in, and the mark goes.
 //!
 //! The live leg (`examples/neo4j_live.rs`) holds those names to the table,
 //! by what the database holds once the store has written to it.
@@ -570,34 +570,16 @@ impl GraphDatabase for Neo4jGraphDatabase {
     }
 
     async fn delete_resource(&self, resource_id: &ResourceId) -> Result<(), GraphError> {
-        // Whether another resource's annotation links here is decided before
-        // anything is deleted. Where one does, the node is left a stub, its
-        // id with that edge still on it, as when a link arrives before its
-        // target.
-        //
-        // The id is looked for again once the resource is gone, for the lock
-        // that takes: Neo4j keeps an id that a writing statement looked for
-        // by its unique constraint, and found no node of, from every other
-        // writer until this one commits. Another that stores the resource,
-        // or links to it, waits and then finds no node. Without the lock it
-        // finds the node, waits for that, and fails once it is gone.
+        // The node is left a stub, whether or not another resource's
+        // annotation links here: a link that another transaction has written
+        // and not committed is not seen, and would be deleted with the node.
         self.0
             .run(statement(
                 "MATCH (d:Resource {id: $id})
-                 WITH d, EXISTS {
-                   MATCH (other:Annotation)-[:REFERENCES]->(d)
-                   WHERE NOT EXISTS { (other)-[:BELONGS_TO]->(d) }
-                 } AS linked
+                 SET d = {id: $id, stub: true}
+                 WITH d
                  OPTIONAL MATCH (own:Annotation)-[:BELONGS_TO]->(d)
-                 DETACH DELETE own
-                 WITH DISTINCT d, linked
-                 FOREACH (_ IN CASE WHEN linked THEN [1] ELSE [] END |
-                   SET d = {id: $id, stub: true})
-                 FOREACH (_ IN CASE WHEN linked THEN [] ELSE [1] END |
-                   DETACH DELETE d)
-                 WITH count(*) AS deleted
-                 OPTIONAL MATCH (stub:Resource {id: $id})
-                 RETURN count(stub) AS stubs",
+                 DETACH DELETE own",
                 [("id", Value::from(resource_id.as_str()))],
             ))
             .await

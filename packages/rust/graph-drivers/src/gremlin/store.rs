@@ -12,10 +12,10 @@
 //!   the codec's row; an edge `BELONGS_TO` to the resource it is on; an
 //!   edge `REFERENCES` to the resource it links to; and an edge `TAGGED_AS`
 //!   to an `EntityType` vertex, by its `name`, for each entity tag;
-//! - a link's target the graph has not been given yet is a stub: a
-//!   `Resource` of its id and `stub: true`, and nothing else. No read
-//!   answers it, lists it, counts it or follows it. Storing the resource
-//!   fills it in, and the mark goes.
+//! - a link's target the graph has not been given yet is a stub, and so is
+//!   a resource that was deleted: a `Resource` of its id and `stub: true`,
+//!   and nothing else. No read answers it, lists it, counts it or follows
+//!   it. Storing the resource fills it in, and the mark goes.
 //!
 //! The codec's `id` is kept as `identifier` (`super::spelled`). Each vertex
 //! is found by its kind's key, never by the id the server gives it. The live
