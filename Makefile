@@ -78,7 +78,7 @@ test-qdrant-live:
 test-bolt-live:
 	@./scripts/test-bolt-live.sh
 
-## test-neo4j-live: The graph's Neo4j stores' live legs (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
+## test-neo4j-live: The live legs of the graph's Neo4j store and readers (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
 test-neo4j-live:
 	@./scripts/test-neo4j-live.sh
 

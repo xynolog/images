@@ -4,10 +4,10 @@ Its public names are the ones its design lists, and no others. Hand-written
 code states no type by force: it has no `cast`, names no `Any`, and silences
 no checker. A database's client is named only by the module that asks
 through it, is an extra and not a requirement, and is imported only when its
-store is. No type of a client's appears in the interface or the codec. Every
+reader is. No type of a client's appears in the interface or the codec. The
 store has the members of a graph database and no others, a reader has its
-reads and nothing that writes, and nothing a reader can say to its database
-writes there. No module reads a clock. And what this package's manifest says
+reads and nothing that writes, and nothing a reader's module says to its
+database writes there. No module reads a clock. And what this package's manifest says
 a second time, after the SDK's, says the same.
 """
 
@@ -22,9 +22,9 @@ from spec import PACKAGE, SDK
 from xynolog.types import Neo4jUri
 
 from xynolog_graph.interface import GraphDatabase, GraphReader
-from xynolog_graph.janusgraph import JanusGraphDatabase
+from xynolog_graph.janusgraph import JanusGraphReader
 from xynolog_graph.memory import MemoryGraphDatabase
-from xynolog_graph.neo4j import Neo4jGraphDatabase, Neo4jGraphReader
+from xynolog_graph.neo4j import Neo4jGraphReader
 
 SRC = PACKAGE / "src/xynolog_graph"
 SOURCES = sorted(path for top in ("src", "tests") for path in (PACKAGE / top).rglob("*.py"))
@@ -52,9 +52,9 @@ SURFACE = {
         "updated_annotation",
     ],
     "memory": ["MemoryGraphDatabase"],
-    "neo4j": ["Neo4jGraphDatabase", "Neo4jGraphReader"],
-    "janusgraph": ["JanusGraphDatabase"],
-    "factory": ["create_graph_database", "create_graph_reader"],
+    "neo4j": ["Neo4jGraphReader"],
+    "janusgraph": ["JanusGraphReader"],
+    "factory": ["create_graph_reader"],
 }
 
 # A Cypher clause that writes, and a Gremlin step that does.
@@ -118,48 +118,10 @@ def texts_in(node: ast.AST) -> list[str]:
     ]
 
 
-def reached_from(module: str, name: str) -> tuple[list[str], set[str]]:
-    """What the class `name` of a store's module can say and do: every text its code holds, and every attribute it asks for.
-
-    Its code is the class, and whatever of its module the class names, and
-    whatever those name in turn: the class it extends, a statement kept
-    under a name, a function it calls. So a statement a reader runs is read
-    wherever in the module it is written, and one only a store runs is not.
-    """
-    defined: dict[str, ast.stmt] = {}
-    for statement in ast.parse((SRC / f"{module}.py").read_text(encoding="utf-8")).body:
-        if isinstance(statement, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
-            defined[statement.name] = statement
-        elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
-            defined[statement.target.id] = statement
-        elif isinstance(statement, ast.Assign):
-            for target in statement.targets:
-                if isinstance(target, ast.Name):
-                    defined[target.id] = statement
-    texts: list[str] = []
-    attributes: set[str] = set()
-    reached: set[str] = set()
-    waiting = [name]
-    while waiting:
-        next_name = waiting.pop()
-        if next_name in reached:
-            continue
-        reached.add(next_name)
-        texts.extend(texts_in(defined[next_name]))
-        for held in ast.walk(defined[next_name]):
-            if isinstance(held, ast.Name) and held.id in defined:
-                waiting.append(held.id)
-            elif isinstance(held, ast.Attribute):
-                attributes.add(held.attr)
-    return texts, attributes
-
-
-def connecting_says(module: str, name: str) -> list[str]:
-    """Every text the `connect` of the class `name` of a store's module holds."""
-    classes = [held for held in ast.parse((SRC / f"{module}.py").read_text(encoding="utf-8")).body if isinstance(held, ast.ClassDef)]
-    (store,) = [held for held in classes if held.name == name]
-    (connect,) = [held for held in store.body if isinstance(held, ast.AsyncFunctionDef) and held.name == "connect"]
-    return texts_in(connect)
+def said_by(path: Path) -> tuple[list[str], set[str]]:
+    """What a module can say and do: every text its code holds, and every attribute it asks for."""
+    code = ast.parse(path.read_text(encoding="utf-8"))
+    return texts_in(code), {held.attr for held in ast.walk(code) if isinstance(held, ast.Attribute)}
 
 
 MANIFEST = toml(PACKAGE / "pyproject.toml")
@@ -192,10 +154,7 @@ def test_a_public_name_is_imported_from_its_module_and_not_from_the_packages_roo
 def test_a_store_has_the_members_of_a_graph_database_and_no_others() -> None:
     members = public(GraphDatabase)
     assert len(members) == 17
-    # Making a store dials nothing: each reaches its database when it is connected.
     assert public(MemoryGraphDatabase()) == members
-    assert public(Neo4jGraphDatabase(uri=Neo4jUri("bolt://127.0.0.1:1"), username="u", password="p", database="d")) == members
-    assert public(JanusGraphDatabase(host="127.0.0.1", port=1)) == members
 
 
 def test_a_reader_has_the_reads_of_a_graph_database_and_nothing_that_writes() -> None:
@@ -214,32 +173,32 @@ def test_a_reader_has_the_reads_of_a_graph_database_and_nothing_that_writes() ->
     assert members < public(GraphDatabase)
     in_memory: GraphReader = MemoryGraphDatabase()
     assert members < public(in_memory)
-    # Making a reader dials nothing.
+    # Making a reader dials nothing: each reaches its database when it is connected.
     assert public(Neo4jGraphReader(uri=Neo4jUri("bolt://127.0.0.1:1"), username="u", password="p", database="d")) == members
+    assert public(JanusGraphReader(host="127.0.0.1", port=1)) == members
 
 
 def test_no_statement_the_neo4j_reader_can_run_writes() -> None:
-    statements, asked_for = reached_from("neo4j", "Neo4jGraphReader")
+    statements, asked_for = said_by(SRC / "neo4j.py")
     # The walk read the reads: each of the six asks at least one statement that matches.
     assert sum("MATCH " in statement for statement in statements) >= 6
     assert "execute_query" in asked_for
     assert [statement for statement in statements if CYPHER_WRITES.search(statement)] == []
     # A reader asks one statement at a time, and opens no transaction that may write.
     assert not asked_for & {"execute_write", "session", "run"}
-    # The other half: read the same way, the store is seen to write, so a reader that came to would be seen too.
-    of_the_store, the_store_asks_for = reached_from("neo4j", "Neo4jGraphDatabase")
-    assert [statement for statement in of_the_store if CYPHER_WRITES.search(statement)]
-    assert "execute_write" in the_store_asks_for
+    # The other half: read the same way, the live leg is seen to write the graph it reads, so a reader that came to
+    # would be seen too.
+    of_the_live_leg, _ = said_by(PACKAGE / "tests/neo4j_live.py")
+    assert [statement for statement in of_the_live_leg if CYPHER_WRITES.search(statement)]
 
 
-def test_connecting_a_gremlin_store_asks_a_traversal_that_reads_and_none_that_writes() -> None:
-    # The reader of a JanusGraph is the store, handed over as a reader: what a reader does unasked is connect, so
-    # the store's `connect` is held to make nothing.
-    said = connecting_says("janusgraph", "JanusGraphDatabase")
-    assert [text for text in said if text.startswith("g.V()")]
-    assert [text for text in said if GREMLIN_WRITES.search(text)] == []
-    # The same search finds the steps the Gremlin store writes by.
-    assert GREMLIN_WRITES.search((SRC / "janusgraph.py").read_text(encoding="utf-8"))
+def test_no_traversal_the_janusgraph_reader_can_ask_writes() -> None:
+    scripts, _ = said_by(SRC / "janusgraph.py")
+    assert sum(script.startswith("g.V()") for script in scripts) >= 4
+    assert [script for script in scripts if GREMLIN_WRITES.search(script)] == []
+    # The other half: the same search finds each step that writes.
+    for writes in ("g.addV('Resource')", "g.V().addE('REFERENCES')", "g.V().property('name', named)", "g.V().drop()"):
+        assert GREMLIN_WRITES.search(writes), writes
 
 
 def test_no_hand_written_line_forces_a_type_or_silences_a_checker() -> None:
@@ -255,10 +214,10 @@ def test_no_hand_written_line_forces_a_type_or_silences_a_checker() -> None:
 
 def test_a_client_is_named_only_by_the_module_that_asks_through_it() -> None:
     # What stands between a caller and a database's client is the interface: nothing else here knows which
-    # client a store uses.
+    # client a reader uses.
     assert importing("neo4j") == ["neo4j.py"]
     # The Gremlin client states no types, so it is looked up by name and never imported by one. One module
-    # names it, and the store that asks through it asks that module.
+    # names it, and the reader that asks through it asks that module.
     assert importing("gremlin_python") == []
     assert naming("gremlin_python") == ["_gremlin.py"]
     assert importing(r"xynolog_graph\._gremlin") == ["janusgraph.py"]
@@ -268,7 +227,7 @@ def test_a_client_is_named_only_by_the_module_that_asks_through_it() -> None:
         assert not imported_by & {"interface.py", "codec.py", "_query.py"}, store
 
 
-def test_the_factory_imports_a_store_where_its_database_is_asked_for_and_not_before() -> None:
+def test_the_factory_imports_a_reader_where_its_database_is_asked_for_and_not_before() -> None:
     source = (SRC / "factory.py").read_text(encoding="utf-8")
     at_the_top = [line for line in source.splitlines() if re.match(r"(import|from)\s", line)]
     assert not any(re.search(r"xynolog_graph\.(neo4j|janusgraph|memory)\b", line) for line in at_the_top)
@@ -339,16 +298,16 @@ def test_what_every_install_has_is_what_the_package_imports_without_a_databases_
         if name_of(requirement) in bounded:
             assert requirement == name_of(requirement), f"{requirement}: the SDK states the versions of {name_of(requirement)}"
 
-    # An extra is named for a store, and brings the client that store asks through.
+    # An extra is named for a database, and brings the client its reader asks through.
     extras = table(project["optional-dependencies"], "extras")
     brought = {"neo4j": "neo4j", "janusgraph": "gremlinpython"}
     assert {extra: [name_of(requirement) for requirement in listed(requirements, extra)] for extra, requirements in extras.items()} == {
         extra: [distribution] for extra, distribution in brought.items()
     }
     for extra, distribution in brought.items():
-        assert (SRC / f"{extra}.py").is_file(), f"the extra {extra} is named for no store"
+        assert (SRC / f"{extra}.py").is_file(), f"the extra {extra} is named for no reader"
         assert distribution not in {name_of(requirement) for requirement in required}
 
-    # The checkers and the tests read every store: the environment they run in has every extra.
+    # The checkers and the tests read every reader: the environment they run in has every extra.
     dev = listed(table(MANIFEST["dependency-groups"], "dependency-groups")["dev"], "dev")
     assert f"xynolog-graph[{','.join(sorted(extras))}]" in dev

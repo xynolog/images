@@ -1,13 +1,13 @@
-"""What the tests of the Gremlin store use: a client that keeps no graph, and what the store is given to write.
+"""What the tests of the Gremlin reader use: a client that keeps no graph, and what it is given to answer with.
 
 The client stands where the library's own `Client` does. It records each
 script it is asked, with what the script binds, and answers what a test says
 that script is answered. It filters nothing and follows no edge, so what a
-test reads is what a store asked, and what the store made of an answer. No
-case here says anything of a server: the store has never run against one.
+test reads is what the reader asked, and what it made of an answer. No case
+here says anything of a server: the reader has never run against one.
 
 The library's client cannot be asked on a thread whose loop is running, and
-this one refuses to be. A store that asked on its loop would pass on a
+this one refuses to be. A reader that asked on its loop would pass on a
 client that did not mind, and fail on a server.
 """
 
@@ -21,7 +21,6 @@ from typing import Final, final
 
 import pytest
 from given import annotation, link, resource
-from pydantic import JsonValue
 from xynolog.identifiers import AnnotationId, ResourceId
 
 type Answers = Callable[[str, Mapping[str, object]], list[object]]
@@ -29,19 +28,16 @@ type Answers = Callable[[str, Mapping[str, object]], list[object]]
 
 ON = ResourceId("res-1")
 TO = ResourceId("res-2")
-STORAGE_URI = "file:///kb/res-1.md"
-QUOTE: dict[str, JsonValue] = {"type": "TextQuoteSelector", "exact": "Black Hawk", "prefix": "", "suffix": ""}
 
 # A reference on a whole resource: its target has a source and no selector.
 SOURCE_ONLY = annotation(AnnotationId("ann-source-only"), ON, "linking", target={"source": ON}, body=[link(TO)])
-HIGHLIGHT = annotation(AnnotationId("ann-highlight"), ON, "highlighting", target={"source": ON, "selector": QUOTE})
 
 # The storage location is the representation's, and not the resource's.
 RESOURCE = resource(
     ON,
     name="Cedar County, Iowa",
     entityTypes=["Place"],
-    representations=[{"mediaType": "text/markdown", "checksum": "sha256:abc", "rel": "original", "storageUri": STORAGE_URI}],
+    representations=[{"mediaType": "text/markdown", "checksum": "sha256:abc", "rel": "original", "storageUri": "file:///kb/res-1.md"}],
     dateCreated="2026-08-22T10:00:00.000Z",
 )
 RESOURCE_WITHOUT_STORAGE = resource(
@@ -118,26 +114,12 @@ class FakeGremlin:
         """What that script bound, each time it was asked."""
         return [bindings for asked, bindings in self.asked if asked == script]
 
-    def added(self, label: str) -> list[dict[str, object]]:
-        """The properties of each vertex of that label a store has asked to add."""
-        return [set_by(bindings) for asked, bindings in self.asked if asked.startswith(f"g.addV('{label}')")]
-
 
 def replacing_the_client(monkeypatch: pytest.MonkeyPatch) -> FakeGremlin:
-    """A client that keeps no graph, where a store finds the library's own."""
+    """A client that keeps no graph, where a reader finds the library's own."""
     fake = FakeGremlin()
     monkeypatch.setattr(importlib.import_module("gremlin_python.driver.client"), "Client", fake.client)
     return fake
-
-
-def set_by(bindings: Mapping[str, object]) -> dict[str, object]:
-    """The properties a script sets, by their names: what it binds for each, without the `p_` a property's value is bound under."""
-    return {name.removeprefix("p_"): value for name, value in bindings.items() if name.startswith("p_")}
-
-
-def setting(properties: Mapping[str, object]) -> str:
-    """The steps that set each of those properties, and no other."""
-    return "".join(f".property('{name}', p_{name})" for name in properties)
 
 
 def vertex(properties: Mapping[str, object]) -> dict[str, list[object]]:
@@ -152,8 +134,8 @@ def alone(program: str) -> str:
     return ran.stdout
 
 
-def without_the_library(store: str) -> str:
-    """A program that imports a store's module where the client's library is not installed, and prints how that failed."""
+def without_the_library(database: str) -> str:
+    """A program that imports a database's module where the client's library is not installed, and prints how that failed."""
     return f"""
 import sys
 
@@ -161,7 +143,7 @@ sys.modules["gremlin_python"] = None  # as an interpreter has it where the libra
 from xynolog_graph.memory import MemoryGraphDatabase
 
 try:
-    import xynolog_graph.{store}
+    import xynolog_graph.{database}
 except ModuleNotFoundError as missing:
     print(type(missing).__name__, "|", missing.name, "|", type(missing.__cause__).__name__, "|", missing)
 print(MemoryGraphDatabase().is_connected())

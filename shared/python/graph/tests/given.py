@@ -1,6 +1,4 @@
-"""What the tests give a store: a resource and an annotation as the Weaver hands each over, each under an id of its own."""
-
-import itertools
+"""What the tests give a graph: a resource and an annotation as the Weaver hands each over."""
 
 from pydantic import JsonValue
 from xynolog.identifiers import AnnotationId, ResourceId
@@ -8,18 +6,6 @@ from xynolog.types import Annotation, ResourceDescriptor
 
 ADA: dict[str, JsonValue] = {"@type": "Person", "@id": "did:web:example.org:users:ada"}
 AUTHORED = "2020-03-04T05:06:07.000Z"
-
-_NEXT = itertools.count(1)
-
-
-def rid(name: str) -> ResourceId:
-    """A resource id no other case of this run has."""
-    return ResourceId(f"{name}-{next(_NEXT)}")
-
-
-def aid(name: str) -> AnnotationId:
-    """An annotation id no other case of this run has."""
-    return AnnotationId(f"{name}-{next(_NEXT)}")
 
 
 def resource(resource_id: ResourceId, **fields: JsonValue) -> ResourceDescriptor:
@@ -56,9 +42,3 @@ def tag(value: str) -> JsonValue:
 
 def link(to: ResourceId) -> JsonValue:
     return {"type": "SpecificResource", "source": to, "purpose": "linking"}
-
-
-def reference(on: ResourceId, to: ResourceId | None, *tags: str, **fields: JsonValue) -> Annotation:
-    """A reference on a resource: its entity tags, and its link when it is bound."""
-    body: list[JsonValue] = [*(tag(value) for value in tags), *(() if to is None else (link(to),))]
-    return annotation(aid("reference"), on, "linking", **({"body": body} if body else {}), **fields)

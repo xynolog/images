@@ -11,8 +11,7 @@
 //! account for, and what is kept across a restart.
 //!
 //! What the Weaver logs goes to the process's standard output, which no test
-//! reads. Where a Python test held a line of the log, the port holds what
-//! was done.
+//! reads, so a case holds what was done and not what was logged.
 
 mod rig;
 
