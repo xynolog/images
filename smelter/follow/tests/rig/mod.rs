@@ -1245,7 +1245,7 @@ impl Kit for RigKit {
 }
 
 /// A directory of the test's own, for its cursors.
-fn directory() -> PathBuf {
+pub fn directory() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = std::env::temp_dir().join(format!(
         "xynolog-smelter-follow-{}-{}",

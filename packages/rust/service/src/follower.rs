@@ -41,7 +41,7 @@ use std::fmt;
 use std::fs;
 use std::future::Future;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -194,6 +194,11 @@ pub struct Cursors {
 impl Cursors {
     pub fn new(path: PathBuf) -> Cursors {
         Cursors { path }
+    }
+
+    /// The file they are kept in.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Each log's cursor, as the file holds it. None where there is no

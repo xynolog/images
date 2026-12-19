@@ -22,7 +22,6 @@
 #![forbid(unsafe_code)]
 
 use serde_json::json;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -225,6 +224,7 @@ async fn serve(started: Started) -> Result<(), String> {
     log_confirmed(&document.kb.domain, agent.did().as_ref());
 
     let stamp = stamp_of(&document.embedding, &document.chunking);
+    let cursors = Cursors::new(PathBuf::from(&document.cursors_path.0));
     let provider = started.provider.clone();
     let dimensions: Dimensions = Arc::new(move || {
         let provider = provider.clone();
@@ -239,7 +239,9 @@ async fn serve(started: Started) -> Result<(), String> {
         let index = index.map_err(|e| e.to_string())?;
         // Not given up when told to stop: an index made anew states its stamp before the cursors are forgotten, and
         // the next start would find the stamp it expects on an index that holds nothing of what the cursors say.
-        let made_anew = hold_to(&index, &stamp).await.map_err(|e| e.to_string())?;
+        let made_anew = hold_to(&index, &stamp, &cursors)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok::<_, String>(Some((index, made_anew)))
     })
     .await
@@ -250,21 +252,6 @@ async fn serve(started: Started) -> Result<(), String> {
     };
     let index = Arc::new(index);
     xynolog_logging::info("Vector index ready", json!({ "type": started.index_kind }));
-
-    let cursors = Cursors::new(PathBuf::from(&document.cursors_path.0));
-    if made_anew {
-        // An index made anew holds nothing the cursors say was taken: every resource is started by a reconcile.
-        cursors.keep(&BTreeMap::new()).map_err(|e| {
-            format!(
-                "cannot forget the cursors at {}: {e}",
-                document.cursors_path.0
-            )
-        })?;
-        xynolog_logging::info(
-            "The index was made anew: the cursors are forgotten, and every resource is started by a reconcile",
-            json!({}),
-        );
-    }
 
     let archivist = Archivist::new(
         DOCUMENT.service,

@@ -1,13 +1,18 @@
 //! The stamp an index is held to when a Smelter starts: what it states, and
-//! what becomes of an index that states another or none.
+//! what becomes of an index that states another or none, and of the cursors
+//! kept beside it.
 //!
 //! What it logs as it does so is not read here: the logging writes to
 //! stdout, and no test of the workspace captures it.
 
+mod rig;
+
 use std::collections::BTreeMap;
 
+use rig::directory;
 use serde_json::{Value, json};
 use xynolog::types::{EmbeddingConfig, ResourceId, SmelterChunking, SmelterHealthIndexStamp};
+use xynolog_service::follower::Cursors;
 use xynolog_smelter_follow::index_stamp::{hold_to, stamp_of, written};
 use xynolog_vectors::store::{EmbeddingChunk, VectorStore};
 use xynolog_vectors_drivers::memory::MemoryVectorStore;
@@ -69,6 +74,18 @@ async fn with_a_point(stamp: Option<&SmelterHealthIndexStamp>) -> MemoryVectorSt
     index
 }
 
+/// What a Smelter had taken, as its cursors say.
+fn taken() -> BTreeMap<String, u64> {
+    BTreeMap::from([("res-1".to_owned(), 2)])
+}
+
+/// The cursors of a Smelter that had taken `taken`.
+fn cursors() -> Cursors {
+    let cursors = Cursors::new(directory().join("cursors.json"));
+    cursors.keep(&taken()).expect("the cursors are written");
+    cursors
+}
+
 async fn stated(index: &MemoryVectorStore) -> Option<BTreeMap<String, Value>> {
     index.index_stamp().await.expect("read")
 }
@@ -99,23 +116,27 @@ fn a_stamp_states_the_provider_s_type_its_model_and_the_two_numbers_a_text_is_cu
 #[tokio::test]
 async fn an_index_that_states_the_smelter_s_stamp_is_left_as_it_is() {
     let index = with_a_point(Some(&the_stamp())).await;
+    let cursors = cursors();
 
-    assert!(!hold_to(&index, &the_stamp()).await.expect("held"));
+    assert!(!hold_to(&index, &the_stamp(), &cursors).await.expect("held"));
 
     assert_eq!(index.count().await.expect("counted"), 1);
     assert_eq!(stated(&index).await, Some(written(&the_stamp())));
+    assert_eq!(cursors.held(), taken());
 }
 
 async fn an_index_that_states_another_stamp_or_none_is_made_again_empty(
     stamp: Option<&SmelterHealthIndexStamp>,
 ) {
     let index = with_a_point(stamp).await;
+    let cursors = cursors();
 
-    assert!(hold_to(&index, &the_stamp()).await.expect("held"));
+    assert!(hold_to(&index, &the_stamp(), &cursors).await.expect("held"));
 
     // Every point it held was of another model, another cut, or of nobody knows what.
     assert_eq!(index.count().await.expect("counted"), 0);
     assert_eq!(stated(&index).await, Some(written(&the_stamp())));
+    assert_eq!(cursors.held(), BTreeMap::new());
 }
 
 #[tokio::test]
@@ -137,7 +158,11 @@ async fn an_index_that_states_no_stamp_is_made_again_empty() {
 async fn an_index_that_holds_nothing_and_states_nothing_is_stamped() {
     let index = MemoryVectorStore::new();
 
-    assert!(hold_to(&index, &the_stamp()).await.expect("held"));
+    assert!(
+        hold_to(&index, &the_stamp(), &cursors())
+            .await
+            .expect("held")
+    );
 
     assert_eq!(stated(&index).await, Some(written(&the_stamp())));
 }
