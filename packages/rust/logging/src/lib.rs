@@ -120,5 +120,8 @@ pub fn chain(error: &dyn std::error::Error) -> String {
     text
 }
 
+#[cfg(feature = "testing")]
+pub mod testing;
+
 #[cfg(test)]
 mod tests;
