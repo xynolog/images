@@ -2,10 +2,11 @@ version: 2
 
 # One pull request per language, twice a month at most: every language's
 # updates are one group across its directories, proposed on the 1st and the
-# 15th, with no more than one PR open. Rust's crates and toolchain are one
-# group across their two ecosystems. A release waits a week before it is
-# proposed, and a major release a month where the ecosystem reads semver (not
-# GitHub Actions or Docker).
+# 15th, with no more than one PR open. The model catalogue's npm package has
+# a PR of its own. Rust's crates and toolchain are one group across their two
+# ecosystems. A release waits a week before it is proposed, and a major
+# release a month where the ecosystem reads semver (not GitHub Actions or
+# Docker).
 
 # Security updates are grouped the same way, in a group of each entry's own,
 # and Dependabot raises them when an advisory is published, not on the
@@ -63,6 +64,21 @@ updates:
       # build (openapi-typescript) needs, and the products move with the SDK.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: deps
+
+  # The database the model catalogue is made from, apart from the packages
+  # above: its bump does not pass CI until the catalogue is made again from it
+  # (packages/rust/inference/README.md), and would hold the others' back.
+  - package-ecosystem: npm
+    labels: ["dependencies"]
+    directory: /packages/rust/inference/catalogue
+    schedule:
+      interval: cron
+      cronjob: "0 6 1,15 * *"
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: deps
 
