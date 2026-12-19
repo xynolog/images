@@ -32,6 +32,16 @@ no Bolt client (`scripts/check-dependency-boundaries.sh`).
 A binary that links the Neo4j store installs a rustls crypto provider before
 it makes one: reqwest and Bolt's TLS take the process's provider.
 
+## A deleted resource
+
+In a Neo4j and in a JanusGraph, deleting a resource takes the annotations on
+it and leaves it a stub: its id and the mark, which no read answers, and
+which storing the resource fills in. It is left whether or not anything
+links to it, because that cannot be decided as it is deleted: a link another
+writer has written and not committed is not seen, and would be lost with the
+node. So what links to a resource is followed to it again once it is stored,
+whenever the link was written.
+
 ## Neo4j
 
 The address's scheme picks the connection: `bolt://` and `bolt+s://` are
@@ -67,10 +77,6 @@ wait that grows (`race.rs`). When they are spent, the error is what Neo4j
 said. Nothing else is sent again: no other failure, even one Neo4j says to
 try again, and no request whose answer never came, which may have been
 written.
-
-Deleting a resource keeps its id from every other writer until the delete
-commits. So one that stores the resource again as it is deleted, or links to
-it, waits, and then makes the node it needs.
 
 ## JanusGraph
 
@@ -135,7 +141,8 @@ memory store answers them.
   types and stub, each node its codec's row; a listing by instant; that an
   update the codec refuses leaves no transaction open; that two resources
   that link to each other and are deleted at once are both deleted; and that
-  a resource deleted as it is stored and linked to fails neither writer.
+  a resource deleted as it is stored and linked to fails neither writer, and
+  keeps the link.
 - The Gremlin modules' unit tests hold the literal writer, the statements,
   the answers as JanusGraph's typed GraphSON 3.0 gives them, the indexes,
   which are derived from the table with each lookup decided by name, and
@@ -148,7 +155,7 @@ memory store answers them.
   refused, naming them; the indexes the store makes, made once, and taken in
   by the server once the store is connected; that what the store writes is
   the table's labels, edge labels and stub, each vertex its codec's row;
-  that writers at once leave one vertex of each key; that
-  each index serves its lookup, by `profile()`; a property test that any
-  text is written into a statement and read back as itself; and that no
-  transaction is left open.
+  that writers at once leave one vertex of each key; that a resource rebuilt
+  as it is linked to keeps the link; that each index serves its lookup, by
+  `profile()`; a property test that any text is written into a statement and
+  read back as itself; and that no transaction is left open.

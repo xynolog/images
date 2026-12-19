@@ -212,15 +212,16 @@ pub(crate) fn resource_changed(resource_id: &ResourceId, change: &ResourceChange
     ))
 }
 
-/// A resource gone, with the annotations on it and their edges. Where an
-/// annotation on another resource links to it, its vertex is left a stub:
-/// its id and the mark, with that edge still on it.
+/// A resource gone, with the annotations on it and their edges. Its vertex
+/// is left a stub, its id and the mark, whether or not an annotation on
+/// another resource links to it: a link that another transaction has
+/// written and not committed is not seen, and its edge would go to a vertex
+/// that is gone.
 pub(crate) fn resource_deleted(resource_id: &ResourceId) -> Statement {
     let resource = resource_vertex(resource_id);
     traversal(format!(
         "{resource}.in('BELONGS_TO').hasLabel('Annotation').drop().iterate();\
-         {resource}.where(__.in('REFERENCES')).sideEffect(__.properties().drop()){}.iterate();\
-         {resource}.not(__.in('REFERENCES')).drop().iterate()",
+         {resource}.sideEffect(__.properties().drop()){}.iterate()",
         setting([
             ("id", string(resource_id.as_str())),
             ("stub", boolean(true).to_owned()),
@@ -394,12 +395,11 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_resource_takes_its_annotations_and_is_left_a_stub_where_another_links_to_it() {
+    fn a_deleted_resource_takes_its_annotations_and_is_left_a_stub() {
         assert_eq!(
             resource_deleted(&resource_id("r1")).script(),
             "g.V().has('Resource','identifier','r1').in('BELONGS_TO').hasLabel('Annotation').drop().iterate();\
-             g.V().has('Resource','identifier','r1').where(__.in('REFERENCES')).sideEffect(__.properties().drop()).property(single,'identifier','r1').property(single,'stub',true).iterate();\
-             g.V().has('Resource','identifier','r1').not(__.in('REFERENCES')).drop().iterate()"
+             g.V().has('Resource','identifier','r1').sideEffect(__.properties().drop()).property(single,'identifier','r1').property(single,'stub',true).iterate()"
         );
     }
 
