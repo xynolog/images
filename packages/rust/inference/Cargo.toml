@@ -13,6 +13,7 @@ opentelemetry = { workspace = true, features = ["metrics"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 xynolog.workspace = true
+xynolog-logging.workspace = true
 
 [dev-dependencies]
 # The counts read back, from a reader in memory.
@@ -20,3 +21,5 @@ opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
 # The budget of a limits report and the waits of a discovery, on a paused clock.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 xynolog = { workspace = true, features = ["testing"] }
+# The lines a test logs, read back.
+xynolog-logging = { workspace = true, features = ["testing"] }

@@ -24,6 +24,7 @@ and no different.
 
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Final, LiteralString, final, override
+from urllib.parse import urlsplit
 
 from pydantic import TypeAdapter
 from xynolog.identifiers import ResourceId
@@ -103,9 +104,21 @@ class Neo4jGraphReader(GraphReader):
 
     def __init__(self, *, uri: Neo4jUri, username: str, password: str, database: str) -> None:
         # Neo4j's client speaks Bolt. An address at the server's Query API is refused when the service starts, and not
-        # at its first read.
+        # at its first read. So is one the client itself refuses, which it does by repeating all that was written: a
+        # password may be there. A refusal names the member, `graph.uri`, and never any part of what it holds.
         if uri.startswith(("http://", "https://")):
-            raise ValueError(f"neo4j uri {uri} is the Query API's, over HTTP: this reader speaks Bolt only, at bolt:// or bolt+s://")
+            raise ValueError("graph.uri is the Query API's, over HTTP: this reader speaks Bolt only, at bolt:// or bolt+s://")
+        try:
+            address = urlsplit(uri)
+            _ = address.port  # reading it is what refuses one that is no number, by repeating it
+        except ValueError:
+            raise ValueError("graph.uri is no address of a server") from None
+        if address.username or address.password:
+            raise ValueError(
+                "graph.uri holds a user or a password, where the configuration names the user and the environment holds the password"
+            )
+        if address.query:
+            raise ValueError("graph.uri has a query, where a Neo4j is named by its scheme, its host and its port alone")
         self._uri: Final = uri
         self._username: Final = username
         self._password: Final = password
