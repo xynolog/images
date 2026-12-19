@@ -65,6 +65,7 @@ xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 xynolog-weaver-follow = { path = "../../weaver/follow" }
+xynolog-worker-typst = { path = "../../worker/typst" }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"
