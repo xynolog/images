@@ -6,7 +6,7 @@
 //! here: no test of this program installs a crypto provider, but for the one
 //! that runs alone.
 
-#![cfg(feature = "anthropic")]
+#![cfg(any(feature = "ollama", feature = "anthropic"))]
 
 use std::error::Error;
 use std::path::Path;
@@ -14,6 +14,14 @@ use std::path::Path;
 use xynolog::protocol_data::inference_provider_keys;
 use xynolog::types::{Engine, InferenceProvider};
 use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
+
+/// Every provider this build makes a client of.
+const MADE: &[InferenceProvider] = &[
+    #[cfg(feature = "anthropic")]
+    InferenceProvider::Anthropic,
+    #[cfg(feature = "ollama")]
+    InferenceProvider::Ollama,
+];
 
 /// Holds that an engine of `provider` is refused as one no client can be
 /// made for, by what Protocol calls the provider, and answers the cause.
@@ -47,7 +55,9 @@ fn refused(provider: InferenceProvider) -> String {
 
 #[test]
 fn a_process_that_installed_no_crypto_provider_is_refused_a_client() {
-    refused(InferenceProvider::Anthropic);
+    for &provider in MADE {
+        refused(provider);
+    }
 }
 
 /// On Linux, whose certificates are files: the ones this variable names,
@@ -59,8 +69,10 @@ fn a_machine_with_no_certificates_to_trust_is_refused_a_client() {
     const NONE: &str = "/dev/null";
     if std::env::var(CERTIFICATES).is_ok_and(|file| file == NONE) {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let cause = refused(InferenceProvider::Anthropic);
-        assert!(cause.contains("certificates"), "{cause}");
+        for &provider in MADE {
+            let cause = refused(provider);
+            assert!(cause.contains("certificates"), "{provider:?}: {cause}");
+        }
         return;
     }
     let ran = std::process::Command::new(std::env::current_exe().expect("this program"))

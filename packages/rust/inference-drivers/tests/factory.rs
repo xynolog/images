@@ -64,9 +64,7 @@ fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryErro
     match provider {
         InferenceProvider::Anthropic if cfg!(feature = "anthropic") => Ok(provider),
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(provider)),
-        InferenceProvider::Ollama if cfg!(feature = "ollama") => {
-            Err(FactoryError::NotMade(provider))
-        }
+        InferenceProvider::Ollama if cfg!(feature = "ollama") => Ok(provider),
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(provider)),
         // Each comes through Protocol first, and is made once its driver is built.
         InferenceProvider::Google | InferenceProvider::Openai | InferenceProvider::Together => {
