@@ -67,7 +67,7 @@ for service in "$@"; do
       # text: an export replaces its scope's index, so two builders in one
       # scope would each drop the other's layers.
       if [[ "${GITHUB_ACTIONS:-}" == true && "$RT" == docker ]]; then
-        scope="rust-builder-$(awk '/^FROM /{ inside = / AS builder$/ } inside' "$service/Dockerfile" | sha256sum | cut -c1-12)"
+        scope="$(scripts/rust-builder.sh "$service")"
         read -r -a cache <<< "$(scripts/gha-cache.sh "$scope")"
         args+=("${cache[@]}")
       fi

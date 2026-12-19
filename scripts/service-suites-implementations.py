@@ -6,7 +6,7 @@
 Each command is its service's image's command (image_command.py) without the
 `--config <path>` it ends with: the harness adds its own, naming a document it
 writes (Protocol's conformance/ocaml/harness/services.ml). One file serves
-every suite test-service-suites.sh runs: the gateway's, the dispatcher's and
+every suite run-service-suites.sh runs: the gateway's, the dispatcher's and
 the Archivist's suites each start their service and the gateway, the
 Smelter's starts the gateway, the Archivist and one Smelter, the Weaver's
 starts the gateway, the Archivist and one Weaver, and the Worker's starts the
