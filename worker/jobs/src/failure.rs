@@ -1,11 +1,21 @@
-//! How a call about a piece of a text fails: what failed, and nothing of
-//! how a job that ends of it is reported. The descent into a piece
-//! (`chunk_plan`) decides by what failed alone.
+//! How a job's work fails, and what is reported of it. A call about a piece
+//! of a text fails with a [`CallError`], which says what failed and nothing
+//! of how a job that ends of it is reported: the descent into a piece
+//! (`chunk_plan`) decides by what failed alone. What ends the job is a
+//! [`WorkError`], which says the class and the words `job:fail` carries.
+//!
+//! A failure is classed here, where it is still typed. By the time the
+//! gateway has it, it is text.
 
 use std::fmt;
 
 use serde_json::Value;
+use tokio::task::JoinError;
+use xynolog::errors::XynologError;
+use xynolog::retry::{JOB, RetryFacts};
+use xynolog::types::FailureClass;
 use xynolog_inference::error::InferenceError;
+use xynolog_logging::chain;
 
 use crate::inference_call::InferenceTimeoutError;
 
@@ -137,5 +147,113 @@ impl From<InferenceTimeoutError> for CallError {
 impl From<InferenceError> for CallError {
     fn from(failure: InferenceError) -> CallError {
         CallError::Inference(failure)
+    }
+}
+
+/// What ended a job's work.
+#[derive(Debug)]
+pub enum WorkError {
+    /// What the worker, or the client it asked, says of a call to a model.
+    Call(CallError),
+    /// What the SDK says of the gateway: a request it refused, or one nothing
+    /// answered.
+    Gateway(XynologError),
+    /// The job's own task ended before the work did: torn down by the worker
+    /// that started it, or panicked.
+    Task(JoinError),
+}
+
+impl WorkError {
+    /// The failure itself, which a `WorkError` is read as: it adds no words
+    /// and no link to the chain of causes.
+    fn failure(&self) -> &(dyn std::error::Error + 'static) {
+        match self {
+            WorkError::Call(failure) => failure,
+            WorkError::Gateway(failure) => failure,
+            WorkError::Task(failure) => failure,
+        }
+    }
+
+    /// The class the failure is reported in on `job:fail`, or `None` where it
+    /// is not classified. Protocol's `specs/src/worker/failure-class-cases.json`
+    /// holds the rule.
+    ///
+    /// A deterministic failure is not retried, and neither is an answer the
+    /// provider withheld: the second attempt of the same request ends as the
+    /// first did. Only a failure known to be one of the two is called so.
+    /// Calling a transient failure either one halves reliability, where the
+    /// reverse costs one wasted attempt, so whatever is not recognized is left
+    /// unclassified, and is retried.
+    pub fn class(&self) -> Option<FailureClass> {
+        match self {
+            WorkError::Call(CallError::Deterministic(_) | CallError::YieldCollapse(_)) => {
+                Some(FailureClass::Deterministic)
+            }
+            WorkError::Call(CallError::TimedOut(_)) => Some(FailureClass::Transient),
+            WorkError::Call(CallError::Inference(failure)) => class_of_a_client_s(failure),
+            WorkError::Gateway(failure) => failure.status().and_then(class_of_a_status),
+            // Torn down, nothing of the work was judged. A panic is no failure this rule knows.
+            WorkError::Task(ended) => ended.is_cancelled().then_some(FailureClass::Transient),
+        }
+    }
+
+    /// The failure as text, for whoever reads of it: its own words, and those
+    /// of each failure beneath it. What a provider's connection said of its
+    /// end is in the source alone, and is lost where only the failure itself
+    /// is written.
+    pub fn words(&self) -> String {
+        chain(self)
+    }
+}
+
+/// The class of what a client says of a call to its model.
+fn class_of_a_client_s(failure: &InferenceError) -> Option<FailureClass> {
+    match failure {
+        // Refused with no request made: no attempt changes what is known of the model, or how large its window is.
+        InferenceError::StructuredUnsupported(_) | InferenceError::OverWindow(_) => {
+            Some(FailureClass::Deterministic)
+        }
+        // Only `max_tokens` says the reply was cut off, and the same text is cut off the same way again. Any other
+        // unreadable reply is not called transient: a resumed unit cuts the piece again at another size, so the next
+        // attempt reads other input, which is neither a passing fault nor the same request.
+        InferenceError::StructuredRead(unread) => {
+            (unread.stop_reason == "max_tokens").then_some(FailureClass::Deterministic)
+        }
+        InferenceError::ProviderWithheld(_) => Some(FailureClass::Withheld),
+        InferenceError::ProviderStatus(refused) => class_of_a_status(refused.status),
+        InferenceError::ProviderUnanswered(_)
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::LimitsUnstated(_) => None,
+    }
+}
+
+/// The class of a request answered with `status`. Which statuses are worth
+/// another attempt is the SDK's job rule's to say. Any other of 400 or more is
+/// a request that was refused, and is refused again unchanged.
+fn class_of_a_status(status: u16) -> Option<FailureClass> {
+    let answered = RetryFacts {
+        status: Some(status),
+        method: None,
+        keyed: false,
+        code: None,
+    };
+    if JOB.retryable(&answered) {
+        Some(FailureClass::Transient)
+    } else if status >= 400 {
+        Some(FailureClass::Deterministic)
+    } else {
+        None
+    }
+}
+
+impl fmt::Display for WorkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.failure(), f)
+    }
+}
+
+impl std::error::Error for WorkError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.failure().source()
     }
 }
