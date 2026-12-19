@@ -32,10 +32,11 @@ use xynolog_inference::error::{
     ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
 };
 use xynolog_inference::once::Once;
+use xynolog_inference::said::unreadable;
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 
-use crate::requests::{self, Again, Failed, GaveUp, StatedWait, Timeouts, answered};
+use crate::requests::{self, Again, Connections, Failed, GaveUp, StatedWait, Timeouts, answered};
 use reply::{Ended, Reply};
 
 /// The version of the API every request names.
@@ -95,7 +96,7 @@ impl AnthropicInferenceClient {
         base_url: &str,
         api_key: &str,
     ) -> Result<AnthropicInferenceClient, Box<dyn Error + Send + Sync>> {
-        let client = requests::client(TIMEOUTS)?;
+        let client = requests::client(TIMEOUTS, Connections::Kept)?;
         Ok(AnthropicInferenceClient {
             api: Arc::new(Api {
                 client,
@@ -199,7 +200,7 @@ impl InferenceClient for AnthropicInferenceClient {
         said::asked_structured(model, prompt, max_tokens, temperature).write();
         self.generated(&request, |reply, text| {
             let items = read_array(text, reply.stop_reason()).inspect_err(|unread| {
-                crate::said::unreadable(model, text, unread).write();
+                unreadable(model, text, unread).write();
             })?;
             said::answered_structured(model, items.len(), reply).write();
             Ok(StructuredResponse {

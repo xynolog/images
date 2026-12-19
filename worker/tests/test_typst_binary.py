@@ -14,6 +14,7 @@ where the image gets its own.
 import json
 import re
 import shutil
+import socket
 import string
 from datetime import UTC, datetime
 from typing import Final
@@ -72,6 +73,35 @@ def test_a_source_the_compiler_refuses_comes_back_with_where_it_is_wrong() -> No
     # What went wrong, and the file, the line and the column it went wrong at.
     assert "error: unclosed delimiter" in refused.error
     assert "doc.typ:2:14" in refused.error
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '#import "@preview/example:0.1.0": *\n',
+        # A package's name can be put together, so no reading of a source finds each.
+        '#let package = "@pre" + "view/example:0.1.0"\n#import package: *\n',
+    ],
+    ids=["named", "put-together"],
+)
+def test_a_source_that_names_a_package_is_refused_and_the_worker_s_proxy_is_not_asked(source: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+        refused = compile_typst(source)
+        assert isinstance(refused, NotCompiled), refused
+        assert "failed to download package" in refused.error
+        proxy.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            proxy.accept()
+
+
+def test_a_file_outside_the_source_s_directory_is_refused_wherever_the_worker_s_environment_says_to_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TYPST_ROOT", "/")
+    refused = compile_typst('#read("/etc/passwd")')
+    assert isinstance(refused, NotCompiled), refused
+    assert "file not found" in refused.error
 
 
 # ── where each cited span landed, as the compiler says ─────────────────

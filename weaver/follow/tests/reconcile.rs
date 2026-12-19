@@ -1,0 +1,213 @@
+//! What reconcile calls divergent, reason by reason of
+//! protocol/contract/WEAVER.md: the resource and the annotations the graph
+//! holds, beside the ones the record's views do.
+//!
+//! What is done about a resource it names is `tests/weaver.rs`'s.
+
+use serde_json::{Value, json};
+use xynolog::read_as;
+use xynolog::types::{Annotation, ResourceDescriptor};
+use xynolog_graph::codec::{CodecError, intended_graph_annotation};
+use xynolog_weaver_follow::reconcile::{Divergence, of_annotations, of_resource};
+
+/// A resource as the catalog lists one, with these members beside the ones
+/// every resource states.
+fn resource(stated: &Value) -> ResourceDescriptor {
+    let mut resource = json!({
+        "@context": "https://schema.org/",
+        "@id": "res-1",
+        "name": "Name of res-1",
+        "representations": [],
+    });
+    let members = resource.as_object_mut().expect("a resource is an object");
+    members.extend(stated.as_object().expect("members").clone());
+    read_as(resource).expect("a scenario's resource is one")
+}
+
+/// An annotation as the record's view holds one: by a person of a name, the
+/// tags of its body in no order, and stating who is responsible for it.
+fn recorded(id: &str) -> Annotation {
+    let ada = json!({"@type": "Person", "@id": "did:web:example.org:users:ada", "name": "Ada"});
+    let annotation = json!({
+        "@context": "http://www.w3.org/ns/anno.jsonld",
+        "type": "Annotation",
+        "id": id,
+        "motivation": "linking",
+        "target": {
+            "source": "res-1",
+            "selector": {"type": "TextQuoteSelector", "exact": "some words"},
+        },
+        "body": [
+            {"type": "SpecificResource", "source": "res-2", "purpose": "linking"},
+            {"type": "TextualBody", "value": "Place", "purpose": "tagging"},
+            {"type": "TextualBody", "value": "County", "purpose": "tagging"},
+        ],
+        "creator": ada,
+        "created": "2020-03-04T05:06:07.000Z",
+        "wasAttributedTo": ada,
+    });
+    read_as(annotation).expect("a scenario's annotation is one")
+}
+
+/// The same, where the record states no creator of it. A view keeps one, and
+/// the fold refuses it.
+fn by_nobody(id: &str) -> Annotation {
+    Annotation {
+        creator: None,
+        ..recorded(id)
+    }
+}
+
+/// What the graph is to hold of an annotation.
+fn held(annotation: &Annotation) -> Annotation {
+    intended_graph_annotation(annotation).expect("the graph can hold it")
+}
+
+#[test]
+fn a_resource_the_graph_does_not_have_is_missing() {
+    let listed = resource(&json!({}));
+    assert_eq!(of_resource(&listed, None), Some(Divergence::MissingNode));
+}
+
+#[test]
+fn a_resource_whose_archived_flag_differs_is_named_so_and_one_that_states_none_is_not_archived() {
+    let (archived, not, unsaid) = (
+        resource(&json!({"archived": true})),
+        resource(&json!({"archived": false})),
+        resource(&json!({})),
+    );
+    let differs = Some(Divergence::ArchivedMismatch);
+    assert_eq!(of_resource(&archived, Some(&not)), differs);
+    assert_eq!(of_resource(&not, Some(&archived)), differs);
+    assert_eq!(of_resource(&archived, Some(&unsaid)), differs);
+    assert_eq!(of_resource(&not, Some(&unsaid)), None);
+    assert_eq!(of_resource(&archived, Some(&archived)), None);
+}
+
+#[test]
+fn a_resource_whose_entity_types_differ_is_named_so_and_they_are_a_set() {
+    let types = |stated: &[&str]| resource(&json!({"entityTypes": stated}));
+    let listed = types(&["Person", "Place"]);
+    let differs = Some(Divergence::EntityTypesMismatch);
+    assert_eq!(of_resource(&listed, Some(&types(&["Person"]))), differs);
+    assert_eq!(of_resource(&types(&["Person"]), Some(&listed)), differs);
+    assert_eq!(
+        of_resource(&listed, Some(&types(&["Place", "Person"]))),
+        None
+    );
+    // One that states none has none.
+    assert_eq!(of_resource(&types(&[]), Some(&resource(&json!({})))), None);
+}
+
+#[test]
+fn a_resource_that_differs_in_both_is_named_by_the_first() {
+    let listed = resource(&json!({"archived": true, "entityTypes": ["Place"]}));
+    let in_graph = resource(&json!({}));
+    assert_eq!(
+        of_resource(&listed, Some(&in_graph)),
+        Some(Divergence::ArchivedMismatch)
+    );
+}
+
+#[test]
+fn annotations_the_graph_and_the_record_do_not_both_hold_are_another_set() {
+    let (one, other) = (recorded("ann-1"), recorded("ann-2"));
+    let differs = Ok(Some(Divergence::AnnotationSetMismatch));
+    let both = [one.clone(), other.clone()];
+    // One the graph lost, one the record does not hold, and one in the other's place.
+    assert_eq!(of_annotations(&both, &[held(&one)]), differs);
+    assert_eq!(
+        of_annotations(&both[..1], &[held(&one), held(&other)]),
+        differs
+    );
+    assert_eq!(of_annotations(&both[..1], &[held(&other)]), differs);
+}
+
+#[test]
+fn an_annotation_the_record_states_no_creator_of_and_the_graph_does_not_hold_is_no_difference() {
+    let (one, nobodys) = (recorded("ann-1"), by_nobody("ann-2"));
+    // The fold refused it, so the graph is as the record leaves it.
+    assert_eq!(
+        of_annotations(std::slice::from_ref(&nobodys), &[]),
+        Ok(None)
+    );
+    let of_record = [one.clone(), nobodys];
+    assert_eq!(of_annotations(&of_record, &[held(&one)]), Ok(None));
+}
+
+#[test]
+fn an_annotation_in_the_graph_whose_creator_the_record_does_not_state_is_named_so() {
+    let in_graph = held(&recorded("ann-1"));
+    let differs = Ok(Some(Divergence::AnnotationCreatorUnrecorded));
+    let of_record = [by_nobody("ann-1"), by_nobody("ann-2")];
+    // The graph can hold nothing of it: that is the reason, and no failure of the pass.
+    let graph = std::slice::from_ref(&in_graph);
+    assert_eq!(of_annotations(&of_record[..1], graph), differs);
+    // And so it is beside another the graph rightly does not hold.
+    assert_eq!(of_annotations(&of_record, graph), differs);
+}
+
+#[test]
+fn an_annotation_no_creator_is_recorded_of_hides_no_other_difference_of_the_two_sets() {
+    let (one, other) = (recorded("ann-1"), recorded("ann-2"));
+    let differs = Ok(Some(Divergence::AnnotationSetMismatch));
+    let of_record = [one.clone(), by_nobody("ann-3")];
+    // One the graph lost, one the record does not hold, and one in the other's place.
+    assert_eq!(of_annotations(&of_record, &[]), differs);
+    assert_eq!(
+        of_annotations(&of_record, &[held(&one), held(&other)]),
+        differs
+    );
+    assert_eq!(of_annotations(&of_record, &[held(&other)]), differs);
+}
+
+#[test]
+fn an_annotation_that_is_not_what_the_graph_is_to_hold_of_it_is_named_so() {
+    let of_record = recorded("ann-1");
+    let differs = Ok(Some(Divergence::AnnotationContentMismatch));
+    let rewritten = Annotation {
+        body: None,
+        ..held(&of_record)
+    };
+    let made_at_another_time = Annotation {
+        created: "2021-03-04T05:06:07.000Z".to_owned(),
+        ..held(&of_record)
+    };
+    let of_record = std::slice::from_ref(&of_record);
+    assert_eq!(of_annotations(of_record, &[rewritten]), differs);
+    assert_eq!(of_annotations(of_record, &[made_at_another_time]), differs);
+}
+
+#[test]
+fn what_the_record_holds_and_the_graph_is_not_to_hold_is_no_difference() {
+    let (one, other) = (recorded("ann-1"), recorded("ann-2"));
+    // Its creator's name, who is responsible for it and the order of its tags are the record's alone.
+    assert_ne!(held(&one), one);
+    let of_record = [one.clone(), other.clone()];
+    // And neither answers its annotations in an order that says anything.
+    assert_eq!(
+        of_annotations(&of_record, &[held(&other), held(&one)]),
+        Ok(None)
+    );
+    assert_eq!(of_annotations(&[], &[]), Ok(None));
+}
+
+#[test]
+fn an_annotation_the_codec_refuses_for_another_reason_fails_the_pass() {
+    let in_graph = held(&recorded("ann-1"));
+    let of_record = Annotation {
+        created: String::new(),
+        ..recorded("ann-1")
+    };
+    let refused = of_annotations(&[of_record], &[in_graph]);
+    assert!(
+        matches!(
+            refused,
+            Err(CodecError::Missing {
+                field: "created",
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+}

@@ -124,6 +124,11 @@ pub(crate) fn indexes() -> Statement {
 /// transaction, with the property key and the vertex label it needs; and
 /// the number made, as JSON text. A key is text and `single`; a unique
 /// index takes a lock.
+///
+/// It answers once the server has taken in what it made (`indexes`): once
+/// the server has read its management log past the commit. The server's own
+/// settings say how often it reads that log and how old a message is by
+/// then: it waits twice the two together at most, and then fails, saying so.
 pub(crate) fn indexes_made(indexes: &[Index]) -> Statement {
     let made: String = indexes
         .iter()
@@ -149,12 +154,21 @@ pub(crate) fn indexes_made(indexes: &[Index]) -> Statement {
     groovy(format!(
         "def m = graph.openManagement()
          def made = 0
+         def most
          try {{
            def key = {{ n -> m.containsPropertyKey(n) ? m.getPropertyKey(n) : m.makePropertyKey(n).dataType(String.class).cardinality(Cardinality.SINGLE).make() }}
            def label = {{ n -> m.containsVertexLabel(n) ? m.getVertexLabel(n) : m.makeVertexLabel(n).make() }}
            {made}
+           def setting = {{ n -> java.time.Duration.parse(m.get('log.janusgraph.' + n)) }}
+           most = setting('read-interval').plus(setting('read-lag-time')).multipliedBy(2)
            m.commit()
          }} catch (failed) {{ m.rollback(); throw failed }}
+         def clock = graph.getConfiguration().getTimestampProvider()
+         def committed = clock.getTime()
+         while (!graph.getBackend().getSystemMgmtLog().getReadProgress().isAfter(committed)) {{
+           if (clock.getTime().isAfter(committed.plus(most))) throw new IllegalStateException('the server made the indexes, and has not taken them in after ' + most)
+           Thread.sleep(50)
+         }}
          groovy.json.JsonOutput.toJson(made)"
     ))
 }

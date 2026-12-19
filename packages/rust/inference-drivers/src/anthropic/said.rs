@@ -20,9 +20,14 @@ use xynolog::service_texts::{
     worker_messages_logged_withheld_fields_model,
     worker_messages_logged_withheld_fields_stop_reason,
 };
+use xynolog_inference::said::Line;
 
 use super::reply::Reply;
-use crate::said::{Line, length};
+
+/// How long `text` is, in code points, in decimal digits.
+fn length(text: &str) -> String {
+    text.chars().count().to_string()
+}
 
 /// Text asked of `model`. `temperature` is the caller's, and is not sent.
 pub(super) fn asked(model: &str, prompt: &str, max_tokens: u64, temperature: f64) -> Line {

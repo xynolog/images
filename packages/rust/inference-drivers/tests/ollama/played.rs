@@ -5,12 +5,13 @@
 //! A generation no test scripted an answer for, and a request of any other
 //! path, fails the test as the stand-in is dropped.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ pub struct Asked {
     pub headers: HeaderMap,
     /// Its body, which is JSON.
     pub body: Value,
+    /// The address it came from: a connection's own, which no other has.
+    pub from: SocketAddr,
 }
 
 /// What an Ollama does with one request.
@@ -114,7 +117,8 @@ impl Ollama {
         let origin = format!("http://{}", listener.local_addr().expect("its address"));
         let app = Router::new()
             .fallback(answered)
-            .with_state(Arc::clone(&played));
+            .with_state(Arc::clone(&played))
+            .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ollama { origin, played }
     }
@@ -151,6 +155,16 @@ impl Ollama {
     /// The body of every `POST /api/generate`, in order.
     pub fn generations(&self) -> Vec<Value> {
         self.of(GENERATE)
+    }
+
+    /// How many connections the requests of `what` came on.
+    pub fn connections(&self, what: &str) -> usize {
+        let asked = self.asked().into_iter();
+        let of_what = asked.filter(|asked| asked.what == what);
+        of_what
+            .map(|asked| asked.from)
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     fn of(&self, what: &str) -> Vec<Value> {
@@ -222,6 +236,7 @@ impl Drop for Holding<'_> {
 
 async fn answered(
     State(played): State<Arc<Played>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
@@ -232,6 +247,7 @@ async fn answered(
         what: what.clone(),
         headers,
         body: serde_json::from_slice(&body).expect("a request's body is JSON"),
+        from,
     });
     played.arrival.notify_waiters();
     let scripted = match what.as_str() {

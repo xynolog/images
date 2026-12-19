@@ -1,0 +1,27 @@
+[package]
+name = "xynolog-librarian-answers"
+workspace = "../../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "What the Librarian answers, worked out from the graph, the vector index, the record and a model, each behind a trait. No driver, no vendor's crate, and nothing that writes a store."
+
+[dependencies]
+futures.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time"] }
+# A resource's text is decoded in whatever charset it was stored in.
+xynolog = { workspace = true, features = ["charsets"] }
+xynolog-graph.workspace = true
+xynolog-inference.workspace = true
+xynolog-logging.workspace = true
+xynolog-service.workspace = true
+xynolog-vectors.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+# A clock moved by hand, under the waits for the graph.
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+xynolog-graph-drivers.workspace = true
+xynolog-vectors-drivers.workspace = true

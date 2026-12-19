@@ -737,6 +737,28 @@ def test_a_pdf_whose_text_is_not_to_be_had_is_asked_for_once_and_its_citations_a
     assert vars(dropped)["reason"] == reason
 
 
+def test_a_pdf_whose_text_cannot_be_asked_for_completes_with_its_resource_and_without_its_citations_and_says_what_failed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    parties = Parties()
+    making(monkeypatch, pdf(cited("extraordinarily complicated", COMPLICATED_LANDED)))
+
+    async def refused(resource_id: ResourceId) -> AnchoredTextAnswer:
+        raise TransportError.of_status("The Archivist cannot be reached", 503, None)
+
+    monkeypatch.setattr(parties.content, "get_anchored_text", refused)
+    caplog.set_level(logging.INFO, logger="xynolog_worker")
+    run(worked(parties, generation("file://generated/out.pdf", outputMediaType="application/pdf"), answering("unused")))
+
+    # The resource exists by then, and failing the job would lose it to whoever asked for it.
+    assert parties.sent("job:fail") == []
+    (completion,) = parties.sent("job:complete")
+    assert completion["result"] == {"resourceId": NEW, "resourceName": "Generated", "truncated": False}
+    assert citations_committed(parties) == []
+    (dropped,) = logged(caplog, "PDF citations dropped")
+    assert (dropped.levelname, vars(dropped)["citations"], vars(dropped)["reason"]) == ("WARNING", 1, "The Archivist cannot be reached")
+
+
 def test_the_text_of_a_pdf_that_cites_nothing_is_not_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
     parties = Parties()
     making(monkeypatch, pdf())

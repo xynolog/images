@@ -1,9 +1,8 @@
 //! The lines the Anthropic driver writes to its process's log, against the
 //! rows of Protocol's `worker/messages` that are this driver's (O2).
 //!
-//! A process has one log, which is its output. So one test generates and
-//! writes what the driver writes, and the other runs this program again for
-//! that test alone and reads what it wrote.
+//! One test generates and writes what the driver writes, and the other reads
+//! what that one wrote, run alone (`xynolog_logging::testing`).
 
 #![cfg(feature = "anthropic")]
 
@@ -12,15 +11,14 @@ mod api;
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 
 use axum::body::Bytes;
 use serde_json::{Map, Value, json};
 use xynolog::protocol_data::worker_messages;
 use xynolog::service_texts::{worker_messages_details_not_json, worker_messages_errors_unreadable};
-use xynolog::types::{LogFormat, LogLevel};
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
+use xynolog_logging::testing::{line_of, logged_by, logging};
 
 use api::{Answer, Anthropic, Reply, element, reply};
 
@@ -32,106 +30,100 @@ const TEMPERATURE: f64 = 0.2;
 /// An array cut off where it is no JSON.
 const CUT_OFF: &str = "[“é” 🗼";
 
+/// A line: its row's name, what fills the names in the row's fields beside
+/// the model's, and the facts it carries.
+type Expected = (&'static str, Vec<(&'static str, &'static str)>, Value);
+
 /// Each generation below, by the model it asks, and the lines it is to
-/// write: the row of each, and its facts.
-fn expected() -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
+/// write.
+fn expected() -> Vec<(&'static str, Vec<Expected>)> {
     // The failure's words, and then the parser's, which say where the JSON broke.
     let unparsed = serde_json::from_str::<Value>(CUT_OFF).expect_err("no JSON");
-    let asked = |max_tokens: u64| {
-        json!({
-            "promptLength": PROMPT.chars().count().to_string(),
-            "maxTokens": max_tokens.to_string(),
-            "temperature": TEMPERATURE,
-        })
+    let unreadable =
+        worker_messages_errors_unreadable(&worker_messages_details_not_json(), "end_turn");
+    let asked = |row, max_tokens| {
+        let facts = vec![("promptLength", "8"), ("maxTokens", max_tokens)];
+        (row, facts, json!({"temperature": TEMPERATURE}))
     };
-    let answered =
-        |request: Value| json!({"textLength": "6", "stopReason": "end_turn", "requestId": request});
-    let empty = |stop_reason: &str, content_types: Value| json!({"stopReason": stop_reason, "contentTypes": content_types});
-    let withheld = |category: Value| json!({"stopReason": "refusal", "category": category});
+    let whole = |row| asked(row, "100");
+    let streamed = |row| asked(row, "64000");
+    let answered = |length, stop_reason, request: Value| {
+        let facts = vec![("textLength", length), ("stopReason", stop_reason)];
+        ("anthropic-answered", facts, json!({"requestId": request}))
+    };
+    let empty = |stop_reason, content_types: Value| {
+        let facts = vec![("stopReason", stop_reason)];
+        (
+            "anthropic-empty",
+            facts,
+            json!({"contentTypes": content_types}),
+        )
+    };
+    let withheld = |category: Value| ("withheld", vec![], json!({"category": category}));
     vec![
         (
             "text",
             vec![
-                ("anthropic-asked", asked(WHOLE)),
-                ("anthropic-answered", answered(json!("req_played_1"))),
+                whole("anthropic-asked"),
+                answered("6", "end_turn", json!("req_played_1")),
             ],
         ),
         (
             "text-streamed",
             vec![
-                ("anthropic-asked", asked(STREAMED)),
-                ("anthropic-answered", answered(json!("req_played_1"))),
+                streamed("anthropic-asked"),
+                answered("6", "end_turn", json!("req_played_1")),
             ],
         ),
         (
             "text-with-no-request-id",
             vec![
-                ("anthropic-asked", asked(WHOLE)),
-                (
-                    "anthropic-answered",
-                    json!({"textLength": "2", "stopReason": "unknown", "requestId": null}),
-                ),
+                whole("anthropic-asked"),
+                answered("2", "unknown", Value::Null),
             ],
         ),
         (
             "array",
             vec![
-                ("anthropic-asked-structured", asked(WHOLE)),
+                whole("anthropic-asked-structured"),
                 (
                     "anthropic-answered-structured",
-                    json!({"items": "2", "stopReason": "end_turn", "requestId": "req_played_1"}),
+                    vec![("items", "2"), ("stopReason", "end_turn")],
+                    json!({"requestId": "req_played_1"}),
                 ),
             ],
         ),
         (
             "array-unreadable",
             vec![
-                ("anthropic-asked-structured", asked(WHOLE)),
+                whole("anthropic-asked-structured"),
                 (
                     "unreadable",
-                    json!({
-                        "textLength": "6",
-                        "stopReason": "end_turn",
-                        "reason": format!(
-                            "{}: {unparsed}",
-                            worker_messages_errors_unreadable(
-                                &worker_messages_details_not_json(),
-                                "end_turn",
-                            )
-                        ),
-                    }),
+                    vec![("textLength", "6"), ("stopReason", "end_turn")],
+                    json!({"reason": format!("{unreadable}: {unparsed}")}),
                 ),
             ],
         ),
         (
             "array-empty",
             vec![
-                ("anthropic-asked-structured", asked(WHOLE)),
-                (
-                    "anthropic-empty",
-                    empty("max_tokens", json!(["thinking", "text"])),
-                ),
+                whole("anthropic-asked-structured"),
+                empty("max_tokens", json!(["thinking", "text"])),
             ],
         ),
         (
             "text-empty",
-            vec![
-                ("anthropic-asked", asked(STREAMED)),
-                ("anthropic-empty", empty("unknown", json!([]))),
-            ],
+            vec![streamed("anthropic-asked"), empty("unknown", json!([]))],
         ),
         (
             "text-withheld",
-            vec![
-                ("anthropic-asked", asked(WHOLE)),
-                ("withheld", withheld(json!("cyber"))),
-            ],
+            vec![whole("anthropic-asked"), withheld(json!("cyber"))],
         ),
         (
             "array-withheld",
             vec![
-                ("anthropic-asked-structured", asked(STREAMED)),
-                ("withheld", withheld(Value::Null)),
+                streamed("anthropic-asked-structured"),
+                withheld(Value::Null),
             ],
         ),
         // A model that is not asked for an array is asked nothing.
@@ -183,7 +175,7 @@ fn scripted(model: &str) -> (Option<api::Scripted>, u64) {
 /// What this test writes is read by the next one.
 #[tokio::test]
 async fn generations_are_written_to_the_log() {
-    xynolog_logging::initialize(LogLevel::Debug, LogFormat::Json);
+    logging();
     for (model, _) in expected() {
         let played = Anthropic::stood_in().await;
         if model == "array-unsupported" {
@@ -213,57 +205,21 @@ fn each_line_is_at_the_level_in_the_words_and_with_the_facts_its_row_states() {
         .expect("the Worker's messages")
         .logged;
 
-    let program = std::env::current_exe().expect("this program");
-    let ran = Command::new(program)
-        .args([
-            "generations_are_written_to_the_log",
-            "--exact",
-            "--nocapture",
-        ])
-        .output()
-        .expect("this program runs");
-    let wrote = String::from_utf8(ran.stdout).expect("text");
-    assert!(ran.status.success(), "{wrote}");
-    // The test runner writes what it runs on the line the first of them begins on.
-    let mut lines: Vec<Map<String, Value>> = wrote
-        .lines()
-        .filter_map(|line| line.find('{').map(|begun| &line[begun..]))
-        .map(|line| {
-            serde_json::from_str(line).unwrap_or_else(|_| panic!("no line of a log: {line}"))
-        })
-        .collect();
-    for line in &mut lines {
-        line.remove("timestamp").expect("when it was written");
-    }
-
     let mut seen = BTreeSet::new();
-    let mut to_write = Vec::new();
-    for (model, written) in expected() {
-        for (name, facts) in written {
+    let mut to_write: Vec<Map<String, Value>> = Vec::new();
+    for (model, lines) in expected() {
+        for (name, mut facts, carried) in lines {
             let row = rows
                 .iter()
                 .find(|row| row.name == name)
                 .unwrap_or_else(|| panic!("the table has no row {name}"));
-            let Value::Object(mut line) = facts else {
-                panic!("the facts of {name} are no object");
-            };
-            line.insert("model".to_owned(), json!(model));
-            // The facts above are each of the row's, and none beside.
-            let stated: BTreeSet<&str> = row
-                .fields
-                .keys()
-                .map(String::as_str)
-                .chain(row.carries.iter().map(String::as_str))
-                .collect();
-            let said: BTreeSet<&str> = line.keys().map(String::as_str).collect();
-            assert_eq!(said, stated, "{name}");
-            line.insert("level".to_owned(), json!(row.level.as_str()));
-            line.insert("message".to_owned(), json!(row.message));
-            to_write.push(line);
+            facts.push(("model", model));
+            let carried = carried.as_object().expect("facts, by name").clone();
+            to_write.push(line_of(row, &facts, carried));
             seen.insert(name);
         }
     }
-    assert_eq!(lines, to_write);
+    assert_eq!(logged_by("generations_are_written_to_the_log"), to_write);
 
     // A row the table gains for this driver fails here until it is written.
     let this_drivers: BTreeSet<&str> = rows
