@@ -55,6 +55,18 @@ pub(crate) const PAUSES: [Duration; 4] = [
     Duration::from_millis(200),
 ];
 
+/// The longest a build waits for the graph database to hold its resource:
+/// the wait for the signal, and every pause after it.
+pub const LONGEST_WAIT: Duration = {
+    let mut whole = SIGNAL_WITHIN;
+    let mut at = 0;
+    while at < PAUSES.len() {
+        whole = whole.saturating_add(PAUSES[at]);
+        at += 1;
+    }
+    whole
+};
+
 /// The type of an edge between two resources. A connection names no
 /// relationship type of its own.
 const LINK: &str = "link";
@@ -371,13 +383,12 @@ async fn held(
     }
 
     degraded.note(Projection::Graph);
-    let waited = SIGNAL_WITHIN + PAUSES.iter().sum::<Duration>();
     xynolog_logging::warn(
         "Gather degraded: the graph did not come to hold a resource its view holds",
         json!({
             "resourceId": resource_id,
             "lastSequence": recorded.last_sequence,
-            "waitedSeconds": waited.as_secs_f64(),
+            "waitedSeconds": LONGEST_WAIT.as_secs_f64(),
         }),
     );
     Err(Unbuilt::Behind(resource_id.clone()))

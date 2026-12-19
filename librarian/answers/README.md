@@ -27,7 +27,7 @@ that writes a store.
 | `score` | One candidate's score, its reason, and the one rounding |
 | `text_search` | Resources found by text, by meaning where the graph finds none, their previews, and the reply |
 | `searching` | What both searches read by |
-| `naming` | Whose profiles a search's reply is named by: `xynolog-core` names it |
+| `naming` | The read of the profiles a search's reply is named by: `xynolog-core` says whose, and names it |
 | `window` | The text around an annotation's selection |
 | `prompts`, `replies` | The five prompts a model is sent, and what is read of its reply |
 | `resource_text` | A resource's text, and its preview |
