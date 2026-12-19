@@ -3439,6 +3439,7 @@ dependencies = [
 name = "xynolog-graph-drivers"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "reqwest",
  "rustls",
  "serde",
@@ -3570,6 +3571,7 @@ dependencies = [
  "xynolog-smelter-follow",
  "xynolog-smelter-pdfium",
  "xynolog-smelter-tesseract",
+ "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
 ]
@@ -3603,6 +3605,7 @@ dependencies = [
  "xynolog-observability",
  "xynolog-service",
  "xynolog-smelter-extraction",
+ "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
 ]
@@ -3646,6 +3649,13 @@ name = "xynolog-telemetry"
 version = "0.8.4-dev.20261219012256.ge671415"
 dependencies = [
  "opentelemetry",
+ "xynolog",
+]
+
+[[package]]
+name = "xynolog-text"
+version = "0.0.0"
+dependencies = [
  "xynolog",
 ]
 

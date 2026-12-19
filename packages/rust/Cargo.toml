@@ -15,6 +15,7 @@ members = [
     "observability",
     "service",
     "supervisor",
+    "text",
     "vectors",
     "vectors-drivers",
     "../../archivist",
@@ -55,6 +56,7 @@ xynolog-smelter-follow = { path = "../../smelter/follow" }
 xynolog-smelter-pdfium = { path = "../../smelter/pdfium" }
 xynolog-smelter-tesseract = { path = "../../smelter/tesseract" }
 xynolog-telemetry = "=0.8.4-dev.20261219012256.ge671415"
+xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 async-nats = { version = "0.50.0", default-features = false }

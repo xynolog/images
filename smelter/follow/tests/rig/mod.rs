@@ -53,8 +53,8 @@ use xynolog_smelter_extraction::scripted::{
     ScriptedPdfReader,
 };
 use xynolog_smelter_follow::anchored::{AnchoredTexts, StoreFailed};
-use xynolog_smelter_follow::chunking::Chunking;
 use xynolog_smelter_follow::smelter::{Kit, Parts, Smelter, channels};
+use xynolog_text::Chunking;
 use xynolog_vectors::embedding::{EmbeddingError, EmbeddingProvider, ProviderError};
 use xynolog_vectors::store::{
     AnnotationPayload, AnnotationStamp, Declined, EmbeddingChunk, ResourceStamp, SearchFilter,

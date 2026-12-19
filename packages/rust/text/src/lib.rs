@@ -1,15 +1,12 @@
-//! Where a text is cut into the chunks that are embedded, each a point of the
-//! index.
+//! Where a text is cut into chunks, and about how many tokens it is.
 //!
 //! Every length and every position here counts Unicode code points, as a
 //! text offset does: a piece's size, the overlap, where a cut is made and
 //! where the next one starts. A string's own index is met only through the
 //! SDK's `Offsets`. Protocol's `specs/src/text/chunk-cases.json` holds the
 //! rule, and `tests/chunk_cases.rs` holds this to it.
-//!
-//! How a text is cut decides what the index holds, and is the Smelter's own
-//! choice. The Worker cuts a text for a model by the same rule, and each of
-//! the two is held to the table.
+
+#![forbid(unsafe_code)]
 
 use std::fmt;
 
@@ -105,7 +102,8 @@ impl fmt::Display for NoOffset {
 impl std::error::Error for NoOffset {}
 
 /// About how many tokens `text` is: its length in code points, divided by
-/// four and rounded up. It is the one estimate here: a piece is sized by it.
+/// four and rounded up. A piece is sized by it and a prompt is measured by it,
+/// so a budget worked out from one fits the other.
 pub fn estimate_tokens(text: &str) -> usize {
     Offsets::of(text).len().div_ceil(CODE_POINTS_PER_TOKEN)
 }
@@ -157,7 +155,7 @@ fn cut_in(offsets: &Offsets<'_>, at: usize, chunking: &Chunking) -> Result<Cut, 
 
     let piece = between(at, end).trim().to_owned();
     // Reaching the end ends the walk. An overlap taken here would hand out one more cut of nothing but
-    // text this piece already holds: a point of the index that says nothing the one before it does not.
+    // text this piece already holds.
     if end >= length {
         return Ok(Cut {
             piece,

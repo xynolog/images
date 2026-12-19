@@ -21,6 +21,8 @@ use xynolog_graph::store::{
     ResourceListing, ResourceQuery,
 };
 
+#[cfg(feature = "janusgraph")]
+use crate::gremlin::store::{JanusGraphDatabase, JanusGraphReader};
 use crate::memory::MemoryGraphDatabase;
 #[cfg(feature = "neo4j")]
 use crate::neo4j::{Neo4jGraphDatabase, Neo4jGraphReader};
@@ -64,6 +66,8 @@ pub enum GraphStoreDriver {
     Memory(MemoryGraphDatabase),
     #[cfg(feature = "neo4j")]
     Neo4j(Neo4jGraphDatabase),
+    #[cfg(feature = "janusgraph")]
+    JanusGraph(JanusGraphDatabase),
 }
 
 /// The reader a configuration names: the reads of a graph, and no write.
@@ -76,6 +80,8 @@ enum Reader {
     Memory(MemoryGraphDatabase),
     #[cfg(feature = "neo4j")]
     Neo4j(Neo4jGraphReader),
+    #[cfg(feature = "janusgraph")]
+    JanusGraph(JanusGraphReader),
 }
 
 /// The password a Neo4j is signed in to with: refused where there is none.
@@ -91,7 +97,7 @@ fn neo4j_password(password: Option<&str>) -> Result<&str, FactoryError> {
 /// The store of the graph `config` names, not yet connected: nothing is
 /// dialled until it is. `password` is what the graph is signed in to with,
 /// and `None` for one that takes none: a Neo4j takes one, and is refused
-/// without it.
+/// without it; a JanusGraph takes none.
 pub fn create_graph_database(
     config: &GraphConfig,
     password: Option<&str>,
@@ -111,6 +117,11 @@ pub fn create_graph_database(
             let _ = password;
             Err(FactoryError::FeatureOff("neo4j"))
         }
+        #[cfg(feature = "janusgraph")]
+        GraphConfig::JanusGraphConfig(janusgraph) => JanusGraphDatabase::new(janusgraph)
+            .map(GraphStoreDriver::JanusGraph)
+            .map_err(FactoryError::Unreachable),
+        #[cfg(not(feature = "janusgraph"))]
         GraphConfig::JanusGraphConfig(_) => Err(FactoryError::FeatureOff("janusgraph")),
     }
 }
@@ -138,6 +149,11 @@ pub fn create_graph_reader(
             let _ = password;
             Err(FactoryError::FeatureOff("neo4j"))
         }
+        #[cfg(feature = "janusgraph")]
+        GraphConfig::JanusGraphConfig(janusgraph) => JanusGraphReader::new(janusgraph)
+            .map(|reader| GraphReaderDriver(Reader::JanusGraph(reader)))
+            .map_err(FactoryError::Unreachable),
+        #[cfg(not(feature = "janusgraph"))]
         GraphConfig::JanusGraphConfig(_) => Err(FactoryError::FeatureOff("janusgraph")),
     }
 }
@@ -149,6 +165,8 @@ macro_rules! each_store {
             GraphStoreDriver::Memory($store) => $asked,
             #[cfg(feature = "neo4j")]
             GraphStoreDriver::Neo4j($store) => $asked,
+            #[cfg(feature = "janusgraph")]
+            GraphStoreDriver::JanusGraph($store) => $asked,
         }
     };
 }
@@ -160,6 +178,8 @@ macro_rules! each_reader {
             Reader::Memory($reader) => $asked,
             #[cfg(feature = "neo4j")]
             Reader::Neo4j($reader) => $asked,
+            #[cfg(feature = "janusgraph")]
+            Reader::JanusGraph($reader) => $asked,
         }
     };
 }

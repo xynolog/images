@@ -557,8 +557,8 @@ impl GraphDatabase for Neo4jGraphDatabase {
                  RETURN properties(d) AS d",
                 [
                     ("id", Value::from(resource_id.as_str())),
-                    ("archived", Value::from(change.archived)),
-                    ("entityTypes", Value::from(change.entity_types.clone())),
+                    ("archived", Value::from(change.archived())),
+                    ("entityTypes", Value::from(change.entity_types())),
                 ],
             ))
             .await?;

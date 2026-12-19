@@ -21,13 +21,46 @@ use crate::codec::CodecError;
 
 /// What may change of a resource the graph holds: whether it is archived,
 /// its entity types, or both, in one write. A resource is otherwise as it
-/// was made, and what a change does not state stays as it was.
+/// was made, and what a change does not state stays as it was. A change
+/// that states neither is no change, and this type has no way to state
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResourceChange {
+pub enum ResourceChange {
     /// Whether it is archived.
-    pub archived: Option<bool>,
+    Archived(bool),
     /// Its entity types, all of them, in place of the ones it had.
-    pub entity_types: Option<Vec<String>>,
+    EntityTypes(Vec<String>),
+    /// Both, in one write.
+    ArchivedAndEntityTypes {
+        /// Whether it is archived.
+        archived: bool,
+        /// Its entity types, all of them, in place of the ones it had.
+        entity_types: Vec<String>,
+    },
+}
+
+impl ResourceChange {
+    /// Whether the change leaves the resource archived; `None` where it
+    /// leaves that as it was.
+    pub fn archived(&self) -> Option<bool> {
+        match self {
+            Self::Archived(archived) | Self::ArchivedAndEntityTypes { archived, .. } => {
+                Some(*archived)
+            }
+            Self::EntityTypes(_) => None,
+        }
+    }
+
+    /// The entity types the change gives the resource; `None` where it
+    /// leaves them as they were.
+    pub fn entity_types(&self) -> Option<&[String]> {
+        match self {
+            Self::EntityTypes(entity_types) | Self::ArchivedAndEntityTypes { entity_types, .. } => {
+                Some(entity_types)
+            }
+            Self::Archived(_) => None,
+        }
+    }
 }
 
 /// Which resources a listing answers, and which page of them.

@@ -39,7 +39,7 @@ use xynolog_smelter_extraction::extraction::LARGEST_PDF_BYTES;
 use xynolog_smelter_extraction::pdf_reader::{PdfEncrypted, PdfUnreadable, Unopened};
 use xynolog_smelter_extraction::scripted::ScriptedDocument;
 use xynolog_smelter_follow::anchored::AnchoredTexts;
-use xynolog_smelter_follow::chunking::{Chunking, chunk_text};
+use xynolog_text::{Chunking, chunk_text};
 use xynolog_vectors::store::{
     AnnotationPayload, Declined, ResourceStamp, SearchFilter, SearchOptions, VectorReader,
     VectorStore,
