@@ -45,7 +45,7 @@ pub(crate) async fn connect(
 ) -> Result<TlsStream<TcpStream>, BoltError> {
     let name = ServerName::try_from(host.to_owned()).map_err(|error| {
         BoltError::Tls(format!(
-            "{host} is not a name a certificate can carry: {error}"
+            "the host is not a name a certificate can carry: {error}"
         ))
     })?;
     connector.connect(name, tcp).await.map_err(handshake_failed)

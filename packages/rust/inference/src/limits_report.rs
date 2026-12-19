@@ -11,7 +11,7 @@
 //! provider that was down for a moment is asked again at the next report. A
 //! report never fails and never waits long on a provider: an engine whose
 //! limits could not be learned, or were not learned in time, is left out of
-//! it.
+//! it, and said in the log.
 //!
 //! The request is one of the bus's limits operations, one for each service
 //! that holds a key: the Worker answers `job:limits-requested`, and the
@@ -31,20 +31,27 @@ use xynolog::types::{
 };
 
 use crate::client::InferenceClient;
+use crate::said;
 
 /// How long one client is waited on. A discovery states no bound of its own
 /// that is this short, and without one a provider that hangs would hold
 /// every report. Nothing is lost by not waiting: the client's asking goes
 /// on, and the next report has what it learned.
-const BUDGET: Duration = Duration::from_millis(1500);
+pub(crate) const BUDGET: Duration = Duration::from_millis(1500);
 
-/// One client's limits as the wire carries them, or `None` where they were
-/// not learned in time.
-async fn consult<C: InferenceClient>(client: &C) -> Option<InferenceLimits> {
-    // An engine left out is to be said in the log in Protocol's words, once worker/messages states them.
+/// The limits of `engine`, as the wire carries them, asked of its `client`,
+/// or `None` where they were not learned in time.
+async fn consult<C: InferenceClient>(engine: &Engine, client: &C) -> Option<InferenceLimits> {
     match tokio::time::timeout(BUDGET, client.limits()).await {
         Ok(Ok(limits)) => Some(limits.wire),
-        Ok(Err(_)) | Err(_) => None,
+        Ok(Err(unlearned)) => {
+            said::limits_unlearned(engine, &unlearned).write();
+            None
+        }
+        Err(_) => {
+            said::limits_late(engine).write();
+            None
+        }
     }
 }
 
@@ -61,7 +68,12 @@ async fn report<C: InferenceClient>(clients: &[C]) -> Vec<EngineLimits> {
             distinct.push((engine, client));
         }
     }
-    let consulted = join_all(distinct.iter().map(|(_, client)| consult(*client))).await;
+    let consulted = join_all(
+        distinct
+            .iter()
+            .map(|(engine, client)| consult(engine, *client)),
+    )
+    .await;
     distinct
         .into_iter()
         .zip(consulted)
@@ -94,9 +106,10 @@ async fn answer<R, C>(
             })
         })
         .await;
-    // An answer that cannot be sent is to be said in the log in Protocol's words, once worker/messages states
-    // them. It ends nothing: the next request is answered as this one was.
-    drop(sent);
+    // An answer that cannot be sent ends nothing: the next request is answered as this one was.
+    if let Err(unsent) = sent {
+        said::limits_unsent(R::NAME, &unsent).write();
+    }
 }
 
 /// Answer every request of the operation `R` that `bus` delivers with the
@@ -107,7 +120,8 @@ async fn answer<R, C>(
 /// trace it was sent under. Each is answered as its own report is made, so a
 /// provider that is slow to one request holds up no other. Each distinct
 /// engine among `clients` is reported once, in the order given, and one
-/// whose limits are not learned within a second and a half is left out.
+/// whose limits are not learned within a second and a half is left out. An
+/// engine left out, and an answer the bus does not take, are said in the log.
 ///
 /// It ends when the bus's frames end, once the answers under way are sent.
 /// Dropped, it stops listening and ends the reports it was making.

@@ -49,7 +49,9 @@ connected. A password is never in the document: the document names the
 environment variable that holds it, and whoever reads the environment hands
 the password over. Neo4j's store and reader speak Bolt, at a `bolt://` or
 `bolt+s://` uri, and refuse one at the server's Query API (`http://` or
-`https://`) when they are made, naming it.
+`https://`) when they are made. They refuse one that holds a user, a
+password or a query then too. A refusal names the member, `graph.uri`, and
+never what was written there.
 
 ```python
 from xynolog.types import GraphConfig, ResourceDescriptor

@@ -13,8 +13,8 @@ const CODE_POINTS_PER_TOKEN: u64 = 4;
 /// A prompt and a budget that are together over a model's window, in the
 /// estimate's tokens.
 ///
-/// It carries the numbers and no words: the driver that refuses it says so
-/// in the words Protocol states for it.
+/// It carries the numbers and no words: the failure a driver refuses it with
+/// is `OverWindowError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverWindow {
     pub prompt_tokens: u64,

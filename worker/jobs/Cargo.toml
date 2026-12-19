@@ -1,0 +1,24 @@
+[package]
+name = "xynolog-worker-jobs"
+workspace = "../../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "What the Worker does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates. No provider's driver, no network crate and no exporter."
+
+[dependencies]
+# The meter of the counts, taken from whatever provider the process installed.
+opentelemetry = { workspace = true, features = ["metrics"] }
+# An answer's schema with its members in the order its table writes them, which a provider has its model write in.
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio = { workspace = true, features = ["sync", "time"] }
+xynolog.workspace = true
+xynolog-inference.workspace = true
+xynolog-logging.workspace = true
+xynolog-text.workspace = true
+
+[dev-dependencies]
+# The counts read back, from a reader in memory.
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+xynolog-inference-drivers.workspace = true

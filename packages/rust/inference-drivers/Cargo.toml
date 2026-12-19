@@ -40,3 +40,5 @@ opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace
 rustls = { workspace = true, features = ["ring", "std"] }
 # A clock moved by hand, under the waits between askings.
 tokio = { workspace = true, features = ["macros", "net", "rt", "test-util"] }
+# The lines a test logs, read back.
+xynolog-logging = { workspace = true, features = ["testing"] }

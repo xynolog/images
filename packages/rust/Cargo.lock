@@ -3493,6 +3493,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3702,6 +3703,21 @@ dependencies = [
  "xynolog",
  "xynolog-graph",
  "xynolog-graph-drivers",
+]
+
+[[package]]
+name = "xynolog-worker-jobs"
+version = "0.0.0"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-inference",
+ "xynolog-inference-drivers",
+ "xynolog-logging",
+ "xynolog-text",
 ]
 
 [[package]]
