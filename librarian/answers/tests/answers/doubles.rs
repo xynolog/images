@@ -7,16 +7,19 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::types::{
-    Annotation, AnnotationId, InferenceProvider, Motivation, ResourceDescriptor, ResourceId,
+    AnchoredTextAnswer, Annotation, AnnotationId, InferenceProvider, Motivation,
+    ResourceDescriptor, ResourceId, SmeltSettledOutcome,
 };
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{InferenceError, StructuredReadError};
+use xynolog_librarian_answers::prompts::Prompt;
 use xynolog_librarian_answers::reads::{
-    Degraded, Described, Projection, Record, Unsignalled, WeaveWaits,
+    AnchoredText, Degraded, Described, Projection, Record, SmeltWaits, Unsignalled, WeaveWaits,
 };
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::RecordUnread;
@@ -110,15 +113,35 @@ pub enum ById {
     Fails,
 }
 
-/// A graph that answers a listing and a read by id, and nothing else.
+/// What a graph answers of what is around a resource.
+#[derive(Clone, Default)]
+pub struct Around {
+    pub connections: Vec<GraphConnection>,
+    pub referenced_by: Vec<Annotation>,
+    pub annotations: Vec<Annotation>,
+}
+
+/// A graph that answers what a test states, and fails every other read.
 #[derive(Default)]
 pub struct Graph {
     /// What the listing by name answers, and the listing by entity type.
     pub by_name: Option<Result<ResourceListing, String>>,
     pub by_entity_type: Option<Result<ResourceListing, String>>,
     pub by_id: BTreeMap<ResourceId, ById>,
+    pub around: BTreeMap<ResourceId, Around>,
+    pub entity_types: Option<Vec<EntityTypeCount>>,
     pub listed: Asked<ResourceQuery>,
     pub read: Asked<ResourceId>,
+    /// Each resource asked what it links to.
+    pub asked_connections: Asked<ResourceId>,
+}
+
+impl Graph {
+    fn around(&self, resource_id: &ResourceId) -> Result<&Around, GraphError> {
+        self.around
+            .get(resource_id)
+            .ok_or_else(|| unstated(resource_id.as_str()))
+    }
 }
 
 fn unstated(what: &str) -> GraphError {
@@ -166,7 +189,7 @@ impl GraphReader for Graph {
         &self,
         resource_id: &ResourceId,
     ) -> Result<Vec<Annotation>, GraphError> {
-        Err(unstated(resource_id.as_str()))
+        Ok(self.around(resource_id)?.annotations.clone())
     }
 
     async fn get_resource_referenced_by(
@@ -174,18 +197,21 @@ impl GraphReader for Graph {
         resource_id: &ResourceId,
         _motivation: Option<Motivation>,
     ) -> Result<Vec<Annotation>, GraphError> {
-        Err(unstated(resource_id.as_str()))
+        Ok(self.around(resource_id)?.referenced_by.clone())
     }
 
     async fn get_resource_connections(
         &self,
         resource_id: &ResourceId,
     ) -> Result<Vec<GraphConnection>, GraphError> {
-        Err(unstated(resource_id.as_str()))
+        self.asked_connections.of(resource_id.clone()).await;
+        Ok(self.around(resource_id)?.connections.clone())
     }
 
     async fn get_entity_type_stats(&self) -> Result<Vec<EntityTypeCount>, GraphError> {
-        Err(unstated("the counts of entity types"))
+        self.entity_types
+            .clone()
+            .ok_or_else(|| unstated("the counts of entity types"))
     }
 }
 
@@ -250,18 +276,41 @@ impl Record for HeldRecord {
     }
 }
 
-/// An index that answers a search of the resources' chunks, and nothing
-/// else. `None` is one nothing was stated of.
+/// What an index answers a search, where it answers.
+pub type Hits = Result<Vec<VectorSearchResult>, IndexFailure>;
+
+/// An index that answers what a test states, and fails every other read.
 #[derive(Default)]
 pub struct Index {
-    pub answer: Option<Result<Vec<VectorSearchResult>, IndexFailure>>,
+    /// What a search of the resources' chunks answers.
+    pub answer: Option<Hits>,
     pub asked: Asked<(Vec<f64>, SearchOptions)>,
+    /// What a search of the annotations answers.
+    pub annotations: Option<Hits>,
+    pub asked_annotations: Asked<(Vec<f64>, SearchOptions)>,
+    /// What each search by a resource answers, in turn.
+    pub alike: Vec<Hits>,
+    pub asked_alike: Asked<(ResourceId, SearchOptions)>,
+    pub stamp: Option<Result<Option<ResourceStamp>, IndexFailure>>,
+    pub asked_stamps: Asked<ResourceId>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum IndexFailure {
     Unreached,
     CollectionAbsent,
+}
+
+fn answered<T: Clone>(stated: Option<&Result<T, IndexFailure>>) -> Result<T, StoreError> {
+    match stated {
+        Some(Ok(answer)) => Ok(answer.clone()),
+        Some(Err(IndexFailure::CollectionAbsent)) => Err(StoreError::CollectionAbsent(
+            "the index has no such collection".into(),
+        )),
+        Some(Err(IndexFailure::Unreached)) | None => {
+            Err(StoreError::Unreached("the index did not answer".into()))
+        }
+    }
 }
 
 impl VectorReader for Index {
@@ -271,40 +320,38 @@ impl VectorReader for Index {
         options: &SearchOptions,
     ) -> Result<Vec<VectorSearchResult>, StoreError> {
         self.asked.of((embedding.to_vec(), options.clone())).await;
-        match &self.answer {
-            Some(Ok(hits)) => Ok(hits.clone()),
-            Some(Err(IndexFailure::CollectionAbsent)) => Err(StoreError::CollectionAbsent(
-                "the index has no such collection".into(),
-            )),
-            Some(Err(IndexFailure::Unreached)) | None => {
-                Err(StoreError::Unreached("the index did not answer".into()))
-            }
-        }
+        answered(self.answer.as_ref())
     }
 
     async fn search_annotations(
         &self,
-        _embedding: &[f64],
-        _options: &SearchOptions,
+        embedding: &[f64],
+        options: &SearchOptions,
     ) -> Result<Vec<VectorSearchResult>, StoreError> {
-        Err(StoreError::Answered(
-            "nothing states the annotations".into(),
-        ))
+        self.asked_annotations
+            .of((embedding.to_vec(), options.clone()))
+            .await;
+        answered(self.annotations.as_ref())
     }
 
     async fn search_by_resource(
         &self,
-        _resource_id: &ResourceId,
-        _options: &SearchOptions,
+        resource_id: &ResourceId,
+        options: &SearchOptions,
     ) -> Result<Vec<VectorSearchResult>, StoreError> {
-        Err(StoreError::Answered("nothing states what is alike".into()))
+        let turn = self.asked_alike.all().len();
+        self.asked_alike
+            .of((resource_id.clone(), options.clone()))
+            .await;
+        answered(self.alike.get(turn))
     }
 
     async fn get_resource_stamp(
         &self,
-        _resource_id: &ResourceId,
+        resource_id: &ResourceId,
     ) -> Result<Option<ResourceStamp>, StoreError> {
-        Err(StoreError::Answered("nothing states a stamp".into()))
+        self.asked_stamps.of(resource_id.clone()).await;
+        answered(self.stamp.as_ref())
     }
 }
 
@@ -356,18 +403,31 @@ impl EmbeddingProvider for Embedding {
     }
 }
 
-/// One structured call of a model, as it was made.
+/// One call of a model, as it was made: for elements where it states what
+/// one is, and for a text where it does not.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     pub prompt: String,
     pub max_tokens: u64,
     pub temperature: f64,
-    pub element: Map<String, Value>,
+    pub element: Option<Map<String, Value>>,
 }
 
-/// A model that answers elements, or fails as one whose reply is no array.
+/// A call of a model for a text.
+pub fn for_a_text(prompt: &Prompt) -> Call {
+    Call {
+        prompt: prompt.text.clone(),
+        max_tokens: prompt.max_tokens,
+        temperature: prompt.temperature,
+        element: None,
+    }
+}
+
+/// A model that answers elements, or fails as one whose reply is no array,
+/// and answers each call for a text in turn, or fails at it.
 pub struct Model {
     pub elements: Option<Vec<Value>>,
+    pub texts: Vec<Option<&'static str>>,
     pub stop_reason: &'static str,
     pub asked: Asked<Call>,
 }
@@ -376,6 +436,7 @@ impl Model {
     pub fn of(elements: Option<Vec<Value>>) -> Model {
         Model {
             elements,
+            texts: Vec::new(),
             stop_reason: "end_turn",
             asked: Asked::default(),
         }
@@ -405,11 +466,30 @@ impl InferenceClient for Model {
 
     async fn generate_text(
         &self,
-        _prompt: &str,
-        _max_tokens: u64,
-        _temperature: f64,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        Err(StructuredReadError::new("nothing states a text", "end_turn").into())
+        let calls = self.asked.all();
+        let turn = calls.iter().filter(|call| call.element.is_none()).count();
+        self.asked
+            .of(Call {
+                prompt: prompt.to_owned(),
+                max_tokens,
+                temperature,
+                element: None,
+            })
+            .await;
+        match self.texts.get(turn) {
+            Some(Some(text)) => Ok(InferenceResponse {
+                text: (*text).to_owned(),
+                stop_reason: self.stop_reason.to_owned(),
+                usage: None,
+            }),
+            Some(None) | None => {
+                Err(StructuredReadError::new("the model is away", self.stop_reason).into())
+            }
+        }
     }
 
     async fn generate_structured(
@@ -424,7 +504,7 @@ impl InferenceClient for Model {
                 prompt: prompt.to_owned(),
                 max_tokens,
                 temperature,
-                element: element_schema.clone(),
+                element: Some(element_schema.clone()),
             })
             .await;
         match &self.elements {
@@ -453,6 +533,46 @@ impl ContentReads for Served {
             .get(resource_id)
             .cloned()
             .ok_or_else(|| ContentUnread("the bytes could not be read".into()))
+    }
+}
+
+/// A gateway that answers the anchored texts it was made with, and fails to
+/// read any other.
+#[derive(Default)]
+pub struct Anchored {
+    pub held: BTreeMap<ResourceId, AnchoredTextAnswer>,
+    pub asked: Asked<ResourceId>,
+}
+
+impl AnchoredText for Anchored {
+    async fn ask(&self, resource_id: &ResourceId) -> Result<AnchoredTextAnswer, TransportError> {
+        self.asked.of(resource_id.clone()).await;
+        self.held.get(resource_id).cloned().ok_or_else(|| {
+            TransportError::without_response("the gateway is away", TransportErrorCode::Error)
+        })
+    }
+}
+
+/// What a wait for the index comes to, where a test states it.
+#[derive(Default)]
+pub struct Smelt {
+    pub settled: Option<Result<Option<SmeltSettledOutcome>, Unsignalled>>,
+    pub asked: Asked<(ResourceId, String, Duration)>,
+}
+
+impl SmeltWaits for Smelt {
+    async fn when_settled(
+        &self,
+        resource_id: &ResourceId,
+        checksum: &str,
+        within: Duration,
+    ) -> Result<Option<SmeltSettledOutcome>, Unsignalled> {
+        self.asked
+            .of((resource_id.clone(), checksum.to_owned(), within))
+            .await;
+        self.settled
+            .clone()
+            .unwrap_or_else(|| Err(Unsignalled::Failed("nothing states a decision".into())))
     }
 }
 

@@ -14,6 +14,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::annotation_gather::{SIMILAR, WINDOW};
+use crate::gathering::LIKE_ENOUGH;
 use crate::knowledge_graph::{LARGEST_DEPTH, LEAST_DEPTH, PAUSES, RESOURCE_CEILING, SIGNAL_WITHIN};
 use crate::limit::LEAST_LIMIT;
 use crate::progress::{KEPT_FOR, SWEPT_EVERY};
@@ -91,4 +93,12 @@ fn what_a_reference_search_asks_for_at_most_is_python_s() {
         f64::from(LEAST_LIMIT),
         number(&stated("limit", "LEAST_LIMIT"))
     );
+}
+
+#[test]
+fn what_a_gather_takes_where_nothing_is_stated_and_what_it_asks_the_index_for_are_python_s() {
+    let of = |name: &str| number(&stated("annotation_gather", name));
+    assert_eq!(f64::from(WINDOW), of("_WINDOW"));
+    assert_eq!(SIMILAR as f64, of("_SIMILAR"));
+    assert_eq!(LIKE_ENOUGH, of("LIKE_ENOUGH"));
 }

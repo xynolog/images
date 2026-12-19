@@ -7,8 +7,10 @@
 //! that one fails, what it is asked and how often, so a table's runner reads
 //! a double that answers what its case states and nothing else.
 
+mod annotation_gather;
 mod derive_views_cases;
 mod doubles;
+mod gathering;
 mod grace;
 mod graph_bounds;
 mod knowledge_graph_cases;
@@ -18,8 +20,11 @@ mod prompt_cases;
 mod record;
 mod reference_search;
 mod reply_cases;
+mod resource_gather;
+mod resource_text;
 mod score_cases;
 mod search_cases;
+mod summary;
 mod table;
 mod text_search;
 mod window_cases;

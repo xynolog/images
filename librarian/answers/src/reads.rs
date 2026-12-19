@@ -1,13 +1,15 @@
 //! What a Librarian is handed to read by, beside what the shared crates
 //! state (the graph, the vector index, the embedding provider, a resource's
-//! bytes and a model): the record, the two waits, and the count of what a
-//! gather went without.
+//! bytes and a model): the record, the anchored texts, the two waits, and
+//! the count of what a gather went without.
 
 use std::fmt;
 use std::time::Duration;
 
+use xynolog::errors::TransportError;
 use xynolog::types::{
-    Annotation, AnnotationId, ResourceDescriptor, ResourceId, SmeltSettledOutcome,
+    AnchoredTextAnswer, Annotation, AnnotationId, ResourceDescriptor, ResourceId,
+    SmeltSettledOutcome,
 };
 use xynolog_service::follower::RecordUnread;
 
@@ -35,6 +37,17 @@ pub trait Record: Send + Sync {
         resource_id: &ResourceId,
         annotation_id: &AnnotationId,
     ) -> impl Future<Output = Result<Option<Annotation>, RecordUnread>> + Send;
+}
+
+/// The anchored texts the gateway keeps. The binary hands over what asks it:
+/// the SDK's own interface to a gateway's content also writes it.
+pub trait AnchoredText: Send + Sync {
+    /// A resource's anchored text, the Smelter's decline of it, or why there
+    /// is none.
+    fn ask(
+        &self,
+        resource_id: &ResourceId,
+    ) -> impl Future<Output = Result<AnchoredTextAnswer, TransportError>> + Send;
 }
 
 /// Why a wait ended without what it was for.

@@ -15,27 +15,39 @@ that writes a store.
 
 | Module | What it is |
 |---|---|
-| `reads` | What it is handed beside the shared crates' traits: the record, the wait for the graph, and the count of what a gather went without |
+| `reads` | What it is handed beside the shared crates' traits: the record, the anchored texts, the two waits, and the count of what a gather went without |
+| `record` | The record, read over the bus |
+| `progress` | The two waits: what `weave:applied` and `smelt:settled` have signalled of each resource |
+| `telemetry` | The count, on the meter the process installed |
+| `annotation_gather`, `resource_gather` | The context gathered around an annotation, and around a resource |
+| `gathering` | What both gathers read by and have in common, and why one is not answered |
+| `summary` | An annotation's summary |
 | `knowledge_graph` | The knowledge graph around a resource, and the wait for a graph that is behind the record |
 | `reference_search` | What a reference could refer to: four sources, scored, and scored again by a model |
 | `score` | One candidate's score, its reason, and the one rounding |
 | `text_search` | Resources found by text, by meaning where the graph finds none, and their previews |
 | `window` | The text around an annotation's selection |
-| `prompts`, `replies` | The five prompts a model is sent, and what is read of a structured reply |
+| `prompts`, `replies` | The five prompts a model is sent, and what is read of its reply |
+| `resource_text` | A resource's text, and its preview |
 | `grace` | A resource read from the graph, or from the record where the graph has none |
-| `limit`, `resource_text` | The least limit of a search, and a resource's preview |
+| `limit` | The least limit of a search |
 
-The record, the wait and the count have no implementation here yet, and
-neither search writes the names of people into its reply yet.
+Of the traits in `reads`, the anchored texts have no implementation here:
+the gateway is the binary's to ask. The binary also tells the two waits of
+each signal, and stops them.
+
+What refers to a resource is not answered here yet, and no answer writes the
+names of people yet.
 
 ## Tests
 
 - `tests/answers/` runs the score, search, knowledge-graph, derive-views,
   window, prompt and reply tables of Protocol's `specs/src/librarian`, read
-  through the SDK, and what the contract says that no row of them states.
+  through the SDK, and what the contract says that no row of them states:
+  the gathers, the summary and the two waits among it.
   The derive-views table judges the SDK's own reading, which this crate
   asks and has no second one of.
 - `tests/census.rs` holds the crate to its writing nothing.
 - `src/python_census.rs` holds the values no case would catch (the waits for
-  the graph, a search's limits) to the Python Librarian's source. It goes
-  when the Python does.
+  the graph, how long a signal is kept, a search's limits, a gather's
+  defaults) to the Python Librarian's source. It goes when the Python does.

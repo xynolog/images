@@ -324,7 +324,7 @@ async fn the_scores_are_asked_for_as_elements_and_a_reply_that_is_no_array_leave
     );
     let asked = world.model.asked.all();
     assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].element, *SCORE_ELEMENT);
+    assert_eq!(asked[0].element, Some(SCORE_ELEMENT.clone()));
 }
 
 #[tokio::test]
