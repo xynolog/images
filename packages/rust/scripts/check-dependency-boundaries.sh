@@ -56,6 +56,9 @@
 #     xynolog-weaver, writes that to the store its configuration names. Its
 #     tests fold into xynolog-graph-drivers' store in memory, a
 #     dev-dependency, which a check of normal dependencies does not see.
+#   - xynolog-worker-typst, the Worker's PDFs, runs the `typst` program: it
+#     links no library of Typst's, no HTTP or NATS crate and no -drivers
+#     crate.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers,
@@ -161,6 +164,7 @@ if [[ -n "$slim" ]]; then
 fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
+refuse xynolog-worker-typst 'typst[a-z0-9_-]*|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 reached="$(linked xynolog-inference-drivers 'reqwest')"

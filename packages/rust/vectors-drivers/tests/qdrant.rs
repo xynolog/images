@@ -1,11 +1,11 @@
-//! What the Qdrant store asks a Qdrant, held offline against a stand-in that
+//! What the Qdrant store and the Qdrant reader ask a Qdrant, held offline against a stand-in that
 //! keeps every request: the names of a knowledge base's collections as the
 //! token table and the payload table state them, the collections it makes
 //! and the payload members it indexes as the payload table's `collections`
 //! states them, the points it writes as the payload table's stored cases
-//! state them, the token every request presents, and that an index whose
-//! two searched collections state different stamps, or one states none,
-//! states none.
+//! state them, the token every request presents, that an index whose two
+//! searched collections state different stamps, or one states none, states
+//! none, and that a reader makes nothing.
 //!
 //! What a Qdrant then does with those requests (what it keeps, what it
 //! answers, what a token is allowed) is held against a real one by
@@ -33,7 +33,9 @@ use xynolog_vectors::store::{
     AnnotationPayload, Declined, Dimensions, EmbeddingChunk, SearchOptions, StoreError,
     VectorReader, VectorStore,
 };
-use xynolog_vectors_drivers::qdrant::{CollectionNames, QdrantVectorStore, collection_names};
+use xynolog_vectors_drivers::qdrant::{
+    CollectionNames, QdrantVectorReader, QdrantVectorStore, collection_names,
+};
 
 /// The token the stand-in takes.
 const TOKEN: &str = "a-token";
@@ -70,7 +72,8 @@ struct Asked {
 
 /// A Qdrant, played: it keeps every request, and answers each with a
 /// success of every shape the store reads one in. A collection is there
-/// once it was made, and states the metadata it was made with. A request
+/// once it was made, and states the metadata it was made with. Asked
+/// anything of one that is not there, it answers 404, as a Qdrant does. A request
 /// that does not carry `TOKEN` in its `api-key` header is answered 401, as a
 /// Qdrant run with an API key answers one that carries neither the key nor
 /// a token.
@@ -135,15 +138,17 @@ async fn answer(
         return (StatusCode::UNAUTHORIZED, refused).into_response();
     }
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let not_there = |name: &str| {
+        let gone =
+            json!({"status": {"error": format!("Not found: Collection `{name}` doesn't exist!")}});
+        (StatusCode::NOT_FOUND, axum::Json(gone)).into_response()
+    };
     let answered = match (&method, segments.as_slice()) {
         (&Method::GET, ["collections", name]) => {
             let made = played.made.lock().expect("the collections made");
             match made.get(*name) {
                 Some(metadata) => json!({"config": {"metadata": metadata}}),
-                None => {
-                    let gone = json!({"status": {"error": format!("Not found: Collection `{name}` doesn't exist!")}});
-                    return (StatusCode::NOT_FOUND, axum::Json(gone)).into_response();
-                }
+                None => return not_there(name),
             }
         }
         (&Method::PUT, ["collections", name]) => {
@@ -159,6 +164,15 @@ async fn answer(
                 .expect("the collections made")
                 .remove(*name);
             json!(true)
+        }
+        (_, ["collections", name, _, ..])
+            if !played
+                .made
+                .lock()
+                .expect("the collections made")
+                .contains_key(*name) =>
+        {
+            return not_there(name);
         }
         _ => json!({
             "status": "completed",
@@ -180,6 +194,13 @@ fn tls() {
 async fn connected(port: u16, of: &KbDid, width: usize) -> QdrantVectorStore {
     tls();
     QdrantVectorStore::connect("127.0.0.1", port, of, TOKEN, answering(width))
+        .await
+        .expect("the stand-in is reached")
+}
+
+async fn reading(port: u16, of: &KbDid) -> QdrantVectorReader {
+    tls();
+    QdrantVectorReader::connect("127.0.0.1", port, of, TOKEN)
         .await
         .expect("the stand-in is reached")
 }
@@ -568,5 +589,148 @@ async fn a_store_whose_token_the_qdrant_refuses_is_not_made_and_says_what_it_ans
         format!(
             "Qdrant answered 401 to GET {path}: Must provide an API key or an Authorization bearer token"
         )
+    );
+}
+
+#[tokio::test]
+async fn a_reader_connects_to_an_empty_qdrant_and_makes_nothing() {
+    let (played, port) = Played::listening().await;
+    let _reader = reading(port, &kb("did:web:example.org:test-kb")).await;
+    let asked: Vec<(Method, String)> = played
+        .asked()
+        .into_iter()
+        .map(|asked| (asked.method, asked.path))
+        .collect();
+    assert_eq!(asked, [(Method::GET, "/collections".to_owned())]);
+    let made = played.made.lock().expect("the collections made").clone();
+    assert!(made.is_empty(), "{made:?}");
+}
+
+#[tokio::test]
+async fn a_read_of_a_collection_that_is_not_there_says_so_and_makes_nothing() {
+    let (played, port) = Played::listening().await;
+    let of = kb("did:web:example.org:test-kb");
+    let reader = reading(port, &of).await;
+    let one = SearchOptions {
+        limit: 1,
+        score_threshold: None,
+        filter: None,
+    };
+    let res = resource("res-1");
+    let names = collection_names(&of);
+    for (read, refused, path) in [
+        (
+            "search_resources",
+            reader.search_resources(&[1.0, 0.0], &one).await.err(),
+            format!("/collections/{}/points/query", names.resources),
+        ),
+        (
+            "search_annotations",
+            reader.search_annotations(&[1.0, 0.0], &one).await.err(),
+            format!("/collections/{}/points/query", names.annotations),
+        ),
+        (
+            "search_by_resource",
+            reader.search_by_resource(&res, &one).await.err(),
+            format!("/collections/{}/points/scroll", names.resources),
+        ),
+        (
+            "get_resource_stamp",
+            reader.get_resource_stamp(&res).await.err(),
+            format!("/collections/{}/points/scroll", names.resources),
+        ),
+    ] {
+        let Some(StoreError::CollectionAbsent(said)) = refused else {
+            panic!("{read} of a collection that is not there: {refused:?}");
+        };
+        assert_eq!(
+            said,
+            format!(
+                "Qdrant has no such collection (it answered 404 to POST {path}): no store has made it yet"
+            ),
+            "{read}"
+        );
+    }
+    let made = played.made.lock().expect("the collections made").clone();
+    assert!(made.is_empty(), "{made:?}");
+}
+
+#[tokio::test]
+async fn every_request_a_reader_makes_presents_its_token_in_the_api_key_header_alone() {
+    let (played, port) = Played::listening().await;
+    let of = kb("did:web:example.org:test-kb");
+    connected(port, &of, 2).await;
+    let before = played.asked().len();
+    let reader = reading(port, &of).await;
+    let one = SearchOptions {
+        limit: 1,
+        score_threshold: None,
+        filter: None,
+    };
+    let res = resource("res-1");
+    // Every member of the reader.
+    reader
+        .search_resources(&[1.0, 0.0], &one)
+        .await
+        .expect("search_resources");
+    reader
+        .search_annotations(&[1.0, 0.0], &one)
+        .await
+        .expect("search_annotations");
+    reader
+        .search_by_resource(&res, &one)
+        .await
+        .expect("search_by_resource");
+    reader
+        .get_resource_stamp(&res)
+        .await
+        .expect("get_resource_stamp");
+
+    let asked = played.asked().split_off(before);
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    for each in asked {
+        assert_eq!(
+            each.headers
+                .get("api-key")
+                .and_then(|key| key.to_str().ok()),
+            Some(TOKEN),
+            "{} {} carries no token",
+            each.method,
+            each.path
+        );
+        assert!(
+            !each.headers.contains_key("authorization"),
+            "{} {} carries an authorization header",
+            each.method,
+            each.path
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reader_that_cannot_reach_its_qdrant_is_not_made() {
+    tls();
+    // Nothing listens on port 1 of this machine.
+    let of = kb("did:web:example.org:test-kb");
+    let unreached = QdrantVectorReader::connect("127.0.0.1", 1, &of, TOKEN).await;
+    assert!(
+        matches!(unreached, Err(StoreError::Unreached(_))),
+        "{:?}",
+        unreached.err()
+    );
+}
+
+#[tokio::test]
+async fn a_reader_whose_token_the_qdrant_refuses_is_not_made_and_says_what_it_answered() {
+    tls();
+    let (_played, port) = Played::listening().await;
+    let of = kb("did:web:example.org:test-kb");
+    let refused = QdrantVectorReader::connect("127.0.0.1", port, &of, "another-token")
+        .await
+        .err()
+        .expect("a refused token makes no reader");
+    assert_eq!(
+        refused.to_string(),
+        "Qdrant answered 401 to GET /collections: Must provide an API key or an Authorization bearer token"
     );
 }
