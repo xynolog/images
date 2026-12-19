@@ -31,6 +31,7 @@ use proptest::sample::{Index as Pick, select, subsequence};
 use proptest::test_runner::Config;
 use serde_json::{Value, json};
 use xynolog::resources::resource_entity_types;
+use xynolog_service::follower::Cursors;
 
 use rig::{
     Lasting, Rig, added, annotations_on, archived, at, body_updated, created, link, removed,
@@ -552,5 +553,32 @@ proptest! {
     #[test]
     fn a_weaver_that_kept_nothing_applies_the_record_again_and_ends_with_the_same_graph(history in histories()) {
         run(async { a_second_life_that_kept_nothing(&history).await });
+    }
+
+    #[test]
+    fn cursors_that_cover_what_the_graph_does_not_hold_are_put_right_by_the_next_start(
+        history in histories(),
+        taken in any::<Pick>(),
+    ) {
+        run(async {
+            let recorded = history.as_recorded();
+            let (taken, untaken) = recorded.split_at(taken.index(recorded.len()));
+            let first = Rig::start().await;
+            first.happened(taken).await;
+            let lasting = first.stop().await;
+            lasting.world.recorded(untaken).await;
+            let cursors = Cursors::new(lasting.cursors.clone());
+            cursors.keep(&history.last()).expect("the cursors are written");
+
+            let second = Rig::start_on(lasting).await;
+
+            let following = second.health().following;
+            assert_eq!((following.refused, following.stopped), (0, 0));
+            assert_eq!(second.applied(), history.last());
+            // Not held to the views, which have a resource's entity types in an order: they are a set, and one that
+            // differs in their order alone is not divergent.
+            assert_eq!(held(&second).await, folded(&history.recorded));
+            second.stop().await;
+        });
     }
 }
