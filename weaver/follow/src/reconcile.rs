@@ -26,7 +26,9 @@ pub enum Divergence {
     ArchivedMismatch,
     /// Its entity types differ.
     EntityTypesMismatch,
-    /// The graph and the record do not hold the same annotations of it.
+    /// The graph and the record do not hold the same annotations of it. One
+    /// the record states no creator of, and the graph does not hold, is no
+    /// such difference.
     AnnotationSetMismatch,
     /// The record states no creator of an annotation in the graph.
     AnnotationCreatorUnrecorded,
@@ -79,13 +81,16 @@ pub fn of_annotations(
     recorded: &[Annotation],
     held: &[Annotation],
 ) -> Result<Option<Divergence>, CodecError> {
-    let recorded: BTreeMap<&AnnotationId, &Annotation> = recorded
-        .iter()
-        .map(|annotation| (&annotation.id, annotation))
-        .collect();
     let held: BTreeMap<&AnnotationId, &Annotation> = held
         .iter()
         .map(|annotation| (&annotation.id, annotation))
+        .collect();
+    // One the record states no creator of, the fold refuses: a graph without
+    // it is as the record leaves it.
+    let recorded: BTreeMap<&AnnotationId, &Annotation> = recorded
+        .iter()
+        .map(|annotation| (&annotation.id, annotation))
+        .filter(|(id, annotation)| annotation.creator.is_some() || held.contains_key(id))
         .collect();
     if !held.keys().eq(recorded.keys()) {
         return Ok(Some(Divergence::AnnotationSetMismatch));
