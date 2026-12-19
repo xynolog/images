@@ -22,6 +22,7 @@ pub mod estimate;
 pub mod limits_report;
 pub mod once;
 pub mod said;
+pub mod schema;
 pub mod structured;
 pub mod telemetry;
 pub mod tokens;
