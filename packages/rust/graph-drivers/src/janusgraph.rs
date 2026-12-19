@@ -54,21 +54,16 @@ struct Failed {
 
 impl Connection {
     /// The Gremlin server `config` names. Nothing is asked of it yet. A
-    /// host that is no host is refused, naming it.
+    /// host that is no host is refused, naming its member, `graph.host`, and
+    /// not what was written there.
     pub(crate) fn new(config: &JanusGraphConfig) -> Result<Connection, GraphError> {
-        let unreached = || {
-            GraphError::Unreached(format!(
-                "{}:{} is no address of a server",
-                config.host, config.port
-            ))
-        };
         let mut gremlin = Url::parse("http://janusgraph/gremlin").expect("a URL");
-        gremlin
-            .set_host(Some(&config.host))
-            .map_err(|_| unreached())?;
+        gremlin.set_host(Some(&config.host)).map_err(|_| {
+            GraphError::Unreached("graph.host is no host's name or address".to_owned())
+        })?;
         gremlin
             .set_port(Some(config.port))
-            .map_err(|()| unreached())?;
+            .expect("an http URL takes any port");
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -175,14 +170,17 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_is_no_host_is_refused_naming_it() {
-        let Err(refused) = Connection::new(&config("no host/at all", 8182)) else {
-            panic!("a host that is no host was taken");
-        };
-        assert_eq!(
-            refused.to_string(),
-            "no host/at all:8182 is no address of a server"
-        );
+    fn a_host_that_is_no_host_is_refused_by_its_member_and_nothing_it_holds() {
+        for host in ["no host/at all", "hunter2@graphbox"] {
+            let Err(refused) = Connection::new(&config(host, 8182)) else {
+                panic!("{host}: a host that is no host was taken");
+            };
+            assert_eq!(
+                refused.to_string(),
+                "graph.host is no host's name or address",
+                "{host}"
+            );
+        }
     }
 
     #[test]
