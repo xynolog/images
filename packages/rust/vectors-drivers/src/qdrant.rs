@@ -677,6 +677,54 @@ impl QdrantVectorStore {
     }
 }
 
+/// The index of one knowledge base in a Qdrant, as a service that only
+/// searches it asks it.
+pub struct QdrantVectorReader;
+
+impl QdrantVectorReader {
+    pub async fn connect(
+        _host: &str,
+        _port: u16,
+        _kb: &KbDid,
+        _token: &str,
+    ) -> Result<Self, StoreError> {
+        todo!()
+    }
+}
+
+impl VectorReader for QdrantVectorReader {
+    async fn search_resources(
+        &self,
+        _embedding: &[f64],
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn search_annotations(
+        &self,
+        _embedding: &[f64],
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn search_by_resource(
+        &self,
+        _resource_id: &ResourceId,
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn get_resource_stamp(
+        &self,
+        _resource_id: &ResourceId,
+    ) -> Result<Option<ResourceStamp>, StoreError> {
+        todo!()
+    }
+}
+
 impl VectorReader for QdrantVectorStore {
     async fn search_resources(
         &self,

@@ -117,6 +117,51 @@ pub async fn create_vector_store(
     }
 }
 
+/// The reader a configuration names: the reads of an index, and no write.
+pub struct VectorReaderDriver;
+
+/// The reader of the index `config` names.
+pub async fn create_vector_reader(
+    _config: &VectorsConfig,
+    _kb: &KbDid,
+    _token: Option<&str>,
+) -> Result<VectorReaderDriver, FactoryError> {
+    todo!()
+}
+
+impl VectorReader for VectorReaderDriver {
+    async fn search_resources(
+        &self,
+        _embedding: &[f64],
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn search_annotations(
+        &self,
+        _embedding: &[f64],
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn search_by_resource(
+        &self,
+        _resource_id: &ResourceId,
+        _options: &SearchOptions,
+    ) -> Result<Vec<VectorSearchResult>, StoreError> {
+        todo!()
+    }
+
+    async fn get_resource_stamp(
+        &self,
+        _resource_id: &ResourceId,
+    ) -> Result<Option<ResourceStamp>, StoreError> {
+        todo!()
+    }
+}
+
 /// The provider `config` names, for the model it names. Nothing is asked of
 /// it until a text is embedded. `api_key` is `None` for a provider that
 /// takes none: Voyage takes one, and is refused without it.
