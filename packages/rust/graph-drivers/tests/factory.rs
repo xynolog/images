@@ -139,18 +139,19 @@ fn a_neo4j_graph_without_a_password_is_refused() {
 
 #[cfg(feature = "neo4j")]
 #[test]
-fn a_neo4j_uri_that_holds_a_password_is_refused_naming_it() {
-    let neo4j = neo4j("bolt://neo4j:secret@neo4j:7687");
+fn a_neo4j_uri_that_holds_a_password_is_refused_by_its_member_and_the_password_is_not_said() {
+    let neo4j = neo4j("bolt://ada:hunter2@graphbox:7687");
     for said in [
         refused(create_graph_database(&neo4j, Some("secret"))),
         refused(create_graph_reader(&neo4j, Some("secret"))),
     ] {
         assert!(
-            said.starts_with(
-                "neo4j uri bolt://neo4j:secret@neo4j:7687: it holds a user or a password"
-            ),
+            said.starts_with("graph.uri holds a user or a password"),
             "{said}"
         );
+        for written in ["ada", "hunter2", "graphbox", "bolt", "7687"] {
+            assert!(!said.contains(written), "{written}: {said}");
+        }
     }
 }
 
@@ -183,13 +184,28 @@ async fn a_janusgraph_graph_is_made_without_dialling_and_reached_when_it_is_conn
 
 #[cfg(feature = "janusgraph")]
 #[test]
-fn a_janusgraph_host_that_is_no_host_is_refused_naming_it() {
-    let nowhere = janusgraph("no host", 8182);
+fn a_janusgraph_host_that_is_no_host_is_refused_by_its_member_and_not_said() {
+    let nowhere = janusgraph("hunter2@graphbox", 8182);
     for said in [
         refused(create_graph_database(&nowhere, None)),
         refused(create_graph_reader(&nowhere, None)),
     ] {
-        assert_eq!(said, "no host:8182 is no address of a server");
+        assert_eq!(said, "graph.host is no host's name or address");
+    }
+}
+
+#[cfg(feature = "janusgraph")]
+#[test]
+fn a_janusgraph_host_that_holds_a_port_is_refused_by_its_member_and_not_said() {
+    let with_a_port = janusgraph("graphbox:9999", 8182);
+    for said in [
+        refused(create_graph_database(&with_a_port, None)),
+        refused(create_graph_reader(&with_a_port, None)),
+    ] {
+        assert!(said.starts_with("graph.host holds a colon"), "{said}");
+        for written in ["graphbox", "9999"] {
+            assert!(!said.contains(written), "{written}: {said}");
+        }
     }
 }
 

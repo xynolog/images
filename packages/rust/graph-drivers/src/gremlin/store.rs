@@ -174,7 +174,8 @@ pub struct JanusGraphReader(Reads);
 
 impl JanusGraphReader {
     /// A reader of the JanusGraph `config` names. Nothing is asked of it
-    /// until it connects. A host that is no host is refused, naming it.
+    /// until it connects. A host that is no host is refused, naming its
+    /// member.
     pub fn new(config: &JanusGraphConfig) -> Result<Self, GraphError> {
         Reads::new(config).map(JanusGraphReader)
     }
@@ -187,7 +188,7 @@ pub struct JanusGraphDatabase(Reads);
 impl JanusGraphDatabase {
     /// A store in the JanusGraph `config` names. Nothing is asked of it
     /// until it connects, which makes its indexes. A host that is no host is
-    /// refused, naming it.
+    /// refused, naming its member.
     pub fn new(config: &JanusGraphConfig) -> Result<Self, GraphError> {
         Reads::new(config).map(JanusGraphDatabase)
     }

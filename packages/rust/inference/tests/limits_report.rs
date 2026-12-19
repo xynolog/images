@@ -10,10 +10,14 @@
 //! operation's result channel, with the request's correlation id, in the
 //! trace the request was sent under. No request waits for another's report.
 //!
+//! What is left out, and what could not be sent, is said in the log, in the
+//! lines of Protocol's `worker/messages`.
+//!
 //! The clients here are this file's own, as a service's tests write theirs:
 //! what a driver learns of its provider is held by the driver's own tests.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -27,6 +31,7 @@ use xynolog::channels::{
 };
 use xynolog::errors::{BusRequestError, TransportError, TransportErrorCode};
 use xynolog::event_bus::EventBus;
+use xynolog::protocol_data::worker_messages;
 use xynolog::testing::FaultyTransport;
 use xynolog::timing::ClientTiming;
 use xynolog::transport::{
@@ -41,6 +46,7 @@ use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, Stru
 use xynolog_inference::error::{InferenceError, ProviderStatusError};
 use xynolog_inference::limits_report::answer_limits_requests;
 use xynolog_inference::once::Once;
+use xynolog_logging::testing::{line_of, logged_by, logging};
 
 fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("no test thread panicked holding it")
@@ -476,6 +482,7 @@ async fn no_clients_are_no_engines() {
 
 #[tokio::test]
 async fn an_engine_that_cannot_be_learned_is_left_out_and_asked_about_again_at_the_next_report() {
+    logging();
     let played = Played::answering(Show::Refused(500));
     let transport = transport();
     let answering = answering::<JobLimitsRequested>(
@@ -511,6 +518,7 @@ async fn an_engine_that_cannot_be_learned_is_left_out_and_asked_about_again_at_t
 #[tokio::test(start_paused = true)]
 async fn a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and_its_answer_is_kept_when_it_comes()
  {
+    logging();
     let played = Played::answering(Show::Hold);
     let transport = transport();
     let answering = answering::<JobLimitsRequested>(
@@ -847,6 +855,7 @@ impl Transport for Refusing {
 
 #[tokio::test]
 async fn an_answer_that_cannot_be_sent_ends_nothing() {
+    logging();
     let transport = transport();
     let refusing = Refusing::over(
         &transport,
@@ -934,4 +943,52 @@ async fn answering_that_is_dropped_ends_the_reports_it_was_making() {
     played.release(Show::Window(8192));
     turns().await;
     nothing_said(&transport);
+}
+
+// ── what is logged ──────────────────────────────────────────────────────
+
+/// The one line the test named `test` logs is the row named `row`, filled
+/// with `facts` and carrying `carried`.
+fn says(test: &str, row: &str, facts: &[(&str, &str)], carried: Value) {
+    let Value::Object(carried) = carried else {
+        panic!("what a line carries is by name: {carried}");
+    };
+    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
+    let stated = worker_messages(&protocol)
+        .expect("the worker's messages are read as their type")
+        .logged
+        .into_iter()
+        .find(|stated| stated.name == row)
+        .unwrap_or_else(|| panic!("the worker's messages state no {row}"));
+    assert_eq!(logged_by(test), [line_of(&stated, facts, carried)]);
+}
+
+#[test]
+fn an_engine_whose_limits_cannot_be_learned_is_said_in_the_log_with_why() {
+    says(
+        "an_engine_that_cannot_be_learned_is_left_out_and_asked_about_again_at_the_next_report",
+        "limits-unlearned",
+        &[("provider", "ollama"), ("model", "llama3")],
+        json!({"reason": "the played provider's window of llama3: refused with status 500"}),
+    );
+}
+
+#[test]
+fn an_engine_whose_limits_are_late_is_said_in_the_log_with_how_long_was_waited() {
+    says(
+        "a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and_its_answer_is_kept_when_it_comes",
+        "limits-late",
+        &[("provider", "ollama"), ("model", "llama3")],
+        json!({}),
+    );
+}
+
+#[test]
+fn an_answer_that_cannot_be_sent_is_said_in_the_log_with_why() {
+    says(
+        "an_answer_that_cannot_be_sent_ends_nothing",
+        "limits-unsent",
+        &[("operation", JobLimitsRequested::NAME)],
+        json!({"error": "/bus/emit 503: not now"}),
+    );
 }

@@ -23,6 +23,10 @@ An event is logged at a level of its own (`error`, `warn`, `info`,
 `debug`), or at one a table states (`log`). `chain` is an error and the
 errors that caused it, as one line.
 
+With the `testing` feature, `testing` is how a crate's tests read what they
+log: `logged_by` runs one test again in a process of its own and reads its
+lines, and `line_of` is the line a row of Protocol's messages states.
+
 It links no network crate: no HTTP crate, no NATS crate and no OTLP
 exporter, which `scripts/check-dependency-boundaries.sh` holds. A crate
 that may link none of those logs through it. The telemetry a process

@@ -15,8 +15,9 @@
 //! vector index, which asks its provider how wide a vector is where the index
 //! has to be made, holds the index to what it makes one by and forgets its
 //! cursors where it made it again, follows the record, and opens its health
-//! port. Told to stop, it stops following, writes its cursors, and exits
-//! with status 0.
+//! port. Told to stop while it signs in, asks, or connects to its index, it
+//! gives that up and closes what it opened; once it follows the record, it
+//! stops following and writes its cursors. Either way it exits with status 0.
 
 #![forbid(unsafe_code)]
 
@@ -25,7 +26,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio_util::sync::CancellationToken;
 use xynolog::bus::Bus;
 use xynolog::identity::kb_did;
 use xynolog::service_texts::{
@@ -37,13 +37,14 @@ use xynolog::types::{EmbeddingConfig, SmelterConfig, SmelterHealthIndex, Vectors
 use xynolog_core::config::{self, Document};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
-use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::telemetry;
 use xynolog_service::archivist::Archivist;
 use xynolog_service::connect::connected;
 use xynolog_service::follower::Cursors;
 use xynolog_service::health::bind_health;
 use xynolog_service::knowledge_base::{confirmed, confirming_channels, log_confirmed};
+use xynolog_service::stopping::told_to_stop;
+use xynolog_service::stream;
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_follow::anchored::{self, AnchoredTextStore};
 use xynolog_smelter_follow::index_stamp::{hold_to, stamp_of};
@@ -170,33 +171,12 @@ fn account(started: &Started, http: &reqwest::Client, timing: &TransportTiming) 
     ServiceToken::new(Credential::Secret(credential), http.clone(), timing)
 }
 
-/// A stream at the gateway that names `channels`, as the agent.
-fn stream(
-    agent: &Arc<AgentToken>,
-    channels: Vec<&'static str>,
-    http: &reqwest::Client,
-    timing: &TransportTiming,
-) -> Arc<HttpTransport> {
-    Arc::new(HttpTransport::new(HttpTransportConfig {
-        base_url: agent.gateway().to_owned(),
-        token: agent.token(),
-        refresher: Some(agent.clone()),
-        channels: channels.into_iter().map(str::to_owned).collect(),
-        http: http.clone(),
-        timing: timing.clone(),
-        random: None,
-    }))
+fn shutting_down() {
+    xynolog_logging::info("Shutting down", json!({}));
 }
 
 async fn serve(started: Started) -> Result<(), String> {
-    let stopping = CancellationToken::new();
-    tokio::spawn({
-        let stopping = stopping.clone();
-        async move {
-            stop_signal().await;
-            stopping.cancel();
-        }
-    });
+    let stopping = told_to_stop().map_err(|e| e.to_string())?;
     telemetry::register_supervisor_restarts();
     telemetry::sample_lag();
 
@@ -217,30 +197,31 @@ async fn serve(started: Started) -> Result<(), String> {
 
     // The agent and the Archivist's clients hold the account's one token.
     let account = Arc::new(account(&started, &http, &timing));
-    let agent = AgentToken::sign_in(
+    let signing_in = AgentToken::sign_in(
         &document.gateway_url,
         account.clone(),
         http.clone(),
         &timing,
         None,
-    )
-    .await
-    .map_err(|e| format!("cannot sign in: {e}"))?;
+    );
+    let Some(signed_in) = stopping.run_until_cancelled(signing_in).await else {
+        shutting_down();
+        return Ok(());
+    };
+    let agent = signed_in.map_err(|e| format!("cannot sign in: {e}"))?;
     xynolog_logging::info("Agent ready", json!({ "did": agent.did().to_string() }));
 
     // Nothing kept for the knowledge base is touched before it says it is the one the document names.
-    let asking = stream(&agent, confirming_channels(), &http, &timing);
-    let answered = confirmed(
-        &Bus::new(asking.clone() as Arc<dyn Transport>, client_timing),
-        &document.kb.domain,
-        &stopping,
-    )
-    .await;
+    let asking = stream::naming(confirming_channels(), &agent, &http, &timing);
+    let bus = Bus::new(asking.clone() as Arc<dyn Transport>, client_timing);
+    let answered = stopping
+        .run_until_cancelled(confirmed(&bus, &document.kb.domain, &stopping))
+        .await;
     asking.close().await;
-    if !answered.map_err(|e| e.to_string())? {
-        xynolog_logging::info("Shutting down", json!({}));
+    let Some(true) = answered.transpose().map_err(|e| e.to_string())? else {
+        shutting_down();
         return Ok(());
-    }
+    };
     log_confirmed(&document.kb.domain, agent.did().as_ref());
 
     let stamp = stamp_of(&document.embedding, &document.chunking);
@@ -249,15 +230,24 @@ async fn serve(started: Started) -> Result<(), String> {
         let provider = provider.clone();
         Box::pin(async move { provider.dimensions().await })
     });
-    let (index, made_anew) = connected("vector index and the embedding provider", async {
-        let index = create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions)
-            .await
-            .map_err(|e| e.to_string())?;
+    let reached = connected("vector index and the embedding provider", async {
+        let connecting =
+            create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions);
+        let Some(index) = stopping.run_until_cancelled(connecting).await else {
+            return Ok(None);
+        };
+        let index = index.map_err(|e| e.to_string())?;
+        // Not given up when told to stop: an index made anew states its stamp before the cursors are forgotten, and
+        // the next start would find the stamp it expects on an index that holds nothing of what the cursors say.
         let made_anew = hold_to(&index, &stamp).await.map_err(|e| e.to_string())?;
-        Ok::<_, String>((index, made_anew))
+        Ok::<_, String>(Some((index, made_anew)))
     })
     .await
     .map_err(|e| e.to_string())??;
+    let Some((index, made_anew)) = reached else {
+        shutting_down();
+        return Ok(());
+    };
     let index = Arc::new(index);
     xynolog_logging::info("Vector index ready", json!({ "type": started.index_kind }));
 
@@ -291,7 +281,7 @@ async fn serve(started: Started) -> Result<(), String> {
         anchored_stamp,
     )
     .map_err(|e| e.to_string())?;
-    let following = stream(&agent, channels(), &http, &timing);
+    let following = stream::naming(channels(), &agent, &http, &timing);
     let smelter = Smelter::start(Parts::<Drivers> {
         index: index.clone(),
         provider: started.provider.clone(),
@@ -331,22 +321,9 @@ async fn serve(started: Started) -> Result<(), String> {
     );
 
     stopping.cancelled().await;
-    xynolog_logging::info("Shutting down", json!({}));
+    shutting_down();
     serving.close().await;
     smelter.close().await;
     following.close().await;
     Ok(())
-}
-
-/// SIGTERM, as a supervisor stops it, or SIGINT.
-async fn stop_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
-        let _ = tokio::signal::ctrl_c().await;
-        return;
-    };
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
 }
