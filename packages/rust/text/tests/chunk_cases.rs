@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use xynolog::protocol_data::{
     TextChunkCasesChunking, TextChunkCasesSmelterChunking, text_chunk_cases,
 };
-use xynolog_smelter_follow::chunking::{Chunking, Cut, chunk_text, cut_chunk, estimate_tokens};
+use xynolog_text::{Chunking, Cut, chunk_text, cut_chunk, estimate_tokens};
 
 fn protocol() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
 }
 
 /// A number of the table, as the count it is: `None` for one under 0, which
