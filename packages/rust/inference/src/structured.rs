@@ -28,7 +28,8 @@ pub fn read_array(text: &str, stop_reason: &str) -> Result<Vec<Value>, Structure
 /// not JSON, with the parser's failure as its source.
 pub(crate) fn read_json(text: &str, stop_reason: &str) -> Result<Value, StructuredReadError> {
     // serde_json refuses what the Python SDK's `json_value` refuses: a bare NaN or infinity, a raw control
-    // character in a string, and a number past the greatest double.
+    // character or half a surrogate pair in a string, and a number past the greatest double. It reads what that
+    // reads, down to its own bound on depth, which is the Rust SDK's.
     serde_json::from_str(text).map_err(|unparsed| {
         StructuredReadError::caused_by(&worker_messages_details_not_json(), stop_reason, unparsed)
     })

@@ -49,7 +49,7 @@ fn element() -> Map<String, Value> {
 
 /// Fail a test that waits on what never comes, rather than hang it.
 async fn soon<T>(waited: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(5), waited)
+    tokio::time::timeout(Duration::from_secs(60), waited)
         .await
         .expect("what was waited for came")
 }

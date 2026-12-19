@@ -41,6 +41,6 @@ opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace
 # What a binary that links these drivers installs, so that reqwest has a TLS provider.
 rustls = { workspace = true, features = ["ring", "std"] }
 # A clock moved by hand, under the waits between askings.
-tokio = { workspace = true, features = ["macros", "net", "rt", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 # The lines a test logs, read back.
 xynolog-logging = { workspace = true, features = ["testing"] }
