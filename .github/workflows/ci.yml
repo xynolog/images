@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: shared/python/inference
+        working-directory: packages/rust/inference/catalogue
     steps:
       - uses: actions/checkout@v7.0.1
 

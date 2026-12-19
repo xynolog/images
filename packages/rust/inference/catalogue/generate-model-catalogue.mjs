@@ -3,10 +3,11 @@
 // Python inference driver reads, from the npm package @opencode-ai/models at
 // the one version this package's package.json pins.
 //
-//   node scripts/generate-model-catalogue.mjs --out <directory>
-//   node scripts/generate-model-catalogue.mjs --check <directory>
+//   node generate-model-catalogue.mjs --out <directory>
+//   node generate-model-catalogue.mjs --check <directory>
 //
-// run in shared/python/inference, after `npm ci` there installs the pin.
+// run in packages/rust/inference/catalogue, after `npm ci` there installs the
+// pin.
 //
 // `--out` writes two files in <directory>, and `--check` compares them
 // without writing:
@@ -26,10 +27,9 @@
 // the repository's generated copy (worker/Dockerfile,
 // librarian/Dockerfile).
 //
-// The repository keeps one generated copy: shared/python/inference/tests/catalogue.
-// It is the fixture of the Python package's tests and the file the images
-// carry. It is real
-// data at the pin, so those tests read real entries, and CI's drift job
+// The repository keeps one generated copy, beside this script. It is the
+// fixture of the Python package's tests and the file the images carry. It is
+// real data at the pin, so those tests read real entries, and CI's drift job
 // (`npm run generate:model-catalogue:check`) holds this script, the reader
 // and the pinned package to each other. A bump of the pin comes with
 // `npm run generate:model-catalogue` run again.
@@ -59,7 +59,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE = '@opencode-ai/models';
 const FILE = 'model-catalogue.json';
 
@@ -84,7 +84,7 @@ function refuse(message) {
 
 const pinned = JSON.parse(readFileSync(resolve(HERE, 'package.json'), 'utf8')).devDependencies?.[PACKAGE];
 if (typeof pinned !== 'string' || !/^\d+\.\d+\.\d+$/.test(pinned)) {
-  refuse(`shared/python/inference/package.json pins it as ${JSON.stringify(pinned)}, which is not one version`);
+  refuse(`packages/rust/inference/catalogue/package.json pins it as ${JSON.stringify(pinned)}, which is not one version`);
 }
 
 /** Where the installed package's snapshot is: the copy of the database it carries. */
@@ -92,7 +92,7 @@ function snapshotOfTheInstalledPackage() {
   try {
     return import.meta.resolve(`${PACKAGE}/snapshot`);
   } catch {
-    return refuse(`it is not installed. Run npm ci in shared/python/inference, which installs ${pinned}`);
+    return refuse(`it is not installed. Run npm ci in packages/rust/inference/catalogue, which installs ${pinned}`);
   }
 }
 
@@ -108,7 +108,7 @@ function directoryOfTheInstalledPackage(snapshot) {
 const snapshot = snapshotOfTheInstalledPackage();
 const installed = directoryOfTheInstalledPackage(snapshot);
 const manifest = JSON.parse(readFileSync(resolve(installed, 'package.json'), 'utf8'));
-if (manifest.version !== pinned) refuse(`${manifest.version} is installed and package.json pins ${pinned}. Run npm ci in shared/python/inference`);
+if (manifest.version !== pinned) refuse(`${manifest.version} is installed and package.json pins ${pinned}. Run npm ci in packages/rust/inference/catalogue`);
 if (typeof manifest.license !== 'string') refuse('its package.json states no licence');
 
 const { providers, generatedAt } = await import(snapshot);
@@ -195,7 +195,7 @@ function writeOrCheck(path, content) {
   } else if (existsSync(path) && readFileSync(path, 'utf8') === content) {
     console.log(`✓ ${shown} matches`);
   } else {
-    console.error(`✗ ${shown} differs from what ${PACKAGE} ${pinned} makes. Run npm run generate:model-catalogue in shared/python/inference`);
+    console.error(`✗ ${shown} differs from what ${PACKAGE} ${pinned} makes. Run npm run generate:model-catalogue in packages/rust/inference/catalogue`);
     process.exitCode = 1;
   }
 }

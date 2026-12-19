@@ -12,13 +12,13 @@ from typing import get_args
 
 import pytest
 from pydantic import JsonValue
-from spec import PACKAGE, SPEC, JsonObject, objects, read, text, thing
+from spec import ROOT, SPEC, JsonObject, objects, read, text, thing
 from xynolog.types import Motivation
 
 from xynolog_inference._schema import WRAPPER, Dialect, array_schema
 from xynolog_inference.interface import StructuredReadError
 
-TABLE = read(PACKAGE / "tests/schema-cases.json")
+TABLE = read(ROOT / "packages/rust/inference/tests/schema-cases.json")
 CASES = objects(TABLE["cases"], "the cases")
 
 # A dialect by its name in the table. Each is stated here, so that a name the table has is one the type has.

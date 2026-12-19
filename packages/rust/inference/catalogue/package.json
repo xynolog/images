@@ -1,0 +1,13 @@
+{
+  "name": "@xynolog/inference-model-catalogue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pins the models.dev catalogue the model catalogue is generated from; see generate-model-catalogue.mjs.",
+  "scripts": {
+    "generate:model-catalogue": "node generate-model-catalogue.mjs --out .",
+    "generate:model-catalogue:check": "node generate-model-catalogue.mjs --check ."
+  },
+  "devDependencies": {
+    "@opencode-ai/models": "0.0.127"
+  }
+}

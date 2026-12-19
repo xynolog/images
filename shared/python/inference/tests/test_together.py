@@ -35,7 +35,7 @@ from opentelemetry.sdk.metrics.export import Histogram, HistogramDataPoint, InMe
 from provider import HANG_UP, HOLD, Answer, saying
 from provider_together import Completed, Together, choice, completed, counted, listed, model_list, together_error, whole
 from pydantic import JsonValue, TypeAdapter
-from spec import PACKAGE, SPEC, JsonObject, objects, read, strings, text, thing
+from spec import MODEL_CATALOGUE, SPEC, JsonObject, objects, read, strings, text, thing
 from xynolog import service_texts
 
 from xynolog_inference.catalogue import (
@@ -63,7 +63,6 @@ from xynolog_inference.together import TogetherInferenceClient
 
 KEY = "key-played"
 MODEL = "acme/Model-X"
-CATALOGUE = PACKAGE / "tests/catalogue/model-catalogue.json"
 COUNTED = TokenUsage(input_tokens=10, output_tokens=5)
 PROMPT = "A prompt nobody else is to read."
 
@@ -565,8 +564,8 @@ def test_a_temperature_is_sent_only_where_the_facts_say_it_is_taken_and_the_limi
 def test_every_together_entry_of_a_real_catalogue_is_asked_as_the_entry_says() -> None:
     # The facts as a worker gets them: read from a catalogue file, and handed to the driver. What each entry
     # says is read a second time here, from the file as JSON, and by this test's own statement of the order.
-    catalogue = read_catalogue(CATALOGUE)
-    entries = thing(thing(thing(read(CATALOGUE)["providers"], "the providers")["togetherai"], "togetherai")["models"], "the models")
+    catalogue = read_catalogue(MODEL_CATALOGUE)
+    entries = thing(thing(thing(read(MODEL_CATALOGUE)["providers"], "the providers")["togetherai"], "togetherai")["models"], "the models")
     assert len(entries) > 20, "the catalogue has few of Together's models: this test reads little"
     asked_by: set[str] = set()
     ceiling_is: set[str] = set()

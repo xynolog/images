@@ -37,7 +37,7 @@ from provider import (
     saying,
 )
 from pydantic import JsonValue, TypeAdapter
-from spec import PACKAGE, JsonObject, objects, read, strings, thing
+from spec import MODEL_CATALOGUE, JsonObject, objects, read, strings, thing
 from xynolog import service_texts
 
 from xynolog_inference.catalogue import (
@@ -65,7 +65,6 @@ from xynolog_inference.interface import (
 from xynolog_inference.openai import OpenAIInferenceClient
 
 KEY = "sk-played-key"
-CATALOGUE = PACKAGE / "tests/catalogue/model-catalogue.json"
 COUNTED = TokenUsage(input_tokens=10, output_tokens=5)
 REFUSAL = "I'm sorry, I cannot assist with that request."
 
@@ -363,8 +362,8 @@ def test_a_temperature_is_sent_only_where_the_facts_say_it_is_taken_and_no_reaso
 def test_every_openai_entry_of_a_real_catalogue_is_asked_as_the_entry_says() -> None:
     # The facts as a worker gets them: read from a catalogue file, and handed to the driver. What each entry
     # says is read a second time here, from the file as JSON, and by this test's own statement of the order.
-    catalogue = read_catalogue(CATALOGUE)
-    entries = thing(thing(thing(read(CATALOGUE)["providers"], "the providers")["openai"], "openai")["models"], "the models")
+    catalogue = read_catalogue(MODEL_CATALOGUE)
+    entries = thing(thing(thing(read(MODEL_CATALOGUE)["providers"], "the providers")["openai"], "openai")["models"], "the models")
     assert len(entries) > 20, "the catalogue has few of OpenAI's models: this test reads little"
     asked_for: set[str | None] = set()
 
