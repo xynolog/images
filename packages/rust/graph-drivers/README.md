@@ -43,8 +43,7 @@ answer is asked for as plain values, so it reads the same off both.
 The password is never the configuration's: the configuration names where
 it is (`passwordEnv`), and the factory is handed it. An address that holds
 a user or a password is refused. A refusal names the member, `graph.uri`, and
-what was expected of it, and never what was written there; so does one of a
-JanusGraph's `graph.host`.
+what was expected of it, and never what was written there.
 
 When the store connects it makes the schema Protocol's graph schema table
 states, from `xynolog_graph::schema`: for each kind of node a constraint
@@ -63,8 +62,11 @@ computes from it, in one transaction, rolled back where the codec refuses.
 
 The store and the reader send Gremlin to the server at the configuration's
 `host` and `port`: `POST /gremlin`, over plain HTTP, so the server's
-channelizer must serve HTTP. Each statement is `gremlin-lang`, written
-once in `gremlin/statements.rs` with every value written into it by
+channelizer must serve HTTP. The host is a name or an address, an IPv6 one
+in brackets or without. Any other is refused, one with a port beside it
+among them, naming the member, `graph.host`, and never what was written
+there. Each statement is `gremlin-lang`, written once in
+`gremlin/statements.rs` with every value written into it by
 `gremlin/literal.rs`, and answers plain values, never an element: a
 JanusGraph that answers one leaves the transaction that read it open. A
 request is one transaction, whatever traversals it holds.

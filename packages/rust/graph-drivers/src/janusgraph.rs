@@ -14,6 +14,7 @@
 //! again, after a wait that grows each time, a bounded number of times:
 //! every statement does the same thing twice (`gremlin::statements`).
 
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, HeaderValue};
@@ -53,14 +54,32 @@ struct Failed {
 }
 
 impl Connection {
-    /// The Gremlin server `config` names. Nothing is asked of it yet. A
-    /// host that is no host is refused, naming its member, `graph.host`, and
+    /// The Gremlin server `config` names. Nothing is asked of it yet. Its
+    /// host is a name or an address, an IPv6 one in brackets or without. A
+    /// host that is neither is refused, naming its member, `graph.host`, and
     /// not what was written there.
     pub(crate) fn new(config: &JanusGraphConfig) -> Result<Connection, GraphError> {
+        let refused = |why: &str| GraphError::Unreached(format!("graph.host {why}"));
         let mut gremlin = Url::parse("http://janusgraph/gremlin").expect("a URL");
-        gremlin.set_host(Some(&config.host)).map_err(|_| {
-            GraphError::Unreached("graph.host is no host's name or address".to_owned())
-        })?;
+        let address = config
+            .host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(&config.host);
+        if let Ok(address) = address.parse::<Ipv6Addr>() {
+            gremlin
+                .set_ip_host(address.into())
+                .expect("an http URL takes any address");
+        } else if config.host.contains(':') {
+            // `set_host` would cut the host here, and take what is before the colon.
+            return Err(refused(
+                "holds a colon and is no IPv6 address, where it is a host alone and graph.port is its port",
+            ));
+        } else {
+            gremlin
+                .set_host(Some(&config.host))
+                .map_err(|_| refused("is no host's name or address"))?;
+        }
         gremlin
             .set_port(Some(config.port))
             .expect("an http URL takes any port");
@@ -167,6 +186,42 @@ mod tests {
             connection.gremlin.as_str(),
             "http://127.0.0.1:18182/gremlin"
         );
+    }
+
+    #[test]
+    fn a_server_named_by_its_ipv6_address_is_reached_there_in_brackets_or_without() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        for (host, gremlin) in [
+            ("::1", "http://[::1]:8182/gremlin"),
+            ("[::1]", "http://[::1]:8182/gremlin"),
+            ("fe80::1", "http://[fe80::1]:8182/gremlin"),
+            ("2001:db8::7", "http://[2001:db8::7]:8182/gremlin"),
+        ] {
+            let connection = Connection::new(&config(host, 8182)).expect(host);
+            assert_eq!(connection.gremlin.as_str(), gremlin, "{host}");
+        }
+    }
+
+    #[test]
+    fn a_host_with_a_port_or_a_password_beside_it_is_refused_and_not_cut_at_its_colon() {
+        for host in [
+            "graphbox:9999",
+            "graphbox:",
+            "127.0.0.1:9999",
+            "[::1]:9999",
+            "[graphbox:9999]",
+            "ada:hunter2@graphbox",
+            "http://graphbox",
+        ] {
+            let Err(refused) = Connection::new(&config(host, 8182)) else {
+                panic!("{host}: a host with more beside it was taken");
+            };
+            assert_eq!(
+                refused.to_string(),
+                "graph.host holds a colon and is no IPv6 address, where it is a host alone and graph.port is its port",
+                "{host}"
+            );
+        }
     }
 
     #[test]

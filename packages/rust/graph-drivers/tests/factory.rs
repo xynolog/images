@@ -194,6 +194,21 @@ fn a_janusgraph_host_that_is_no_host_is_refused_by_its_member_and_not_said() {
     }
 }
 
+#[cfg(feature = "janusgraph")]
+#[test]
+fn a_janusgraph_host_that_holds_a_port_is_refused_by_its_member_and_not_said() {
+    let with_a_port = janusgraph("graphbox:9999", 8182);
+    for said in [
+        refused(create_graph_database(&with_a_port, None)),
+        refused(create_graph_reader(&with_a_port, None)),
+    ] {
+        assert!(said.starts_with("graph.host holds a colon"), "{said}");
+        for written in ["graphbox", "9999"] {
+            assert!(!said.contains(written), "{written}: {said}");
+        }
+    }
+}
+
 #[cfg(not(feature = "janusgraph"))]
 #[test]
 fn a_janusgraph_graph_is_refused_by_the_feature_this_build_was_made_without() {

@@ -15,8 +15,9 @@
 //! vector index, which asks its provider how wide a vector is where the index
 //! has to be made, holds the index to what it makes one by and forgets its
 //! cursors where it made it again, follows the record, and opens its health
-//! port. Told to stop, it stops following, writes its cursors, and exits
-//! with status 0.
+//! port. Told to stop while it signs in, asks, or connects to its index, it
+//! gives that up and closes what it opened; once it follows the record, it
+//! stops following and writes its cursors. Either way it exits with status 0.
 
 #![forbid(unsafe_code)]
 
@@ -170,6 +171,10 @@ fn account(started: &Started, http: &reqwest::Client, timing: &TransportTiming) 
     ServiceToken::new(Credential::Secret(credential), http.clone(), timing)
 }
 
+fn shutting_down() {
+    xynolog_logging::info("Shutting down", json!({}));
+}
+
 async fn serve(started: Started) -> Result<(), String> {
     let stopping = told_to_stop().map_err(|e| e.to_string())?;
     telemetry::register_supervisor_restarts();
@@ -192,30 +197,31 @@ async fn serve(started: Started) -> Result<(), String> {
 
     // The agent and the Archivist's clients hold the account's one token.
     let account = Arc::new(account(&started, &http, &timing));
-    let agent = AgentToken::sign_in(
+    let signing_in = AgentToken::sign_in(
         &document.gateway_url,
         account.clone(),
         http.clone(),
         &timing,
         None,
-    )
-    .await
-    .map_err(|e| format!("cannot sign in: {e}"))?;
+    );
+    let Some(signed_in) = stopping.run_until_cancelled(signing_in).await else {
+        shutting_down();
+        return Ok(());
+    };
+    let agent = signed_in.map_err(|e| format!("cannot sign in: {e}"))?;
     xynolog_logging::info("Agent ready", json!({ "did": agent.did().to_string() }));
 
     // Nothing kept for the knowledge base is touched before it says it is the one the document names.
     let asking = stream::naming(confirming_channels(), &agent, &http, &timing);
-    let answered = confirmed(
-        &Bus::new(asking.clone() as Arc<dyn Transport>, client_timing),
-        &document.kb.domain,
-        &stopping,
-    )
-    .await;
+    let bus = Bus::new(asking.clone() as Arc<dyn Transport>, client_timing);
+    let answered = stopping
+        .run_until_cancelled(confirmed(&bus, &document.kb.domain, &stopping))
+        .await;
     asking.close().await;
-    if !answered.map_err(|e| e.to_string())? {
-        xynolog_logging::info("Shutting down", json!({}));
+    let Some(true) = answered.transpose().map_err(|e| e.to_string())? else {
+        shutting_down();
         return Ok(());
-    }
+    };
     log_confirmed(&document.kb.domain, agent.did().as_ref());
 
     let stamp = stamp_of(&document.embedding, &document.chunking);
@@ -224,15 +230,24 @@ async fn serve(started: Started) -> Result<(), String> {
         let provider = provider.clone();
         Box::pin(async move { provider.dimensions().await })
     });
-    let (index, made_anew) = connected("vector index and the embedding provider", async {
-        let index = create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions)
-            .await
-            .map_err(|e| e.to_string())?;
+    let reached = connected("vector index and the embedding provider", async {
+        let connecting =
+            create_vector_store(&document.vectors, &kb, Some(&started.token), dimensions);
+        let Some(index) = stopping.run_until_cancelled(connecting).await else {
+            return Ok(None);
+        };
+        let index = index.map_err(|e| e.to_string())?;
+        // Not given up when told to stop: an index made anew states its stamp before the cursors are forgotten, and
+        // the next start would find the stamp it expects on an index that holds nothing of what the cursors say.
         let made_anew = hold_to(&index, &stamp).await.map_err(|e| e.to_string())?;
-        Ok::<_, String>((index, made_anew))
+        Ok::<_, String>(Some((index, made_anew)))
     })
     .await
     .map_err(|e| e.to_string())??;
+    let Some((index, made_anew)) = reached else {
+        shutting_down();
+        return Ok(());
+    };
     let index = Arc::new(index);
     xynolog_logging::info("Vector index ready", json!({ "type": started.index_kind }));
 
@@ -306,7 +321,7 @@ async fn serve(started: Started) -> Result<(), String> {
     );
 
     stopping.cancelled().await;
-    xynolog_logging::info("Shutting down", json!({}));
+    shutting_down();
     serving.close().await;
     smelter.close().await;
     following.close().await;
