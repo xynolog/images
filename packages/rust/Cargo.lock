@@ -3494,6 +3494,7 @@ dependencies = [
  "tokio",
  "xynolog",
  "xynolog-logging",
+ "xynolog-text",
 ]
 
 [[package]]

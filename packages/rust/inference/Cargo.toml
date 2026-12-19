@@ -14,6 +14,7 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 xynolog.workspace = true
 xynolog-logging.workspace = true
+xynolog-text.workspace = true
 
 [dev-dependencies]
 # The counts read back, from a reader in memory.
