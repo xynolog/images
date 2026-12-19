@@ -171,13 +171,26 @@ macro_rules! edges {
     };
 }
 
-/// An annotation matched as `a`, with the names of its tags, newest first.
+/// An annotation matched as `a`, with the names of its tags.
 macro_rules! with_tags {
     () => {
         "OPTIONAL MATCH (a)-[:TAGGED_AS]->(et:EntityType)
          WITH a, collect(et.name) AS tags
-         RETURN properties(a) AS a, tags
-         ORDER BY a.created DESC, a.id"
+         RETURN properties(a) AS a, tags"
+    };
+}
+
+/// Newest first, by the moment the date names. It is not the `datetime`
+/// itself that is ordered: Neo4j orders two of one moment by their offsets.
+macro_rules! newest_first {
+    ($date:literal) => {
+        concat!(
+            "datetime(",
+            $date,
+            ").epochSeconds DESC, datetime(",
+            $date,
+            ").nanosecond DESC"
+        )
     };
 }
 
@@ -227,22 +240,26 @@ impl Reads {
                 // Every word must appear, each in the name, the storage
                 // location or an entity type. The rank and the order are the
                 // listing's: of every match, before the page is cut.
-                "MATCH (d:Resource) WHERE coalesce(d.stub, false) = false
-                   AND ($archived IS NULL OR d.archived = $archived)
-                   AND (size($entityTypes) = 0
-                        OR ANY(wanted IN $entityTypes WHERE wanted IN d.entityTypes))
-                   AND ALL(term IN $terms WHERE toLower(d.name) CONTAINS term
-                        OR toLower(coalesce(d.storageUri, '')) CONTAINS term
-                        OR ANY(held IN d.entityTypes WHERE toLower(held) CONTAINS term))
-                 WITH d, datetime(d.created) AS at, CASE
-                   WHEN size($terms) = 0 THEN 0
-                   WHEN toLower(d.name) = $search THEN 0
-                   WHEN toLower(d.name) STARTS WITH $search THEN 1
-                   WHEN ALL(term IN $terms WHERE toLower(d.name) CONTAINS term) THEN 2
-                   ELSE 3 END AS rank
-                 ORDER BY rank, at.epochSeconds DESC, at.nanosecond DESC, d.id
-                 WITH collect(properties(d)) AS matched
-                 RETURN size(matched) AS total, matched[$skip..][..$limit] AS page",
+                concat!(
+                    "MATCH (d:Resource) WHERE coalesce(d.stub, false) = false
+                       AND ($archived IS NULL OR d.archived = $archived)
+                       AND (size($entityTypes) = 0
+                            OR ANY(wanted IN $entityTypes WHERE wanted IN d.entityTypes))
+                       AND ALL(term IN $terms WHERE toLower(d.name) CONTAINS term
+                            OR toLower(coalesce(d.storageUri, '')) CONTAINS term
+                            OR ANY(held IN d.entityTypes WHERE toLower(held) CONTAINS term))
+                     WITH d, CASE
+                       WHEN size($terms) = 0 THEN 0
+                       WHEN toLower(d.name) = $search THEN 0
+                       WHEN toLower(d.name) STARTS WITH $search THEN 1
+                       WHEN ALL(term IN $terms WHERE toLower(d.name) CONTAINS term) THEN 2
+                       ELSE 3 END AS rank
+                     ORDER BY rank, ",
+                    newest_first!("d.created"),
+                    ", d.id
+                     WITH collect(properties(d)) AS matched
+                     RETURN size(matched) AS total, matched[$skip..][..$limit] AS page"
+                ),
                 [
                     ("archived", Value::from(query.archived)),
                     ("entityTypes", Value::from(query.entity_types.clone())),
@@ -277,7 +294,13 @@ impl Reads {
     ) -> Result<Vec<Annotation>, GraphError> {
         let rows = self
             .run(statement(
-                concat!("MATCH (a:Annotation {resourceId: $id}) ", with_tags!()),
+                concat!(
+                    "MATCH (a:Annotation {resourceId: $id}) ",
+                    with_tags!(),
+                    " ORDER BY ",
+                    newest_first!("a.created"),
+                    ", a.id"
+                ),
                 [("id", Value::from(resource_id.as_str()))],
             ))
             .await?;
@@ -294,7 +317,10 @@ impl Reads {
                 concat!(
                     "MATCH (a:Annotation)-[:REFERENCES]->(:Resource {id: $id})
                      WHERE $motivation IS NULL OR a.motivation = $motivation ",
-                    with_tags!()
+                    with_tags!(),
+                    " ORDER BY ",
+                    newest_first!("a.created"),
+                    ", a.id"
                 ),
                 [
                     ("id", Value::from(resource_id.as_str())),
@@ -314,18 +340,22 @@ impl Reads {
     ) -> Result<Vec<GraphConnection>, GraphError> {
         let rows = self
             .run(statement(
-                "MATCH (:Resource {id: $id})<-[:BELONGS_TO]-(a:Annotation {motivation: $linking})
-                       -[:REFERENCES]->(d:Resource)
-                 WHERE coalesce(d.stub, false) = false
-                 OPTIONAL MATCH (a)-[:TAGGED_AS]->(et:EntityType)
-                 WITH d, a, collect(et.name) AS tags
-                 ORDER BY a.created DESC, a.id
-                 WITH d, collect({a: properties(a), tags: tags}) AS links
-                 RETURN properties(d) AS d, links, EXISTS {
-                   (d)<-[:BELONGS_TO]-(:Annotation {motivation: $linking})
-                      -[:REFERENCES]->(:Resource {id: $id})
-                 } AS back
-                 ORDER BY d.id",
+                concat!(
+                    "MATCH (:Resource {id: $id})<-[:BELONGS_TO]-(a:Annotation {motivation: $linking})
+                           -[:REFERENCES]->(d:Resource)
+                     WHERE coalesce(d.stub, false) = false
+                     OPTIONAL MATCH (a)-[:TAGGED_AS]->(et:EntityType)
+                     WITH d, a, collect(et.name) AS tags
+                     ORDER BY ",
+                    newest_first!("a.created"),
+                    ", a.id
+                     WITH d, collect({a: properties(a), tags: tags}) AS links
+                     RETURN properties(d) AS d, links, EXISTS {
+                       (d)<-[:BELONGS_TO]-(:Annotation {motivation: $linking})
+                          -[:REFERENCES]->(:Resource {id: $id})
+                     } AS back
+                     ORDER BY d.id"
+                ),
                 [
                     ("id", Value::from(resource_id.as_str())),
                     ("linking", Value::from(Motivation::Linking.as_str())),

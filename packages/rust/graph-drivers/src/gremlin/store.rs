@@ -106,7 +106,7 @@ impl Reads {
         resource_id: &ResourceId,
     ) -> Result<Vec<Annotation>, GraphError> {
         let answered = self.run(statements::annotations_on(resource_id)).await?;
-        Ok(newest_first(annotations(&answered)?))
+        newest_first(annotations(&answered)?)
     }
 
     async fn get_resource_referenced_by(
@@ -117,7 +117,7 @@ impl Reads {
         let answered = self
             .run(statements::annotations_linking(resource_id, motivation))
             .await?;
-        Ok(newest_first(annotations(&answered)?))
+        newest_first(annotations(&answered)?)
     }
 
     async fn get_resource_connections(
@@ -144,13 +144,15 @@ impl Reads {
                 .annotations
                 .push(link);
         }
-        Ok(connections
+        connections
             .into_values()
-            .map(|connection| GraphConnection {
-                annotations: newest_first(connection.annotations),
-                ..connection
+            .map(|connection| {
+                Ok(GraphConnection {
+                    annotations: newest_first(connection.annotations)?,
+                    ..connection
+                })
             })
-            .collect())
+            .collect()
     }
 
     async fn get_entity_type_stats(&self) -> Result<Vec<EntityTypeCount>, GraphError> {

@@ -1,5 +1,5 @@
-//! A listing of resources, by itself, where Protocol's graph store table
-//! says nothing. The table states listings read through a store (what a
+//! A listing of resources, and the order of annotations, by themselves,
+//! where Protocol's graph store table says nothing. The table states listings read through a store (what a
 //! listing keeps, its total, its order, its ties, its pages and its search)
 //! and xynolog-graph-drivers' `tests/store_cases` holds every store to it,
 //! the memory store's listing, which is this one, among them: none of that
@@ -9,8 +9,8 @@
 
 use serde_json::{Value, json};
 use xynolog::read_as;
-use xynolog::types::ResourceDescriptor;
-use xynolog_graph::listing::query_resources;
+use xynolog::types::{Annotation, ResourceDescriptor};
+use xynolog_graph::listing::{newest_first, query_resources};
 use xynolog_graph::store::{GraphError, ResourceQuery};
 
 /// A resource as the Weaver gives one to the graph, with `fields` in place
@@ -85,7 +85,7 @@ fn a_resource_created_at_what_is_no_time_is_refused_and_not_placed() {
         json!({"name": "Garbled", "dateCreated": "last Tuesday"}),
     )];
     match query_resources(resources, &query()) {
-        Err(GraphError::Undated {
+        Err(GraphError::ResourceUndated {
             resource_id,
             created,
         }) => assert_eq!(
@@ -123,4 +123,49 @@ fn a_moment_written_at_another_offset_is_placed_by_the_instant_it_names() {
         names(&resources, &query()),
         ["tie-a", "tie-b", "later", "earlier"]
     );
+}
+
+fn annotation(id: &str, created: &str) -> Annotation {
+    read_as(json!({
+        "@context": "http://www.w3.org/ns/anno.jsonld",
+        "type": "Annotation",
+        "id": id,
+        "motivation": "highlighting",
+        "target": {"source": "res-on"},
+        "created": created,
+    }))
+    .expect("an annotation the protocol states")
+}
+
+#[test]
+fn annotations_are_placed_by_the_instant_each_was_made_and_not_by_its_text() {
+    // Newest first by the text of their dates: tie-b, earlier, tie-a, later.
+    let placed = newest_first(vec![
+        annotation("earlier", "2026-01-01T00:30:00.000+01:00"),
+        annotation("later", "2025-12-31T23:45:00.000Z"),
+        annotation("tie-b", "2026-01-01T01:00:00.000+01:00"),
+        annotation("tie-a", "2026-01-01T00:00:00.000Z"),
+    ])
+    .expect("each has a place");
+    assert_eq!(
+        placed
+            .iter()
+            .map(|annotation| annotation.id.as_str())
+            .collect::<Vec<_>>(),
+        ["tie-a", "tie-b", "later", "earlier"]
+    );
+}
+
+#[test]
+fn an_annotation_made_at_what_is_no_time_is_refused_and_not_placed() {
+    match newest_first(vec![annotation("garbled", "last Tuesday")]) {
+        Err(GraphError::AnnotationUndated {
+            annotation_id,
+            created,
+        }) => assert_eq!(
+            (annotation_id.as_str(), created.as_str()),
+            ("garbled", "last Tuesday")
+        ),
+        other => panic!("an annotation made at no time is placed: {other:?}"),
+    }
 }

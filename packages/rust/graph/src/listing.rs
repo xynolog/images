@@ -77,13 +77,15 @@ fn matches(resource: &ResourceDescriptor, terms: &[String]) -> bool {
 fn created(resource: &ResourceDescriptor) -> Result<Option<Timestamp>, GraphError> {
     match resource.date_created.as_deref() {
         None | Some("") => Ok(None),
-        Some(stated) => stated
-            .parse::<Timestamp>()
-            .map(Some)
-            .map_err(|_| GraphError::Undated {
-                resource_id: resource.id.clone(),
-                created: stated.to_owned(),
-            }),
+        Some(stated) => {
+            stated
+                .parse::<Timestamp>()
+                .map(Some)
+                .map_err(|_| GraphError::ResourceUndated {
+                    resource_id: resource.id.clone(),
+                    created: stated.to_owned(),
+                })
+        }
     }
 }
 
@@ -130,16 +132,33 @@ pub fn query_resources(
     Ok(ResourceListing { resources, total })
 }
 
-/// Annotations in the one order a store answers them: newest first, and by
-/// id where two were made at one moment.
-pub fn newest_first(mut annotations: Vec<Annotation>) -> Vec<Annotation> {
-    annotations.sort_by(|one, other| {
-        other
-            .created
-            .cmp(&one.created)
-            .then_with(|| one.id.as_str().cmp(other.id.as_str()))
+/// When an annotation was made. A date that is no time is refused: it has no
+/// place in an order.
+fn made(annotation: &Annotation) -> Result<Timestamp, GraphError> {
+    annotation
+        .created
+        .parse()
+        .map_err(|_| GraphError::AnnotationUndated {
+            annotation_id: annotation.id.clone(),
+            created: annotation.created.clone(),
+        })
+}
+
+/// Annotations in the one order a store answers them: newest first by the
+/// moment each was made at, and by id where two were made at one.
+pub fn newest_first(annotations: Vec<Annotation>) -> Result<Vec<Annotation>, GraphError> {
+    let mut placed = annotations
+        .into_iter()
+        .map(|annotation| Ok((Reverse(made(&annotation)?), annotation)))
+        .collect::<Result<Vec<_>, GraphError>>()?;
+    placed.sort_by(|(one, first), (other, second)| {
+        one.cmp(other)
+            .then_with(|| first.id.as_str().cmp(second.id.as_str()))
     });
-    annotations
+    Ok(placed
+        .into_iter()
+        .map(|(_, annotation)| annotation)
+        .collect())
 }
 
 /// How many of `resources` have each entity type: the most first, and by

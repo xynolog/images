@@ -141,8 +141,8 @@ memory store answers them.
   store over each connection and readers over both; the schema the store
   makes, made once, and one made under other names taken as it is; that a
   reader makes nothing; that what the store writes is the table's labels,
-  types and stub, each node its codec's row; a listing by instant; that an
-  update the codec refuses leaves no transaction open; that two resources
+  types and stub, each node its codec's row; a listing, and annotations, by
+  instant; that an update the codec refuses leaves no transaction open; that two resources
   that link to each other and are deleted at once are both deleted; and that
   a resource deleted as it is stored and linked to fails neither writer, and
   keeps the link.
