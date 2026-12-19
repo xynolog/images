@@ -175,14 +175,17 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_is_no_host_is_refused_naming_it() {
-        let Err(refused) = Connection::new(&config("no host/at all", 8182)) else {
-            panic!("a host that is no host was taken");
-        };
-        assert_eq!(
-            refused.to_string(),
-            "no host/at all:8182 is no address of a server"
-        );
+    fn a_host_that_is_no_host_is_refused_by_its_member_and_nothing_it_holds() {
+        for host in ["no host/at all", "hunter2@graphbox"] {
+            let Err(refused) = Connection::new(&config(host, 8182)) else {
+                panic!("{host}: a host that is no host was taken");
+            };
+            assert_eq!(
+                refused.to_string(),
+                "graph.host is no host's name or address",
+                "{host}"
+            );
+        }
     }
 
     #[test]

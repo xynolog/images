@@ -133,28 +133,46 @@ mod tests {
     }
 
     #[test]
-    fn an_address_that_is_more_than_a_server_is_refused_and_named() {
+    fn an_address_that_is_more_than_a_server_is_refused_by_what_was_expected() {
+        let signs_in = "graph.uri holds a user or a password, where the configuration names the user and the environment holds the password";
+        let more = "graph.uri has a path, a query or a fragment, where a Neo4j is named by its scheme, its host and its port alone";
+        let scheme =
+            "graph.uri has a scheme that is none of a Neo4j's: bolt, bolt+s, http and https are";
         for (uri, said) in [
-            ("bolt://neo4j:secret@neo4j:7687", "a user or a password"),
-            ("http://neo4j@neo4j:7474", "a user or a password"),
-            (
-                "http://neo4j:7474/db/neo4j",
-                "a path, a query or a fragment",
-            ),
-            (
-                "bolt://neo4j:7687?routing=yes",
-                "a path, a query or a fragment",
-            ),
-            (
-                "bolt+ssc://neo4j:7687",
-                "bolt+ssc:// is no scheme of a Neo4j",
-            ),
-            ("neo4j://neo4j:7687", "neo4j:// is no scheme of a Neo4j"),
+            ("bolt://ada:hunter2@graphbox:7687", signs_in),
+            ("http://hunter2@graphbox:7474", signs_in),
+            ("bolt+ssc://ada:hunter2@graphbox:7687", signs_in),
+            ("http://graphbox:7474/db/hunter2", more),
+            ("bolt://graphbox:7687?password=hunter2", more),
+            ("bolt://graphbox:7687#hunter2", more),
+            // A password no URL can hold as it is: the rest of it is read as a fragment.
+            ("bolt://ada:12#hunter2@graphbox:7687", more),
+            ("bolt+ssc://graphbox:7687", scheme),
+            ("hunter2://graphbox:7687", scheme),
+            ("bolt:///", "graph.uri names no host"),
         ] {
-            let refusal = refused(uri);
-            assert!(
-                refusal.starts_with(&format!("neo4j uri {uri}: ")) && refusal.contains(said),
-                "{uri}: {refusal}"
+            assert_eq!(refused(uri), said, "{uri}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_cannot_be_read_is_refused_by_its_kind_of_fault_and_nothing_it_holds() {
+        for (uri, fault) in [
+            ("hunter2", "relative URL without a base"),
+            ("http://ada:hunter2@", "empty host"),
+            ("bolt://ada:hunter2@graphbox:bolt", "invalid port number"),
+            ("bolt://ada:hunter/2@graphbox:7687", "invalid port number"),
+            ("http://ada:hunter2@127.0.0.999", "invalid IPv4 address"),
+            ("http://ada:hunter2@[graphbox]", "invalid IPv6 address"),
+            (
+                "http://ada:hunter2@graph|box",
+                "invalid international domain name",
+            ),
+        ] {
+            assert_eq!(
+                refused(uri),
+                format!("graph.uri is no address of a server: {fault}"),
+                "{uri}"
             );
         }
     }
