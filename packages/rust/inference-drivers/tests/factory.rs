@@ -62,9 +62,7 @@ fn takes(
 /// wildcard: a provider Protocol adds is one this decides.
 fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryError> {
     match provider {
-        InferenceProvider::Anthropic if cfg!(feature = "anthropic") => {
-            Err(FactoryError::NotMade(provider))
-        }
+        InferenceProvider::Anthropic if cfg!(feature = "anthropic") => Ok(provider),
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(provider)),
         InferenceProvider::Ollama if cfg!(feature = "ollama") => Ok(provider),
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(provider)),

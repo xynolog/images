@@ -2,37 +2,33 @@
 //! in, and what it says when it does not start. Each refusal is one line,
 //! the boot-refusal table's `line`, on stderr, with nothing on stdout, and
 //! status 1. Then the order it starts in, as far as its vector index, against
-//! an issuer, a gateway and an index stood in for (`stand_in`): it signs in,
+//! an issuer, a gateway and an index stood in for
+//! (`xynolog_service::testing::stand_in`): it signs in,
 //! asks the knowledge base which it is on a stream of its own, and closes
 //! that stream before it reaches its index.
 //!
 //! How a document that is not the schema's is refused is `xynolog-core`'s
 //! `read_held`, held by its own tests.
 
-mod stand_in;
-
 use serde_json::{Value, json};
-use stand_in::{KnowledgeBase, StoodIn};
 use std::path::PathBuf;
-use std::process::{Output, Stdio};
-use std::time::Duration;
+use std::process::Output;
 use tokio::process::Command;
 use xynolog::service_texts::{
-    service_environment_boot_refusals_line, service_environment_boot_refusals_refusals_invalid,
+    service_environment_boot_refusals_refusals_invalid,
     service_environment_boot_refusals_refusals_no_service_account,
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unset, worker_messages_reasons_missing,
 };
 use xynolog_service::knowledge_base::confirming_channels;
+use xynolog_service::testing::process::{self, said, service};
+use xynolog_service::testing::stand_in::{KnowledgeBase, StoodIn, Store};
 
 const ACCOUNT: [(&str, &str); 2] = [
     ("XYNOLOG_OIDC_CLIENT_ID", "xynolog-smelter"),
     ("XYNOLOG_OIDC_CLIENT_SECRET", "s3cret"),
 ];
 const TOKEN: (&str, &str) = ("QDRANT_TOKEN", "a-token");
-
-/// How long a Smelter is given to get as far as it gets, and exit.
-const ENDS_WITHIN: Duration = Duration::from_secs(20);
 
 /// The domain of the knowledge base the document names.
 const NAMED: &str = "example.github.io:example-kb";
@@ -73,57 +69,30 @@ fn without(member: &str) -> Value {
     Value::Object(document)
 }
 
-/// A file of its own for each document a test writes, named for the test.
 fn written(name: &str, document: &Value) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "xynolog-smelter-boot-{}-{name}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, document.to_string()).expect("the document is written");
-    path
+    process::written("smelter", name, &document.to_string())
 }
 
-/// A Smelter started with `arguments`, and nothing in its environment but
-/// `environment` and the machine's `PATH`.
+/// A Smelter to be started with `arguments`, and nothing in its environment
+/// but `environment` and the machine's `PATH`.
 fn smelter(arguments: &[&str], environment: &[(&str, &str)]) -> Command {
-    let mut smelter = Command::new(env!("CARGO_BIN_EXE_xynolog-smelter"));
+    let mut smelter = service(
+        env!("CARGO_BIN_EXE_xynolog-smelter"),
+        arguments,
+        environment,
+    );
+    // Where the programs it runs are found: what it starts is the `tesseract` its machine has.
+    smelter.env(
+        "PATH",
+        std::env::var("PATH").expect("the tests run with a PATH"),
+    );
     smelter
-        .args(arguments)
-        .env_clear()
-        // Where the programs it runs are found: what it starts is the `tesseract` its machine has.
-        .env(
-            "PATH",
-            std::env::var("PATH").expect("the tests run with a PATH"),
-        )
-        .envs(environment.iter().copied())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    smelter
-}
-
-/// What a Smelter wrote and how it exited, once it has.
-async fn exited(ending: impl Future<Output = std::io::Result<Output>>) -> Output {
-    tokio::time::timeout(ENDS_WITHIN, ending)
-        .await
-        .expect("it ends within the time given")
-        .expect("it is started")
 }
 
 /// What a Smelter started with `arguments` and nothing in its environment
-/// but `environment` and the machine's `PATH` wrote on stderr, having
-/// written nothing on stdout and exited with status 1.
+/// but `environment` and the machine's `PATH` said, refusing to start.
 async fn refused(arguments: &[&str], environment: &[(&str, &str)]) -> String {
-    let ended = exited(smelter(arguments, environment).output()).await;
-    assert_eq!(ended.status.code(), Some(1), "{arguments:?}");
-    assert_eq!(String::from_utf8_lossy(&ended.stdout), "", "{arguments:?}");
-    String::from_utf8(ended.stderr).expect("UTF-8")
-}
-
-/// What is written for a refusal: its line, once.
-fn said(refusal: &str) -> String {
-    format!("{}\n", service_environment_boot_refusals_line(refusal))
+    process::refused(smelter(arguments, environment)).await
 }
 
 #[tokio::test]
@@ -241,7 +210,7 @@ fn at(stood_in: &StoodIn) -> Value {
     let mut document = document();
     document["gatewayUrl"] = json!(stood_in.gateway());
     document["identity"] = json!({"issuer": stood_in.issuer()});
-    document["vectors"]["port"] = json!(stood_in.index_port());
+    document["vectors"]["port"] = json!(stood_in.store_port());
     document
 }
 
@@ -249,14 +218,18 @@ fn at(stood_in: &StoodIn) -> Value {
 /// it ended.
 async fn started_at(name: &str, stood_in: &StoodIn) -> Output {
     let path = written(name, &at(stood_in));
-    let running = smelter(
-        &["--config", path.to_str().expect("a path")],
-        &[ACCOUNT[0], ACCOUNT[1], TOKEN],
-    )
-    .spawn()
-    .expect("it is started");
-    stood_in.started(running.id().expect("a Smelter running has a process"));
-    exited(running.wait_with_output()).await
+    stood_in
+        .ended(smelter(
+            &["--config", path.to_str().expect("a path")],
+            &[ACCOUNT[0], ACCOUNT[1], TOKEN],
+        ))
+        .await
+}
+
+/// What a Smelter is started against: its index refuses to be reached, so
+/// what is reached after it is not these tests'.
+async fn stood_in(knowledge_base: KnowledgeBase) -> StoodIn {
+    StoodIn::new("smelter", knowledge_base, Store::refusing("vector index")).await
 }
 
 /// The stream the Smelter asks its knowledge base on, opened: the channels
@@ -270,7 +243,7 @@ fn asked_on() -> String {
 #[tokio::test]
 async fn it_asks_the_knowledge_base_which_it_is_on_a_stream_of_its_own_and_closes_it_before_it_reaches_its_index()
  {
-    let stood_in = StoodIn::new(KnowledgeBase::as_domain(NAMED)).await;
+    let stood_in = stood_in(KnowledgeBase::as_domain(NAMED)).await;
 
     let ended = started_at("asks", &stood_in).await;
 
@@ -289,7 +262,7 @@ async fn it_asks_the_knowledge_base_which_it_is_on_a_stream_of_its_own_and_close
 
 #[tokio::test]
 async fn where_the_knowledge_base_says_it_is_another_it_refuses_naming_both_and_reaches_no_index() {
-    let stood_in = StoodIn::new(KnowledgeBase::as_domain("example.github.io:other-kb")).await;
+    let stood_in = stood_in(KnowledgeBase::as_domain("example.github.io:other-kb")).await;
 
     let ended = started_at("another", &stood_in).await;
 
@@ -313,7 +286,7 @@ async fn where_the_knowledge_base_says_it_is_another_it_refuses_naming_both_and_
 
 #[tokio::test]
 async fn told_to_stop_while_it_asks_it_exits_0_having_reached_no_index() {
-    let stood_in = StoodIn::new(KnowledgeBase::away(NAMED)).await;
+    let stood_in = stood_in(KnowledgeBase::away(NAMED)).await;
 
     let ended = started_at("stopped", &stood_in).await;
 

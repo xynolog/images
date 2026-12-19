@@ -171,9 +171,10 @@ impl fmt::Display for ProviderWithheldError {
 
 impl std::error::Error for ProviderWithheldError {}
 
-/// A request to the provider that ended with no answer and no status: a
-/// provider that could not be reached, a connection that ended, a request
-/// that ran out of time.
+/// A request to the provider that ended with no whole answer, and with no
+/// status that refused it: a provider that could not be reached, a connection
+/// that ended, a request that ran out of time, or an answer's stream that
+/// ended partway or in which the provider reported an error.
 ///
 /// The request is a generation, or a discovery. The message is the driver's
 /// own, and says what was asked; `cause` is what ended it, and is the

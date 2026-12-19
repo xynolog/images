@@ -15,6 +15,7 @@ members = [
     "observability",
     "service",
     "supervisor",
+    "text",
     "vectors",
     "vectors-drivers",
     "../../archivist",
@@ -30,6 +31,7 @@ members = [
     "../../smelter/pdfium",
     "../../smelter/tesseract",
     "../../weaver/follow",
+    "../../worker/typst",
 ]
 
 # Every crate a member uses, by version, once: a member names the ones it uses
@@ -55,6 +57,7 @@ xynolog-smelter-follow = { path = "../../smelter/follow" }
 xynolog-smelter-pdfium = { path = "../../smelter/pdfium" }
 xynolog-smelter-tesseract = { path = "../../smelter/tesseract" }
 xynolog-telemetry = "=0.8.4-dev.20261218152907.gf7a5d98"
+xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 async-nats = { version = "0.50.0", default-features = false }
