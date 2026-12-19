@@ -19,6 +19,7 @@ mod limits;
 mod made;
 mod refused;
 mod requests;
+mod waits;
 
 use std::error::Error;
 use std::future::Future;

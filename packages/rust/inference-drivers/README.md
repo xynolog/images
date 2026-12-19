@@ -31,6 +31,7 @@ writes to its process's log, against `worker/messages`. `tests/ollama` runs
 the driver against an Ollama it plays over HTTP: each request
 `worker/prompt-cases` states of an Ollama, the lines it logs against
 `worker/messages`, and what it counts against `service-telemetry/telemetry`.
-`tests/unready.rs` asks for a client where none can be made.
+`tests/unready.rs` asks for a client where none can be made, and
+`tests/unreached.rs` asks a provider that takes no connection.
 `src/python_census.rs` holds the numbers the Ollama driver restates from
 Python's `xynolog_inference` equal to Python's, while both stand.
