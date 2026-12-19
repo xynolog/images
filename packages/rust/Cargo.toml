@@ -32,6 +32,7 @@ members = [
     "../../smelter/tesseract",
     "../../weaver",
     "../../weaver/follow",
+    "../../worker/typst",
 ]
 
 # Every crate a member uses, by version, once: a member names the ones it uses

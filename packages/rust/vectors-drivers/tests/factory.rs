@@ -1,14 +1,17 @@
-//! The store and the provider a configuration names: one case for each kind
+//! The store, the reader and the provider a configuration names: one case for each kind
 //! of `VectorsConfig` and of `EmbeddingConfig`, and for each kind whose
 //! feature this build was made without.
 //!
 //! Every configuration is read from JSON, as a service reads its document.
 
 use serde_json::{Value, json};
-use xynolog::types::{EmbeddingConfig, KbDid, VectorsConfig};
-use xynolog_vectors::store::{Dimensions, VectorStore};
+use xynolog::types::{EmbeddingConfig, KbDid, ResourceId, VectorsConfig};
+use xynolog_vectors::store::{
+    Dimensions, EmbeddingChunk, SearchOptions, VectorReader, VectorStore,
+};
 use xynolog_vectors_drivers::factory::{
-    FactoryError, VectorStoreDriver, create_embedding_provider, create_vector_store,
+    FactoryError, VectorStoreDriver, create_embedding_provider, create_vector_reader,
+    create_vector_store,
 };
 
 fn vectors(stated: Value) -> VectorsConfig {
@@ -50,6 +53,36 @@ async fn an_index_in_memory_is_made_for_the_kind_memory_and_takes_no_token() {
     assert_eq!(store.count().await.expect("counted"), 0);
 }
 
+#[tokio::test]
+async fn the_kind_memory_makes_a_reader_of_an_index_of_its_own_that_nothing_writes_to() {
+    let memory = vectors(json!({"type": "memory"}));
+    let store = create_vector_store(&memory, &kb(), None, never_asked())
+        .await
+        .expect("a store in memory");
+    let resource = ResourceId::new("res-1").expect("an id");
+    let chunk = EmbeddingChunk {
+        chunk_index: 0,
+        text: "a passage".into(),
+        embedding: vec![1.0, 0.0],
+    };
+    store
+        .upsert_resource_vectors(&resource, &[chunk], "checksum", "text/plain", &[], false)
+        .await
+        .expect("written");
+    let reader = create_vector_reader(&memory, &kb(), None)
+        .await
+        .expect("a reader in memory");
+    let five = SearchOptions {
+        limit: 5,
+        score_threshold: None,
+        filter: None,
+    };
+    let found = reader.search_resources(&[1.0, 0.0], &five).await;
+    assert_eq!(found.expect("searched"), []);
+    let stamp = reader.get_resource_stamp(&resource).await;
+    assert_eq!(stamp.expect("read"), None);
+}
+
 #[cfg(feature = "qdrant")]
 mod qdrant {
     use std::sync::{Arc, Mutex};
@@ -58,7 +91,10 @@ mod qdrant {
     use axum::extract::State;
     use axum::http::{HeaderMap, Method, Uri};
     use serde_json::json;
-    use xynolog_vectors_drivers::factory::{VectorStoreDriver, create_vector_store};
+    use xynolog::types::VectorsConfig;
+    use xynolog_vectors_drivers::factory::{
+        VectorStoreDriver, create_vector_reader, create_vector_store,
+    };
     use xynolog_vectors_drivers::qdrant::collection_names;
 
     use super::{kb, never_asked, refused, vectors};
@@ -89,8 +125,7 @@ mod qdrant {
         }
     }
 
-    #[tokio::test]
-    async fn a_qdrant_store_asks_the_address_the_document_states_with_the_token_it_was_handed() {
+    async fn listening() -> (Asked, u16) {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let asked = Asked::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -101,10 +136,19 @@ mod qdrant {
             .fallback(answer)
             .with_state(Arc::clone(&asked));
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let stated = vectors(
+        (asked, port)
+    }
+
+    fn qdrant(port: u16) -> VectorsConfig {
+        vectors(
             json!({"type": "qdrant", "host": "127.0.0.1", "port": port, "tokenEnv": "QDRANT_TOKEN"}),
-        );
-        let made = create_vector_store(&stated, &kb(), Some("a-token"), never_asked()).await;
+        )
+    }
+
+    #[tokio::test]
+    async fn a_qdrant_store_asks_the_address_the_document_states_with_the_token_it_was_handed() {
+        let (asked, port) = listening().await;
+        let made = create_vector_store(&qdrant(port), &kb(), Some("a-token"), never_asked()).await;
         assert!(
             matches!(made, Ok(VectorStoreDriver::Qdrant(_))),
             "the kind qdrant made no Qdrant store"
@@ -125,12 +169,37 @@ mod qdrant {
     }
 
     #[tokio::test]
-    async fn a_qdrant_store_is_refused_without_a_token() {
-        let stated = vectors(
-            json!({"type": "qdrant", "host": "127.0.0.1", "port": 1, "tokenEnv": "QDRANT_TOKEN"}),
+    async fn a_qdrant_reader_asks_the_address_the_document_states_with_the_token_it_was_handed() {
+        let (asked, port) = listening().await;
+        create_vector_reader(&qdrant(port), &kb(), Some("a-token"))
+            .await
+            .expect("a Qdrant reader");
+        assert_eq!(
+            *asked.lock().expect("the requests"),
+            [(
+                Method::GET,
+                "/collections".to_owned(),
+                Some("a-token".to_owned())
+            )]
         );
+    }
+
+    #[tokio::test]
+    async fn a_qdrant_reader_is_refused_without_a_token() {
         for token in [None, Some("")] {
-            let made = create_vector_store(&stated, &kb(), token, never_asked()).await;
+            let made = create_vector_reader(&qdrant(1), &kb(), token).await;
+            assert_eq!(
+                refused(made),
+                "a token is required for the qdrant reader",
+                "{token:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_qdrant_store_is_refused_without_a_token() {
+        for token in [None, Some("")] {
+            let made = create_vector_store(&qdrant(1), &kb(), token, never_asked()).await;
             assert_eq!(
                 refused(made),
                 "a token is required for the qdrant store",
@@ -147,6 +216,12 @@ async fn a_qdrant_named_in_a_build_without_the_qdrant_feature_is_refused_by_the_
         json!({"type": "qdrant", "host": "127.0.0.1", "port": 1, "tokenEnv": "QDRANT_TOKEN"}),
     );
     let made = create_vector_store(&stated, &kb(), Some("a-token"), never_asked()).await;
+    assert!(
+        matches!(made, Err(FactoryError::FeatureOff("qdrant"))),
+        "{:?}",
+        made.err()
+    );
+    let made = create_vector_reader(&stated, &kb(), Some("a-token")).await;
     assert!(
         matches!(made, Err(FactoryError::FeatureOff("qdrant"))),
         "{:?}",

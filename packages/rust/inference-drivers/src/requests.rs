@@ -7,11 +7,13 @@
 //! each asking and reads its answer itself, so an answer read as a stream is
 //! read where it was asked for.
 
+use std::error::Error;
 use std::future::Future;
 use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use reqwest::{Client, StatusCode};
+use rustls::crypto::CryptoProvider;
 
 /// How long a driver's requests may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,16 +28,23 @@ pub struct Timeouts {
 /// The client a driver sends its requests with, bounded by `timeouts`. The
 /// address a document names is the address asked: no proxy of the
 /// environment stands between, and no redirect sends a prompt elsewhere.
-pub fn client(timeouts: Timeouts) -> Result<Client, reqwest::Error> {
+///
+/// Fails where the process can make no TLS connection: it installed no
+/// crypto provider, or the machine has no certificates to trust.
+pub fn client(timeouts: Timeouts) -> Result<Client, Box<dyn Error + Send + Sync>> {
+    // reqwest panics for it.
+    if CryptoProvider::get_default().is_none() {
+        return Err("no crypto provider is installed for the process".into());
+    }
     let client = Client::builder()
         .connect_timeout(timeouts.reach)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
-    match timeouts.read {
+    let client = match timeouts.read {
         Some(read) => client.read_timeout(read),
         None => client,
-    }
-    .build()
+    };
+    Ok(client.build()?)
 }
 
 /// When a driver asks again for a request its provider refused, or left

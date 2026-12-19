@@ -36,7 +36,7 @@
  * how every artifact came to read "By 59523dd4-…" — and the name is filled in
  * when a reply is READ, from the profiles projection: what each principal last
  * said it is called. Two services read it, the Librarian in Python and the
- * Archivist in Rust (`archivist/src/naming.rs`), and
+ * Archivist in Rust (`packages/rust/core/src/naming.rs`), and
  * `protocol/specs/src/principals/naming-cases.json` holds both to one rule. A second
  * place that names a principal is a second answer to "what is this principal
  * called", and the one that wins would be whichever ran last. The Librarian's
