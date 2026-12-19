@@ -10,6 +10,9 @@
 //! password is refused, since the password is never a value of the
 //! configuration; and so is one with a path, a query or a fragment, which
 //! no connection here has a use for.
+//!
+//! A refusal names the member, `graph.uri`, and what was expected of it, and
+//! never any part of what was written, which may hold a password.
 
 use reqwest::Url;
 use xynolog::types::Neo4jUri;
@@ -35,23 +38,24 @@ pub(crate) enum Address {
 /// The address `uri` states, or why it is no address a store can reach a
 /// Neo4j by.
 pub(crate) fn address(uri: &Neo4jUri) -> Result<Address, GraphError> {
-    let stated = uri.0.as_str();
-    let refused = |why: &str| GraphError::Unreached(format!("neo4j uri {stated}: {why}"));
-    let url = Url::parse(stated).map_err(|unparsed| refused(&unparsed.to_string()))?;
+    let refused = |why: &str| GraphError::Unreached(format!("graph.uri {why}"));
+    // The parser names the kind of fault, and holds nothing of what it read.
+    let url = Url::parse(&uri.0)
+        .map_err(|fault| refused(&format!("is no address of a server: {fault}")))?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(refused(
-            "it holds a user or a password, where the configuration names the user and the environment holds the password",
+            "holds a user or a password, where the configuration names the user and the environment holds the password",
         ));
     }
     if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
         return Err(refused(
-            "it has a path, a query or a fragment, where a Neo4j is named by its host and port alone",
+            "has a path, a query or a fragment, where a Neo4j is named by its scheme, its host and its port alone",
         ));
     }
     let host = url
         .host_str()
         .filter(|host| !host.is_empty())
-        .ok_or_else(|| refused("it names no host"))?;
+        .ok_or_else(|| refused("names no host"))?;
     let bolt = |transport| Address::Bolt {
         host: host.to_owned(),
         port: url.port().unwrap_or(BOLT_PORT),
@@ -65,9 +69,9 @@ pub(crate) fn address(uri: &Neo4jUri) -> Result<Address, GraphError> {
             root.set_path("/");
             Ok(Address::QueryApi(root))
         }
-        other => Err(refused(&format!(
-            "{other}:// is no scheme of a Neo4j: bolt, bolt+s, http and https are"
-        ))),
+        _ => Err(refused(
+            "has a scheme that is none of a Neo4j's: bolt, bolt+s, http and https are",
+        )),
     }
 }
 

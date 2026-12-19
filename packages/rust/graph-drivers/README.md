@@ -42,7 +42,9 @@ answer is asked for as plain values, so it reads the same off both.
 
 The password is never the configuration's: the configuration names where
 it is (`passwordEnv`), and the factory is handed it. An address that holds
-a user or a password is refused.
+a user or a password is refused. A refusal names the member, `graph.uri`, and
+what was expected of it, and never what was written there; so does one of a
+JanusGraph's `graph.host`.
 
 When the store connects it makes the schema Protocol's graph schema table
 states, from `xynolog_graph::schema`: for each kind of node a constraint
