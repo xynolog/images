@@ -1,6 +1,6 @@
-//! The lines a job logs as it plans its pieces and reads their replies, each
-//! written here and nowhere else. A failure is said with what caused it
-//! (`xynolog_logging::chain`).
+//! The lines a job logs as it plans its pieces, reads their replies and
+//! resolves its citations, each written here and nowhere else. A failure is
+//! said with what caused it (`xynolog_logging::chain`).
 
 use serde_json::{Value, json};
 use xynolog::text_offsets::Offsets;
@@ -9,6 +9,7 @@ use xynolog_inference::client::StructuredResponse;
 use xynolog_logging::{chain, debug, warn};
 use xynolog_text::estimate_tokens;
 
+use crate::citations::DroppedCitation;
 use crate::failure::{CallError, YieldCollapseError};
 use crate::telemetry::DetectionLabel;
 
@@ -107,4 +108,25 @@ pub(crate) fn collapse_kept(piece: &str, collapse: &YieldCollapseError) {
             "error": chain(collapse),
         }),
     );
+}
+
+/// A citation that cites nothing, by why.
+pub(crate) fn citation_dropped(dropped: &DroppedCitation) {
+    match dropped {
+        DroppedCitation::ResourceNotShown { resource } => warn(
+            "Citation token references an id absent from the provided context — dropped",
+            json!({"resourceId": resource}),
+        ),
+        DroppedCitation::AnnotationNotShown {
+            resource,
+            annotation,
+        } => warn(
+            "Citation token references an annotation absent from the provided context — dropped",
+            json!({"resourceId": resource, "annotationId": annotation}),
+        ),
+        DroppedCitation::NotNamed { resource } => warn(
+            "Citation token names a source the context gave no name but its id — dropped",
+            json!({"resourceId": resource}),
+        ),
+    }
 }
