@@ -9,7 +9,9 @@ prompt says and how a model is asked are `test_generation_prompts.py`'s and
 does to a generation is `test_cancellation.py`'s.
 """
 
+import asyncio
 import logging
+import threading
 from typing import Annotated, Final
 
 import pytest
@@ -22,6 +24,7 @@ from xynolog.identifiers import ResourceId
 from xynolog.timing import GENERATION_STALL_ASSUMED_TOKENS_COUNT
 from xynolog.types import GenerationJobParams
 
+from xynolog_worker import processors
 from xynolog_worker.failure_class import DeterministicJobError, classify_failure
 from xynolog_worker.generation.citations import GenerationCitation
 from xynolog_worker.generation.resource_generation import GeneratedDocument, Repair
@@ -233,6 +236,37 @@ def test_a_pdf_is_what_the_compiler_makes_of_the_typst_the_model_wrote(monkeypat
     assert landing == []
     assert artifact == GeneratedPdf(content=PDF.pdf, title="T", citations=[], truncated=False)
     assert handed.told.said() == [GENERATING, CREATING, complete(False)]
+
+
+def test_the_worker_goes_on_with_everything_else_while_the_compiler_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    answering(monkeypatch, whole(CITED_SOURCE))
+    compiled: list[str] = []
+    handed = Handed(1)
+
+    async def scenario() -> GeneratedArtifact | Cancelled:
+        loop = asyncio.get_running_loop()
+
+        def until_the_loop_turns(which: str) -> None:
+            turned = threading.Event()
+            loop.call_soon_threadsafe(turned.set)
+            assert turned.wait(10), f"the worker did nothing else while {which} compiled"
+            compiled.append(which)
+
+        def compile_typst(source: str) -> Compiled:
+            until_the_loop_turns("the source")
+            return PDF
+
+        def compile_typst_landing(source: str, ends: list[int]) -> LandedCompile:
+            until_the_loop_turns("the marked source")
+            return LandedCompile(pdf=MARKED.pdf, landed=[LANDED])
+
+        monkeypatch.setattr(processors, "compile_typst", compile_typst)
+        monkeypatch.setattr(processors, "compile_typst_landing", compile_typst_landing)
+        params = job({**AS_PDF, "cite": True})
+        return await process_generation_job(handed.client, params, on_progress=handed.told, cancelled=handed.cancelled)
+
+    assert made(run(scenario())).content == MARKED.pdf
+    assert compiled == ["the source", "the marked source"]
 
 
 def test_a_source_cut_off_where_it_still_compiles_is_a_pdf_said_to_be_truncated(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,7 +10,7 @@
 //! This census is deleted with the Python Worker: from then on the values
 //! here are the only ones.
 
-use super::{LABEL, PINNED_CREATION_TIMESTAMP};
+use super::{CLOSED_PROXY, COMPILE_TIMEOUT, LABEL, PINNED_CREATION_TIMESTAMP, TIMED_OUT};
 use std::path::Path;
 
 /// What `typst.py` assigns to `name`, as it is written: the text after
@@ -41,4 +41,10 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         PINNED_CREATION_TIMESTAMP.to_string()
     );
     assert_eq!(stated("_LABEL"), format!("\"{LABEL}\""));
+    assert_eq!(
+        stated("COMPILE_TIMEOUT_SECONDS"),
+        COMPILE_TIMEOUT.as_secs().to_string()
+    );
+    assert_eq!(stated("_TIMED_OUT"), format!("\"{TIMED_OUT}\""));
+    assert_eq!(stated("_CLOSED_PROXY"), format!("\"{CLOSED_PROXY}\""));
 }
