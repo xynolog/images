@@ -163,6 +163,42 @@ fn plainly_an_event_with_no_fields_has_nothing_after_its_message() {
 }
 
 #[test]
+fn an_event_is_one_line_though_its_message_and_its_fields_hold_line_ends() {
+    let message = "Refused:\r\nline two\nline three\rline four";
+    let fields = json!({"body": "one\r\ntwo"});
+
+    let line = written(
+        &logger(LogLevel::Info, LogFormat::Simple),
+        LogLevel::Error,
+        message,
+        fields.clone(),
+    );
+    assert_eq!(
+        line,
+        format!(
+            "{} {}",
+            service_telemetry_log_lines_logger_simple(
+                &line[..SECONDS],
+                "ERROR",
+                r"Refused:\r\nline two\nline three\rline four"
+            ),
+            r#"{"body":"one\r\ntwo"}"#
+        )
+    );
+
+    let line = written(
+        &logger(LogLevel::Info, LogFormat::Json),
+        LogLevel::Error,
+        message,
+        fields.clone(),
+    );
+    assert!(!line.contains(['\r', '\n']), "{line:?}");
+    let event = object(&line);
+    assert_eq!(event["message"], message);
+    assert_eq!(event["body"], fields["body"]);
+}
+
+#[test]
 fn each_level_is_said_in_the_protocols_word_for_it_and_plainly_in_capitals() {
     for level in LEVELS {
         let line = written(
