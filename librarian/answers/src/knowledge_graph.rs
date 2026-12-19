@@ -16,6 +16,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::future::ready;
 use std::time::Duration;
 
 use serde_json::json;
@@ -29,7 +30,7 @@ use xynolog_graph::store::{GraphError, GraphReader};
 use xynolog_service::follower::RecordUnread;
 
 use crate::grace::described_if_readable;
-use crate::reads::{Degraded, Projection, Record, WeaveUnsignalled, WeaveWaits};
+use crate::reads::{Degraded, Projection, Record, Unsignalled, WeaveWaits};
 
 /// The least depth a graph is built to: one link out from its resource.
 pub const LEAST_DEPTH: u64 = 1;
@@ -147,9 +148,50 @@ pub fn refuse_depth_out_of_bounds(depth: u64) -> Result<(), DepthRefused> {
     }
 }
 
+/// The name and the entity types a resource's node states.
+struct Named {
+    label: String,
+    types: Vec<String>,
+}
+
+impl Named {
+    fn of(resource: &ResourceDescriptor) -> Named {
+        Named {
+            label: resource.name.clone(),
+            types: resource_entity_types(resource).to_vec(),
+        }
+    }
+}
+
+/// What the graph takes whole or not at all: the nodes it states, and the
+/// edges between them and what the graph has.
+struct Thing {
+    /// The resource it reaches, which may be a node already.
+    resource: Option<ResourceId>,
+    annotation: Option<Annotation>,
+    edges: Vec<KnowledgeGraphEdgesItem>,
+    /// Whether it was found beyond the first link out.
+    further: bool,
+}
+
+fn edge(
+    source: &str,
+    target: &str,
+    kind: &str,
+    bidirectional: Option<bool>,
+) -> KnowledgeGraphEdgesItem {
+    KnowledgeGraphEdgesItem {
+        bidirectional,
+        ..KnowledgeGraphEdgesItem::new(source, target, kind)
+    }
+}
+
+/// The two ends of an edge, from the one to the other.
+type Ends = (String, String);
+
 /// A knowledge graph as it is built: a thing is a node once, and keeps the
-/// name it was first given. Every node and every edge is added here, and
-/// what bounds them is decided here.
+/// name it was first given. What bounds it is decided in `has_room_for`, and
+/// nothing is added but by `take`.
 #[derive(Default)]
 struct Built {
     nodes: Vec<KnowledgeGraphNodesItem>,
@@ -160,46 +202,71 @@ struct Built {
     truncated: bool,
     seen: HashSet<String>,
     /// The two ends of each link, and of each that goes both ways.
-    linked: HashSet<(ResourceId, ResourceId)>,
-    both_ways: HashSet<(ResourceId, ResourceId)>,
+    linked: HashSet<Ends>,
+    both_ways: HashSet<Ends>,
 }
 
 impl Built {
+    /// A graph that has the resource it is built around, and nothing else.
+    fn around(main: &ResourceDescriptor) -> Built {
+        let mut built = Built::default();
+        built.resource(main.id.clone(), Named::of(main));
+        built
+    }
+
     fn holds(&self, node: &str) -> bool {
         self.seen.contains(node)
     }
 
-    /// A resource's node, unless the graph has it already.
-    fn resource(&mut self, resource_id: &ResourceId, label: &str, types: &[String]) {
-        if !self.seen.insert(resource_id.to_string()) {
+    /// Whether the graph may take a thing whole. A resource that is a node
+    /// already takes no room.
+    fn has_room_for(&self, thing: &Thing) -> bool {
+        let adds_a_resource = thing
+            .resource
+            .as_ref()
+            .is_some_and(|resource| !self.holds(resource.as_str()));
+        !(thing.further && adds_a_resource && self.resources.len() >= RESOURCE_CEILING)
+    }
+
+    /// Take a thing whole: the resource it reaches, its annotation, and then
+    /// its edges. One there is no room for is left out whole, and that is
+    /// noted. One whose annotation is a node already is in the graph.
+    ///
+    /// `naming` is what the node of its resource states. It is awaited only
+    /// for a thing that is taken and whose resource is no node yet: what is
+    /// left out is never read.
+    async fn take(&mut self, thing: Thing, naming: impl Future<Output = Named>) {
+        if let Some(annotation) = &thing.annotation
+            && self.holds(annotation.id.as_str())
+        {
             return;
         }
+        if !self.has_room_for(&thing) {
+            self.truncated = true;
+            return;
+        }
+        if let Some(resource) = thing.resource
+            && !self.holds(resource.as_str())
+        {
+            self.resource(resource, naming.await);
+        }
+        if let Some(annotation) = thing.annotation {
+            self.annotation(annotation);
+        }
+        for edge in thing.edges {
+            self.edge(edge);
+        }
+    }
+
+    fn resource(&mut self, resource_id: ResourceId, named: Named) {
+        self.seen.insert(resource_id.to_string());
         self.nodes.push(KnowledgeGraphNodesItem::GraphResourceNode(
             GraphResourceNode {
-                entity_types: Some(types.to_vec()),
-                ..GraphResourceNode::new(resource_id.clone(), label)
+                entity_types: Some(named.types),
+                ..GraphResourceNode::new(resource_id.clone(), named.label)
             },
         ));
-        self.resources.push(resource_id.clone());
-    }
-
-    /// The node of a resource as its description names and types it.
-    fn described(&mut self, resource: &ResourceDescriptor) {
-        self.resource(
-            &resource.id,
-            &resource.name,
-            resource_entity_types(resource),
-        );
-    }
-
-    /// Whether a resource found further out is a node already, or may become
-    /// one. One the ceiling keeps out is noted.
-    fn has_room_for(&mut self, resource_id: &ResourceId) -> bool {
-        if self.holds(resource_id.as_str()) || self.resources.len() < RESOURCE_CEILING {
-            return true;
-        }
-        self.truncated = true;
-        false
+        self.resources.push(resource_id);
     }
 
     /// An annotation's node: the whole annotation, labelled by its
@@ -223,37 +290,38 @@ impl Built {
             ));
     }
 
-    fn edge(&mut self, source: &str, target: &str, kind: &str, bidirectional: Option<bool>) {
-        self.edges.push(KnowledgeGraphEdgesItem {
-            bidirectional,
-            ..KnowledgeGraphEdgesItem::new(source, target, kind)
-        });
+    fn edge(&mut self, edge: KnowledgeGraphEdgesItem) {
+        if edge.r#type == LINK {
+            let ends = (edge.source.clone(), edge.target.clone());
+            if edge.bidirectional == Some(true) {
+                self.both_ways.insert(ends.clone());
+            }
+            self.linked.insert(ends);
+        }
+        self.edges.push(edge);
     }
 
-    /// The edge of a connection of the resource the graph is built around:
-    /// each connection has its own, whatever the graph has.
-    fn connection(
-        &mut self,
+    /// A link found beyond the first link out, which reaches `reached`, one
+    /// of its two ends. It has no edge of its own where the graph has the
+    /// link: from the one resource to the other, or the other way where that
+    /// edge says it goes both ways. `bidirectional` is `None` where nothing
+    /// said.
+    fn link(
+        &self,
         source: &ResourceId,
         target: &ResourceId,
+        reached: &ResourceId,
         bidirectional: Option<bool>,
-    ) {
-        self.edge(source.as_str(), target.as_str(), LINK, bidirectional);
-        let ends = (source.clone(), target.clone());
-        if bidirectional == Some(true) {
-            self.both_ways.insert(ends.clone());
-        }
-        self.linked.insert(ends);
-    }
-
-    /// The edge of a link found further out, unless the graph has it: from
-    /// the one resource to the other, or the other way where that edge says
-    /// it goes both ways. `bidirectional` is `None` where nothing said.
-    fn link(&mut self, source: &ResourceId, target: &ResourceId, bidirectional: Option<bool>) {
-        let had = self.linked.contains(&(source.clone(), target.clone()))
-            || self.both_ways.contains(&(target.clone(), source.clone()));
-        if !had {
-            self.connection(source, target, bidirectional);
+    ) -> Thing {
+        let (from, to) = (source.to_string(), target.to_string());
+        let had = self.linked.contains(&(from.clone(), to.clone()))
+            || self.both_ways.contains(&(to, from));
+        let own = (!had).then(|| edge(source.as_str(), target.as_str(), LINK, bidirectional));
+        Thing {
+            resource: Some(reached.clone()),
+            annotation: None,
+            edges: own.into_iter().collect(),
+            further: true,
         }
     }
 
@@ -292,8 +360,8 @@ async fn held(
                 return Ok(described);
             }
         }
-        Err(WeaveUnsignalled::TimedOut) => {}
-        Err(WeaveUnsignalled::Failed(said)) => return Err(Unbuilt::Wait(said)),
+        Err(Unsignalled::TimedOut) => {}
+        Err(Unsignalled::Failed(said)) => return Err(Unbuilt::Wait(said)),
     }
     for pause in PAUSES {
         tokio::time::sleep(pause).await;
@@ -315,20 +383,15 @@ async fn held(
     Err(Unbuilt::Behind(resource_id.clone()))
 }
 
-/// The node of a resource that cites another: named and typed as the record
-/// describes it, and by its id alone where it cannot be. One that is a node
-/// already is not read again.
-async fn cited_from(built: &mut Built, source: &ResourceId, record: &impl Record) {
-    if built.holds(source.as_str()) {
-        return;
-    }
+/// What the node of a resource that cites another states: its name and its
+/// types as the record describes it, and its id alone where it cannot be.
+async fn cited_from(source: &ResourceId, record: &impl Record) -> Named {
     match described_if_readable(record, source).await {
-        Some(recorded) => built.resource(
-            source,
-            &recorded.resource.name,
-            resource_entity_types(&recorded.resource),
-        ),
-        None => built.resource(source, source.as_str(), &[]),
+        Some(recorded) => Named::of(&recorded.resource),
+        None => Named {
+            label: source.to_string(),
+            types: Vec::new(),
+        },
     }
 }
 
@@ -347,16 +410,14 @@ async fn one_link_further(
     for at in frontier {
         for connection in graph.get_resource_connections(at).await? {
             let peer = &connection.target_resource;
-            if built.has_room_for(&peer.id) {
-                built.described(peer);
-                built.link(at, &peer.id, Some(connection.bidirectional));
-            }
+            let link = built.link(at, &peer.id, &peer.id, Some(connection.bidirectional));
+            built.take(link, ready(Named::of(peer))).await;
         }
         for annotation in graph.get_resource_referenced_by(at, None).await? {
             let source = target_source(&annotation.target);
-            if source != at && built.has_room_for(source) {
-                cited_from(built, source, record).await;
-                built.link(source, at, None);
+            if source != at {
+                let link = built.link(source, at, source, None);
+                built.take(link, cited_from(source, record)).await;
             }
         }
     }
@@ -379,36 +440,60 @@ pub async fn build_knowledge_graph(
     let referring = graph.get_resource_referenced_by(resource_id, None).await?;
     let on_it = graph.get_resource_annotations(resource_id).await?;
 
-    let mut built = Built::default();
-    built.resource(resource_id, &main.name, resource_entity_types(&main));
+    let mut built = Built::around(&main);
 
+    // Each connection has an edge of its own, whatever the graph has.
     for connection in connections {
         let peer = &connection.target_resource;
-        built.described(peer);
-        built.connection(resource_id, &peer.id, Some(connection.bidirectional));
+        let thing = Thing {
+            resource: Some(peer.id.clone()),
+            annotation: None,
+            edges: vec![edge(
+                resource_id.as_str(),
+                peer.id.as_str(),
+                LINK,
+                Some(connection.bidirectional),
+            )],
+            further: false,
+        };
+        built.take(thing, ready(Named::of(peer))).await;
     }
 
     // A citation is its linking annotation: a node, placed on its citing resource by `annotation-of` and pointed at
     // this resource by `cites`. An annotation on this resource is no citation of it.
     for annotation in referring {
         let source = target_source(&annotation.target).clone();
-        if source == *resource_id || built.holds(annotation.id.as_str()) {
+        if source == *resource_id {
             continue;
         }
-        cited_from(&mut built, &source, record).await;
-        let id = annotation.id.clone();
-        built.annotation(annotation);
-        built.edge(id.as_str(), source.as_str(), ANNOTATION_OF, None);
-        built.edge(id.as_str(), resource_id.as_str(), CITES, None);
+        let id = annotation.id.as_str();
+        let edges = vec![
+            edge(id, source.as_str(), ANNOTATION_OF, None),
+            edge(id, resource_id.as_str(), CITES, None),
+        ];
+        let thing = Thing {
+            resource: Some(source.clone()),
+            annotation: Some(annotation),
+            edges,
+            further: false,
+        };
+        built.take(thing, cited_from(&source, record)).await;
     }
 
     for annotation in on_it {
-        if built.holds(annotation.id.as_str()) {
-            continue;
-        }
-        let id = annotation.id.clone();
-        built.annotation(annotation);
-        built.edge(id.as_str(), resource_id.as_str(), ANNOTATION_OF, None);
+        let own = edge(
+            annotation.id.as_str(),
+            resource_id.as_str(),
+            ANNOTATION_OF,
+            None,
+        );
+        let thing = Thing {
+            resource: Some(resource_id.clone()),
+            annotation: Some(annotation),
+            edges: vec![own],
+            further: false,
+        };
+        built.take(thing, ready(Named::of(&main))).await;
     }
 
     let mut reached = 1;

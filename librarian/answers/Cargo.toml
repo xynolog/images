@@ -9,10 +9,14 @@ description = "What the Librarian answers, worked out from the graph, the vector
 [dependencies]
 futures.workspace = true
 jiff.workspace = true
+# The meter of the count, taken from whatever provider the process installed.
+opentelemetry = { workspace = true, features = ["metrics"] }
+serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 # A resource's text is decoded in whatever charset it was stored in.
 xynolog = { workspace = true, features = ["charsets"] }
+xynolog-core.workspace = true
 xynolog-graph.workspace = true
 xynolog-inference.workspace = true
 xynolog-logging.workspace = true
@@ -20,8 +24,13 @@ xynolog-service.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
-# A clock moved by hand, under the waits for the graph.
+# The count read back, from a reader in memory.
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
+# A clock moved by hand, under the two waits.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# A bus in the process, answered as a test says the Archivist answers.
+xynolog = { workspace = true, features = ["testing"] }
 xynolog-graph-drivers.workspace = true
+# What a test logs, read back.
+xynolog-logging = { workspace = true, features = ["testing"] }
 xynolog-vectors-drivers.workspace = true
