@@ -118,6 +118,27 @@ async fn what_a_reply_found_is_every_element_it_has_whether_or_not_each_is_a_men
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_was_found_and_counted_in_each_piece_kept_under_reported_is_added_up_for_its_type() {
+    let text = long_text();
+    let model = with_room(600, Model::saying(vec![vec![marker("marker 001")]]))
+        .counting(|nth| count_of(9 + nth as u64));
+    let budget = budget_of(&model.window, &prompt(""));
+    // A piece this small is not cut smaller: each is kept as it is.
+    assert!(budget.size / 2 < budget.bounds.floor);
+    let pieces = cuts_of(&text, &budget, 0, budget.size).len() as u64;
+    assert!(pieces >= 2);
+    let rig = Rig::of(&text);
+
+    rig.ran(markers(), &model).await.result();
+
+    let counted: u64 = (0..pieces).map(|nth| 9 + nth).sum();
+    assert_eq!(
+        completed(&rig)["underReported"],
+        json!({ "pieces": pieces, "found": pieces, "counted": counted })
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_that_found_under_half_the_count_of_a_piece_that_can_be_cut_smaller_is_asked_again_in_smaller_pieces()
  {
     let limits = room_beside(&prompt(""), 1200);

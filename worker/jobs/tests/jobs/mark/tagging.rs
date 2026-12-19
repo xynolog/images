@@ -287,6 +287,25 @@ async fn a_resumed_tagging_job_counts_by_category_what_an_earlier_attempt_commit
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn what_an_earlier_attempt_committed_is_counted_once_for_a_category_the_job_names_twice() {
+    let text = "Paris and Berlin and Rome";
+    let rig = Rig::of(text);
+    let model = Model::finding_nothing();
+    let record = json!({ "unitCursors": { "catA": cursor(text.len() as u64, 300, 3, 2, 1) } });
+
+    let ran = rig
+        .resumed(tagging(&["catA", "catA"]), record, &model)
+        .await;
+
+    assert!(model.asked().is_empty());
+    let result = ran.result();
+    assert_eq!(
+        (&result["persisted"], &result["byCategory"]),
+        (&json!(2), &json!({ "catA": 2 }))
+    );
+}
+
 // ── a job that cannot be run ────────────────────────────────────────────
 
 #[tokio::test(start_paused = true)]
