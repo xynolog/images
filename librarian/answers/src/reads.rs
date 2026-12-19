@@ -1,12 +1,14 @@
 //! What a Librarian is handed to read by, beside what the shared crates
 //! state (the graph, the vector index, the embedding provider, a resource's
-//! bytes and a model): the record, the wait for the graph, and the count of
-//! what a gather went without.
+//! bytes and a model): the record, the two waits, and the count of what a
+//! gather went without.
 
 use std::fmt;
 use std::time::Duration;
 
-use xynolog::types::{ResourceDescriptor, ResourceId};
+use xynolog::types::{
+    Annotation, AnnotationId, ResourceDescriptor, ResourceId, SmeltSettledOutcome,
+};
 use xynolog_service::follower::RecordUnread;
 
 /// A resource as the record describes it.
@@ -25,27 +27,35 @@ pub trait Record: Send + Sync {
         &self,
         resource_id: &ResourceId,
     ) -> impl Future<Output = Result<Option<Described>, RecordUnread>> + Send;
+
+    /// An annotation on a resource. `None` where the record does not hold it
+    /// on that resource. It is asked only of a resource the record holds.
+    fn annotation(
+        &self,
+        resource_id: &ResourceId,
+        annotation_id: &AnnotationId,
+    ) -> impl Future<Output = Result<Option<Annotation>, RecordUnread>> + Send;
 }
 
-/// Why a wait for the graph ended without the signal.
+/// Why a wait ended without what it was for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WeaveUnsignalled {
+pub enum Unsignalled {
     /// The bound ran out first.
     TimedOut,
     /// The wait itself failed, as it says.
     Failed(String),
 }
 
-impl fmt::Display for WeaveUnsignalled {
+impl fmt::Display for Unsignalled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            WeaveUnsignalled::TimedOut => f.write_str("the wait for the graph ran out of time"),
-            WeaveUnsignalled::Failed(said) => f.write_str(said),
+            Unsignalled::TimedOut => f.write_str("the wait ran out of time"),
+            Unsignalled::Failed(said) => f.write_str(said),
         }
     }
 }
 
-impl std::error::Error for WeaveUnsignalled {}
+impl std::error::Error for Unsignalled {}
 
 /// What `weave:applied` has signalled of each resource, as something to
 /// wait on.
@@ -58,7 +68,21 @@ pub trait WeaveWaits: Send + Sync {
         resource_id: &ResourceId,
         sequence: u64,
         within: Duration,
-    ) -> impl Future<Output = Result<(), WeaveUnsignalled>> + Send;
+    ) -> impl Future<Output = Result<(), Unsignalled>> + Send;
+}
+
+/// What `smelt:settled` has signalled of each resource, as something to wait
+/// on.
+pub trait SmeltWaits: Send + Sync {
+    /// Wait, for `within` at most, for what the Smelter decided of the bytes
+    /// `checksum` is of. Answers at once where it has decided already, and
+    /// `None` where the wait was let go of with no decision.
+    fn when_settled(
+        &self,
+        resource_id: &ResourceId,
+        checksum: &str,
+        within: Duration,
+    ) -> impl Future<Output = Result<Option<SmeltSettledOutcome>, Unsignalled>> + Send;
 }
 
 /// What a gather went without: the values of `projection`, the attribute of

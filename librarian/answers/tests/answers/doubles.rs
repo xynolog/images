@@ -7,14 +7,16 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use xynolog::types::{Annotation, InferenceProvider, Motivation, ResourceDescriptor, ResourceId};
+use xynolog::types::{
+    Annotation, AnnotationId, InferenceProvider, Motivation, ResourceDescriptor, ResourceId,
+};
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{InferenceError, StructuredReadError};
 use xynolog_librarian_answers::reads::{
-    Degraded, Described, Projection, Record, WeaveUnsignalled, WeaveWaits,
+    Degraded, Described, Projection, Record, Unsignalled, WeaveWaits,
 };
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::RecordUnread;
@@ -55,21 +57,49 @@ pub fn id(resource: &str) -> ResourceId {
     ResourceId::new(resource).expect("a test names a resource by its id")
 }
 
-/// A resource as the stores describe one, with `more` of its members.
-pub fn described(resource: &str, more: Value) -> ResourceDescriptor {
-    let mut stated = json!({
-        "@context": "https://schema.org/",
-        "@id": resource,
-        "name": resource,
-        "representations": [{"mediaType": "text/markdown", "checksum": "sha256:1", "rel": "original"}],
-        "dateCreated": "2025-06-01T00:00:00.000Z",
-        "wasAttributedTo": {"@type": "Person", "@id": "did:web:kb.example:users:ada", "name": "Ada"},
-    });
+pub fn annotation_id(annotation: &str) -> AnnotationId {
+    AnnotationId::new(annotation).expect("a test names an annotation by its id")
+}
+
+/// A reference on a resource, which quotes `some words` of it, with `more`
+/// of its members.
+pub fn reference(annotation: &str, on: &str, more: Value) -> Annotation {
+    read(&with(
+        json!({
+            "@context": "http://www.w3.org/ns/anno.jsonld",
+            "type": "Annotation",
+            "id": annotation,
+            "motivation": "linking",
+            "target": {"source": on, "selector": {"type": "TextQuoteSelector", "exact": "some words"}},
+            "creator": {"@type": "Person", "@id": "did:web:kb.example:users:ada", "name": "Ada"},
+            "created": "2026-03-30T12:00:00.000Z",
+        }),
+        more,
+    ))
+}
+
+/// An object with `more` members, each over the one it has.
+fn with(mut stated: Value, more: Value) -> Value {
     let (Value::Object(members), Value::Object(more)) = (&mut stated, more) else {
-        panic!("a resource's members are an object");
+        panic!("what a test states more of is an object");
     };
     members.extend(more);
-    read(&stated)
+    stated
+}
+
+/// A resource as the stores describe one, with `more` of its members.
+pub fn described(resource: &str, more: Value) -> ResourceDescriptor {
+    read(&with(
+        json!({
+            "@context": "https://schema.org/",
+            "@id": resource,
+            "name": resource,
+            "representations": [{"mediaType": "text/markdown", "checksum": "sha256:1", "rel": "original"}],
+            "dateCreated": "2025-06-01T00:00:00.000Z",
+            "wasAttributedTo": {"@type": "Person", "@id": "did:web:kb.example:users:ada", "name": "Ada"},
+        }),
+        more,
+    ))
 }
 
 /// What a graph answers of a resource by its id.
@@ -159,13 +189,16 @@ impl GraphReader for Graph {
     }
 }
 
-/// A record that holds what it was made with. One made to fail cannot be
-/// read of a resource.
+/// A record that holds what it was made with, and cannot be read of the
+/// resources `unread`.
 #[derive(Default)]
 pub struct HeldRecord {
     pub held: BTreeMap<ResourceId, Described>,
+    /// The annotations it holds, each on the resource beside it.
+    pub annotations: Vec<(ResourceId, Annotation)>,
     pub unread: Vec<ResourceId>,
     pub asked: Asked<ResourceId>,
+    pub asked_annotations: Asked<(ResourceId, AnnotationId)>,
 }
 
 impl HeldRecord {
@@ -195,6 +228,25 @@ impl Record for HeldRecord {
             return Err(RecordUnread("the Archivist did not answer".into()));
         }
         Ok(self.held.get(resource_id).cloned())
+    }
+
+    async fn annotation(
+        &self,
+        resource_id: &ResourceId,
+        annotation_id: &AnnotationId,
+    ) -> Result<Option<Annotation>, RecordUnread> {
+        self.asked_annotations
+            .of((resource_id.clone(), annotation_id.clone()))
+            .await;
+        assert!(
+            self.held.contains_key(resource_id),
+            "an annotation was asked of {resource_id}, which the record does not hold"
+        );
+        Ok(self
+            .annotations
+            .iter()
+            .find(|(on, held)| on == resource_id && held.id == *annotation_id)
+            .map(|(_, held)| held.clone()))
     }
 }
 
@@ -433,15 +485,15 @@ impl WeaveWaits for Weave {
         resource_id: &ResourceId,
         sequence: u64,
         within: Duration,
-    ) -> Result<(), WeaveUnsignalled> {
+    ) -> Result<(), Unsignalled> {
         self.asked.of((resource_id.clone(), sequence, within)).await;
         match self.signal {
             Signal::Applied => Ok(()),
             Signal::Never => {
                 tokio::time::sleep(within).await;
-                Err(WeaveUnsignalled::TimedOut)
+                Err(Unsignalled::TimedOut)
             }
-            Signal::Fails(said) => Err(WeaveUnsignalled::Failed(said.to_owned())),
+            Signal::Fails(said) => Err(Unsignalled::Failed(said.to_owned())),
         }
     }
 }

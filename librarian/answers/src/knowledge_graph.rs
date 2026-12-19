@@ -30,7 +30,7 @@ use xynolog_graph::store::{GraphError, GraphReader};
 use xynolog_service::follower::RecordUnread;
 
 use crate::grace::described_if_readable;
-use crate::reads::{Degraded, Projection, Record, WeaveUnsignalled, WeaveWaits};
+use crate::reads::{Degraded, Projection, Record, Unsignalled, WeaveWaits};
 
 /// The least depth a graph is built to: one link out from its resource.
 pub const LEAST_DEPTH: u64 = 1;
@@ -360,8 +360,8 @@ async fn held(
                 return Ok(described);
             }
         }
-        Err(WeaveUnsignalled::TimedOut) => {}
-        Err(WeaveUnsignalled::Failed(said)) => return Err(Unbuilt::Wait(said)),
+        Err(Unsignalled::TimedOut) => {}
+        Err(Unsignalled::Failed(said)) => return Err(Unbuilt::Wait(said)),
     }
     for pause in PAUSES {
         tokio::time::sleep(pause).await;

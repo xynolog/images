@@ -14,13 +14,16 @@ mod cut;
 pub mod grace;
 pub mod knowledge_graph;
 pub mod limit;
+pub mod progress;
 pub mod prompts;
 #[cfg(test)]
 mod python_census;
 pub mod reads;
+pub mod record;
 pub mod reference_search;
 pub mod replies;
 pub mod resource_text;
 pub mod score;
+pub mod telemetry;
 pub mod text_search;
 pub mod window;
