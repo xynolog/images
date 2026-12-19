@@ -3,15 +3,19 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use xynolog::types::MatchResourcesRequest;
-use xynolog_graph::store::{GraphDatabase, ResourceListing};
+use xynolog::types::{MatchResourcesRequest, MatchResourcesResult};
+use xynolog_graph::store::{GraphDatabase, ResourceListing, ResourceQuery};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
-use xynolog_librarian_answers::text_search::{Unsearched, search_resources, with_previews};
+use xynolog_librarian_answers::searching::Sources;
+use xynolog_librarian_answers::text_search::{Unsearched, answer, search_resources, with_previews};
 use xynolog_service::content::Content;
 use xynolog_vectors::store::{EmbeddingChunk, VectorStore};
 use xynolog_vectors_drivers::memory::MemoryVectorStore;
 
-use crate::doubles::{Embedding, Graph, HeldRecord, Index, IndexFailure, Served, described, id};
+use crate::doubles::{
+    ADA, ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Served, described,
+    hit, id,
+};
 use crate::table::{read, wire};
 
 /// A request as a caller that does not hold it to its schema states it.
@@ -214,4 +218,160 @@ async fn a_preview_is_decoded_as_it_was_served_and_cut_by_code_points() {
         .map(|resource| &resource.rest["content"])
         .collect();
     assert_eq!(previews, [&json!("😀".repeat(200)), &json!("café")]);
+}
+
+/// What a whole search is handed, Ada having a profile.
+struct World {
+    graph: Graph,
+    index: Index,
+    embedding: Embedding,
+    content: Served,
+    profiles: HeldProfiles,
+}
+
+/// A graph that lists `resources` of `total`, and an index that is asked of
+/// nothing.
+fn listing(resources: Vec<&str>, total: usize) -> World {
+    let resources = resources
+        .into_iter()
+        .map(|resource| described(resource, stored()))
+        .collect();
+    World {
+        graph: Graph {
+            by_name: Some(Ok(ResourceListing { resources, total })),
+            ..Graph::default()
+        },
+        index: Index::default(),
+        embedding: Embedding::of(None),
+        content: Served {
+            held: BTreeMap::from([(
+                id("res-hawk"),
+                Content {
+                    data: b"Black Hawk was a Sauk leader.".to_vec(),
+                    content_type: "text/plain".to_owned(),
+                },
+            )]),
+            ..Served::default()
+        },
+        profiles: HeldProfiles::of_ada(),
+    }
+}
+
+/// What says where a resource's bytes are.
+fn stored() -> Value {
+    json!({"representations": [{"mediaType": "text/plain", "storageUri": "file://a", "checksum": "sha256:1"}]})
+}
+
+impl World {
+    async fn answers(
+        &self,
+        request: &MatchResourcesRequest,
+    ) -> Result<MatchResourcesResult, Unsearched> {
+        let record = HeldRecord::default();
+        let sources = Sources {
+            graph: &self.graph,
+            record: &record,
+            vectors: &self.index,
+            embedding: &self.embedding,
+            profiles: &self.profiles,
+        };
+        answer(request, &sources, &self.content, 0.5).await
+    }
+}
+
+fn ada_named() -> Value {
+    json!({"@type": "Person", "@id": ADA, "name": "Ada Lovelace"})
+}
+
+#[tokio::test]
+async fn a_lexical_reply_has_previews_the_offset_and_the_limit_and_its_principals_named() {
+    let world = listing(vec!["res-hawk"], 7);
+
+    let reply = world
+        .answers(&request(" hawk ", None))
+        .await
+        .expect("the graph answers");
+
+    let mut stated = wire(&described("res-hawk", stored()));
+    stated["content"] = json!("Black Hawk was a Sauk leader.");
+    stated["wasAttributedTo"] = ada_named();
+    assert_eq!(
+        wire(&reply),
+        json!({"response": {"resources": [stated], "total": 7, "offset": 0, "limit": 50, "matchKind": "lexical"}})
+    );
+    assert_eq!(world.content.asked.all(), [id("res-hawk")]);
+    assert_eq!(world.profiles.asked.all().len(), 1);
+}
+
+#[tokio::test]
+async fn a_reply_states_the_offset_and_the_limit_its_request_stated() {
+    let world = listing(Vec::new(), 3);
+    let asked = read(
+        &json!({"search": "hawk", "archived": true, "entityType": "Person", "offset": 20, "limit": 10}),
+    );
+
+    let reply = world.answers(&asked).await.expect("the graph answers");
+
+    assert_eq!(
+        wire(&reply),
+        json!({"response": {"resources": [], "total": 3, "offset": 20, "limit": 10, "matchKind": "lexical"}})
+    );
+    let query = ResourceQuery {
+        entity_types: vec!["Person".to_owned()],
+        search: Some("hawk".to_owned()),
+        archived: Some(true),
+        offset: 20,
+        limit: 10,
+    };
+    assert_eq!(world.graph.listed.all(), [query]);
+    assert!(world.profiles.asked.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_semantic_reply_keeps_the_passage_reads_no_bytes_and_has_its_principals_named() {
+    let mut world = listing(Vec::new(), 0);
+    let hawk = described("res-hawk", stored());
+    world
+        .graph
+        .by_id
+        .insert(id("res-hawk"), ById::Holds(Box::new(hawk)));
+    world.index.answer = Some(Ok(vec![hit("res-hawk", 0.75, "the passage that matched")]));
+    world.embedding = Embedding::of(Some(vec![1.0]));
+
+    let reply = world
+        .answers(&request("ouranos", None))
+        .await
+        .expect("the index answers");
+
+    let said = wire(&reply)["response"].take();
+    assert_eq!(said["matchKind"], "semantic");
+    assert_eq!(said["total"], 1);
+    assert_eq!(said["resources"][0]["content"], "the passage that matched");
+    assert_eq!(said["resources"][0]["wasAttributedTo"], ada_named());
+    assert!(world.content.asked.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_is_sent_as_it_is_where_the_profiles_cannot_be_read() {
+    let mut world = listing(vec!["res-hawk"], 1);
+    world.profiles.unread = Some("the Archivist did not answer");
+
+    let reply = world
+        .answers(&request("hawk", None))
+        .await
+        .expect("the graph answers");
+
+    let said = wire(&reply)["response"]["resources"][0]["wasAttributedTo"].take();
+    assert_eq!(said, json!({"@type": "Person", "@id": ADA, "name": "Ada"}));
+}
+
+#[tokio::test]
+async fn a_graph_that_fails_to_list_fails_the_reply_and_no_one_is_asked_after() {
+    let mut world = listing(Vec::new(), 0);
+    world.graph.by_name = Some(Err("the graph is away".to_owned()));
+
+    let failed = world.answers(&request("hawk", None)).await;
+
+    assert!(matches!(failed, Err(Unsearched::Graph(_))), "{failed:?}");
+    assert!(world.profiles.asked.all().is_empty());
 }

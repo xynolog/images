@@ -14,8 +14,11 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::annotation_gather::{SIMILAR, WINDOW};
+use crate::gathering::LIKE_ENOUGH;
 use crate::knowledge_graph::{LARGEST_DEPTH, LEAST_DEPTH, PAUSES, RESOURCE_CEILING, SIGNAL_WITHIN};
 use crate::limit::LEAST_LIMIT;
+use crate::progress::{KEPT_FOR, SWEPT_EVERY};
 use crate::reference_search::{MOST_BY_ENTITY_TYPE, MOST_BY_NAME, MOST_HITS, WEAKEST_HIT};
 
 /// What `module` of `xynolog_librarian` assigns to `name`, as it is written:
@@ -40,10 +43,15 @@ fn stated(module: &str, name: &str) -> String {
     value.to_owned()
 }
 
-/// A number as Python writes it, whole or not.
+/// A number as Python writes it, whole or not, and as a product or not.
 fn number(text: &str) -> f64 {
-    text.parse()
-        .unwrap_or_else(|_| panic!("Python states no number where the census reads one: {text}"))
+    text.split(" * ")
+        .map(|factor| {
+            factor.parse::<f64>().unwrap_or_else(|_| {
+                panic!("Python states no number where the census reads one: {text}")
+            })
+        })
+        .product()
 }
 
 #[test]
@@ -57,6 +65,13 @@ fn the_waits_for_the_graph_are_python_s() {
         .map(|pause| Duration::from_secs_f64(number(pause)))
         .collect();
     assert_eq!(PAUSES.as_slice(), pauses);
+}
+
+#[test]
+fn how_long_a_fold_keeps_an_entry_is_python_s() {
+    let of = |name: &str| Duration::from_secs_f64(number(&stated("progress", name)));
+    assert_eq!(KEPT_FOR, of("_KEPT_SECONDS"));
+    assert_eq!(SWEPT_EVERY, of("_SWEEP_SECONDS"));
 }
 
 #[test]
@@ -78,4 +93,12 @@ fn what_a_reference_search_asks_for_at_most_is_python_s() {
         f64::from(LEAST_LIMIT),
         number(&stated("limit", "LEAST_LIMIT"))
     );
+}
+
+#[test]
+fn what_a_gather_takes_where_nothing_is_stated_and_what_it_asks_the_index_for_are_python_s() {
+    let of = |name: &str| number(&stated("annotation_gather", name));
+    assert_eq!(f64::from(WINDOW), of("_WINDOW"));
+    assert_eq!(SIMILAR as f64, of("_SIMILAR"));
+    assert_eq!(LIKE_ENOUGH, of("LIKE_ENOUGH"));
 }

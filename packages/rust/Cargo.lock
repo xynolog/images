@@ -3522,10 +3522,13 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "serde",
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-inference",
