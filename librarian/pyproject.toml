@@ -35,13 +35,13 @@ dependencies = [
     "xynolog-vectors",
 ]
 
-# A database's own client and a provider's own library are not required: the
-# service asks for a store by the database's name and for a client by the
-# provider's, and the graph package and the inference drivers import that
-# client or that library then. Each extra here brings the extra of the same
+# Neo4j's own client and a provider's own library are not required: the
+# service asks for a reader of its Neo4j and for a client by the provider's
+# name, and the graph package and the inference drivers import that client or
+# that library then. Each extra here brings the extra of the same
 # name of the package that has it, and with it that client or that library.
 # The image asks for every one (`--all-extras`, in Dockerfile); an image built
-# for one database and one provider asks for those two alone.
+# for one provider asks for Neo4j's and that provider's alone.
 [project.optional-dependencies]
 anthropic = ["xynolog-inference[anthropic]"]
 google = ["xynolog-inference[google]"]
@@ -51,7 +51,7 @@ openai = ["xynolog-inference[openai]"]
 together = ["xynolog-inference[together]"]
 vllm = ["xynolog-inference[vllm]"]
 
-# The SDK, the graph stores, the inference drivers, what every Python service
+# The SDK, the graph reader, the inference drivers, what every Python service
 # is built on and the vector stores are the ones in this repository: the
 # service is checked and tested against the types the tree's spec generates.
 # Each is named, because a source another package states for the SDK is read
@@ -68,7 +68,7 @@ xynolog-vectors = { path = "../shared/python/vectors", editable = true }
 # the pinned SDK artifact bundle.
 [dependency-groups]
 dev = [
-    # Every extra: the service is checked with every database's client and every provider's library, as its image has them.
+    # Every extra: the service is checked with Neo4j's client and every provider's library, as its image has them.
     "xynolog-librarian[anthropic,google,llamacpp,neo4j,openai,together,vllm]",
     # What makes the histories of a property test.
     "hypothesis>=6.130,<7",

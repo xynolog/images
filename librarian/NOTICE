@@ -21,10 +21,10 @@ components:
     xynolog-vectors - Apache-2.0 License (Xynolog)
 
   Python packages installed at build time from https://pypi.org, each at the
-  version librarian/uv.lock pins: what those six require, and with every
-  extra of xynolog-graph the client each graph database is asked through, and
-  with every extra of xynolog-inference the library each model provider is
-  asked through, each with what it requires.
+  version librarian/uv.lock pins: what those six require, and with the
+  extra of xynolog-graph the client a Neo4j is asked through, and with every
+  extra of xynolog-inference the library each model provider is asked
+  through, each with what it requires.
 
 Each package from pypi.org carries its license text in its
 <name>-<version>.dist-info directory within the image, under the

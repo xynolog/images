@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "xynolog-graph"
 dynamic = ["version"]
-description = "The graph databases Xynolog's Python services read, behind one interface: what the graph holds of a resource and of an annotation"
+description = "The graph database Xynolog's Python services read, behind an interface: what the graph holds of a resource and of an annotation"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

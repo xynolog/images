@@ -1,4 +1,4 @@
-"""The graph databases Xynolog's Python services read, behind one interface.
+"""The graph database Xynolog's Python services read, behind an interface.
 
 Every name is imported from the module that has it, and from nowhere else:
 what a graph database is asked and answers (`xynolog_graph.interface`); how a
