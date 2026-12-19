@@ -15,7 +15,7 @@ from rig import FakeGraph, FakeRecord, described, link, reference, view
 from spec import JsonObject
 from xynolog.identifiers import ResourceId
 from xynolog.model import written
-from xynolog.types import GatherReferencedByRequest, GatherReferencedByResult, ResourceView
+from xynolog.types import Annotation, GatherReferencedByRequest, GatherReferencedByResult, ResourceView
 
 from xynolog_librarian.annotation_gather import Ungathered
 from xynolog_librarian.referenced_by import answer
@@ -63,6 +63,54 @@ def test_the_answer_has_one_entry_for_each_annotation_in_the_graph_s_order(graph
         {"id": "ann-1", "resourceName": "Black Hawk", "target": {"source": R1, "selector": {"exact": "some words"}}},
         {"id": "ann-3", "resourceName": "Keokuk", "target": {"source": R2, "selector": {"exact": "some words"}}},
     ]
+
+
+def citing_each_in_turn(count: int) -> list[Annotation]:
+    """As many annotations that refer to the cited resource, each on a resource of its own."""
+    return [reference(f"ann-{number:03d}", f"res-{number:03d}", link(CITED)) for number in range(count)]
+
+
+def page_of(reply: GatherReferencedByResult) -> tuple[list[str], int, int, int]:
+    """The ids a reply's page has, and the total, the offset and the limit it states."""
+    response = reply.response
+    return [entry.id for entry in response.referenced_by], response.total, response.offset, response.limit
+
+
+def test_a_request_that_states_no_page_is_answered_with_the_first_50_and_how_many_there_are_in_all(graph: FakeGraph) -> None:
+    graph.referenced_by[CITED] = citing_each_in_turn(51)
+    reply = reply_to(GatherReferencedByRequest(resource_id=CITED), graph)
+    assert page_of(reply) == ([f"ann-{number:03d}" for number in range(50)], 51, 0, 50)
+
+
+def test_a_page_is_the_limit_of_them_that_follow_the_offset(graph: FakeGraph) -> None:
+    graph.referenced_by[CITED] = citing_each_in_turn(5)
+    first = reply_to(GatherReferencedByRequest(resource_id=CITED, limit=2), graph)
+    assert page_of(first) == (["ann-000", "ann-001"], 5, 0, 2)
+    second = reply_to(GatherReferencedByRequest(resource_id=CITED, offset=2, limit=2), graph)
+    assert page_of(second) == (["ann-002", "ann-003"], 5, 2, 2)
+    last = reply_to(GatherReferencedByRequest(resource_id=CITED, offset=4, limit=2), graph)
+    assert page_of(last) == (["ann-004"], 5, 4, 2)
+
+
+def test_a_page_past_the_last_has_nothing_on_it_and_still_says_how_many_there_are(graph: FakeGraph) -> None:
+    graph.referenced_by[CITED] = citing_each_in_turn(3)
+    reply = reply_to(GatherReferencedByRequest(resource_id=CITED, offset=3, limit=2), graph)
+    assert page_of(reply) == ([], 3, 3, 2)
+    assert graph.asked_of("get_resource") == []
+
+
+def test_a_resource_nothing_refers_to_is_answered_with_an_empty_page_and_a_total_of_0(graph: FakeGraph) -> None:
+    graph.referenced_by[CITED] = []
+    assert page_of(reply_to(GatherReferencedByRequest(resource_id=CITED), graph)) == ([], 0, 0, 50)
+
+
+def test_only_the_resources_of_the_page_are_read(graph: FakeGraph) -> None:
+    graph.referenced_by[CITED] = citing_each_in_turn(5)
+    record = FakeRecord(view(described(CITED)))
+    run(answer(GatherReferencedByRequest(resource_id=CITED, offset=1, limit=2), graph=graph, record=record))
+    assert sorted(graph.asked_of("get_resource"), key=str) == ["res-001", "res-002"]
+    # The graph holds neither, so each is asked of the record, and no other is.
+    assert sorted(record.asked) == sorted([CITED, "res-001", "res-002"])
 
 
 def test_each_resource_the_annotations_are_on_is_read_once(graph: FakeGraph) -> None:

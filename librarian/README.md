@@ -33,7 +33,7 @@ message:
 | `gather:requested` | What surrounds an annotation |
 | `gather:resource-requested` | What surrounds a resource |
 | `gather:summary-requested` | An annotation's summary |
-| `gather:referenced-by-requested` | The annotations elsewhere that refer to a resource |
+| `gather:referenced-by-requested` | A page of the annotations elsewhere that refer to a resource, and how many there are in all |
 | `gather:limits-requested` | The limits of the Gatherer's engine |
 
 Two actors ask a model: the **Matcher**, in a reference search, and the **Gatherer**, in a
