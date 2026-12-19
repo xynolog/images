@@ -20,6 +20,7 @@ xynolog-service.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]
+serde.workspace = true
 # A clock moved by hand, under the waits for the graph.
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 xynolog-graph-drivers.workspace = true

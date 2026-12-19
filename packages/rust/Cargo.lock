@@ -3515,6 +3515,7 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "jiff",
+ "serde",
  "serde_json",
  "tokio",
  "xynolog",
