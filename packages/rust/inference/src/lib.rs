@@ -2,7 +2,8 @@
 //! client every driver is, what it answers and how it fails (`client`,
 //! `error`); reading a reply as the array asked for, and what it cost
 //! (`structured`, `tokens`); a prompt's tokens against a model's window,
-//! before a provider has counted anything (`estimate`); what a driver learns
+//! before a provider has counted anything (`estimate`); what is known of a
+//! model whose provider does not say it (`catalogue`); what a driver learns
 //! once for every caller (`once`); the answer a service gives the bus's
 //! requests for its models' limits (`limits_report`); the counts of each
 //! generation (`telemetry`); and the lines logged of them (`said`).

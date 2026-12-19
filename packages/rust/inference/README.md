@@ -14,10 +14,31 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | `structured` | A reply read as the JSON array it was asked for, and the failure of one that is not. |
 | `tokens` | The tokens a provider says a generation cost, read from its reply under its own names, and answered as a usage only where it counted both. |
 | `estimate` | Whether a prompt, at `xynolog-text`'s estimate of its tokens, and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |
+| `catalogue` | `read_catalogue`: what models.dev says of each model of Google, OpenAI and Together, whose APIs do not say it, from the file at the path it is given. It is strict: a member missing, one it does not know, or a word it does not know of a fact it answers is refused. The members no caller reads are held to be there and to nothing more. |
 | `once` | `Once`, what a driver learns once for every caller: shared by the callers that ask at once, ended by none of them, and not kept when it fails. |
 | `limits_report` | `answer_limits_requests`: a service's answer to the bus's requests for its models' limits, on the `{Job,Gather,Match}LimitsRequested` operations. |
 | `said` | `Line`, a line of the log at the level and in the message Protocol's `worker/messages.json` states under `logged`, written through `xynolog-logging`; the limits report's lines, and the one every driver says of a reply that could not be read. A driver builds its own provider's with `Line::of`. |
 | `telemetry` | `Generation`, the counts of each generation: the `xynolog.inference.*` rows of Protocol's `service-telemetry/telemetry.json`, on the meter of whatever provider the process installed. |
+
+## The model catalogue
+
+`catalogue/` holds the one catalogue file the repository keeps,
+`model-catalogue.json`, its licence notice, and the script that makes both
+from the npm package `package.json` pins there. The Worker's and the
+Librarian's images carry the file at
+`/usr/share/xynolog/model-catalogue.json`, and `tests/catalogue.rs` reads it.
+The crate embeds no copy and looks in no place of its own.
+
+A bump of the pin comes with the file made again, or CI's `model-catalogue`
+job fails:
+
+```bash
+cd packages/rust/inference/catalogue
+npm ci --ignore-scripts
+npm run generate:model-catalogue
+```
+
+## Tests
 
 The tests run Protocol's tables where they state what is here:
 `tests/failures.rs` the failure-class table's names and members,

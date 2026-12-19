@@ -252,8 +252,9 @@ fn the_least_budget_is_the_least_number_of_tokens_stated() {
         (
             json!([
                 {"type": "budget_tokens", "min": 1024, "max": null},
-                {"type": "budget_tokens", "min": -1, "max": null},
                 {"type": "budget_tokens", "min": 128, "max": null},
+                {"type": "budget_tokens", "min": 512, "max": null},
+                {"type": "budget_tokens", "min": -1, "max": null},
             ]),
             Some(128),
         ),
@@ -287,6 +288,7 @@ fn a_member_no_caller_reads_is_held_to_be_there_and_to_nothing_more() {
         ("/limit/input", json!(0)),
         ("/status", json!("retired")),
         ("/reasoning", json!(null)),
+        ("/reasoning_options/2/max", json!("no end")),
     ] {
         assert_eq!(
             facts_of(&scratch, &with(stated(), member, value)),

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Generate a model catalogue file: the part of the models.dev catalogue a
-// Python inference driver reads, from the npm package @opencode-ai/models at
-// the one version this package's package.json pins.
+// Generate a model catalogue file: the part of the models.dev catalogue an
+// inference driver reads, from the npm package @opencode-ai/models at the one
+// version this package's package.json pins.
 //
 //   node generate-model-catalogue.mjs --out <directory>
 //   node generate-model-catalogue.mjs --check <directory>
@@ -21,17 +21,17 @@
 // models.dev is an open database of what each model can take, kept by its
 // maintainers from each provider's documentation (MIT, the data included).
 // A driver whose provider's own API does not state a model's facts takes
-// them from a catalogue file, which `xynolog_inference.catalogue` reads at
-// the path it is pointed to. The Python package carries no copy of the
-// catalogue and downloads nothing: an image that runs such a driver carries
-// the repository's generated copy (worker/Dockerfile,
-// librarian/Dockerfile).
+// them from a catalogue file, which a reader in each language reads at the
+// path it is pointed to: `../src/catalogue.rs`, and the Python package's
+// `xynolog_inference.catalogue`. Neither carries a copy of the catalogue or
+// downloads anything: an image that runs such a driver carries the
+// repository's generated copy (worker/Dockerfile, librarian/Dockerfile).
 //
 // The repository keeps one generated copy, beside this script. It is the
-// fixture of the Python package's tests and the file the images carry. It is
-// real data at the pin, so those tests read real entries, and CI's drift job
-// (`npm run generate:model-catalogue:check`) holds this script, the reader
-// and the pinned package to each other. A bump of the pin comes with
+// fixture of both readers' tests and the file the images carry. It is real
+// data at the pin, so those tests read real entries, and CI's drift job
+// (`npm run generate:model-catalogue:check`) holds the copy to this script
+// and the pinned package. A bump of the pin comes with
 // `npm run generate:model-catalogue` run again.
 //
 // What a catalogue file holds, under the catalogue's own names:
@@ -48,9 +48,9 @@
 // state is null, and so is a `limit.input` of zero: no value is put in its
 // place. A reasoning option has the members of its kind, each null where the
 // catalogue leaves it out; a kind this script does not know is refused. What
-// the words of a fact may be (a status, a reasoning effort) is the reader's
-// to say: `xynolog_inference.catalogue` refuses a word it does not know, and
-// the package's tests read every entry of the fixture through it.
+// the words of a fact may be (a status, a reasoning effort) is a reader's to
+// say: each refuses a word it does not know of a fact its drivers use, and its
+// tests read every entry of the fixture.
 //
 // The notice is the npm package's own LICENSE, which MIT asks to go with a
 // copy.

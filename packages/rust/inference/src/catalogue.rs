@@ -17,10 +17,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
 use std::io;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// A catalogue, read: each provider's models.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +116,128 @@ impl std::error::Error for CatalogueError {
 }
 
 /// The catalogue in the file at `path`.
-pub fn read_catalogue(_path: &Path) -> Result<Catalogue, CatalogueError> {
-    todo!()
+pub fn read_catalogue(path: &Path) -> Result<Catalogue, CatalogueError> {
+    let text = fs::read(path).map_err(|cause| CatalogueError::Unread {
+        path: path.to_owned(),
+        cause,
+    })?;
+    let File {
+        generated_at,
+        providers,
+        ..
+    } = serde_json::from_slice(&text).map_err(|cause| CatalogueError::NotOne {
+        path: path.to_owned(),
+        cause,
+    })?;
+    Ok(Catalogue {
+        generated_at,
+        google: providers.google.models,
+        openai: providers.openai.models,
+        together: providers.togetherai.models,
+    })
+}
+
+// The file, member by member. One no caller reads is an `IgnoredAny`: it has to be there, and may say anything.
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct File {
+    #[serde(rename = "package")]
+    _package: IgnoredAny,
+    #[serde(rename = "version")]
+    _version: IgnoredAny,
+    generated_at: String,
+    #[serde(rename = "license")]
+    _license: IgnoredAny,
+    providers: Providers,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Providers {
+    google: Listed,
+    openai: Listed,
+    togetherai: Listed,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listed {
+    models: Models,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    limit: Limit,
+    #[serde(rename = "reasoning")]
+    _reasoning: IgnoredAny,
+    #[serde(deserialize_with = "or_null")]
+    reasoning_options: Option<Vec<ReasoningOption>>,
+    #[serde(rename = "status")]
+    _status: IgnoredAny,
+    #[serde(deserialize_with = "or_null")]
+    structured_output: Option<bool>,
+    #[serde(deserialize_with = "or_null")]
+    temperature: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limit {
+    context: NonZeroU64,
+    #[serde(rename = "input")]
+    _input: IgnoredAny,
+    output: NonZeroU64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum ReasoningOption {
+    Effort {
+        values: Vec<Effort>,
+    },
+    // With braces: serde takes any member beside the tag of a variant that has none.
+    Toggle {},
+    BudgetTokens {
+        // -1 is the catalogue's word for a budget the model sets itself.
+        #[serde(deserialize_with = "or_null")]
+        min: Option<i64>,
+        #[serde(rename = "max")]
+        _max: IgnoredAny,
+    },
+}
+
+/// A member that is there, and null where nothing is stated. Without this
+/// serde reads one that is missing as null.
+fn or_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(deserializer)
+}
+
+impl<'de> Deserialize<'de> for ModelFacts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ModelFacts, D::Error> {
+        let entry = Entry::deserialize(deserializer)?;
+        let mut facts = ModelFacts {
+            context_tokens: entry.limit.context.get(),
+            max_output_tokens: entry.limit.output.get(),
+            accepts_temperature: entry.temperature,
+            structured_output: entry.structured_output,
+            thinking_off: false,
+            efforts: Vec::new(),
+            least_budget: None,
+        };
+        for option in entry.reasoning_options.into_iter().flatten() {
+            match option {
+                ReasoningOption::Toggle {} => facts.thinking_off = true,
+                ReasoningOption::Effort { values } => facts.efforts.extend(values),
+                ReasoningOption::BudgetTokens { min, .. } => {
+                    let least = min.and_then(|min| u64::try_from(min).ok());
+                    facts.least_budget = facts.least_budget.into_iter().chain(least).min();
+                }
+            }
+        }
+        Ok(facts)
+    }
 }
