@@ -10,8 +10,8 @@
 //! store that fails, a record that was rewound, a view the record cannot
 //! account for, and what is kept across a restart.
 //!
-//! What the Weaver logs goes to the process's standard output, which no test
-//! reads, so a case holds what was done and not what was logged.
+//! A case holds what was done and not what was logged, which is
+//! `tests/messages.rs`'s.
 
 mod rig;
 
@@ -818,6 +818,30 @@ async fn a_rebuild_of_everything_clears_the_graph_and_applies_the_whole_record()
     assert!(rig.answered("weave:rebuild-failed").is_empty());
     rig.same_as_the_views().await;
     assert_eq!(rig.health().following.refused, 0);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rebuild_of_everything_clears_the_graph_once_no_resource_s_turn_is_under_way() {
+    let rig = Rig::start().await;
+    rig.happened(&[created("res-1", &[]), created("res-2", &[])])
+        .await;
+    let archiving = rig.graph.hold_the_answer_to(Writes::Archiving);
+    let later = [archived("res-1", 2)];
+    rig.world.recorded(&later).await;
+    rig.deliver(&later);
+    archiving.began().await;
+
+    rig.rebuild(None, "c-all");
+    a_while().await;
+    // The turn under way has its resource in the graph, and so does the resource that has none.
+    assert_eq!(resources_of(&rig.graph.memory).await.len(), 2);
+    assert!(rig.answered("weave:rebuild-ok").is_empty());
+
+    archiving.let_go();
+    rig.settled().await;
+    assert_eq!(rig.answered("weave:rebuild-ok"), ["c-all"]);
+    rig.same_as_the_views().await;
     rig.stop().await;
 }
 

@@ -19,6 +19,7 @@ components:
     annotate-snippets - MIT OR Apache-2.0
     anstyle - MIT OR Apache-2.0
     arraydeque - MIT OR Apache-2.0
+    async-nats - Apache-2.0
     atomic-waker - Apache-2.0 OR MIT
     axum - MIT
     axum-core - MIT
@@ -33,6 +34,7 @@ components:
     bytecount - Apache-2.0 OR MIT
     bytes - MIT
     cfg-if - MIT OR Apache-2.0
+    chacha20 - MIT OR Apache-2.0
     chrono - MIT OR Apache-2.0
     cmov - Apache-2.0 OR MIT
     const-oid - Apache-2.0 OR MIT
@@ -46,6 +48,7 @@ components:
     curve25519-dalek - BSD-3-Clause
     data-encoding - MIT
     der - Apache-2.0 OR MIT
+    deranged - MIT OR Apache-2.0
     digest - MIT OR Apache-2.0
     ecdsa - Apache-2.0 OR MIT
     ed25519 - Apache-2.0 OR MIT
@@ -113,10 +116,12 @@ components:
     mio - MIT
     multer - MIT
     nohash-hasher - Apache-2.0 OR MIT
+    nuid - Apache-2.0
     num - MIT OR Apache-2.0
     num-bigint - MIT OR Apache-2.0
     num-cmp - MIT OR Apache-2.0
     num-complex - MIT OR Apache-2.0
+    num-conv - MIT OR Apache-2.0
     num-integer - MIT OR Apache-2.0
     num-iter - MIT OR Apache-2.0
     num-rational - MIT OR Apache-2.0
@@ -136,10 +141,13 @@ components:
     parking_lot_core - MIT OR Apache-2.0
     pem-rfc7468 - Apache-2.0 OR MIT
     percent-encoding - MIT OR Apache-2.0
+    pin-project - Apache-2.0 OR MIT
     pin-project-lite - Apache-2.0 OR MIT
     pkcs1 - Apache-2.0 OR MIT
     pkcs8 - Apache-2.0 OR MIT
+    portable-atomic - Apache-2.0 OR MIT
     potential_utf - Unicode-3.0
+    powerfmt - MIT OR Apache-2.0
     ppv-lite86 - MIT OR Apache-2.0
     primefield - Apache-2.0 OR MIT
     primeorder - Apache-2.0 OR MIT
@@ -167,6 +175,7 @@ components:
     serde - MIT OR Apache-2.0
     serde_core - MIT OR Apache-2.0
     serde_json - MIT OR Apache-2.0
+    serde_nanos - MIT OR Apache-2.0
     serde_path_to_error - MIT OR Apache-2.0
     serde_urlencoded - MIT OR Apache-2.0
     serde-saphyr - MIT OR Apache-2.0
@@ -187,6 +196,8 @@ components:
     tikv-jemalloc-ctl - MIT OR Apache-2.0
     tikv-jemalloc-sys - MIT OR Apache-2.0
     tikv-jemallocator - MIT OR Apache-2.0
+    time - MIT OR Apache-2.0
+    time-core - MIT OR Apache-2.0
     tinystr - Unicode-3.0
     tinyvec - Zlib OR Apache-2.0 OR MIT
     tokio - MIT
@@ -200,6 +211,7 @@ components:
     tracing - MIT
     tracing-core - MIT
     try-lock - MIT
+    tryhard - MIT OR Apache-2.0
     typenum - MIT OR Apache-2.0
     unicode-general-category - Apache-2.0
     unicode-normalization - (MIT OR Apache-2.0) AND Unicode-3.0

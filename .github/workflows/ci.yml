@@ -220,17 +220,9 @@ jobs:
       # supervisor's beside it), on each platform the images are built for, is
       # under a permitted licence and credited in its image's NOTICE.
       - name: Every crate a service image's binaries link is permitted and credited
-        working-directory: packages/rust
         run: |
-          mkdir "$RUNNER_TEMP/crates"
-          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/crates/metadata.json"
-          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-weaver xynolog-supervisor; do
-            for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-              cargo tree --locked -p "$binary" -e normal,no-proc-macro --target "$target" --prefix none --format '{p}' \
-                > "$RUNNER_TEMP/crates/linked-$binary-$target.txt"
-            done
-          done
-          node ../../scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
+          scripts/list-image-crates.sh "$RUNNER_TEMP/crates"
+          node scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
 
   # The Rust workspace's format, lints, tests and dependency boundaries
   # (`make test-rust`, scripts/test-rust.sh), against the SDK's crates from the

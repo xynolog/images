@@ -12,5 +12,5 @@ pub mod apply;
 pub mod fold;
 pub mod folded;
 pub mod reconcile;
-pub mod said;
+mod said;
 pub mod weaver;
