@@ -3505,6 +3505,7 @@ dependencies = [
  "axum",
  "futures",
  "jiff",
+ "jsonschema",
  "opentelemetry",
  "opentelemetry_sdk",
  "percent-encoding",

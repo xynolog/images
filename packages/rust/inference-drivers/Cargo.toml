@@ -31,6 +31,8 @@ xynolog-inference.workspace = true
 axum = { workspace = true, features = ["http1", "tokio"] }
 # An answer that comes in pieces.
 futures.workspace = true
+# The schema each element a real Ollama answers must meet (examples/ollama_live.rs).
+jsonschema.workspace = true
 # The counts read back, from a reader in memory, and the trace no request carries.
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }

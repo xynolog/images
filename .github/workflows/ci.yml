@@ -386,6 +386,33 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-janusgraph-live
 
+  # The Ollama driver held against a real Ollama (`make test-ollama-live`,
+  # scripts/test-ollama-live.sh): inference-drivers' examples/ollama_live.rs,
+  # built in the toolchain's container against the SDK's crates from the
+  # bundle, against an Ollama of the run's own, the image and the model the
+  # cli submodule's ollama-image.sh and ollama-model.sh print. It ends by
+  # saying what it spent.
+  ollama-live:
+    name: The Ollama driver holds against the launcher's Ollama
+    needs: sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Run the Ollama driver's live leg against the launcher's Ollama
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-ollama-live
+
   # Each Python project's type checks, lints, format and tests (`make
   # test-python`, scripts/test-python.sh), against the SDK's wheel from the
   # bundle.
@@ -517,7 +544,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, python, browser, e2e, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
