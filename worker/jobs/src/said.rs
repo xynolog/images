@@ -1,14 +1,15 @@
-//! The lines a job logs as it plans its pieces, reads their replies and
-//! resolves its citations, each written here and nowhere else. A failure is
+//! The lines a job logs as it asks its model, plans its pieces, reads their
+//! replies and resolves its citations, each written here and nowhere else. A failure is
 //! said with what caused it (`xynolog_logging::chain`).
 
 use serde_json::{Value, json};
 use xynolog::text_offsets::Offsets;
 use xynolog::types::{AnchorMethod, Motivation};
 use xynolog_inference::client::StructuredResponse;
-use xynolog_logging::{chain, debug, warn};
+use xynolog_logging::{chain, debug, error, warn};
 use xynolog_text::estimate_tokens;
 
+use crate::chunk_plan::{AdaptiveChunk, DetectionBudget};
 use crate::citations::DroppedCitation;
 use crate::failure::{CallError, YieldCollapseError};
 use crate::telemetry::DetectionLabel;
@@ -48,6 +49,44 @@ pub(crate) fn mention_of_another_type(text: &str, entity_type: &str) {
     warn(
         "Mention dropped — not of an entity type that was asked for",
         json!({"text": text, "entityType": entity_type}),
+    );
+}
+
+/// A mention the text does not hold.
+pub(crate) fn mention_not_found(text: &str, entity_type: &str) {
+    error(
+        "Entity dropped — text not found in source",
+        json!({"text": text, "entityType": entity_type}),
+    );
+}
+
+/// The extraction of a linking job's entity type, as it begins: the size its
+/// walk opens at, and how far a piece's cost may move it. How many pieces
+/// there will be is not known until the walk reaches the end of the text.
+pub(crate) fn extraction_begun(entity_type: &str, chars: usize, budget: &DetectionBudget) {
+    debug(
+        "Sending entity extraction request",
+        json!({
+            "entityTypes": entity_type,
+            "chars": chars,
+            "openingChunkSizeTokens": budget.size,
+            "ceilingChunkSizeTokens": budget.bounds.ceiling,
+            "outputBudget": budget.bounds.output_budget,
+        }),
+    );
+}
+
+/// What one reply of an extraction carried, over `piece` of `chunk`.
+pub(crate) fn extraction_answered(chunk: &AdaptiveChunk, piece: &str, items: usize) {
+    debug(
+        "Got entity extraction response",
+        json!({
+            "at": chunk.at,
+            "totalChars": chunk.total_chars,
+            "chunkSizeTokens": chunk.size,
+            "pieceChars": Offsets::of(piece).len(),
+            "items": items,
+        }),
     );
 }
 
@@ -129,4 +168,15 @@ pub(crate) fn citation_dropped(dropped: &DroppedCitation) {
             json!({"resourceId": resource}),
         ),
     }
+}
+
+/// A call to a model given up at its bound. Answers what the call is named
+/// by: its provider and its model.
+pub(crate) fn ended_at_the_bound(provider: &str, model: &str, bound_ms: u64) -> String {
+    let label = format!("{provider}:{model}");
+    warn(
+        "Aborting in-flight inference call at the timeout bound",
+        json!({"provider": provider, "model": model, "label": label, "boundMs": bound_ms}),
+    );
+    label
 }

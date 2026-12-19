@@ -11,9 +11,10 @@ use std::fmt;
 
 use serde_json::Value;
 use tokio::task::JoinError;
-use xynolog::errors::XynologError;
+use xynolog::errors::{SpanRefusal, XynologError};
 use xynolog::retry::{JOB, RetryFacts};
-use xynolog::types::FailureClass;
+use xynolog::service_texts::worker_messages_errors_not_settled;
+use xynolog::types::{FailureClass, ResourceId};
 use xynolog_inference::error::InferenceError;
 use xynolog_logging::chain;
 
@@ -150,9 +151,54 @@ impl From<InferenceError> for CallError {
     }
 }
 
+/// The Smelter has not settled the resource's text: the work is not ready,
+/// and a later attempt may find it so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextNotSettled {
+    pub resource_id: ResourceId,
+}
+
+impl fmt::Display for TextNotSettled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&worker_messages_errors_not_settled(
+            self.resource_id.as_str(),
+        ))
+    }
+}
+
+impl std::error::Error for TextNotSettled {}
+
+/// A tagging job names a category its schema does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownCategory {
+    pub category: String,
+    pub schema_id: String,
+}
+
+impl fmt::Display for UnknownCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Invalid category \"{}\" for schema {}",
+            self.category, self.schema_id
+        )
+    }
+}
+
+impl std::error::Error for UnknownCategory {}
+
 /// What ended a job's work.
 #[derive(Debug)]
 pub enum WorkError {
+    /// The job is one no attempt could do: its resource has nothing to read
+    /// it by, or it states something the worker does not do.
+    Refused(DeterministicJobError),
+    /// There is no text yet to do the job over.
+    NotSettled(TextNotSettled),
+    /// The job names a category that is none.
+    UnknownCategory(UnknownCategory),
+    /// The SDK builds no annotation of a span the job found.
+    Span(SpanRefusal),
     /// What the worker, or the client it asked, says of a call to a model.
     Call(CallError),
     /// What the SDK says of the gateway: a request it refused, or one nothing
@@ -168,6 +214,10 @@ impl WorkError {
     /// and no link to the chain of causes.
     fn failure(&self) -> &(dyn std::error::Error + 'static) {
         match self {
+            WorkError::Refused(failure) => failure,
+            WorkError::NotSettled(failure) => failure,
+            WorkError::UnknownCategory(failure) => failure,
+            WorkError::Span(failure) => failure,
             WorkError::Call(failure) => failure,
             WorkError::Gateway(failure) => failure,
             WorkError::Task(failure) => failure,
@@ -186,9 +236,11 @@ impl WorkError {
     /// unclassified, and is retried.
     pub fn class(&self) -> Option<FailureClass> {
         match self {
-            WorkError::Call(CallError::Deterministic(_) | CallError::YieldCollapse(_)) => {
+            WorkError::Refused(_)
+            | WorkError::Call(CallError::Deterministic(_) | CallError::YieldCollapse(_)) => {
                 Some(FailureClass::Deterministic)
             }
+            WorkError::NotSettled(_) | WorkError::UnknownCategory(_) | WorkError::Span(_) => None,
             WorkError::Call(CallError::TimedOut(_)) => Some(FailureClass::Transient),
             WorkError::Call(CallError::Inference(failure)) => class_of_a_client_s(failure),
             WorkError::Gateway(failure) => failure.status().and_then(class_of_a_status),
@@ -203,6 +255,24 @@ impl WorkError {
     /// is written.
     pub fn words(&self) -> String {
         chain(self)
+    }
+}
+
+impl From<CallError> for WorkError {
+    fn from(failure: CallError) -> WorkError {
+        WorkError::Call(failure)
+    }
+}
+
+impl From<XynologError> for WorkError {
+    fn from(failure: XynologError) -> WorkError {
+        WorkError::Gateway(failure)
+    }
+}
+
+impl From<SpanRefusal> for WorkError {
+    fn from(failure: SpanRefusal) -> WorkError {
+        WorkError::Span(failure)
     }
 }
 
