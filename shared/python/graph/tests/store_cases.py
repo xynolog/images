@@ -5,12 +5,12 @@ from the Protocol checkout. Each case runs on a store that holds nothing: its
 writes in order, then its reads. A write the case says is refused must be
 refused, by a refusal that names the word the case states, and one that is not
 answers the resource or the annotation as the store then holds it: what the
-store reads of it next. Each read is made by the store, and then by each
-reader the test module names. A reader makes every read but `annotationRead`,
-which is the store's alone.
+store reads of it next. A reader makes every read but `annotationRead`, which
+is a store's alone.
 
-`test_memory.py` runs it against the in-memory store, and `neo4j_live.py`
-against a real neo4j, with the neo4j reader.
+`test_memory.py` runs it against the in-memory store. `neo4j_live.py` puts
+the graph each history leaves in a real neo4j, and runs each read a reader
+makes against the neo4j reader.
 """
 
 from collections.abc import Awaitable
@@ -58,7 +58,7 @@ async def _refused(refusal: str, attempt: Awaitable[object]) -> None:
     assert refusal in str(raised.value)
 
 
-async def _write(store: GraphDatabase, write: GraphStoreCasesWritesItem) -> None:
+async def make_write(store: GraphDatabase, write: GraphStoreCasesWritesItem) -> None:
     """One write of a history. What it answers is what the store then reads of what it wrote."""
     match write:
         case GraphStoreCasesResourceStored():
@@ -97,7 +97,7 @@ async def _write(store: GraphDatabase, write: GraphStoreCasesWritesItem) -> None
             assert_never(write)
 
 
-type _ReadOfAReader = (
+type ReadOfAReader = (
     GraphStoreCasesResourceRead
     | GraphStoreCasesResourcesListed
     | GraphStoreCasesAnnotationsOfResource
@@ -108,7 +108,7 @@ type _ReadOfAReader = (
 """Every read but `annotationRead`: what a reader makes, as a store does."""
 
 
-async def _read(reader: GraphReader, read: _ReadOfAReader) -> None:
+async def make_read(reader: GraphReader, read: ReadOfAReader) -> None:
     """One read of a history, made by a reader of the graph, which a store is too: it answers what the case says."""
     match read:
         case GraphStoreCasesResourceRead():
@@ -148,35 +148,22 @@ async def _annotation_read(store: GraphDatabase, read: GraphStoreCasesAnnotation
 
 
 class GraphStoreCases(GraphContract):
-    """The table's cases, and the contract's. A store's own test module subclasses this, and says how its store is made
-    and what else reads a graph it wrote."""
-
-    def readers(self) -> list[GraphReader]:
-        """The readers, besides the store itself, that make each read of a graph the store wrote. Not yet connected."""
-        raise NotImplementedError
+    """The table's cases, and the contract's. A store's own test module subclasses this, and says how its store is made."""
 
     @pytest.mark.parametrize("case", [pytest.param(case, id=case.why) for case in CASES])
     def test_a_store_answers_as_the_table_says(self, case: GraphStoreCasesCasesItem) -> None:
         async def whole() -> None:
             store = self.make()
-            readers = self.readers()
             await store.connect()
             try:
-                await store.clear_database()
                 for write in case.writes:
-                    await _write(store, write)
-                for reader in readers:
-                    await reader.connect()
+                    await make_write(store, write)
                 for read in case.reads:
                     if isinstance(read, GraphStoreCasesAnnotationRead):
                         await _annotation_read(store, read)
-                        continue
-                    for reader in (store, *readers):
-                        await _read(reader, read)
+                    else:
+                        await make_read(store, read)
             finally:
-                for reader in readers:
-                    await reader.disconnect()
-                await store.clear_database()
                 await store.disconnect()
 
         run(whole())

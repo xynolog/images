@@ -9,9 +9,7 @@
 //! This census is deleted with Python's `xynolog_service`, after the
 //! Librarian's port: from then on the values here are the only ones.
 
-use crate::catalog::PAGE;
 use crate::connect::CONNECT_WITHIN;
-use crate::follower::{KEEP_EVERY, SWEEP_AGAIN, SWEEP_AT_ONCE, SYSTEM};
 use crate::health::HEAD_WITHIN;
 use crate::until_answered::UNTIL_THE_ARCHIVIST_ANSWERS;
 use std::collections::BTreeMap;
@@ -57,18 +55,6 @@ fn seconds(module: &str, name: &str, text: &str) -> Duration {
     Duration::from_secs_f64(seconds)
 }
 
-/// A pair of seconds as Python writes a tuple of two.
-fn two_seconds(module: &str, name: &str, text: &str) -> (Duration, Duration) {
-    let inner = text
-        .strip_prefix('(')
-        .and_then(|rest| rest.strip_suffix(')'))
-        .unwrap_or_else(|| panic!("{module}.{name} is no tuple: {text}"));
-    let [first, second] = inner.split(',').map(str::trim).collect::<Vec<_>>()[..] else {
-        panic!("{module}.{name} is no pair: {text}");
-    };
-    (seconds(module, name, first), seconds(module, name, second))
-}
-
 /// A `RetryBudget(...)` as Python writes it, each member by its keyword.
 fn budget(module: &str, name: &str, text: &str) -> RetryBudget {
     let arguments = text
@@ -101,14 +87,6 @@ fn budget(module: &str, name: &str, text: &str) -> RetryBudget {
     }
 }
 
-/// A string as Python writes it between double quotes.
-fn quoted(module: &str, name: &str, text: &str) -> String {
-    text.strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .unwrap_or_else(|| panic!("{module}.{name} is no string: {text}"))
-        .to_owned()
-}
-
 #[test]
 fn each_value_restated_from_python_is_the_value_python_states() {
     let mut differing = Vec::new();
@@ -129,36 +107,6 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         "connect::CONNECT_WITHIN",
         format!("{CONNECT_WITHIN:?}"),
         format!("{:?}", seconds(module, name, &stated(module, name))),
-    );
-    let (module, name) = ("catalog", "_PAGE");
-    compare(
-        "catalog::PAGE",
-        PAGE.to_string(),
-        whole(module, name, &stated(module, name)).to_string(),
-    );
-    let (module, name) = ("follower", "_SWEEP_AT_ONCE");
-    compare(
-        "follower::SWEEP_AT_ONCE",
-        SWEEP_AT_ONCE.to_string(),
-        whole(module, name, &stated(module, name)).to_string(),
-    );
-    let (module, name) = ("follower", "_KEEP_SECONDS");
-    compare(
-        "follower::KEEP_EVERY",
-        format!("{KEEP_EVERY:?}"),
-        format!("{:?}", seconds(module, name, &stated(module, name))),
-    );
-    let (module, name) = ("follower", "_SWEEP_AGAIN_SECONDS");
-    compare(
-        "follower::SWEEP_AGAIN",
-        format!("{SWEEP_AGAIN:?}"),
-        format!("{:?}", two_seconds(module, name, &stated(module, name))),
-    );
-    let (module, name) = ("follower", "SYSTEM");
-    compare(
-        "follower::SYSTEM",
-        SYSTEM.to_owned(),
-        quoted(module, name, &stated(module, name)),
     );
     let (module, name) = ("health", "_HEAD_SECONDS");
     compare(

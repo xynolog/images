@@ -24,9 +24,11 @@
 //! it is, and makes what that one lacks; that a reader makes nothing in its
 //! database; that what the store writes is the table's labels, types and
 //! stub, each node exactly its codec's row; that a listing orders resources
-//! by the instant each date names, whatever offset it is written at; and
+//! by the instant each date names, whatever offset it is written at;
 //! that an update of an annotation the codec refuses leaves no transaction
-//! open.
+//! open; that of two deletes that each wait for a lock the other holds, both
+//! are taken; and that deleting a resource fails neither a writer that stores
+//! it again nor one that links to it.
 
 #[cfg(feature = "neo4j")]
 #[path = "../tests/store_cases/mod.rs"]
@@ -65,6 +67,9 @@ mod live {
     /// `CREATE INDEX` makes.
     const UNIQUE: &str = "constraint UNIQUENESS";
     const INDEX: &str = "index RANGE";
+
+    /// How many times writes are made to race, over each connection.
+    const ROUNDS: usize = 50;
 
     /// The Neo4j, as this file asks it.
     struct Live {
@@ -330,7 +335,7 @@ mod live {
     async fn a_schema_another_store_made_under_other_names_is_taken_as_it_is(live: Arc<Live>) {
         for (over, config) in live.over() {
             live.wipe().await;
-            // The Python store's, which keeps no entity type one of its name.
+            // The names the Weaver gave them while it was written in Python, with none that keeps an entity type one of its name.
             for made in [
                 "CREATE CONSTRAINT doc_id IF NOT EXISTS FOR (d:Resource) REQUIRE d.id IS UNIQUE",
                 "CREATE CONSTRAINT sel_id IF NOT EXISTS FOR (s:Annotation) REQUIRE s.id IS UNIQUE",
@@ -637,6 +642,97 @@ mod live {
         }
     }
 
+    type Write = Pin<Box<dyn Future<Output = Result<(), GraphError>> + Send>>;
+
+    /// Every write of `writes`, begun at once, and each taken.
+    async fn all_take(over: &str, writes: Vec<Write>) {
+        let begun: Vec<_> = writes.into_iter().map(tokio::spawn).collect();
+        for write in begun {
+            write
+                .await
+                .expect("the write ran")
+                .unwrap_or_else(|failed| panic!("over {over}: {failed}"));
+        }
+    }
+
+    async fn two_resources_that_link_to_each_other_and_are_deleted_at_once_are_both_deleted(
+        live: Arc<Live>,
+    ) {
+        for (over, config) in live.over() {
+            live.wipe().await;
+            let store = Arc::new(live.store(config).await);
+            for _ in 0..ROUNDS {
+                let ends = [("res-one", "res-two"), ("res-two", "res-one")];
+                for (id, _) in ends {
+                    store
+                        .create_resource(&resource(id, id, "2020-03-04T05:06:07.000Z"))
+                        .await
+                        .expect("stored");
+                }
+                for (on, to) in ends {
+                    store
+                        .create_annotation(&linking(&format!("ann-{on}"), on, to))
+                        .await
+                        .expect("stored");
+                }
+                // Each delete needs both resources, its own first: Neo4j cancels one of the two.
+                let mut deletes: Vec<Write> = Vec::new();
+                for (id, _) in ends {
+                    let store = Arc::clone(&store);
+                    deletes.push(Box::pin(async move {
+                        store
+                            .delete_resource(&ResourceId::new(id).expect("an id"))
+                            .await
+                    }));
+                }
+                all_take(over, deletes).await;
+                let left = live
+                    .ask(
+                        "MATCH (n:Resource|Annotation) WHERE coalesce(n.stub, false) = false
+                         RETURN n.id AS id",
+                        json!({}),
+                    )
+                    .await;
+                assert!(left.is_empty(), "over {over}: {left:?}");
+            }
+        }
+    }
+
+    async fn a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither(live: Arc<Live>) {
+        for (over, config) in live.over() {
+            live.wipe().await;
+            let store = Arc::new(live.store(config).await);
+            let raced = resource("res-raced", "Raced", "2020-03-04T05:06:07.000Z");
+            for _ in 0..ROUNDS {
+                // A link left from the round before would keep the resource a stub, and not deleted.
+                store.clear_database().await.expect("cleared");
+                store
+                    .create_resource(&resource("res-on", "On", "2020-03-04T05:06:07.000Z"))
+                    .await
+                    .expect("stored");
+                store.create_resource(&raced).await.expect("stored");
+                let deleted = Arc::clone(&store);
+                let stored = Arc::clone(&store);
+                let linked = Arc::clone(&store);
+                let again = raced.clone();
+                let link = linking("ann-raced", "res-on", "res-raced");
+                all_take(
+                    over,
+                    vec![
+                        Box::pin(async move {
+                            deleted
+                                .delete_resource(&ResourceId::new("res-raced").expect("an id"))
+                                .await
+                        }),
+                        Box::pin(async move { stored.create_resource(&again).await.map(drop) }),
+                        Box::pin(async move { linked.create_annotation(&link).await.map(drop) }),
+                    ],
+                )
+                .await;
+            }
+        }
+    }
+
     type Check = fn(Arc<Live>) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 
     pub(super) async fn run() -> bool {
@@ -669,7 +765,7 @@ mod live {
                 .expect("a client"),
             query,
         });
-        let checks: [(&str, Check); 8] = [
+        let checks: [(&str, Check); 10] = [
             (
                 "every case of the store table, the store over Bolt and readers over both",
                 |live| Box::pin(every_case_with_the_store_over_bolt(live)),
@@ -714,6 +810,22 @@ mod live {
             (
                 "an update the codec refuses leaves no transaction open",
                 |live| Box::pin(an_update_the_codec_refuses_leaves_no_transaction_open(live)),
+            ),
+            (
+                "two resources that link to each other and are deleted at once are both deleted",
+                |live| {
+                    Box::pin(
+                        two_resources_that_link_to_each_other_and_are_deleted_at_once_are_both_deleted(
+                            live,
+                        ),
+                    )
+                },
+            ),
+            (
+                "a resource deleted as it is stored and linked to fails neither",
+                |live| {
+                    Box::pin(a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither(live))
+                },
             ),
         ];
         let mut failed = BTreeSet::new();

@@ -82,8 +82,7 @@
 #     refused, by its name.
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
-#     workspace, xynolog-weaver alone may link it. The Weaver's binary is not
-#     in the workspace yet, so today nothing does. Its Neo4j store reaches
+#     workspace, xynolog-weaver alone links it. Its Neo4j store reaches
 #     reqwest and xynolog-bolt through the `neo4j` feature, which its default
 #     features name, so with those it does: proof the next check sees them.
 #     With none of its stores' features it links no HTTP crate and no Bolt
@@ -200,8 +199,8 @@ if [[ -n "$linkers" ]]; then
 fi
 
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-graph-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ -n "$linkers" && "$linkers" != "xynolog-weaver" ]]; then
-  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver:" >&2
+if [[ "$linkers" != "xynolog-weaver" ]]; then
+  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver, or by nothing:" >&2
   sed 's/^/    /' <<<"$linkers" >&2
   status=1
 fi

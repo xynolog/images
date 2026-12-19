@@ -101,7 +101,7 @@ image's command looks: `/etc/xynolog/librarian.json`. The Librarian defaults not
 | `gatewayUrl` | the gateway: its route to the bus |
 | `identity.issuer` | where its service account signs in |
 | `archivist` | the Archivist's host and port |
-| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/graph/graph_config.ml)): its kind, where it is reached, and the name of the variable that holds its password |
+| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/graph/graph_config.ml)): its kind, which is `neo4j`, where it is reached, and the name of the variable that holds its password |
 | `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml)): its kind, where it is, and, for a Qdrant, the name of the variable that holds the token the Librarian presents to it |
 | `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml)): its kind, its model, and where it is reached |
 | `matcher`, `gatherer` | each actor's engine ([`LibrarianEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/librarian/librarian_engine_config.ml)): a provider and a model, the provider's address, and the name of the variable that holds its key, where it takes one |
@@ -135,9 +135,10 @@ exports nothing, unless `OTEL_CONSOLE_EXPORTER=true` asks for its spans and metr
 **It refuses to start** without its document, without its account or without a variable its
 document names: one line on stderr that begins `[fatal] `, and a status other than 0. It
 refuses a graph or a vector index of the kind `memory` too: neither could be shared with the
-service that writes it. It refuses a settle bound that, with the longest wait for the graph,
-is not less than the time after which a held job is called stalled. And it refuses an actor
-whose provider takes a key when the actor's `apiKeyEnv` is not stated, a `modelCatalogue`
+service that writes it. **It refuses a graph of the kind `janusgraph`:** the Weaver can keep one,
+and the Librarian has no reader of it. It refuses a settle bound that, with the longest wait
+for the graph, is not less than the time after which a held job is called stalled. And it
+refuses an actor whose provider takes a key when the actor's `apiKeyEnv` is not stated, a `modelCatalogue`
 that does not serve an actor's model, and a port it cannot listen on.
 
 ## What the image carries
@@ -145,8 +146,8 @@ that does not serve an actor's model, and a port it cannot listen on.
 The service, and the five Python packages of this repository it runs on:
 
 - the SDK ([the Xynolog SDK](https://github.com/xynolog/sdk)), its client of the gateway;
-- the graph stores ([`shared/python/graph`](../shared/python/graph/)), which ask a
-  graph database;
+- the graph reader ([`shared/python/graph`](../shared/python/graph/)), which asks a
+  Neo4j;
 - the vector stores and embedding providers ([`shared/python/vectors`](../shared/python/vectors/)),
   which ask a Qdrant and a provider over HTTP;
 - the inference drivers ([`shared/python/inference`](../shared/python/inference/)),
@@ -161,14 +162,13 @@ All six are built into the image from the commit it is published from, and carry
 The image also carries the model catalogue, at `/usr/share/xynolog/model-catalogue.json`, the
 path the launcher writes into `modelCatalogue`.
 
-**Every graph database's client and every provider's library is in it.** The stores ask each
-database through that database's own client, and the drivers ask each provider through that
-provider's own library. Each is an extra of its package, named for the store or the provider
-(what an install has: [the stores'](../shared/python/graph/README.md#what-an-install-has),
+**Neo4j's client and every provider's library is in it.** The graph reader asks a Neo4j
+through Neo4j's own client, and the drivers ask each provider through that
+provider's own library. Each is an extra of its package, named for the database or the provider
+(what an install has: [the graph's](../shared/python/graph/README.md#what-an-install-has),
 [the drivers'](../shared/python/inference/README.md#what-an-install-has)). The image is
-built with every extra, so it is not rebuilt to be pointed at another database or another
-provider. The vector stores and the embedding providers have no extra: each is asked with
-what every install has.
+built with every extra, so it is not rebuilt to be pointed at another provider. The vector
+stores and the embedding providers have no extra: each is asked with what every install has.
 
 It runs on the oldest Python the repository's Python packages support, on Alpine, as the
 user `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
@@ -177,16 +177,16 @@ user `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
 
 The one line that decides which clients and which libraries an image has is the builder
 stage's `uv sync` in the [Dockerfile](Dockerfile). `--all-extras` asks for every extra of
-`xynolog-librarian`, each of which brings the stores' or the drivers' extra of the same name.
-An image for one database and one provider names those two in its place:
+`xynolog-librarian`, each of which brings the graph's or the drivers' extra of the same name.
+An image for one provider names Neo4j's and that provider's in its place:
 
 ```dockerfile
 RUN uv sync --project librarian --locked --no-dev --no-editable --extra neo4j --extra anthropic
 ```
 
-An image whose models are Ollama's names the database's extra alone: Ollama is asked with
-what every install has. A service whose document names a database or a provider its image
-has no client or library for refuses to start, and names the extra that brings it.
+An image whose models are Ollama's names Neo4j's extra alone: Ollama is asked with
+what every install has. A service whose document names a provider its image has no library for
+refuses to start, and names the extra that brings it.
 
 ## Working on it
 
