@@ -20,7 +20,7 @@ from typing import Final, Self, final, get_args
 
 import pytest
 from pydantic import JsonValue
-from test_config import DOCUMENT, ENGINE, GRAPH_WAIT_MS, VOYAGE, written
+from test_config import DOCUMENT, ENGINE, GRAPH_WAIT_MS, JANUSGRAPH, VOYAGE, written
 from xynolog import service_texts
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import KbDid, UserId
@@ -28,7 +28,7 @@ from xynolog.identity import kb_did
 from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.testing import FaultyTransport
 from xynolog.timing import HELD_JOB_STALL_MS, TransportTiming
-from xynolog.types import GraphConfig, LibrarianHealth, LibrarianHealthActorsItem, VectorsConfig
+from xynolog.types import LibrarianHealth, LibrarianHealthActorsItem, Neo4jGraphConfig, VectorsConfig
 from xynolog.watched import Variable, Watched
 from xynolog_graph.neo4j import Neo4jGraphReader
 from xynolog_inference.ollama import OllamaInferenceClient
@@ -258,6 +258,21 @@ def test_a_refusal_is_one_line_on_stderr_and_status_1_and_nothing_on_stdout(
     assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unset)}\n"
 
 
+def test_a_graph_in_a_janusgraph_is_refused_in_that_line_with_that_status_before_the_account_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["xynolog_librarian", "--config", written(tmp_path, {**DOCUMENT, "graph": JANUSGRAPH})])
+    for name in ACCOUNT:
+        monkeypatch.delenv(name, raising=False)
+
+    assert main() == 1
+
+    said = capsys.readouterr()
+    assert said.out == ""
+    unread = "graph.type is janusgraph: the librarian has no reader of a JanusGraph, and reads the graph the Weaver keeps in a Neo4j"
+    assert said.err == f"{service_texts.service_environment_boot_refusals_line(refusal=unread)}\n"
+
+
 @final
 class KnowledgeBaseStoodIn:
     """The knowledge base at the gateway as a test scripts it: the domain it says it is, or nothing while it is `away`.
@@ -344,7 +359,7 @@ def started_at(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, knowledge_base: 
 
     graph, index = Graph(), Index()
 
-    def read_graph(config: GraphConfig, *, password: str | None) -> Graph:
+    def read_graph(config: Neo4jGraphConfig, *, password: str) -> Graph:
         return graph
 
     def read_index(config: VectorsConfig, *, kb: KbDid, token: str | None) -> Index:

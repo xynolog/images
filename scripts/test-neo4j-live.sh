@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-neo4j-live.sh — the graph's Neo4j stores held against a real Neo4j
+# test-neo4j-live.sh — the graph's Neo4j store and readers held against a real Neo4j
 # (`make test-neo4j-live`): packages/rust/graph-drivers' examples/neo4j_live.rs,
 # and then shared/python/graph's tests/neo4j_live.py, each against a Neo4j of
 # its own, the launcher's.
@@ -18,12 +18,13 @@
 #    and target directory under the XDG cache's xynolog-images/rust, as
 #    scripts/test-rust.sh builds the workspace. It is told the Neo4j's Bolt
 #    address and its Query API's, and given the password on standard input.
-# 3. The Python leg, against a fresh Neo4j: shared/python/graph's
+# 3. The Python reader's leg, against a fresh Neo4j: shared/python/graph's
 #    environment, exactly its uv.lock, in the container Python's checks run
 #    in (scripts/python-checks-image.sh), with uv's cache under the XDG
 #    cache's xynolog-images/python, as scripts/test-python.sh runs them; then
-#    its live tests, told the Neo4j's name and password as they read them
-#    (NEO4J_HOST, NEO4J_PASSWORD), once that Neo4j answers on its HTTP port.
+#    its live tests, which put the graph they read there themselves, told the
+#    Neo4j's name and password as they read them (NEO4J_HOST, NEO4J_PASSWORD),
+#    once that Neo4j answers on its HTTP port.
 # 4. Both legs run, and the run fails if either did. A Neo4j's log is printed
 #    when its leg fails. Every container and the network are removed by name
 #    when the run ends, however it ends.
@@ -127,7 +128,7 @@ NEO4J_PASSWORD="$password" docker run --rm --name "$cargo" --network "$network" 
   || { status=1; failed "$rust_neo4j"; }
 docker rm --force "$rust_neo4j" >/dev/null
 
-echo "==> The Python store and reader"
+echo "==> The Python reader"
 start_neo4j "$python_neo4j"
 NEO4J_PASSWORD="$password" docker run --rm --name "$python" --network "$network" --memory 6g \
   --volume "$ROOT:/source:ro" \

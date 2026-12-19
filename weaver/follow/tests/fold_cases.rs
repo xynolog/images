@@ -4,10 +4,10 @@
 //! history of recorded events and the graph it must leave, so the rule of
 //! each event is stated once and not once for each language.
 //!
-//! A case's history is folded here event by event, in the order it is
-//! delivered, into the graph in memory of `xynolog-graph-drivers`, the store
-//! Protocol's store table holds: what the fold asks to see is read from it,
-//! and what the fold answers is written to it. Of what the table states of
+//! A case's history is applied here event by event, in the order it is
+//! delivered, to the graph in memory of `xynolog-graph-drivers`, the store
+//! Protocol's store table holds, by the function the follower applies each
+//! event with (`xynolog_weaver_follow::apply`). Of what the table states of
 //! the follower around the fold, this holds what the fold decides:
 //! `refused`, the events it refuses; and `applied`, which is each resource's
 //! last event where no event stops its log, as one the fold cannot read or
@@ -33,9 +33,9 @@ use xynolog::protocol_data::{
 };
 use xynolog::read_as;
 use xynolog::types::{Annotation, ResourceDescriptor, StoredEventResponse};
-use xynolog_graph::store::{GraphDatabase, GraphError, GraphReader, ResourceQuery};
+use xynolog_graph::store::{GraphReader, ResourceQuery};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
-use xynolog_weaver_follow::fold::{Become, Fold, Unfolded, Write, fold};
+use xynolog_weaver_follow::apply::{Unapplied, apply};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
@@ -99,22 +99,6 @@ fn ordered(resources: &[Value], annotations: &[Value]) -> Value {
     json!({"resources": resources, "annotations": annotations})
 }
 
-/// Write what the fold answers, in the store's own terms.
-async fn write(graph: &MemoryGraphDatabase, write: Write) -> Result<(), GraphError> {
-    match write {
-        Write::StoreResource(resource) => graph.create_resource(&resource).await.map(drop),
-        Write::ChangeResource(resource_id, change) => {
-            graph.update_resource(&resource_id, &change).await.map(drop)
-        }
-        Write::StoreAnnotation(annotation) => graph.create_annotation(&annotation).await.map(drop),
-        Write::UpdateAnnotation(annotation_id, updates) => graph
-            .update_annotation(&annotation_id, &updates)
-            .await
-            .map(drop),
-        Write::DeleteAnnotation(annotation_id) => graph.delete_annotation(&annotation_id).await,
-    }
-}
-
 /// What the graph holds, as the table states a graph: every resource, and
 /// the annotations on each, as the wire writes them.
 async fn held(graph: &MemoryGraphDatabase) -> (Vec<Value>, Vec<Value>) {
@@ -152,32 +136,10 @@ async fn folded(history: &[Value]) -> Result<Value, String> {
     for given in history {
         let event = stored(given);
         let said = format!("{} {}", event.r#type, event.id);
-        let unread = |unread: GraphError| {
-            format!("{said} stopped its log: the graph was not read: {unread}")
-        };
-        let answered = match fold(&event) {
-            Ok(Fold::Now(answer)) => Ok(answer),
-            Ok(Fold::OnAnnotation(annotation_id, annotated)) => {
-                let held = graph.get_annotation(&annotation_id).await.map_err(unread)?;
-                annotated.given(held.as_ref()).map_err(Unfolded::Refused)
-            }
-            Ok(Fold::OnResource(resource_id, tagged)) => {
-                let held = graph.get_resource(&resource_id).await.map_err(unread)?;
-                Ok(tagged.given(held.as_ref()))
-            }
-            Err(unfolded) => Err(unfolded),
-        };
-        match answered {
-            Ok(Become::Written(answer)) => write(&graph, answer).await.map_err(|refusal| {
-                format!("{said} stopped its log: the graph refused what the fold wrote: {refusal}")
-            })?,
-            Ok(Become::AsItIs | Become::PassedBy) => {}
-            Err(Unfolded::Refused(_)) => refused += 1,
-            Err(Unfolded::Unread(unread)) => {
-                return Err(format!(
-                    "{said} stopped its log: the fold could not read it: {unread}"
-                ));
-            }
+        match apply(&graph, &event).await {
+            Ok(()) => {}
+            Err(Unapplied::Refused(_)) => refused += 1,
+            Err(stopped) => return Err(format!("{said} stopped its log: {stopped}")),
         }
         let log = event
             .resource_id

@@ -122,9 +122,9 @@ class Profiles(Protocol):
 
 
 class GraphReads(Protocol):
-    """The graph, as a Librarian asks it: the six reads of `xynolog_graph.interface.GraphDatabase`, each as that states it.
+    """The graph, as a Librarian asks it: the six reads of `xynolog_graph.interface.GraphReader`, each as that states it.
 
-    Every store of the graph package has these members, and a Librarian is
+    Every reader of the graph package has these members, and a Librarian is
     handed nothing that writes.
     """
 

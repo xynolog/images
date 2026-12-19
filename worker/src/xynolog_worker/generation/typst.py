@@ -12,10 +12,16 @@ compiler is asked where each mark landed: the worker wrote the claim, so the
 compiler can say where it is, and nothing need search the PDF's text for it.
 A claim's words in the PDF are its source's with their escapes read.
 
-The compile is not awaited: it holds its caller until the compiler exits.
+The source is a model's, written from whatever it read, so the compiler is
+held to two things: it has `COMPILE_TIMEOUT_SECONDS` for each run, and it is
+run where a source reaches nothing but itself (`_typst`).
+
+The compile is not awaited: it holds its caller until the compiler exits, and
+a caller with anything else to do calls it on a thread of its own.
 """
 
 import re
+import shutil
 import string
 import subprocess
 import tempfile
@@ -44,6 +50,20 @@ twice: so it is a bounded repair, and no retry. After the last, the job fails
 with the compiler's diagnostics.
 """
 
+COMPILE_TIMEOUT_SECONDS: Final = 30
+"""How long one run of the compiler may take before it is ended.
+
+Typst is a language with loops, and a model can write one that runs for days.
+A source of 64000 tokens of prose compiles in under a fifth of a second, so
+one that reaches this is at fault, and is not only long.
+"""
+
+_TIMED_OUT: Final = "error: the source was still compiling after {seconds} seconds and was stopped. Look for a loop that runs too long"
+"""What is said of a source whose compile was ended, in the place of what the compiler says of one it refuses."""
+
+_CLOSED_PROXY: Final = "http://127.0.0.1:0"
+"""The proxy the compiler is told to fetch packages through: no program can listen there, so every fetch is refused at once."""
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -56,10 +76,45 @@ class Compiled:
 @final
 @dataclass(frozen=True, slots=True)
 class NotCompiled:
-    """A source the compiler refused."""
+    """A source the compiler refused, or was still compiling when its time was up."""
 
     error: str
-    """What the compiler said, as it said it."""
+    """What the compiler said, as it said it, or `_TIMED_OUT`."""
+
+
+def _typst(*arguments: str) -> bytes | NotCompiled:
+    """What the compiler printed, run with `arguments`, or what it said of a source it refused.
+
+    What it said is its standard error, and where it said nothing there, the
+    status it exited with. A run still going after `COMPILE_TIMEOUT_SECONDS`
+    is ended, and its source is as one refused.
+
+    The compiler is told nothing of the worker's environment, which could
+    widen what a source reaches: `TYPST_ROOT` is where it may read files from,
+    which is otherwise the source's own directory, and `TYPST_FONT_PATHS`
+    changes the PDF. And a source that names a package makes the compiler
+    fetch it from packages.typst.org, which it has no option not to: the proxy
+    it is given refuses it.
+    """
+    # Found here, on the worker's own path: the compiler is told of no path to be found on.
+    program = shutil.which("typst")
+    if program is None:
+        raise FileNotFoundError("the `typst` program is not on the path")
+    try:
+        ran = subprocess.run(
+            [program, *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            env={"HTTPS_PROXY": _CLOSED_PROXY},
+            timeout=COMPILE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return NotCompiled(error=_TIMED_OUT.format(seconds=COMPILE_TIMEOUT_SECONDS))
+    if ran.returncode != 0:
+        said = ran.stderr.decode("utf-8", errors="replace")
+        return NotCompiled(error=said if said else f"typst exited with status {ran.returncode} and said nothing")
+    return ran.stdout
 
 
 def compile_typst(source: str) -> Compiled | NotCompiled:
@@ -67,11 +122,9 @@ def compile_typst(source: str) -> Compiled | NotCompiled:
 
     The source is written to a directory made for the one compile, as
     `doc.typ`, compiled to `doc.pdf` beside it with the creation time pinned,
-    and the directory is removed whichever way the compile ends. What the
-    compiler said is its standard error, and where it said nothing there, the
-    status it exited with.
+    and the directory is removed whichever way the compile ends.
 
-    Only the compiler's own refusal is answered. A compiler that cannot be
+    Only a source that is at fault is answered as one that does not compile. A compiler that cannot be
     run, and one that exits well and leaves no PDF, raise as they are: the
     source is not at fault, and no repair of it would help.
     """
@@ -80,14 +133,9 @@ def compile_typst(source: str) -> Compiled | NotCompiled:
         out_file = Path(directory, "doc.pdf")
         # As bytes: written as text, a line end would be made the machine's own.
         in_file.write_bytes(source.encode("utf-8"))
-        ran = subprocess.run(
-            ["typst", "compile", "--creation-timestamp", str(PINNED_CREATION_TIMESTAMP), str(in_file), str(out_file)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        )
-        if ran.returncode != 0:
-            return _refused(ran)
+        ran = _typst("compile", "--creation-timestamp", str(PINNED_CREATION_TIMESTAMP), str(in_file), str(out_file))
+        if isinstance(ran, NotCompiled):
+            return ran
         return Compiled(pdf=out_file.read_bytes())
 
 
@@ -191,40 +239,23 @@ def compile_typst_landing(source: str, ends: Sequence[int]) -> LandedCompile | N
         out_file = Path(directory, "doc.pdf")
         in_file.write_bytes(mark_ends(source, ends).encode("utf-8"))
         pinned = str(PINNED_CREATION_TIMESTAMP)
-        compiled = subprocess.run(
-            ["typst", "compile", "--creation-timestamp", pinned, str(in_file), str(out_file)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
+        compiled = _typst("compile", "--creation-timestamp", pinned, str(in_file), str(out_file))
+        if isinstance(compiled, NotCompiled):
+            return compiled
+        asked = _typst(
+            "eval",
+            f"query(<{_LABEL}>).map(it => it.value)",
+            "--in",
+            str(in_file),
+            "--format",
+            "json",
+            "--creation-timestamp",
+            pinned,
         )
-        if compiled.returncode != 0:
-            return _refused(compiled)
-        asked = subprocess.run(
-            [
-                "typst",
-                "eval",
-                f"query(<{_LABEL}>).map(it => it.value)",
-                "--in",
-                str(in_file),
-                "--format",
-                "json",
-                "--creation-timestamp",
-                pinned,
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-        )
-        if asked.returncode != 0:
-            return _refused(asked)
-        points = {point.citation: point for point in _POINTS.validate_python(json_value(asked.stdout))}
+        if isinstance(asked, NotCompiled):
+            return asked
+        points = {point.citation: point for point in _POINTS.validate_python(json_value(asked))}
         return LandedCompile(pdf=out_file.read_bytes(), landed=[_turned_over(points.get(citation)) for citation in range(len(ends))])
-
-
-def _refused(ran: subprocess.CompletedProcess[bytes]) -> NotCompiled:
-    """What the compiler said of a run it refused: its standard error, or where it said nothing there, the status it exited with."""
-    said = ran.stderr.decode("utf-8", errors="replace")
-    return NotCompiled(error=said if said else f"typst exited with status {ran.returncode} and said nothing")
 
 
 def _turned_over(point: _Point | None) -> Landed | None:

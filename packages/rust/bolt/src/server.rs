@@ -7,6 +7,8 @@ use crate::version::Versions;
 
 #[derive(Clone)]
 pub struct Server {
+    /// A name, or an address as a resolver reads one: an IPv6 address is
+    /// without the brackets a URL puts round it.
     pub host: String,
     pub port: u16,
     pub transport: Transport,

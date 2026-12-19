@@ -5,7 +5,7 @@
 **The Weaver keeps the graph in step with the record.** The record is a knowledge base's event
 log, which the [Archivist](../archivist) keeps; the graph is a graph database, Neo4j where the
 [launcher](https://github.com/xynolog/cli) runs it. The Weaver follows the recorded events that change
-what the graph holds, applies each to the graph, and says how far it has got. It is a Python
+what the graph holds, applies each to the graph, and says how far it has got. It is a Rust
 service that answers `/health` on port 24102, and the launcher starts it with a knowledge base's
 other services (`xynolog start`).
 
@@ -13,8 +13,8 @@ other services (`xynolog start`).
 | --- | --- |
 | Image | `ghcr.io/xynolog/xynolog-weaver` |
 | Port | 24102 (`/health`, and nothing else: everything it does is on the bus and in the graph) |
-| Command | `python -P -m xynolog_weaver --config /etc/xynolog/weaver.json` |
-| Code | Python, in this directory: [`src/xynolog_weaver`](src/xynolog_weaver) |
+| Command | `/usr/local/bin/xynolog-weaver --config /etc/xynolog/weaver.json` |
+| Code | Rust, in this directory: [src](src), and its crate [follow](follow) |
 | Specification | [protocol/contract/WEAVER.md](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md) |
 | Judged by | [protocol/conformance/ocaml/weaver](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/weaver/README.md) |
 | Published | to no package index: the image only |
@@ -141,75 +141,62 @@ does. A Weaver that finds none takes the whole record again and ends with the sa
 
 ## What the image carries
 
-The service, and the three Python packages of this repository it runs on:
+The binary, at `/usr/local/bin/xynolog-weaver`, on Alpine, with `tini` and the shared
+`boot.sh` and supervisor. It runs as the user `xynolog`, carries no source, and builds,
+installs or fetches nothing at start.
 
-- the SDK ([the Xynolog SDK](https://github.com/xynolog/sdk)), its client of the gateway
-- the graph stores ([`shared/python/graph`](../shared/python/graph/)), which ask a graph
-  database
-- what every Python service is built on ([`shared/python/service`](../shared/python/service/)),
-  which reads its configuration, answers for its health, writes its log and exports its telemetry
-
-All four are built into the image from the commit it is published from, and carry
-[`version.json`](../version.json)'s version. Everything else in its environment is what
-[`uv.lock`](uv.lock) pins. Nothing is built, installed or fetched when the container starts.
-
-**Every graph database's client is in it.** The stores ask each database through that
-database's own client, which their package brings as an extra named for the store
-([what an install has](../shared/python/graph/README.md#what-an-install-has)). The image is
-built with every extra, so it is not rebuilt to be pointed at another database.
-
-**The launcher writes its document for Neo4j alone,** the one graph database it runs and the one
-the stores have been run against. The JanusGraph store has never run against a server.
-
-It runs on the oldest Python the repository's Python packages support, on Alpine, as the user
-`xynolog`. It carries no installer (`pip`, `uv`) and no Node.
-
-### A slimmer image
-
-The one line that decides which databases' clients an image has is the builder stage's `uv sync`
-in the [Dockerfile](Dockerfile). `--all-extras` asks for every extra of `xynolog-weaver`, each
-of which brings the stores' extra of the same name. An image for one database names that
-database's in its place:
-
-```dockerfile
-RUN uv sync --project weaver --locked --no-dev --no-editable --extra neo4j
-```
-
-A service whose document names a database its image has no client for refuses to start, and
-names the stores' extra that brings it.
+**Every graph database's store is in the binary:** Neo4j's, over Bolt or the Query API as its
+address's scheme says, and JanusGraph's, over HTTP
+([`xynolog-graph-drivers`](../packages/rust/graph-drivers/README.md)). The image is not rebuilt
+to be pointed at another database. The launcher writes its document for Neo4j alone, the one
+graph database it runs, and the Librarian reads no other: it refuses to start on a JanusGraph.
 
 ## Working on it
 
-From this directory, as CI checks it:
+Its two crates are members of the Rust workspace in
+[packages/rust](../packages/rust/README.md):
 
-```sh
-uv sync --locked
-uv run pytest        # CI adds --cov --cov-report=xml: what the badge reports
-uv run mypy && uv run pyright && uv run ruff check && uv run ruff format --check
-```
+| Crate | What it is |
+| --- | --- |
+| `xynolog-weaver`, [src](src) | The process: what it is started with, what it refuses to start on, the store it makes, its health |
+| `xynolog-weaver-follow`, [follow](follow) | What it does as it follows the record: the fold, what each event asks of the graph ([`fold-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/weaver/fold_cases.ml)), the reconcile a start ends with, the rebuild it answers, and the lines it logs. It reaches the graph through `xynolog-graph`'s traits |
 
-The tests run the fold's case table ([`fold-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/weaver/fold_cases.ml))
-and the Weaver over a scripted transport and a graph in the process. They start no service and
-reach no database: the Weaver as a process is the conformance suite's, which holds the built image beside a
-real gateway, Archivist and Neo4j (`make test-service-suites`).
+How it follows the record, and what reads the record and a resource's annotations, are every
+Rust service's, in [`xynolog-service`](../packages/rust/service/README.md). What the graph holds,
+and the stores, are [`xynolog-graph`](../packages/rust/graph/README.md)'s and
+[`xynolog-graph-drivers`](../packages/rust/graph-drivers/README.md)'.
+
+[`make test-rust`](../Makefile) runs every crate's tests. They start no graph database: the
+follow crate's run over a graph in the process, and the binary's run the process against an
+issuer, a gateway and a knowledge base stood in for over HTTP. The stores are held against a real
+server by `make test-neo4j-live` and `make test-janusgraph-live`. The
+[conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/weaver/README.md) holds a built Weaver to
+[WEAVER.md](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md), beside a real gateway, Archivist and Neo4j
+(`make test-service-suites`).
 
 ## Building it
 
-After staging the pinned SDK artifacts, run the Python floor helper:
+From the repository root, with the toolchain
+[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
 
 ```bash
-docker build --build-arg PYTHON_FLOOR=$(shared/python/python-floor.sh .local/sdk-artifacts/current) \
+docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
   --file weaver/Dockerfile --tag ghcr.io/xynolog/xynolog-weaver:local .
 ```
 
-[`make build`](../Makefile) builds it the same way, with the
-other images, and [`scripts/check-python-image.sh`](../scripts/check-python-image.sh)
-checks what a built one promises.
+[`make build`](../Makefile) and the publish workflow pass
+the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
+the Archivist's and the dispatcher's too, and build all four binaries; its toolchain and recipe
+stages are the Smelter's as well (`lint:rust-images`). A built image is
+held to
+[`scripts/check-document-image.sh`](../scripts/check-document-image.sh):
+no source and no Node in it, and, with no configuration document mounted, a prompt refusal
+that names the document it cannot read.
 
 ## Related
 
 - [WEAVER.md](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md) — what a Weaver does, rule by rule
-- [`xynolog-graph`](../shared/python/graph/) — the graph stores, and what the graph holds
+- [`xynolog-graph`](../packages/rust/graph/README.md) — what the graph holds, and what a store of it does
 - [Gateway](../gateway) — the bus it rides
 - [Librarian](../librarian) — the reader whose barrier waits on its signals
 - [Archivist](../archivist) — the record it reads, by position, and a resource's annotations

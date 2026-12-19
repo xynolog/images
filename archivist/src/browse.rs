@@ -2,7 +2,6 @@
 //! tree and the knowledge base's engines. Each answers its channel's payload.
 
 use crate::archivist::{Archivist, Refusal, primary_representation, read_as, text};
-use crate::naming;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::{Component, Path};
@@ -25,6 +24,7 @@ use xynolog::types::{
 };
 use xynolog_archivist_record::agents::did_to_agent;
 use xynolog_archivist_record::{Object, dictionary_order, kb};
+use xynolog_core::naming;
 
 const NOT_IN_VIEWS: &str = "not found in view storage";
 

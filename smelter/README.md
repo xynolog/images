@@ -197,14 +197,16 @@ Its five crates are members of the Rust workspace in
 | Crate | What it is |
 | --- | --- |
 | `xynolog-smelter`, [src](src) | The process: what it is started with, what it refuses to start on, the drivers it makes, its health |
-| `xynolog-smelter-follow`, [follow](follow) | What it does as it follows the record: the events it applies and what each does to the index and the anchored-text store, the work a start plans ([`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/reconcile_cases.ml)), what made the index, how a text is cut ([`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/text/chunk_cases.ml)), the rebuild of anchored text, and the lines it logs |
+| `xynolog-smelter-follow`, [follow](follow) | What it does as it follows the record: the events it applies and what each does to the index and the anchored-text store, the work a start plans ([`reconcile-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/reconcile_cases.ml)), what made the index, the rebuild of anchored text, and the lines it logs |
 | `xynolog-smelter-extraction`, [extraction](extraction) | A PDF's text by its class, as [`extraction-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/smelter/extraction_cases.ml) states it, from what a reader and an engine hand over, each behind a trait whose second implementation answers what a test states |
 | `xynolog-smelter-pdfium`, [pdfium](pdfium) | The reader: PDFium, on the one thread every call into it is made on. The Smelter's only `unsafe` code |
 | `xynolog-smelter-tesseract`, [tesseract](tesseract) | The engine: the `tesseract` program, run once for each image. The only crate that starts a process |
 
-How it follows the record, what reads a resource's bytes and its annotations, and the vector
-index and the embedding providers are every Rust service's, in
+How it follows the record, what reads a resource's bytes and its annotations, how a text is
+cut ([`chunk-cases.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/text/chunk_cases.ml)),
+and the vector index and the embedding providers are every Rust service's, in
 [`xynolog-service`](../packages/rust/service/README.md),
+[`xynolog-text`](../packages/rust/text/README.md),
 [`xynolog-vectors`](../packages/rust/vectors/README.md) and
 [`xynolog-vectors-drivers`](../packages/rust/vectors-drivers/README.md).
 

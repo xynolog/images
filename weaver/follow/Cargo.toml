@@ -4,15 +4,22 @@ workspace = "../../packages/rust"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "What the Weaver does as it follows the record: which events its fold applies, and what each asks of the graph, in xynolog-graph's terms. No graph server's driver, no store and no clock."
+description = "What the Weaver does as it follows the record: which events its fold applies and what each asks of the graph, the reconcile a start ends with, the rebuild it answers, and the words of what it logs. It reaches the graph through xynolog-graph's traits. No graph server's driver, no clock and no process."
 
 [dependencies]
 serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tokio-util.workspace = true
 xynolog.workspace = true
 xynolog-graph.workspace = true
+xynolog-logging.workspace = true
+xynolog-service.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
+proptest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }
+xynolog = { workspace = true, features = ["testing"] }
 xynolog-graph-drivers.workspace = true

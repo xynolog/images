@@ -1,7 +1,8 @@
 //! How a call to a model fails: the four failures every driver gives alike,
 //! so that what a worker decides by one does not depend on the provider,
-//! and the two with no status: a request that went unanswered, and limits a
-//! provider did not state.
+//! and the three with no status: a request that went unanswered, limits a
+//! provider did not state, and a generation over its model's window, which is
+//! not asked for.
 //!
 //! A failure's words are Protocol's (`worker/messages`), through the SDK's
 //! texts, where Protocol states them. Which class a worker reports a failure
@@ -12,7 +13,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use xynolog::service_texts::worker_messages_errors_unreadable;
+use xynolog::service_texts::{
+    worker_messages_errors_over_window, worker_messages_errors_unreadable,
+};
+
+use crate::estimate::OverWindow;
 
 /// A reply that could not be read as the array asked for, or that came
 /// back empty.
@@ -166,9 +171,10 @@ impl fmt::Display for ProviderWithheldError {
 
 impl std::error::Error for ProviderWithheldError {}
 
-/// A request to the provider that ended with no answer and no status: a
-/// provider that could not be reached, a connection that ended, a request
-/// that ran out of time.
+/// A request to the provider that ended with no whole answer, and with no
+/// status that refused it: a provider that could not be reached, a connection
+/// that ended, a request that ran out of time, or an answer's stream that
+/// ended partway or in which the provider reported an error.
 ///
 /// The request is a generation, or a discovery. The message is the driver's
 /// own, and says what was asked; `cause` is what ended it, and is the
@@ -230,6 +236,38 @@ impl fmt::Display for LimitsUnstatedError {
 
 impl std::error::Error for LimitsUnstatedError {}
 
+/// A generation whose prompt and budget are together over its model's
+/// window, refused before it is asked for: the server would clip the one or
+/// cut off the other, and say neither.
+///
+/// The window is as small on every attempt, so asking again is wasted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverWindowError {
+    message: String,
+}
+
+impl OverWindowError {
+    /// The failure of a generation asked of `model`, by what was `over`.
+    pub fn new(model: &str, over: OverWindow) -> OverWindowError {
+        OverWindowError {
+            message: worker_messages_errors_over_window(
+                &over.prompt_tokens.to_string(),
+                &over.max_tokens.to_string(),
+                model,
+                &over.context_tokens.to_string(),
+            ),
+        }
+    }
+}
+
+impl fmt::Display for OverWindowError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for OverWindowError {}
+
 /// How a call to a model failed.
 #[derive(Debug, Clone)]
 pub enum InferenceError {
@@ -239,6 +277,7 @@ pub enum InferenceError {
     ProviderWithheld(ProviderWithheldError),
     ProviderUnanswered(ProviderUnansweredError),
     LimitsUnstated(LimitsUnstatedError),
+    OverWindow(OverWindowError),
 }
 
 impl fmt::Display for InferenceError {
@@ -250,6 +289,7 @@ impl fmt::Display for InferenceError {
             InferenceError::ProviderWithheld(failure) => failure.fmt(f),
             InferenceError::ProviderUnanswered(failure) => failure.fmt(f),
             InferenceError::LimitsUnstated(failure) => failure.fmt(f),
+            InferenceError::OverWindow(failure) => failure.fmt(f),
         }
     }
 }
@@ -263,6 +303,7 @@ impl std::error::Error for InferenceError {
             InferenceError::ProviderWithheld(failure) => failure.source(),
             InferenceError::ProviderUnanswered(failure) => failure.source(),
             InferenceError::LimitsUnstated(failure) => failure.source(),
+            InferenceError::OverWindow(failure) => failure.source(),
         }
     }
 }
@@ -300,5 +341,11 @@ impl From<ProviderUnansweredError> for InferenceError {
 impl From<LimitsUnstatedError> for InferenceError {
     fn from(failure: LimitsUnstatedError) -> InferenceError {
         InferenceError::LimitsUnstated(failure)
+    }
+}
+
+impl From<OverWindowError> for InferenceError {
+    fn from(failure: OverWindowError) -> InferenceError {
+        InferenceError::OverWindow(failure)
     }
 }

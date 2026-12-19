@@ -1,0 +1,9 @@
+[package]
+name = "xynolog-text"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Where a text is cut into chunks, and about how many tokens it is, as every service that cuts or measures a text does. No network crate."
+
+[dependencies]
+xynolog.workspace = true

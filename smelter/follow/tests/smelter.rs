@@ -39,7 +39,7 @@ use xynolog_smelter_extraction::extraction::LARGEST_PDF_BYTES;
 use xynolog_smelter_extraction::pdf_reader::{PdfEncrypted, PdfUnreadable, Unopened};
 use xynolog_smelter_extraction::scripted::ScriptedDocument;
 use xynolog_smelter_follow::anchored::AnchoredTexts;
-use xynolog_smelter_follow::chunking::{Chunking, chunk_text};
+use xynolog_text::{Chunking, chunk_text};
 use xynolog_vectors::store::{
     AnnotationPayload, Declined, ResourceStamp, SearchFilter, SearchOptions, VectorReader,
     VectorStore,
@@ -3765,6 +3765,39 @@ async fn a_smelter_started_again_with_its_cursors_takes_what_was_recorded_since_
         SmelterHealthReconcile::new(SmelterHealthReconcilePhase::Pending)
     );
     assert!(later.asked("browse:resources-requested").is_empty());
+    later.close().await;
+}
+
+#[tokio::test]
+async fn a_smelter_stopped_while_its_start_reconciles_and_started_again_with_its_cursors_reconciles()
+ {
+    let world = Arc::new(World::default());
+    world.put("res-1", TEXT, MARKDOWN);
+    let setup = Setup::default();
+    let _never_opened = setup.provider.hold();
+    let first = Rig::start_on(world, setup).await;
+    until(|| first.provider.asked().len() == 1).await;
+    let kept = first.kept();
+    first.close().await;
+    assert_eq!(held_by(&kept.index.memory).await.stamps, BTreeMap::new());
+
+    let later = Rig::start_with(kept, Setup::default()).await;
+    later.started().await;
+
+    assert_eq!(
+        later.indexed().await.stamps,
+        by_name(vec![("res-1", stamp(TEXT, &[]))])
+    );
+    assert_eq!(
+        later.smelter.reconcile_state().summary,
+        Some(
+            CameTo {
+                embedded: 1,
+                ..came_to(1, 1)
+            }
+            .summary()
+        )
+    );
     later.close().await;
 }
 
