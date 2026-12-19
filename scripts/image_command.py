@@ -3,15 +3,19 @@
 
     python3 scripts/image_command.py command <service>
     python3 scripts/image_command.py document <service>
+    python3 scripts/image_command.py base <service>
 
 `command` prints the command, its words separated by spaces, for a shell to
 split: the image checks run it (check-document-image.sh,
-check-python-image.sh), and test-service-suites.sh copies each Rust service's
+check-python-image.sh), and run-service-suites.sh copies each Rust service's
 binary to the program it names. `document` prints the path the command passes
 to `--config`, the two words a service that reads a configuration document
-ends its command with (check-gateway-image.sh). service-suites-implementations.py
-imports `program`, the command without those two words, and `exposed`, the one
-port an image's Dockerfile exposes.
+ends its command with (check-gateway-image.sh). `base` prints the image the
+service's own is built FROM, its build arguments as the Dockerfile writes them
+(build-service-suites-harness.sh). service-suites-implementations.py
+imports `program`, the command without those two words, `exposed`, the one
+port an image's Dockerfile exposes, and `catalogue`, where an image keeps the
+model catalogue.
 
 Whatever here runs or names what an image runs reads it here;
 scripts/audit-supervision.sh holds the CMD line's form.
@@ -25,7 +29,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 EXEC_FORM_CMD = re.compile(r"^CMD (\[.*\])$", re.MULTILINE)
+FROM = re.compile(r"^FROM (.*)$", re.MULTILINE)
 EXPOSE = re.compile(r"^EXPOSE (.*)$", re.MULTILINE)
+CATALOGUE = re.compile(r"^COPY \S+ (/\S+/model-catalogue\.json)$", re.MULTILINE)
 
 
 def command(service: str) -> list[str]:
@@ -68,12 +74,33 @@ def exposed(service: str) -> int:
     return int(found[0])
 
 
+def base(service: str) -> str:
+    """The image the service's own is built FROM: what its Dockerfile's last stage, which has no name, starts from."""
+    dockerfile = ROOT / service / "Dockerfile"
+    found: list[str] = FROM.findall(dockerfile.read_text(encoding="utf-8"))
+    if not found or len(found[-1].split()) != 1:
+        raise SystemExit(f"{dockerfile}'s last stage is not FROM one image, with no name of its own: {found[-1:]}")
+    return found[-1]
+
+
+def catalogue(service: str) -> str:
+    """The path the service's image keeps the model catalogue at: where its Dockerfile's one COPY line of it puts it."""
+    dockerfile = ROOT / service / "Dockerfile"
+    found: list[str] = CATALOGUE.findall(dockerfile.read_text(encoding="utf-8"))
+    if len(found) != 1:
+        raise SystemExit(f"{dockerfile} copies the model catalogue to {len(found)} absolute paths, not one")
+    return found[0]
+
+
 def main() -> None:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("command", "document"):
-        raise SystemExit("usage: image_command.py command|document <service>")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("command", "document", "base"):
+        raise SystemExit("usage: image_command.py command|document|base <service>")
     service = sys.argv[2]
     if sys.argv[1] == "document":
         print(document(service))
+        return
+    if sys.argv[1] == "base":
+        print(base(service))
         return
     words = command(service)
     split = [word for word in words if not word or any(character.isspace() for character in word)]
