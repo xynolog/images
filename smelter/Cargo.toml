@@ -27,6 +27,7 @@ xynolog-smelter-extraction.workspace = true
 xynolog-smelter-follow.workspace = true
 xynolog-smelter-pdfium.workspace = true
 xynolog-smelter-tesseract.workspace = true
+xynolog-text.workspace = true
 xynolog-vectors.workspace = true
 # Every vendor's driver: an image serves whichever its configuration names.
 xynolog-vectors-drivers = { workspace = true, features = ["qdrant", "ollama", "voyage"] }

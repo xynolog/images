@@ -13,16 +13,20 @@ without is refused, with the name of that store's feature.
 |---|---|
 | `memory` | The graph in the process's memory, held to the same table as every store: for tests, and for no deployment |
 | `neo4j` | The graph in a Neo4j (feature `neo4j`, on by default): a store and a reader, over Bolt or the Query API |
+| `gremlin` | The graph in a Gremlin server (feature `janusgraph`, on by default): its statements, a store and a reader |
+| `janusgraph` | The way to a JanusGraph's Gremlin server, over HTTP, and nothing else |
 | `factory` | The store and the reader of a `GraphConfig`. Neither dials anything until it is connected. A reader has the reads and no write, and hands out nothing that writes |
 
 ## Features
 
 | Feature | Default | What it builds |
 |---|---|---|
-| `neo4j` | on | The Neo4j store and reader, with what they reach a Neo4j by: `reqwest` and `xynolog-bolt` |
+| `neo4j` | on | The Neo4j store and reader, with what they reach a Neo4j by: `reqwest` with TLS, and `xynolog-bolt` |
+| `janusgraph` | on | The JanusGraph store and reader, with what they reach a JanusGraph by: `reqwest`, over plain HTTP, and tokio's timer |
 
 With no feature the crate is the memory store and the factory, and links no
-HTTP crate and no Bolt client (`scripts/check-dependency-boundaries.sh`).
+HTTP crate and no Bolt client; with `janusgraph` alone it links no TLS and
+no Bolt client (`scripts/check-dependency-boundaries.sh`).
 
 A binary that links the Neo4j store installs a rustls crypto provider before
 it makes one: reqwest and Bolt's TLS take the process's provider.
@@ -53,6 +57,36 @@ instant it names, whatever offset it is written at. Every write is one
 statement, but an annotation's update: a read, and the write the codec
 computes from it, in one transaction, rolled back where the codec refuses.
 
+## JanusGraph
+
+The store and the reader send Gremlin to the server at the configuration's
+`host` and `port`: `POST /gremlin`, over plain HTTP, so the server's
+channelizer must serve HTTP. Each statement is `gremlin-lang`, written
+once in `gremlin/statements.rs` with every value written into it by
+`gremlin/literal.rs`, and answers plain values, never an element: a
+JanusGraph that answers one leaves the transaction that read it open. A
+request is one transaction, whatever traversals it holds.
+
+A vertex is found by its kind's key, never by the id the server gives it,
+and the codec's `id` is kept as `identifier`. Every write finds a vertex or
+makes it (`fold().coalesce(unfold(), addV(…))`), so it does the same thing
+twice, and one that lost a race for a lock is sent again.
+
+When the store connects it holds the graph to its indexes, derived from
+Protocol's graph schema table (`gremlin/indexes.rs`): a unique composite
+index, with a lock, on each kind of node's key, which is what keeps two
+writers at once from making two vertices of one key; and a plain one on
+each lookup a read finds by a value equal to it, which of the table's
+lookups is only an annotation's `resourceId`. It makes those the graph
+lacks where the graph holds nothing, and refuses a graph that holds data
+without them, naming them: JanusGraph indexes only what is written after an
+index is made. An index that is not enabled, or not as the store makes it,
+is refused by name. A reader makes nothing.
+
+A listing, the order annotations are answered in and the count of entity
+types are `xynolog_graph::listing`'s, from what the graph holds, as the
+memory store answers them.
+
 ## Tests
 
 - `tests/memory.rs` runs Protocol's `graph/store-cases.json`
@@ -71,3 +105,18 @@ computes from it, in one transaction, rolled back where the codec refuses.
   reader makes nothing; that what the store writes is the table's labels,
   types and stub, each node its codec's row; a listing by instant; and that
   an update the codec refuses leaves no transaction open.
+- The Gremlin modules' unit tests hold the literal writer, the statements,
+  the answers as JanusGraph's typed GraphSON 3.0 gives them, the indexes,
+  which are derived from the table with each lookup decided by name, and
+  the address.
+- `examples/janusgraph_live.rs` is the live leg (`make
+  test-janusgraph-live`, CI's `janusgraph-live` job), against two
+  JanusGraphs, the image `scripts/test-janusgraph-live.sh` pins by its
+  digest: the store table with the store and a reader; that a reader makes
+  nothing; that a JanusGraph holding data without the store's indexes is
+  refused, naming them; the indexes the store makes, made once; that what
+  the store writes is the table's labels, edge labels and stub, each vertex
+  its codec's row; that writers at once leave one vertex of each key; that
+  each index serves its lookup, by `profile()`; a property test that any
+  text is written into a statement and read back as itself; and that no
+  transaction is left open.
