@@ -120,7 +120,8 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    // No provider's client is made yet, so neither of these is read.
+    // The address is read where a provider's client is made, which a build with no feature on makes none of.
+    // No provider that reads the catalogue is made yet.
     let _ = (base_url, catalogue);
     let given = api_key.is_some_and(|key| !key.trim().is_empty());
     if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always && !given {
@@ -132,7 +133,12 @@ pub fn create_inference_client(
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
-        InferenceProvider::Ollama => Err(FactoryError::NotMade(engine.provider)),
+        InferenceProvider::Ollama => OllamaInferenceClient::new(&engine.model, base_url)
+            .map(InferenceDriver::Ollama)
+            .map_err(|cause| FactoryError::Unready {
+                provider: engine.provider,
+                cause: cause.into(),
+            }),
         #[cfg(not(feature = "ollama"))]
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
         InferenceProvider::Google

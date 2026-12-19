@@ -12,7 +12,8 @@ and that with none of them it reaches no HTTP crate.
 
 | Module | Feature | What it holds |
 |---|---|---|
-| `factory` | none | `create_inference_client`: the client of the provider an `Engine` names, at the address and with the key and catalogue a service's document states beside it, as an `InferenceDriver`, the one type of every provider's client. A provider that always takes a key, as Protocol's provider-keys table says, is refused without one first (`KeyRequired`); a provider it makes no client of is refused by its name (`NotMade`), and so is one whose feature, of the provider's name, this build was made without (`FeatureOff`). Each refusal is in the words of Protocol's `factory` row. It makes no provider's client yet. |
+| `factory` | none | `create_inference_client`: the client of the provider an `Engine` names, at the address and with the key and catalogue a service's document states beside it, as an `InferenceDriver`, the one type of every provider's client. A provider that always takes a key, as Protocol's provider-keys table says, is refused without one first (`KeyRequired`); a provider it makes no client of is refused by its name (`NotMade`), and so is one whose feature, of the provider's name, this build was made without (`FeatureOff`). Each of these refusals is in the words of Protocol's `factory` row. A process that can make no client to send a provider's requests with, for want of a crypto provider or of certificates to trust, is refused one (`Unready`), with the cause as its source. It makes Ollama's client alone: every other provider is refused. |
+| `ollama` | `ollama` | `OllamaInferenceClient`: a model served by an Ollama, asked over its HTTP API as Protocol's `WORKER-SERVICE.md` states each request. Its limits are the model's one window, which `/api/show` states, learned once for every caller (M2, M3). A generation is one `/api/generate`, answered whole (D1), with its window stated and sized to the prompt and the answer (D3). A prompt and budget over the model's window are refused, and nothing is asked. No request is asked again, and a generation lasts as long as its caller waits: a caller that drops it closes its connection. It logs the `ollama-*` and `unreadable` rows of `worker/messages` (O2). |
 | `mock` | none | `MockInferenceClient`: answers from the `Replies` it is given, in order, the last given again, each with its stop reason; answers the limits it was given; keeps every call made of it, and none dropped while it waits; reads a structured reply as a driver does. It says it is Ollama's `mock-model`. |
 | `requests` | `ollama` or `anthropic` | The client a driver sends its requests with, which follows no redirect and reads no proxy from the environment; and `answered`, asking again for a request its provider refused or left unanswered, as the driver's own `Again` says: the least wait before each asking, and a wait the refusal states waited in its place up to the longest the driver waits. |
 
@@ -22,4 +23,10 @@ Each provider's driver is behind a feature of its name, `ollama` and
 The tests run Protocol's vocabulary where it decides what is here:
 `tests/factory.rs` asks for a client of each provider `InferenceProvider`'s
 schema names, with a key and without, as Protocol's provider-keys table says
-each takes one.
+each takes one. `tests/ollama` runs the driver against an Ollama it plays
+over HTTP: each request `worker/prompt-cases` states of an Ollama, the lines
+it logs against `worker/messages`, and what it counts against
+`service-telemetry/telemetry`. `tests/unready.rs` asks for a client where none
+can be made. `src/python_census.rs` holds the numbers the Ollama driver
+restates from Python's `xynolog_inference` equal to Python's, while both
+stand.
