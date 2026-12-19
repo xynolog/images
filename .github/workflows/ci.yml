@@ -544,7 +544,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, python, browser, e2e, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -553,11 +553,9 @@ jobs:
       - name: The gate waits for every other job
         run: |
           jobs="$(yq '.jobs | keys | .[] | select(. != "gate")' .github/workflows/ci.yml | sort)"
-          # ollama-live is on trial, and not waited for, until its cost has been
-          # seen. Requiring it is adding it to needs and deleting it here.
-          waits="$({ yq '.jobs.gate.needs[]' .github/workflows/ci.yml; echo ollama-live; } | sort)"
+          waits="$(yq '.jobs.gate.needs[]' .github/workflows/ci.yml | sort)"
           if [ "$jobs" != "$waits" ]; then
-            echo "CI Gate's needs, with the job on trial, differ from the workflow's jobs (< jobs, > needs):" >&2
+            echo "CI Gate's needs differ from the workflow's jobs (< jobs, > needs):" >&2
             diff <(echo "$jobs") <(echo "$waits") >&2
             exit 1
           fi
