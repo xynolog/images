@@ -1,15 +1,18 @@
-//! A listing of resources, filtered, ordered and paged, for a store whose
-//! database does not express it. The memory store and the Gremlin stores
-//! answer a listing from here, so they cannot drift apart; Neo4j's store
-//! says the same in Cypher, of the words and the phrase read here.
+//! What a store answers in an order or a count its database does not
+//! express: a listing of resources, filtered, ordered and paged; the order
+//! annotations are answered in; and how many resources have each entity
+//! type. The memory store and the Gremlin stores answer each from here, so
+//! they cannot drift apart; Neo4j's store says the same in Cypher, of the
+//! words and the phrase read here.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use xynolog::resources::{primary_representation, resource_entity_types};
-use xynolog::types::ResourceDescriptor;
+use xynolog::types::{Annotation, ResourceDescriptor};
 
-use crate::store::{GraphError, ResourceListing, ResourceQuery};
+use crate::store::{EntityTypeCount, GraphError, ResourceListing, ResourceQuery};
 
 /// The words every match must have, in lower case. None for a search of
 /// only white space, which is then no search at all.
@@ -125,4 +128,39 @@ pub fn query_resources(
         .take(query.limit)
         .collect();
     Ok(ResourceListing { resources, total })
+}
+
+/// Annotations in the one order a store answers them: newest first, and by
+/// id where two were made at one moment.
+pub fn newest_first(mut annotations: Vec<Annotation>) -> Vec<Annotation> {
+    annotations.sort_by(|one, other| {
+        other
+            .created
+            .cmp(&one.created)
+            .then_with(|| one.id.as_str().cmp(other.id.as_str()))
+    });
+    annotations
+}
+
+/// How many of `resources` have each entity type: the most first, and by
+/// name where two have as many.
+pub fn entity_type_counts<'r>(
+    resources: impl IntoIterator<Item = &'r ResourceDescriptor>,
+) -> Vec<EntityTypeCount> {
+    let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
+    for resource in resources {
+        for entity_type in resource_entity_types(resource) {
+            *counts.entry(entity_type).or_default() += 1;
+        }
+    }
+    let mut counted: Vec<EntityTypeCount> = counts
+        .into_iter()
+        .map(|(entity_type, count)| EntityTypeCount {
+            entity_type: entity_type.to_owned(),
+            count,
+        })
+        .collect();
+    // A stable sort keeps the names in order where two have as many.
+    counted.sort_by_key(|counted| Reverse(counted.count));
+    counted
 }
