@@ -46,6 +46,12 @@ TABLE: Final = Table.model_validate_json((SPEC / "worker/failure-class-cases.jso
 
 SAID: Final = "described by the table"
 
+NOT_RAISED: Final = (
+    "a generation whose prompt and length are together over its model's window, refused with nothing asked: "
+    "the window is as small on every attempt"
+)
+"""The one case no failure here is: the worker finds such a generation before its driver is asked, and raises a `DeterministicJobError`."""
+
 
 def named(described: Described) -> BaseException:
     """The worker's or the driver's own failure of the name the table gives, or a plain one where it gives none.
@@ -97,9 +103,10 @@ def failure_of(described: Described | str | None) -> object:
 
 def test_the_runner_found_the_table_s_cases() -> None:
     assert len(TABLE.cases) >= 25
+    assert [case.failure for case in TABLE.cases if case.why == NOT_RAISED] == [Described(name="OverWindowError")]
 
 
-@pytest.mark.parametrize("case", TABLE.cases, ids=lambda case: case.why)
+@pytest.mark.parametrize("case", [case for case in TABLE.cases if case.why != NOT_RAISED], ids=lambda case: case.why)
 def test_a_failure_is_classed_as_the_table_says(case: Case) -> None:
     assert classify_failure(failure_of(case.failure)) == case.failure_class, case.why
 
