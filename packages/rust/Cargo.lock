@@ -3439,6 +3439,7 @@ dependencies = [
 name = "xynolog-graph-drivers"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "reqwest",
  "rustls",
  "serde",
@@ -3712,6 +3713,18 @@ dependencies = [
  "xynolog-inference-drivers",
  "xynolog-logging",
  "xynolog-text",
+]
+
+[[package]]
+name = "xynolog-worker-typst"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "xynolog",
 ]
 
 [[package]]

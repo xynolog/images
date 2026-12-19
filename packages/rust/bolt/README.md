@@ -4,7 +4,7 @@ Neo4j's Bolt protocol, as a graph store speaks it to one Neo4j. The client
 is the workspace's own: no Bolt or Neo4j crate of a vendor's.
 
 **Not published.** It is a crate of this workspace. Of the workspace, only
-the graph's drivers (`xynolog-graph-drivers`, not built yet) may link it;
+the graph's drivers (`xynolog-graph-drivers`) may link it;
 `scripts/check-dependency-boundaries.sh` holds that, and that this crate
 links no vendor's Bolt crate, no HTTP or NATS crate, not the SDK and no
 drivers' crate. It holds no store logic, no Cypher of its own and reads no

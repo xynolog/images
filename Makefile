@@ -9,7 +9,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -70,7 +70,7 @@ check-e2e:
 test-service-suites:
 	@./scripts/test-service-suites.sh
 
-## test-qdrant-live: The Rust Qdrant store's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
+## test-qdrant-live: The Rust Qdrant store's and reader's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
 test-qdrant-live:
 	@./scripts/test-qdrant-live.sh
 
@@ -81,6 +81,10 @@ test-bolt-live:
 ## test-neo4j-live: The graph's Neo4j stores' live legs (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
 test-neo4j-live:
 	@./scripts/test-neo4j-live.sh
+
+## test-janusgraph-live: The graph's JanusGraph store's live leg (graph-drivers' examples/janusgraph_live.rs), against two JanusGraphs of its own, the image the script pins by its digest, serving Gremlin over HTTP (Docker)
+test-janusgraph-live:
+	@./scripts/test-janusgraph-live.sh
 
 ##@ Stack and E2E
 ## stack-up: Boot and check the SMOKE_TAG images, and leave them up
