@@ -866,8 +866,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.4.dev20261218152907+gf7a5d98"
-source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl" }
+version = "0.8.4.dev20261219012256+ge671415"
+source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219012256+ge671415-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -875,7 +875,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl", hash = "sha256:e63bce7f0b25e72b2a3599916c60a858dd57fdd716889b1face76913686be6e3" },
+    { filename = "xynolog-0.8.4.dev20261219012256+ge671415-py3-none-any.whl", hash = "sha256:a308217cde9f744661fffe9317f5720ff6bc71091cee571b042f07db400d9d48" },
 ]
 
 [package.metadata]
@@ -910,7 +910,7 @@ dev = [
 requires-dist = [
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261218152907+gf7a5d98-py3-none-any.whl" },
+    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219012256+ge671415-py3-none-any.whl" },
 ]
 
 [package.metadata.requires-dev]
