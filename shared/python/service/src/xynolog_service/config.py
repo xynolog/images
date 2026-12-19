@@ -12,9 +12,9 @@ A refusal is worded as the gateway's, the Dispatcher's and the Archivist's
 are, so an operator reads one kind of message from every service: it names
 the service in lower case, as its image and its container are named. A
 document the schema refuses is refused for the first fault every SDK finds in
-it (`xynolog.required`), named by the way to its member, and never by a value
-found in the document: a secret written where its variable's name belongs is
-such a value.
+it, in the words every SDK says of one (`xynolog.required`): the way to its
+member, and never a value found in the document. A secret written where its
+variable's name belongs is such a value.
 """
 
 from collections.abc import Mapping, Sequence
@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from xynolog import service_environment, service_texts
 from xynolog.http import KeyCredential, NotAnRsaKey, SecretCredential, UnreadableKey, private_key_from_pem
 from xynolog.model import WireModel, json_value
-from xynolog.required import UNDECODED, as_read
+from xynolog.required import UNDECODED, as_read, said
 from xynolog.types import Fault
 
 __all__ = ["Refused", "config_path_of", "key_account_of", "read_config", "service_account_of", "set_in"]
@@ -50,13 +50,6 @@ def config_path_of(service: str, arguments: Sequence[str]) -> str:
             if path and not path.startswith("--"):
                 return path
     raise Refused(service_texts.service_environment_boot_refusals_refusals_unnamed(service=service))
-
-
-def _reason(fault: Fault) -> str:
-    """The fault, as the line an operator reads: a member the document lacks by its own name, any other by the way to it."""
-    if fault.reason == "lacks":
-        return service_texts.worker_messages_reasons_missing(member=fault.member.rsplit(".", 1)[-1])
-    return service_texts.worker_messages_reasons_other(member=fault.member or "root")
 
 
 def read_config[C: WireModel](service: str, shape: type[C], path: str) -> C:
@@ -86,7 +79,7 @@ def read_config[C: WireModel](service: str, shape: type[C], path: str) -> C:
             read = UNDECODED
     raise Refused(
         service_texts.service_environment_boot_refusals_refusals_invalid(
-            path=path, service=service, schema=shape.__name__, members=_reason(read)
+            path=path, service=service, schema=shape.__name__, fault=said(read)
         )
     ) from None
 

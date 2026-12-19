@@ -11,9 +11,9 @@ from typing import Final
 
 import pytest
 from pydantic import JsonValue
-from xynolog import service_texts
+from xynolog import required, service_texts
 from xynolog.timing import HELD_JOB_STALL_MS
-from xynolog.types import KbIdentity, LibrarianConfig
+from xynolog.types import Fault, FrameRefusalReason, KbIdentity, LibrarianConfig
 from xynolog_service.config import Refused
 
 from xynolog_librarian.config import (
@@ -84,6 +84,14 @@ def refused(tmp_path: Path, **members: JsonValue) -> str:
     return str(refusal.value)
 
 
+def faulty(path: str, member: str, reason: FrameRefusalReason) -> str:
+    """The whole of what the document at `path` is refused with, where its first fault is `reason` at `member`."""
+    fault = required.said(Fault(member=member, reason=reason))
+    return service_texts.service_environment_boot_refusals_refusals_invalid(
+        path=path, service="librarian", schema="LibrarianConfig", fault=fault
+    )
+
+
 def test_the_service_is_called_the_librarian() -> None:
     assert SERVICE == "librarian"
 
@@ -123,10 +131,10 @@ def test_a_settle_bound_that_with_the_wait_for_the_graph_is_not_under_the_held_j
 
 
 def test_a_settle_bound_that_is_no_number_above_zero_is_refused_by_the_schema(tmp_path: Path) -> None:
+    path = str(tmp_path / "librarian.json")
     for stated in (0, -1):
-        said = refused(tmp_path, gather={"settleTimeoutMs": stated})
-        assert said.splitlines()[1:] == [service_texts.worker_messages_reasons_other(member="gather.settleTimeoutMs")]
-    assert refused(tmp_path, gather={}).splitlines()[1:] == [service_texts.worker_messages_reasons_missing(member="settleTimeoutMs")]
+        assert refused(tmp_path, gather={"settleTimeoutMs": stated}) == faulty(path, "gather.settleTimeoutMs", "malformed")
+    assert refused(tmp_path, gather={}) == faulty(path, "gather.settleTimeoutMs", "lacks")
 
 
 def test_the_graph_databases_password_is_read_from_the_variable_the_document_names() -> None:
