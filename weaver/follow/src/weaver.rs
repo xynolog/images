@@ -476,7 +476,8 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
                 continue;
             };
             summary.divergent += 1;
-            said::divergent(&resource_id, divergence).write();
+            let line = said::divergent(&resource_id, divergence);
+            line.write();
             let rebuilt = self.rebuild_resource(&resource_id).await?;
             if rebuilt.stopped {
                 summary.heal_failures += 1;
@@ -486,7 +487,7 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
                 summary.orphaned += 1;
                 xynolog_logging::warn(
                     "Reconcile found an orphaned view: the record holds no events for this resource, so healing wrote nothing",
-                    json!({"resourceId": resource_id.as_str(), "reason": divergence.as_str()}),
+                    Value::Object(line.fields),
                 );
             } else {
                 summary.healed += 1;
