@@ -242,8 +242,8 @@ pub trait GraphDatabase: GraphReader {
 
     /// Remove a resource and the annotations on it. Another resource's
     /// annotation that links here is that resource's, and stays, and so does
-    /// its link: a resource deleted and stored again is followed by the same
-    /// links.
+    /// its link, one being written as this is done among them: a resource
+    /// deleted and stored again is followed by the same links.
     fn delete_resource(
         &self,
         resource_id: &ResourceId,

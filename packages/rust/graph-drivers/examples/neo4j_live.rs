@@ -28,7 +28,8 @@
 //! that an update of an annotation the codec refuses leaves no transaction
 //! open; that of two deletes that each wait for a lock the other holds, both
 //! are taken; and that deleting a resource fails neither a writer that stores
-//! it again nor one that links to it.
+//! it again nor one that links to it, whose link is followed once the
+//! resource is stored.
 
 #[cfg(feature = "neo4j")]
 #[path = "../tests/store_cases/mod.rs"]
@@ -698,13 +699,15 @@ mod live {
         }
     }
 
-    async fn a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither(live: Arc<Live>) {
+    async fn a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither_and_keeps_the_link(
+        live: Arc<Live>,
+    ) {
         for (over, config) in live.over() {
             live.wipe().await;
             let store = Arc::new(live.store(config).await);
             let raced = resource("res-raced", "Raced", "2020-03-04T05:06:07.000Z");
             for _ in 0..ROUNDS {
-                // A link left from the round before would keep the resource a stub, and not deleted.
+                // A link that was there before the delete would hide that one of this round was lost.
                 store.clear_database().await.expect("cleared");
                 store
                     .create_resource(&resource("res-on", "On", "2020-03-04T05:06:07.000Z"))
@@ -729,6 +732,13 @@ mod live {
                     ],
                 )
                 .await;
+                store.create_resource(&raced).await.expect("stored again");
+                let links = store
+                    .get_resource_referenced_by(&raced.id, None)
+                    .await
+                    .expect("read");
+                let links: Vec<&str> = links.iter().map(|link| link.id.as_str()).collect();
+                assert_eq!(links, ["ann-raced"], "over {over}");
             }
         }
     }
@@ -822,9 +832,9 @@ mod live {
                 },
             ),
             (
-                "a resource deleted as it is stored and linked to fails neither",
+                "a resource deleted as it is stored and linked to fails neither, and keeps the link",
                 |live| {
-                    Box::pin(a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither(live))
+                    Box::pin(a_resource_deleted_as_it_is_stored_and_linked_to_fails_neither_and_keeps_the_link(live))
                 },
             ),
         ];
