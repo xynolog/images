@@ -10,8 +10,9 @@ check-python-image.sh), and test-service-suites.sh copies each Rust service's
 binary to the program it names. `document` prints the path the command passes
 to `--config`, the two words a service that reads a configuration document
 ends its command with (check-gateway-image.sh). service-suites-implementations.py
-imports `program`, the command without those two words, and `exposed`, the one
-port an image's Dockerfile exposes.
+imports `program`, the command without those two words, `exposed`, the one
+port an image's Dockerfile exposes, and `catalogue`, where an image keeps the
+model catalogue.
 
 Whatever here runs or names what an image runs reads it here;
 scripts/audit-supervision.sh holds the CMD line's form.
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 EXEC_FORM_CMD = re.compile(r"^CMD (\[.*\])$", re.MULTILINE)
 EXPOSE = re.compile(r"^EXPOSE (.*)$", re.MULTILINE)
+CATALOGUE = re.compile(r"^COPY \S+ (/\S+/model-catalogue\.json)$", re.MULTILINE)
 
 
 def command(service: str) -> list[str]:
@@ -66,6 +68,15 @@ def exposed(service: str) -> int:
     if len(found) != 1 or not found[0].isdigit():
         raise SystemExit(f"{dockerfile} exposes no one port: its EXPOSE lines are {found}")
     return int(found[0])
+
+
+def catalogue(service: str) -> str:
+    """The path the service's image keeps the model catalogue at: where its Dockerfile's one COPY line of it puts it."""
+    dockerfile = ROOT / service / "Dockerfile"
+    found: list[str] = CATALOGUE.findall(dockerfile.read_text(encoding="utf-8"))
+    if len(found) != 1:
+        raise SystemExit(f"{dockerfile} copies the model catalogue to {len(found)} absolute paths, not one")
+    return found[0]
 
 
 def main() -> None:

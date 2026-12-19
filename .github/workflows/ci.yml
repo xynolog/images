@@ -472,9 +472,10 @@ jobs:
         run: make check-e2e
 
   # Protocol's conformance suites for the Smelter, the gateway, the
-  # dispatcher, the Archivist and the Weaver, each against its service's
-  # image, in a test image built FROM it, beside the broker and the stores the
-  # suite needs (`make test-service-suites`, scripts/test-service-suites.sh).
+  # dispatcher, the Archivist, the Weaver and the Worker, each against its
+  # service's image, in a test image built FROM it, beside the broker and the
+  # stores the suite needs (`make test-service-suites`,
+  # scripts/test-service-suites.sh).
   # They run on every change, one after another in one job, so the images and
   # the harness are built once: a skipped job passes the gate, and what each
   # service is held to moves with Protocol, the SDK, the cli's broker and
@@ -506,7 +507,7 @@ jobs:
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
-      - name: Run Protocol's Smelter, gateway, dispatcher, Archivist and Weaver suites against their images
+      - name: Run Protocol's Smelter, gateway, dispatcher, Archivist, Weaver and Worker suites against their images
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-service-suites
