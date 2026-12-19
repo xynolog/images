@@ -25,6 +25,7 @@ motivation; a linking job is one unit for each of its entity types; a
 tagging job is one unit for each of its categories.
 """
 
+import asyncio
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -916,10 +917,12 @@ async def process_generation_job(
     The job writes Markdown where it states no format. For a PDF the model
     writes Typst, which the worker compiles. A source that does not compile
     is handed back to the model with what the compiler said, a bounded
-    number of times. With `cite`, the tokens the model cites its sources with
-    are resolved before anything is stored or compiled: a marked token leaves
-    the words it wrapped, a bare one becomes its source's name, and each that
-    names what the context showed is answered as a citation of those words.
+    number of times. The compiler is run on a thread of its own, so that the
+    worker goes on with everything else meanwhile. With `cite`, the tokens
+    the model cites its sources with are resolved before anything is stored
+    or compiled: a marked token leaves the words it wrapped, a bare one
+    becomes its source's name, and each that names what the context showed is
+    answered as a citation of those words.
 
     A cancellation that has arrived by the time the model has answered ends
     the job there: nothing is made of the answer, and nothing more is
@@ -950,7 +953,7 @@ async def process_generation_job(
     source, citations = _cited(generated.content, citable, output_media_type)
 
     if output_media_type == "application/pdf":
-        compiled = compile_typst(source)
+        compiled = await asyncio.to_thread(compile_typst, source)
         repairs = 0
         while isinstance(compiled, NotCompiled):
             # A source that was cut off and does not compile is not wrong, it is unfinished: every repair is asked for
@@ -971,8 +974,8 @@ async def process_generation_job(
             if _is(cancelled):
                 return Cancelled(completed_units=[])
             source, citations = _cited(generated.content, citable, output_media_type)
-            compiled = compile_typst(source)
-        pdf, landed = _landed(source, citations, compiled.pdf)
+            compiled = await asyncio.to_thread(compile_typst, source)
+        pdf, landed = await _landed(source, citations, compiled.pdf)
         assert_within_output_budget(len(pdf))
         report(95, JobProgressCreatingResource(code="creating-resource"))
         report(100, JobProgressCompleteGenerated(code="complete-generated", truncated=generated.truncated))
@@ -986,7 +989,7 @@ async def process_generation_job(
     return GeneratedText(content=content, title=params.title, format=output_media_type, citations=citations, truncated=generated.truncated)
 
 
-def _landed(source: str, citations: list[GenerationCitation], unmarked: bytes) -> tuple[bytes, list[PdfCitation]]:
+async def _landed(source: str, citations: list[GenerationCitation], unmarked: bytes) -> tuple[bytes, list[PdfCitation]]:
     """The PDF to upload, and each citation with where the compiler says its claim ended.
 
     A PDF that cites nothing is the one that compiled. One that cites is
@@ -998,7 +1001,7 @@ def _landed(source: str, citations: list[GenerationCitation], unmarked: bytes) -
     """
     if not citations:
         return unmarked, []
-    landing = compile_typst_landing(source, [citation.end for citation in citations])
+    landing = await asyncio.to_thread(compile_typst_landing, source, [citation.end for citation in citations])
     if isinstance(landing, NotCompiled):
         LOG.warning(
             "PDF citations dropped \N{EM DASH} the source does not compile with each claim's end marked",

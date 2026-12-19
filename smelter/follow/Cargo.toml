@@ -4,7 +4,7 @@ workspace = "../../packages/rust"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
-description = "What the Smelter does as it follows the record: which events it applies and what each does to the index and the anchored-text store, the plan a start makes and works, how a text is cut into chunks, the rebuild of anchored text, and the words of what it logs. No vendor's driver, no PDF reader's library and no process."
+description = "What the Smelter does as it follows the record: which events it applies and what each does to the index and the anchored-text store, the plan a start makes and works, the rebuild of anchored text, and the words of what it logs. No vendor's driver, no PDF reader's library and no process."
 
 [dependencies]
 futures.workspace = true
@@ -22,6 +22,7 @@ xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
 xynolog-smelter-extraction.workspace = true
+xynolog-text.workspace = true
 xynolog-vectors.workspace = true
 
 [dev-dependencies]

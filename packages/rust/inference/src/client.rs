@@ -123,6 +123,10 @@ pub trait InferenceClient: Send + Sync {
 
     /// The model's answer to `prompt`, in at most `max_tokens` tokens: its
     /// text, why it stopped, and what it cost.
+    ///
+    /// A prompt and budget together over the model's window fail as
+    /// `OverWindow`, and no generation is asked for, where the provider would
+    /// not refuse them itself.
     fn generate_text(
         &self,
         prompt: &str,

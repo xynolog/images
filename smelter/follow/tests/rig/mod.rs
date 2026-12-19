@@ -53,8 +53,8 @@ use xynolog_smelter_extraction::scripted::{
     ScriptedPdfReader,
 };
 use xynolog_smelter_follow::anchored::{AnchoredTexts, StoreFailed};
-use xynolog_smelter_follow::chunking::Chunking;
 use xynolog_smelter_follow::smelter::{Kit, Parts, Smelter, channels};
+use xynolog_text::Chunking;
 use xynolog_vectors::embedding::{EmbeddingError, EmbeddingProvider, ProviderError};
 use xynolog_vectors::store::{
     AnnotationPayload, AnnotationStamp, Declined, EmbeddingChunk, ResourceStamp, SearchFilter,
@@ -831,13 +831,14 @@ impl OcrEngine for Engine {
 // ── The index ──────────────────────────────────────────────────────────
 
 /// An index in the process, which fails to write the points of the resources
-/// a test names, as a database that does not answer; and tells a test each
-/// time what it holds is listed.
+/// a test names, or to finish being made anew, as a database that does not
+/// answer; and tells a test each time what it holds is listed.
 #[derive(Default)]
 pub struct Index {
     pub memory: MemoryVectorStore,
     refusing: Mutex<BTreeSet<String>>,
     uncounted: AtomicBool,
+    unfinished: AtomicBool,
     on_listing: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
@@ -851,6 +852,12 @@ impl Index {
     /// not answer.
     pub fn refuse_counting(&self) {
         self.uncounted.store(true, Ordering::SeqCst);
+    }
+
+    /// Fail each time it is made anew from now on, once it is empty and
+    /// states its stamp, as a database that does not do the last it is asked.
+    pub fn refuse_once_made_anew(&self) {
+        self.unfinished.store(true, Ordering::SeqCst);
     }
 
     /// Call `told` each time the stamps of its resources' or annotations'
@@ -985,7 +992,13 @@ impl VectorStore for Index {
     }
 
     async fn make_anew(&self, stamp: &BTreeMap<String, Value>) -> Result<(), StoreError> {
-        self.memory.make_anew(stamp).await
+        self.memory.make_anew(stamp).await?;
+        if self.unfinished.load(Ordering::SeqCst) {
+            return Err(StoreError::Unreached(
+                "the database did not answer".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     async fn count(&self) -> Result<u64, StoreError> {
@@ -1245,7 +1258,7 @@ impl Kit for RigKit {
 }
 
 /// A directory of the test's own, for its cursors.
-fn directory() -> PathBuf {
+pub fn directory() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = std::env::temp_dir().join(format!(
         "xynolog-smelter-follow-{}-{}",

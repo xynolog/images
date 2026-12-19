@@ -18,7 +18,9 @@ from typing import Final, final
 
 import pytest
 
+from xynolog_worker.generation import typst as compiler
 from xynolog_worker.generation.typst import (
+    COMPILE_TIMEOUT_SECONDS,
     PINNED_CREATION_TIMESTAMP,
     Compiled,
     Landed,
@@ -104,6 +106,38 @@ def test_what_the_compiler_says_of_a_source_it_compiles_is_no_refusal(typst: Sta
     typst.does("echo 'warning: unknown font family: no such font' >&2\nprintf '%%PDF-WARNED' > \"$5\"")
 
     assert compile_typst(SOURCE) == Compiled(pdf=b"%PDF-WARNED")
+
+
+def test_the_compiler_is_told_nothing_of_the_worker_s_environment_and_every_fetch_is_refused(
+    typst: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TYPST_ROOT", "/")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    typst.does(f"env > '{typst.kept}/env'\nprintf '%%PDF-STAND-IN' > \"$5\"")
+
+    compile_typst(SOURCE)
+
+    told = dict(line.split("=", 1) for line in (typst.kept / "env").read_text(encoding="utf-8").splitlines())
+    # What a shell sets for itself is no part of what it was told.
+    for own in ("PATH", "PWD", "SHLVL", "_", "OLDPWD"):
+        told.pop(own, None)
+    assert told == {"HTTPS_PROXY": "http://127.0.0.1:0"}
+
+
+def test_a_compile_that_is_not_done_in_its_time_is_ended_and_its_source_is_as_one_refused(
+    typst: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert COMPILE_TIMEOUT_SECONDS == 30
+    monkeypatch.setattr(compiler, "COMPILE_TIMEOUT_SECONDS", 1)
+    typst.does(f"echo $$ > '{typst.kept}/pid'\nexec sleep 600")
+
+    assert compile_typst(SOURCE) == NotCompiled(
+        error="error: the source was still compiling after 1 seconds and was stopped. Look for a loop that runs too long"
+    )
+    # The program is gone, and so is its directory.
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((typst.kept / "pid").read_text(encoding="utf-8")), 0)
+    assert list(typst.scratch.iterdir()) == []
 
 
 @pytest.mark.parametrize("body", ["printf '%%PDF-STAND-IN' > \"$5\"", "echo 'error: refused' >&2\nexit 1"], ids=["compiled", "refused"])
@@ -227,3 +261,16 @@ def test_what_the_worker_never_writes_is_left_as_it_is() -> None:
     # A code point written by its number, a backslash before white space or a letter, and one that ends the words.
     assert read_escapes("\\u{1F600} a\\ b \\x c\\") == "\\u{1F600} a\\ b \\x c\\"
     assert read_escapes("No escape here.") == "No escape here."
+
+
+def test_an_asking_that_is_not_done_in_its_time_is_ended_and_the_marked_source_is_as_one_refused(
+    typst: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(compiler, "COMPILE_TIMEOUT_SECONDS", 1)
+    typst.does('case "$1" in\ncompile) printf \'%%PDF-MARKED\' > "$5";;\neval) exec sleep 600;;\nesac')
+
+    landed = compile_typst_landing("Tea is hot.", [11])
+
+    assert isinstance(landed, NotCompiled)
+    assert landed.error.startswith("error: the source was still compiling after 1 seconds")
+    assert list(typst.scratch.iterdir()) == []

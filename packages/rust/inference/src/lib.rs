@@ -4,8 +4,8 @@
 //! (`structured`, `tokens`); a prompt's tokens against a model's window,
 //! before a provider has counted anything (`estimate`); what a driver learns
 //! once for every caller (`once`); the answer a service gives the bus's
-//! requests for its models' limits (`limits_report`); and the counts of each
-//! generation (`telemetry`).
+//! requests for its models' limits (`limits_report`); the counts of each
+//! generation (`telemetry`); and the lines logged of them (`said`).
 //!
 //! No network crate and no vendor's is linked here. The drivers are
 //! `xynolog-inference-drivers`, which only a service's binary links, and a
@@ -19,6 +19,7 @@ pub mod error;
 pub mod estimate;
 pub mod limits_report;
 pub mod once;
+pub mod said;
 pub mod structured;
 pub mod telemetry;
 pub mod tokens;
