@@ -62,6 +62,12 @@
 #     the stores and the models its configuration names. Its tests fill the
 #     stores in memory, dev-dependencies, which a check of normal
 #     dependencies does not see.
+#   - xynolog-worker-jobs, what the Worker does of a job, links no driver: no
+#     -drivers crate, no HTTP or NATS crate and no OTLP exporter. It asks a
+#     model through xynolog-inference's client, and the binary,
+#     xynolog-worker, hands it the one a job's engine names. Its tests ask
+#     xynolog-inference-drivers' mock, a dev-dependency, which a check of
+#     normal dependencies does not see.
 #   - xynolog-worker-typst, the Worker's PDFs, runs the `typst` program: it
 #     links no library of Typst's, no HTTP or NATS crate and no -drivers
 #     crate.
@@ -171,6 +177,7 @@ fi
 refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4rs|gremlin[a-z0-9_-]*|qdrant-client|xynolog-[a-z-]+-drivers'
 refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
 refuse xynolog-librarian-answers 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
+refuse xynolog-worker-jobs 'xynolog-[a-z-]+-drivers|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|opentelemetry-otlp'
 refuse xynolog-worker-typst 'typst[a-z0-9_-]*|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'

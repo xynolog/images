@@ -11,11 +11,14 @@
 //! its name, and so is one whose driver this build was made without, by
 //! turning off the feature of the provider's name. A refusal is a kind, in
 //! the words of Protocol's `factory` row, which the refusal to start of the
-//! service that asked carries.
+//! service that asked carries. A process that can make no client to send
+//! requests with is refused one too, in words of this factory's own, which
+//! Protocol has no row for.
 
+use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
 use xynolog::service_tables;
@@ -29,8 +32,11 @@ use xynolog::types::{
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
+#[cfg(feature = "anthropic")]
+use crate::anthropic::AnthropicInferenceClient;
+
 /// Why no client was made of an engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum FactoryError {
     /// The engine names a provider that always takes a key, and none was
     /// given.
@@ -40,22 +46,45 @@ pub enum FactoryError {
     FeatureOff(InferenceProvider),
     /// The engine names a provider this implementation makes no client of.
     NotMade(InferenceProvider),
+    /// The process can make no client to send the provider's requests with:
+    /// it installed no crypto provider, or the machine has no certificates
+    /// to trust. `cause` says which, and is the failure's source.
+    Unready {
+        provider: InferenceProvider,
+        // Shared, not boxed: a refusal is Clone.
+        cause: Arc<dyn Error + Send + Sync>,
+    },
 }
 
 impl fmt::Display for FactoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&match *self {
+        f.write_str(&match self {
             FactoryError::KeyRequired(provider) => {
-                worker_messages_factory_key_required(&keys(provider).called)
+                worker_messages_factory_key_required(&keys(*provider).called)
             }
             FactoryError::FeatureOff(provider) | FactoryError::NotMade(provider) => {
                 worker_messages_factory_not_made(provider.as_str())
+            }
+            FactoryError::Unready { provider, .. } => {
+                format!(
+                    "no client can be made to ask {} with",
+                    keys(*provider).called
+                )
             }
         })
     }
 }
 
-impl std::error::Error for FactoryError {}
+impl Error for FactoryError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            FactoryError::Unready { cause, .. } => Some(&**cause),
+            FactoryError::KeyRequired(_)
+            | FactoryError::FeatureOff(_)
+            | FactoryError::NotMade(_) => None,
+        }
+    }
+}
 
 /// Whether `provider` takes a key, and what it is called, as Protocol's
 /// provider-keys table says.
@@ -74,7 +103,10 @@ fn keys(provider: InferenceProvider) -> &'static InferenceProviderKeysProvidersV
 
 /// The client of an engine's provider: the one type a service holds,
 /// whichever provider each of its engines names.
-pub enum InferenceDriver {}
+pub enum InferenceDriver {
+    #[cfg(feature = "anthropic")]
+    Anthropic(AnthropicInferenceClient),
+}
 
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
 ///
@@ -88,15 +120,25 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    // No provider's client is made yet, so neither of these is read.
+    // A build with no feature on makes no client, and reads no address. No provider that reads the catalogue is made yet.
     let _ = (base_url, catalogue);
-    let given = api_key.is_some_and(|key| !key.trim().is_empty());
-    if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always && !given {
+    let api_key = api_key.filter(|key| !key.trim().is_empty());
+    if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always
+        && api_key.is_none()
+    {
         return Err(FactoryError::KeyRequired(engine.provider));
     }
     match engine.provider {
         #[cfg(feature = "anthropic")]
-        InferenceProvider::Anthropic => Err(FactoryError::NotMade(engine.provider)),
+        InferenceProvider::Anthropic => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            AnthropicInferenceClient::new(&engine.model, base_url, api_key)
+                .map(InferenceDriver::Anthropic)
+                .map_err(|cause| FactoryError::Unready {
+                    provider: engine.provider,
+                    cause: cause.into(),
+                })
+        }
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
@@ -111,43 +153,72 @@ pub fn create_inference_client(
     }
 }
 
+// A build that makes no provider's client has none to hand a generation to.
+#[cfg_attr(not(feature = "anthropic"), allow(unused_variables))]
 impl InferenceClient for InferenceDriver {
     fn provider(&self) -> InferenceProvider {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.provider(),
+        }
     }
 
     fn model_id(&self) -> &str {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.model_id(),
+        }
     }
 
     fn max_concurrency(&self) -> usize {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.max_concurrency(),
+        }
     }
 
     fn verify_detection_yield(&self) -> bool {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.verify_detection_yield(),
+        }
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => client.limits().await,
+        }
     }
 
     async fn generate_text(
         &self,
-        _prompt: &str,
-        _max_tokens: u64,
-        _temperature: f64,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => {
+                client.generate_text(prompt, max_tokens, temperature).await
+            }
+        }
     }
 
     async fn generate_structured(
         &self,
-        _prompt: &str,
-        _max_tokens: u64,
-        _temperature: f64,
-        _element_schema: &Map<String, Value>,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
+        element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        match *self {}
+        match *self {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref client) => {
+                client
+                    .generate_structured(prompt, max_tokens, temperature, element_schema)
+                    .await
+            }
+        }
     }
 }

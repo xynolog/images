@@ -3500,13 +3500,18 @@ name = "xynolog-inference-drivers"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "futures",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "percent-encoding",
  "reqwest",
  "rustls",
  "serde_json",
  "tokio",
  "xynolog",
  "xynolog-inference",
+ "xynolog-logging",
 ]
 
 [[package]]
@@ -3579,7 +3584,6 @@ dependencies = [
  "serde_json",
  "tikv-jemallocator",
  "tokio",
- "tokio-util",
  "xynolog",
  "xynolog-core",
  "xynolog-http-transport",
@@ -3717,6 +3721,21 @@ dependencies = [
  "xynolog",
  "xynolog-graph",
  "xynolog-graph-drivers",
+]
+
+[[package]]
+name = "xynolog-worker-jobs"
+version = "0.0.0"
+dependencies = [
+ "opentelemetry",
+ "opentelemetry_sdk",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-inference",
+ "xynolog-inference-drivers",
+ "xynolog-logging",
+ "xynolog-text",
 ]
 
 [[package]]
