@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `mock` | none | A client that asks no provider: for tests |
 //! | `requests` | `ollama` or `anthropic` | The client a driver sends its requests with, and asking again for one its provider refused or left unanswered |
+//! | `ollama` | `ollama` | The client of a model served by an Ollama, asked over its HTTP API |
 //! | `factory` | none | The client of the provider an engine names, or why none is made |
 //!
 //! A service's binary is its only crate that depends on this one: its logic
@@ -16,5 +17,7 @@
 
 pub mod factory;
 pub mod mock;
+#[cfg(feature = "ollama")]
+pub mod ollama;
 #[cfg(any(feature = "ollama", feature = "anthropic"))]
 pub mod requests;

@@ -15,6 +15,7 @@ use xynolog::types::{
     Engine, InferenceProvider, InferenceProviderKeys, InferenceProviderKeysProvidersValue,
     InferenceProviderKeysProvidersValueKey,
 };
+use xynolog_inference::client::InferenceClient;
 use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 
 fn protocol() -> PathBuf {
@@ -56,27 +57,53 @@ fn takes(
         .unwrap_or_else(|| panic!("Protocol's provider-keys table has no {provider:?}"))
 }
 
-/// What the factory does with an engine of `provider` that is given a key.
-/// Matched with no wildcard: a provider Protocol adds is one this decides.
-fn refused(provider: InferenceProvider) -> FactoryError {
+/// What the factory does with an engine of `provider` that is given a key:
+/// the provider of the client it makes, or its refusal. Matched with no
+/// wildcard: a provider Protocol adds is one this decides.
+fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryError> {
     match provider {
         InferenceProvider::Anthropic if cfg!(feature = "anthropic") => {
-            FactoryError::NotMade(provider)
+            Err(FactoryError::NotMade(provider))
         }
-        InferenceProvider::Anthropic => FactoryError::FeatureOff(provider),
-        InferenceProvider::Ollama if cfg!(feature = "ollama") => FactoryError::NotMade(provider),
-        InferenceProvider::Ollama => FactoryError::FeatureOff(provider),
+        InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(provider)),
+        InferenceProvider::Ollama if cfg!(feature = "ollama") => Ok(provider),
+        InferenceProvider::Ollama => Err(FactoryError::FeatureOff(provider)),
         // Each comes through Protocol first, and is made once its driver is built.
         InferenceProvider::Google | InferenceProvider::Openai | InferenceProvider::Together => {
-            FactoryError::NotMade(provider)
+            Err(FactoryError::NotMade(provider))
         }
         // Dropped for now.
-        InferenceProvider::Llamacpp | InferenceProvider::Vllm => FactoryError::NotMade(provider),
+        InferenceProvider::Llamacpp | InferenceProvider::Vllm => {
+            Err(FactoryError::NotMade(provider))
+        }
     }
 }
 
-/// The refusal of an engine of `provider`, given `api_key`.
-fn asked(provider: InferenceProvider, api_key: Option<&str>) -> FactoryError {
+/// Whether `made` is what was `decided`: a client of the same provider, or
+/// the same kind of refusal of it.
+fn is(
+    made: &Result<InferenceProvider, FactoryError>,
+    decided: &Result<InferenceProvider, FactoryError>,
+) -> bool {
+    match (made, decided) {
+        (Ok(made), Ok(decided))
+        | (Err(FactoryError::KeyRequired(made)), Err(FactoryError::KeyRequired(decided)))
+        | (Err(FactoryError::FeatureOff(made)), Err(FactoryError::FeatureOff(decided)))
+        | (Err(FactoryError::NotMade(made)), Err(FactoryError::NotMade(decided))) => {
+            made == decided
+        }
+        _ => false,
+    }
+}
+
+/// The provider of the client made of an engine of `provider`, given
+/// `api_key`, or its refusal.
+fn asked(
+    provider: InferenceProvider,
+    api_key: Option<&str>,
+) -> Result<InferenceProvider, FactoryError> {
+    // What a binary that links a driver installs at its start.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let engine = Engine {
         provider,
         model: "m".to_owned(),
@@ -87,8 +114,7 @@ fn asked(provider: InferenceProvider, api_key: Option<&str>) -> FactoryError {
         api_key,
         Some(Path::new("/no/such/catalogue.json")),
     )
-    .err()
-    .unwrap_or_else(|| panic!("a client was made of {provider:?}"))
+    .map(|client| client.provider())
 }
 
 /// Each way a key is not given, by what a failure calls it: a failure prints no key.
@@ -99,20 +125,22 @@ const UNGIVEN: [(&str, Option<&str>); 3] = [
 ];
 
 #[test]
-fn every_provider_the_protocol_names_is_refused_by_its_name_or_by_its_features() {
+fn every_provider_the_protocol_names_is_made_or_refused_by_its_name_or_by_its_features() {
     let named = vocabulary();
     assert!(
         !named.is_empty(),
         "InferenceProvider's schema names no provider"
     );
     for provider in named {
-        let refusal = asked(provider, Some("k"));
-        assert_eq!(refusal, refused(provider), "{provider:?}");
-        assert_eq!(
-            refusal.to_string(),
-            worker_messages_factory_not_made(provider.as_str()),
-            "{provider:?}"
-        );
+        let made = asked(provider, Some("k"));
+        assert!(is(&made, &decided(provider)), "{provider:?}: {made:?}");
+        if let Err(refusal) = made {
+            assert_eq!(
+                refusal.to_string(),
+                worker_messages_factory_not_made(provider.as_str()),
+                "{provider:?}"
+            );
+        }
     }
 }
 
@@ -131,11 +159,10 @@ fn a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is_calle
     );
     for provider in keyed {
         for (given, api_key) in UNGIVEN {
-            let refusal = asked(provider, api_key);
-            assert_eq!(
-                refusal,
-                FactoryError::KeyRequired(provider),
-                "{provider:?} given {given}"
+            let refusal = asked(provider, api_key).expect_err("no client without a key");
+            assert!(
+                matches!(refusal, FactoryError::KeyRequired(refused) if refused == provider),
+                "{provider:?} given {given}: {refusal:?}"
             );
             assert_eq!(
                 refusal.to_string(),
@@ -147,7 +174,7 @@ fn a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is_calle
 }
 
 #[test]
-fn a_provider_that_does_not_always_take_a_key_is_refused_without_one_as_with_one() {
+fn a_provider_that_does_not_always_take_a_key_is_decided_without_one_as_with_one() {
     let keys = keys();
     let unkeyed: Vec<_> = vocabulary()
         .into_iter()
@@ -161,10 +188,10 @@ fn a_provider_that_does_not_always_take_a_key_is_refused_without_one_as_with_one
     );
     for provider in unkeyed {
         for (given, api_key) in UNGIVEN {
-            assert_eq!(
-                asked(provider, api_key),
-                refused(provider),
-                "{provider:?} given {given}"
+            let made = asked(provider, api_key);
+            assert!(
+                is(&made, &decided(provider)),
+                "{provider:?} given {given}: {made:?}"
             );
         }
     }

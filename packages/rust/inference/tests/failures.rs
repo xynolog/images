@@ -1,6 +1,6 @@
 //! The four failures every driver gives alike: the ones Protocol's
 //! `worker/failure-class-cases` names of a driver, each built from what a
-//! case states, and the words each says (`test_interface.py`). And the two
+//! case states, and the words each says (`test_interface.py`). And the three
 //! with no status, which the table names of no driver: what each says, and
 //! what each keeps of its cause.
 //!
@@ -18,12 +18,15 @@ use xynolog::protocol_data::{
 use xynolog::service_texts::{
     worker_messages_details_not_json, worker_messages_errors_no_context_length,
     worker_messages_errors_no_structured_outputs, worker_messages_errors_ollama_refused,
-    worker_messages_errors_unreadable, worker_messages_errors_withheld,
+    worker_messages_errors_over_window, worker_messages_errors_unreadable,
+    worker_messages_errors_withheld,
 };
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, ProviderStatusError, ProviderUnansweredError,
-    ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
+    InferenceError, LimitsUnstatedError, OverWindowError, ProviderStatusError,
+    ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
+    StructuredUnsupportedError,
 };
+use xynolog_inference::estimate::OverWindow;
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
@@ -46,7 +49,9 @@ fn named(failure: &InferenceError) -> Option<&'static str> {
         }
         InferenceError::ProviderStatus(_) => std::any::type_name::<ProviderStatusError>(),
         InferenceError::ProviderWithheld(_) => std::any::type_name::<ProviderWithheldError>(),
-        InferenceError::ProviderUnanswered(_) | InferenceError::LimitsUnstated(_) => return None,
+        InferenceError::ProviderUnanswered(_)
+        | InferenceError::LimitsUnstated(_)
+        | InferenceError::OverWindow(_) => return None,
     };
     named.rsplit("::").next()
 }
@@ -189,5 +194,20 @@ fn limits_a_provider_did_not_state_fail_in_its_drivers_words_with_no_cause() {
 
     let failure = InferenceError::from(error);
     assert_eq!(failure.to_string(), unstated);
+    assert!(failure.source().is_none(), "{:?}", failure.source());
+}
+
+#[test]
+fn a_generation_over_its_models_window_says_what_was_over_with_no_cause() {
+    let over = OverWindow {
+        prompt_tokens: 1549,
+        max_tokens: 500,
+        context_tokens: 2048,
+    };
+    let failure = InferenceError::from(OverWindowError::new("m", over));
+    assert_eq!(
+        failure.to_string(),
+        worker_messages_errors_over_window("1549", "500", "m", "2048")
+    );
     assert!(failure.source().is_none(), "{:?}", failure.source());
 }
