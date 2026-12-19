@@ -23,9 +23,11 @@ use xynolog::protocol_data::{
 };
 use xynolog::retry::{JOB, RetryFacts};
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, ProviderStatusError, ProviderUnansweredError,
-    ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
+    InferenceError, LimitsUnstatedError, OverWindowError, ProviderStatusError,
+    ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
+    StructuredUnsupportedError,
 };
+use xynolog_inference::estimate::OverWindow;
 use xynolog_worker_jobs::failure::{
     CallError, DeterministicJobError, UnderReportedPiece, WorkError, YieldCollapseError,
 };
@@ -205,6 +207,21 @@ fn every_status_is_classed_by_the_job_rule_and_by_no_second_list() {
             );
         }
     }
+}
+
+/// The table has no such failure: WORKER-SERVICE.md says its class (Y2).
+#[test]
+fn a_generation_over_its_model_s_window_is_not_asked_for_again() {
+    let over = OverWindow {
+        prompt_tokens: 100,
+        max_tokens: 30,
+        context_tokens: 128,
+    };
+    let class = inference(OverWindowError::new("m", over)).class();
+    assert_eq!(
+        class.as_ref().map(|class| class.as_str()),
+        Some("deterministic")
+    );
 }
 
 #[test]

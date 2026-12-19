@@ -209,8 +209,10 @@ impl WorkError {
 /// The class of what a client says of a call to its model.
 fn class_of_a_client_s(failure: &InferenceError) -> Option<FailureClass> {
     match failure {
-        // Refused with no request made: no attempt changes what is known of the model.
-        InferenceError::StructuredUnsupported(_) => Some(FailureClass::Deterministic),
+        // Refused with no request made: no attempt changes what is known of the model, or how large its window is.
+        InferenceError::StructuredUnsupported(_) | InferenceError::OverWindow(_) => {
+            Some(FailureClass::Deterministic)
+        }
         // Only `max_tokens` says the reply was cut off, and the same text is cut off the same way again. Any other
         // unreadable reply is not called transient: a resumed unit cuts the piece again at another size, so the next
         // attempt reads other input, which is neither a passing fault nor the same request.
