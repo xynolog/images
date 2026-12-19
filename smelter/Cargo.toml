@@ -15,8 +15,7 @@ reqwest = { workspace = true, features = ["rustls-no-provider"] }
 rustls = { workspace = true, features = ["ring", "std"] }
 serde_json.workspace = true
 tikv-jemallocator.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
-tokio-util.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 xynolog.workspace = true
 xynolog-core.workspace = true
 xynolog-http-transport.workspace = true
@@ -33,4 +32,5 @@ xynolog-vectors.workspace = true
 xynolog-vectors-drivers = { workspace = true, features = ["qdrant", "ollama", "voyage"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "process", "rt"] }
+xynolog-service = { workspace = true, features = ["testing"] }
