@@ -6,8 +6,9 @@
 //! the stream's first opening starts it and each opening after a drop sweeps;
 //! that a sweep the record does not answer is tried again; that a log the
 //! record has gone behind is forgotten and taken again from its first event,
-//! as one is on purpose; that an own start that fails is started again; and
-//! what its cursors' file holds.
+//! as one is on purpose; that an own start that fails is started again; that
+//! the cursors' file names no log whose own start has not ended; and what
+//! else that file holds.
 
 use futures::FutureExt;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{Notify, mpsc, watch};
 use xynolog::types::{
     ConnectionState, FollowerFollowing, FollowerFollowingSweep, StoredEventResponse,
 };
@@ -114,9 +115,17 @@ struct Projected {
 #[derive(Default)]
 struct Projector {
     projected: Mutex<Projected>,
+    holding: Mutex<Option<Arc<Notify>>>,
 }
 
 impl Projector {
+    /// Have the next taking wait until what is answered is notified.
+    fn hold_the_next_taking(&self) -> Arc<Notify> {
+        let let_go = Arc::new(Notify::new());
+        *self.holding.lock().expect("holding") = Some(let_go.clone());
+        let_go
+    }
+
     fn taken(&self) -> BTreeMap<String, Vec<u64>> {
         self.projected.lock().expect("the projection").taken.clone()
     }
@@ -132,6 +141,10 @@ impl Projector {
 
 impl Projection for Projector {
     async fn take(&self, run: &[StoredEventResponse]) -> Result<u64, Unfinished> {
+        let held = self.holding.lock().expect("holding").take();
+        if let Some(let_go) = held {
+            let_go.notified().await;
+        }
         let mut projected = self.projected.lock().expect("the projection");
         for (taken, event) in run.iter().enumerate() {
             let place = (log_of(event).to_owned(), event.metadata.sequence_number);
@@ -152,6 +165,46 @@ impl Projection for Projector {
         let mut projected = self.projected.lock().expect("the projection");
         projected.forgotten.push(log.to_owned());
         Ok(())
+    }
+}
+
+/// An own start that ends when a test says, and as it says.
+struct Started {
+    begun: Mutex<Vec<BTreeSet<String>>>,
+    ends: mpsc::UnboundedSender<Result<(), Failure>>,
+    ending: tokio::sync::Mutex<mpsc::UnboundedReceiver<Result<(), Failure>>>,
+}
+
+impl Started {
+    fn new() -> Arc<Started> {
+        let (ends, ending) = mpsc::unbounded_channel();
+        Arc::new(Started {
+            begun: Mutex::default(),
+            ends,
+            ending: tokio::sync::Mutex::new(ending),
+        })
+    }
+
+    fn own(self: &Arc<Self>) -> WithNoCursor {
+        let started = self.clone();
+        WithNoCursor::OwnStart(Box::new(move |logs| {
+            let started = started.clone();
+            async move {
+                started.begun.lock().expect("begun").push(logs);
+                let ended = started.ending.lock().await.recv().await;
+                ended.expect("the test holds what says how it ends")
+            }
+            .boxed()
+        }))
+    }
+
+    /// The logs each start was begun of, in order.
+    fn begun(&self) -> Vec<BTreeSet<String>> {
+        self.begun.lock().expect("begun").clone()
+    }
+
+    fn end(&self, how: Result<(), Failure>) {
+        self.ends.send(how).expect("the starts are there");
     }
 }
 
@@ -395,6 +448,113 @@ async fn an_own_start_that_fails_is_started_again_by_the_next_sweep() {
     assert_eq!(
         Cursors::new(path).held(),
         BTreeMap::from([("res-1".to_owned(), 2)])
+    );
+}
+
+/// A follower of `res-1`, which no cursor names and whose own start is under
+/// way, and of `res-2`, whose cursor is one behind the record; and the path
+/// of its cursors.
+async fn starting_res_1(started: &Arc<Started>) -> (Follower<Kept, Projector>, PathBuf) {
+    let path = directory().join("cursors.json");
+    Cursors::new(path.clone())
+        .keep(&BTreeMap::from([("res-2".to_owned(), 1)]))
+        .expect("the cursors are written");
+    let follower = following(
+        &Kept::new(&[("res-1", 2), ("res-2", 2)]),
+        &Arc::new(Projector::default()),
+        path.clone(),
+        started.own(),
+    );
+    follower.start();
+    turns().await;
+    assert_eq!(started.begun(), [BTreeSet::from(["res-1".to_owned()])]);
+    (follower, path)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_cursors_written_while_an_own_start_is_under_way_do_not_name_its_log() {
+    let started = Started::new();
+    let (follower, path) = starting_res_1(&started).await;
+
+    // They are written every five seconds.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    assert_eq!(
+        Cursors::new(path).held(),
+        BTreeMap::from([("res-2".to_owned(), 2)])
+    );
+    follower.aclose().await;
+}
+
+#[tokio::test]
+async fn the_cursors_written_at_a_close_do_not_name_a_log_whose_own_start_was_under_way() {
+    let started = Started::new();
+    let (follower, path) = starting_res_1(&started).await;
+
+    follower.aclose().await;
+
+    assert_eq!(
+        Cursors::new(path).held(),
+        BTreeMap::from([("res-2".to_owned(), 2)])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_log_is_followed_from_its_last_event_while_its_own_start_is_under_way_and_its_cursor_kept_once_that_has_ended()
+ {
+    let (record, projector) = (Kept::new(&[("res-1", 2)]), Arc::new(Projector::default()));
+    let path = directory().join("cursors.json");
+    let started = Started::new();
+    let follower = following(&record, &projector, path.clone(), started.own());
+    follower.start();
+    turns().await;
+
+    record.add("res-1");
+    follower.delivered(marked("res-1", 3));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
+    assert_eq!(Cursors::new(path.clone()).held(), BTreeMap::new());
+
+    started.end(Ok(()));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(
+        Cursors::new(path).held(),
+        BTreeMap::from([("res-1".to_owned(), 3)])
+    );
+    assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
+    follower.aclose().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_own_start_that_fails_while_an_event_of_its_log_is_being_taken_is_started_again() {
+    let (record, projector) = (Kept::new(&[("res-1", 2)]), Arc::new(Projector::default()));
+    let path = directory().join("cursors.json");
+    let started = Started::new();
+    let follower = following(&record, &projector, path.clone(), started.own());
+    follower.start();
+    turns().await;
+    let let_go = projector.hold_the_next_taking();
+    record.add("res-1");
+    follower.delivered(marked("res-1", 3));
+    turns().await;
+
+    started.end(Err("the index did not answer".into()));
+    turns().await;
+    assert_eq!(follower.said().sweep, FollowerFollowingSweep::Due);
+    let_go.notify_one();
+    turns().await;
+    assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
+
+    pass_time(Duration::from_secs(2), Duration::from_millis(500)).await;
+    let res_1 = BTreeSet::from(["res-1".to_owned()]);
+    assert_eq!(started.begun(), [res_1.clone(), res_1]);
+    started.end(Ok(()));
+    follower.settled().await;
+    assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
+    follower.aclose().await;
+    assert_eq!(
+        Cursors::new(path).held(),
+        BTreeMap::from([("res-1".to_owned(), 3)])
     );
 }
 

@@ -357,6 +357,36 @@ async fn told_to_stop_while_it_asks_it_exits_0_having_reached_no_index() {
     );
 }
 
+/// A vector index that is there and states no stamp, said in one answer to
+/// whatever it is asked.
+const UNSTAMPED: Store = Store {
+    named: "vector index",
+    status: 200,
+    media: "application/json",
+    body: r#"{"result": {"status": "completed", "config": {"metadata": null}, "count": 0}}"#,
+};
+
+#[tokio::test]
+async fn told_to_stop_while_it_makes_its_index_anew_it_exits_0_having_forgotten_its_cursors() {
+    let stood_in = StoodIn::new("smelter", KnowledgeBase::as_domain(NAMED), UNSTAMPED).await;
+    let (provider, port) = listening().await;
+    let cursors = written("makes-anew-cursors", &json!({"res-1": 2}));
+    let mut document = at(&stood_in);
+    document["embedding"]["baseUrl"] = json!(format!("http://127.0.0.1:{port}"));
+    document["cursorsPath"] = json!(cursors);
+    let running = stood_in.start(started_on("makes-anew", &document));
+
+    // Where every collection is there, how wide a vector is is asked only to make the index anew.
+    let _unanswered = dialled(&provider).await;
+    tell_to_stop(running.id().expect("it is running")).await;
+    let ended = exited(running.wait_with_output()).await;
+
+    assert_eq!(ended.status.code(), Some(0));
+    assert_eq!(String::from_utf8(ended.stderr).expect("UTF-8"), "");
+    let kept = std::fs::read_to_string(cursors).expect("the cursors' file");
+    assert_eq!(kept, "{}");
+}
+
 #[tokio::test]
 async fn told_to_stop_while_its_index_connects_it_exits_0() {
     let stood_in = stood_in(KnowledgeBase::as_domain(NAMED)).await;
