@@ -10,7 +10,7 @@ description = "The implementations of xynolog-inference's client: a mock, the re
 # feature is off is refused, by the provider's name.
 [features]
 default = ["ollama", "anthropic"]
-ollama = ["dep:jiff", "dep:reqwest", "dep:xynolog-logging", "tokio/time"]
+ollama = ["dep:jiff", "dep:reqwest", "tokio/time"]
 anthropic = ["dep:jiff", "dep:percent-encoding", "dep:reqwest", "dep:xynolog-logging", "tokio/time"]
 
 [dependencies]
@@ -31,8 +31,6 @@ xynolog-logging = { workspace = true, optional = true }
 axum = { workspace = true, features = ["http1", "tokio"] }
 # An answer that comes in pieces.
 futures.workspace = true
-# A `retry-after` stated as a date.
-jiff = { workspace = true, features = ["std"] }
 # The counts read back, from a reader in memory, and the trace no request carries.
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }

@@ -57,6 +57,7 @@ async fn the_last_count_of_a_stream_is_its_count() {
     let counted = |usage: Value| json!({"type": "message_delta", "delta": {}, "usage": usage});
     events.extend([
         counted(json!({"input_tokens": 11, "output_tokens": 40})),
+        counted(json!({"input_tokens": null, "output_tokens": null})),
         json!({"type": "message_delta", "delta": {}}),
         counted(json!({"output_tokens": 41})),
         stop,
@@ -312,15 +313,20 @@ async fn a_stream_is_read_the_same_wherever_its_bytes_are_parted() {
             "delta": {"type": "a_later_delta", "text": "not the text"},
         }),
     );
-    let whole: Vec<u8> = events.iter().flat_map(event).collect();
-    for size in [1, 2, 3, 7, 64, whole.len()] {
-        let played = Anthropic::stood_in().await;
-        played.script([Answer::Streamed {
-            pieces: whole.chunks(size).map(Bytes::copy_from_slice).collect(),
-            ended: Ended::Whole,
-        }]);
-        let answer = text(&driver(&played), STREAMED).await.expect("text");
-        assert_eq!(answer.text, said, "in pieces of {size}");
-        assert_eq!(answer.stop_reason, "end_turn");
+    let whole = String::from_utf8(events.iter().flat_map(event).collect()).expect("text");
+    // A line of a stream may end either way.
+    for whole in [whole.clone(), whole.replace('\n', "\r\n")] {
+        let whole = whole.as_bytes();
+        for size in [1, 2, 3, 7, 64, whole.len()] {
+            let played = Anthropic::stood_in().await;
+            played.script([Answer::Streamed {
+                status: 200,
+                pieces: whole.chunks(size).map(Bytes::copy_from_slice).collect(),
+                ended: Ended::Whole,
+            }]);
+            let answer = text(&driver(&played), STREAMED).await.expect("text");
+            assert_eq!(answer.text, said, "in pieces of {size}");
+            assert_eq!(answer.stop_reason, "end_turn");
+        }
     }
 }

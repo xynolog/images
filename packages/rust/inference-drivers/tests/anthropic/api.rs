@@ -56,8 +56,13 @@ pub enum Answer {
         headers: Vec<(&'static str, String)>,
         body: Bytes,
     },
-    /// Answers it with a stream of events, in these pieces.
-    Streamed { pieces: Vec<Bytes>, ended: Ended },
+    /// Answers it with a body in these pieces: a stream of events, or a body
+    /// that does not all come.
+    Streamed {
+        status: u16,
+        pieces: Vec<Bytes>,
+        ended: Ended,
+    },
     /// Says nothing until `release`, or until the client leaves.
     Held,
     /// Ends the connection without a word.
@@ -232,6 +237,7 @@ pub fn event(data: &Value) -> Bytes {
 /// ends.
 pub fn streaming(events: &[Value]) -> Answer {
     Answer::Streamed {
+        status: 200,
         pieces: events.iter().map(event).collect(),
         ended: Ended::Whole,
     }
@@ -497,7 +503,11 @@ fn sent(answer: Answer) -> Response {
             }
             response
         }
-        Answer::Streamed { pieces, ended } => {
+        Answer::Streamed {
+            status,
+            pieces,
+            ended,
+        } => {
             let dropped = stream::iter((ended == Ended::Dropped).then_some(())).then(|()| async {
                 // What came before is sent first: a server that is never kept waiting sends nothing of it.
                 tokio::task::yield_now().await;
@@ -505,6 +515,7 @@ fn sent(answer: Answer) -> Response {
             });
             let pieces = stream::iter(pieces.into_iter().map(Ok)).chain(dropped);
             let mut response = Response::new(Body::from_stream(pieces));
+            *response.status_mut() = StatusCode::from_u16(status).expect("a status");
             response.headers_mut().insert(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("text/event-stream"),

@@ -21,3 +21,5 @@ pub mod factory;
 pub mod mock;
 #[cfg(any(feature = "ollama", feature = "anthropic"))]
 pub mod requests;
+#[cfg(feature = "anthropic")]
+mod said;

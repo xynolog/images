@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 use axum::body::Bytes;
 use jiff::Timestamp;
 use serde_json::{Value, json};
+use xynolog_inference::client::InferenceClient;
+use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use crate::api::{Answer, Anthropic, Ended, event, refused, reply, saying, streaming, told};
 use crate::{
@@ -103,6 +105,22 @@ async fn a_refusal_that_states_no_message_says_its_body_as_it_was_sent() {
         assert_eq!(failed.status, 400);
         assert_eq!(failed.to_string(), refusal(400, &body));
     }
+}
+
+#[tokio::test]
+async fn a_refusal_whose_body_does_not_all_come_is_a_refusal_by_its_status() {
+    let played = Anthropic::stood_in().await;
+    let begun = r#"{"type":"error","error":{"type":"authentication_error","mess"#;
+    played.script([Answer::Streamed {
+        status: 401,
+        pieces: vec![Bytes::from(begun)],
+        ended: Ended::Dropped,
+    }]);
+    let failure = text(&driver(&played), WHOLE).await.expect_err("no text");
+    let failed = refused_with(failure);
+    assert_eq!(failed.status, 401);
+    assert_eq!(failed.to_string(), refusal(401, begun));
+    assert_eq!(played.generations().len(), 1);
 }
 
 #[tokio::test]
@@ -260,6 +278,7 @@ async fn a_generation_left_unanswered_and_then_answered_is_an_answer() {
 async fn a_whole_answer_whose_connection_ends_partway_is_asked_for_again() {
     let played = Anthropic::stood_in().await;
     played.script([Answer::Streamed {
+        status: 200,
         pieces: vec![Bytes::from(r#"{"type":"message","content":[{"type":"te"#)],
         ended: Ended::Dropped,
     }]);
@@ -294,6 +313,47 @@ async fn an_error_inside_a_stream_is_no_refusal_by_a_status_and_is_not_asked_aga
 }
 
 #[tokio::test]
+async fn a_stream_that_holds_an_event_that_is_not_json_is_a_failure_and_is_not_asked_again() {
+    let mut pieces: Vec<Bytes> = reply("[]")
+        .events(&json!(MODEL))
+        .iter()
+        .map(event)
+        .collect();
+    pieces.insert(
+        3,
+        Bytes::from("event: content_block_delta\ndata: {\"type\"\n\n"),
+    );
+    let played = Anthropic::stood_in().await;
+    played.script([Answer::Streamed {
+        status: 200,
+        pieces,
+        ended: Ended::Whole,
+    }]);
+    let failure = text(&driver(&played), STREAMED).await;
+    unanswered(failure.expect_err("no text"));
+    assert_eq!(played.generations().len(), 1);
+}
+
+#[tokio::test]
+async fn a_key_no_request_can_carry_fails_each_request_at_once_and_is_said_by_neither() {
+    let played = Anthropic::stood_in().await;
+    let unsendable = "played\nkey";
+    let client = AnthropicInferenceClient::new(MODEL, &played.origin, unsendable);
+    let asked = std::time::Instant::now();
+    let failures = [
+        client.limits().await.expect_err("no limits"),
+        text(&client, WHOLE).await.expect_err("no text"),
+    ];
+    // Neither waited to be asked again.
+    assert!(asked.elapsed() < Duration::from_millis(375));
+    for failure in failures {
+        let said = xynolog_logging::chain(&unanswered(failure));
+        assert!(!said.contains("played\n") && !said.contains("key"));
+    }
+    assert!(played.asked().is_empty());
+}
+
+#[tokio::test]
 async fn a_stream_that_ends_before_its_message_does_is_a_failure_and_is_not_asked_again() {
     let events = reply("[]").events(&json!(MODEL));
     let all_but_the_last = events.len() - 1;
@@ -302,6 +362,7 @@ async fn a_stream_that_ends_before_its_message_does_is_a_failure_and_is_not_aske
         for ended in [Ended::Whole, Ended::Dropped] {
             let played = Anthropic::stood_in().await;
             let partway = Answer::Streamed {
+                status: 200,
                 pieces: events[..sent].iter().map(event).collect(),
                 ended,
             };

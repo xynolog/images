@@ -143,6 +143,7 @@ async fn limits_whose_answer_ends_partway_are_asked_for_again() {
     let played = Anthropic::stood_in().await;
     let whole = model_info(200_000, 64_000).to_string();
     played.set_model(Answer::Streamed {
+        status: 200,
         pieces: vec![whole[..whole.len() / 2].to_owned().into()],
         ended: Ended::Dropped,
     });

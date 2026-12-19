@@ -94,8 +94,7 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: Option<&Path>,
 ) -> Result<InferenceDriver, FactoryError> {
-    // The address is read where a provider's client is made, which a build with no feature on makes none of.
-    // No provider that reads the catalogue is made yet.
+    // A build with no feature on makes no client, and reads no address. No provider that reads the catalogue is made yet.
     let _ = (base_url, catalogue);
     let api_key = api_key.filter(|key| !key.trim().is_empty());
     if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always
