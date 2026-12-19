@@ -13,7 +13,7 @@ use xynolog_librarian_answers::score::{Score, Sought, rounded};
 use crate::doubles::{
     ById, Embedding, Graph, HeldRecord, Index, IndexFailure, Model, described, hit, id,
 };
-use crate::table::read;
+use crate::table::{read, wire};
 
 const ROCK: &str = "res-rock";
 const FORT: &str = "res-fort";
@@ -162,6 +162,54 @@ fn recency_is_counted_from_a_date_with_an_offset_or_none_and_is_nothing_for_what
     assert_eq!(points("2026-03-16T00:00:00"), 2.5);
     assert_eq!(points("2026-03-16"), 2.5);
     assert_eq!(points("last spring"), 0.0);
+}
+
+#[test]
+fn an_entity_type_whose_stated_frequency_is_nothing_counts_as_seen_once() {
+    let person = ["Person".to_owned()];
+    let sought = Sought {
+        term: "Black Hawk",
+        entity_types: &person,
+        entity_type_frequencies: &BTreeMap::from([("Person".to_owned(), 0)]),
+        connections: &[],
+        now: now(),
+    };
+    let candidate = described(ROCK, json!({ "entityTypes": person }));
+    assert_eq!(Score::of(&candidate, &sought, 1, None).points, 35.0);
+}
+
+#[tokio::test]
+async fn a_candidate_carries_every_member_of_its_description_and_says_nothing_its_description_did_not()
+ {
+    // A description may have members the protocol does not name. Each is answered as it was read.
+    let rock = described(ROCK, json!({"ex:surveyed": {"by": "Lee", "year": 1837}}));
+    let mut world = world();
+    world.graph.by_name = Some(Ok(ResourceListing {
+        resources: vec![rock.clone()],
+        total: 1,
+    }));
+    let mut asked = request(json!({}), json!({}));
+    asked.context.graph.edges.clear();
+
+    let reply = search(
+        &asked,
+        &world.graph,
+        &world.record,
+        &world.index,
+        &world.embedding,
+        &world.model,
+        now(),
+    )
+    .await
+    .expect("the search answers");
+
+    let mut stated = wire(&rock);
+    stated["score"] = json!(0);
+    stated["matchReason"] = json!("candidate");
+    assert_eq!(
+        wire(&reply),
+        json!({"referenceId": "ann-ref", "response": [stated]})
+    );
 }
 
 #[tokio::test]

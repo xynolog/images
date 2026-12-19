@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use xynolog::types::MatchResourcesRequest;
-use xynolog_graph::store::GraphDatabase;
+use xynolog_graph::store::{GraphDatabase, ResourceListing};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_librarian_answers::text_search::{Unsearched, search_resources, with_previews};
 use xynolog_service::content::Content;
@@ -93,6 +93,70 @@ async fn a_limit_below_1_is_refused_and_no_store_is_asked() {
 
     assert_eq!(refused.to_string(), "limit must be at least 1");
     assert_eq!(graph.listed.all(), []);
+}
+
+#[tokio::test]
+async fn a_text_of_unicode_s_white_space_alone_finds_nothing_and_no_store_is_asked() {
+    for blank in ["\u{85}", "\u{3000}\u{85}", "\t\n \u{a0}"] {
+        let graph = Graph::default();
+        let embedding = Embedding::of(None);
+
+        let page = search_resources(
+            &request(blank, None),
+            &graph,
+            &HeldRecord::default(),
+            &Index::default(),
+            &embedding,
+            0.5,
+        )
+        .await
+        .expect("a blank text finds nothing");
+
+        assert_eq!((page.resources.len(), page.total), (0, 0));
+        assert_eq!(wire(&page.match_kind), "lexical");
+        assert_eq!(graph.listed.all(), []);
+        assert_eq!(embedding.asked.all(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn a_character_that_is_not_unicode_s_white_space_is_searched_for() {
+    for mark in ["\u{feff}", "\u{1f}"] {
+        for (text, sought) in [
+            (
+                format!(" {mark}hawk{mark}\u{85}"),
+                format!("{mark}hawk{mark}"),
+            ),
+            (mark.to_owned(), mark.to_owned()),
+        ] {
+            let graph = Graph {
+                by_name: Some(Ok(ResourceListing {
+                    resources: Vec::new(),
+                    total: 2,
+                })),
+                ..Graph::default()
+            };
+
+            search_resources(
+                &request(&text, None),
+                &graph,
+                &HeldRecord::default(),
+                &Index::default(),
+                &Embedding::of(None),
+                0.5,
+            )
+            .await
+            .expect("the graph answers");
+
+            let asked: Vec<Option<String>> = graph
+                .listed
+                .all()
+                .into_iter()
+                .map(|query| query.search)
+                .collect();
+            assert_eq!(asked, [Some(sought)]);
+        }
+    }
 }
 
 #[tokio::test]

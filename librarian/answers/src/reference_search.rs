@@ -18,6 +18,7 @@ use futures::try_join;
 use jiff::Timestamp;
 use serde_json::json;
 use xynolog::knowledge_graph_views::derive_views;
+use xynolog::resources::resource_entity_types;
 use xynolog::types::{
     Annotation, AnnotationBodies, AnnotationBody, BodyPurpose, GatheredContext,
     GatheredContextFocus, GatheredContextFocusAnnotation, GatheredContextFocusResourceKind,
@@ -279,7 +280,7 @@ async fn model_scores(
         .map(|(resource, _)| prompts::Candidate {
             id: resource.id.as_str(),
             name: &resource.name,
-            entity_types: resource.entity_types.as_deref().unwrap_or_default(),
+            entity_types: resource_entity_types(resource),
         })
         .collect();
     let prompt = prompts::Score {
