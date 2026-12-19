@@ -224,7 +224,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/crates"
           cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/crates/metadata.json"
-          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-supervisor; do
+          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-weaver xynolog-supervisor; do
             for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
               cargo tree --locked -p "$binary" -e normal,no-proc-macro --target "$target" --prefix none --format '{p}' \
                 > "$RUNNER_TEMP/crates/linked-$binary-$target.txt"

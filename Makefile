@@ -4,9 +4,9 @@
 # groups are written (scripts/image-groups.sh reads them). The Rust images share
 # the Rust workspace's toolchain and recipe; the Python images, the shared Python
 # packages.
-RUST_IMAGES := gateway archivist dispatcher smelter
+RUST_IMAGES := gateway archivist dispatcher smelter weaver
 TYPESCRIPT_IMAGES := browser
-PYTHON_IMAGES := librarian weaver worker
+PYTHON_IMAGES := librarian worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
 .PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live stack-up e2e stack-down smoke
