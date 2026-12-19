@@ -57,7 +57,7 @@ EVENTS="$EVDIR/events.log"
 # The child reads the count back out of this file to report
 # `xynolog.process.restarts`. Export the RESOLVED path rather than letting the
 # reader rebuild it: the mkdir above can fall back to /tmp/<name>-supervisor (a service with no
-# writable /xynolog-state — worker, smelter, weaver, browser), so the path is
+# writable /xynolog-state — worker, browser), so the path is
 # not derivable from the name alone. Two places computing it is one place
 # computing it wrong the day a mount changes.
 export SUPERVISE_EVENTS="$EVENTS"

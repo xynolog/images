@@ -1,0 +1,33 @@
+[package]
+name = "xynolog-weaver"
+workspace = "../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The Xynolog Weaver: it keeps a graph database in step with the knowledge base's record, as protocol/contract/WEAVER.md states it. The binary: it reads its configuration, makes its store and serves its health."
+
+[[bin]]
+name = "xynolog-weaver"
+path = "src/main.rs"
+
+[dependencies]
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rustls = { workspace = true, features = ["ring", "std"] }
+serde_json.workspace = true
+tikv-jemallocator.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-util.workspace = true
+xynolog.workspace = true
+xynolog-core.workspace = true
+xynolog-graph.workspace = true
+# Every database's store: an image serves whichever its configuration names.
+xynolog-graph-drivers = { workspace = true, features = ["janusgraph", "neo4j"] }
+xynolog-http-transport.workspace = true
+xynolog-logging.workspace = true
+xynolog-observability.workspace = true
+xynolog-service.workspace = true
+xynolog-weaver-follow.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "process", "rt", "time"] }
+xynolog-service = { workspace = true, features = ["testing"] }

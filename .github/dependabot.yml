@@ -108,7 +108,6 @@ updates:
       - /shared/python/service
       - /shared/python/vectors
       - /worker
-      - /weaver
       - /librarian
     schedule:
       interval: cron
