@@ -70,7 +70,7 @@ check-e2e:
 test-service-suites:
 	@./scripts/test-service-suites.sh
 
-## test-qdrant-live: The Rust Qdrant store's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
+## test-qdrant-live: The Rust Qdrant store's and reader's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
 test-qdrant-live:
 	@./scripts/test-qdrant-live.sh
 

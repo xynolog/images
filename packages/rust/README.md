@@ -20,7 +20,7 @@ The first three are the Rust SDK's crates, which live in the [SDK repository](ht
 | [xynolog-supervisor](./supervisor/README.md) | Not published | A program, linked by no crate: the supervisor of a service in its container, which restarts it when it dies, kills it when it hangs, gives up on it when it refuses to boot, and passes a stop on to it |
 | [xynolog-text](./text/README.md) | Not published | Where a text is cut into chunks, and about how many tokens it is. It links no network crate |
 | [xynolog-vectors](./vectors/README.md) | Not published | What a service asks of a vector index and an embedding provider, with no vendor in it: the traits, what a point is, and how a provider is asked |
-| [xynolog-vectors-drivers](./vectors-drivers/README.md) | Not published | The index in memory and in a Qdrant, the providers Ollama and Voyage and a mock, each vendor behind a feature of its name, and the factory that makes the one a configuration names |
+| [xynolog-vectors-drivers](./vectors-drivers/README.md) | Not published | The index in memory and in a Qdrant, the providers Ollama and Voyage and a mock, each vendor behind a feature of its name, and the factory that makes the store, the reader or the provider a configuration names, a reader having no write |
 
 ## Where things are
 

@@ -1,5 +1,6 @@
-//! The Qdrant store, held against a real Qdrant: to the contract every
-//! store is, and to what only a Qdrant shows.
+//! The Qdrant store and the Qdrant reader, held against a real Qdrant: the
+//! store to the contract every store is, and both to what only a Qdrant
+//! shows.
 //!
 //! `make test-qdrant-live` (scripts/test-qdrant-live.sh) runs it against a
 //! Qdrant of the run's own, and CI's `qdrant-live` job runs that target. The
@@ -25,7 +26,10 @@
 //! that an index made anew is as wide as the provider's vectors are then
 //! and states its stamp where another store reads it, that two knowledge
 //! bases on one Qdrant each keep to their own collections, that a listing
-//! reads every page of a scroll, and that the tokens
+//! reads every page of a scroll, that a reader holding the Librarian's own
+//! token answers what the store that wrote the index answers, makes nothing
+//! in a Qdrant that holds nothing, and is refused another knowledge base's
+//! index, and that the tokens
 //! `vectors/token-cases.json` states are what the Qdrant allows: the
 //! Smelter's makes and writes, the Librarian's reads its own collections and
 //! nothing more, and one another key signed is refused.
@@ -50,9 +54,12 @@ mod live {
     };
     use xynolog::types::{AnnotationId, KbDid, Motivation, ResourceId};
     use xynolog_vectors::store::{
-        AnnotationPayload, Declined, Dimensions, EmbeddingChunk, StoreError, VectorStore,
+        AnnotationPayload, Declined, Dimensions, EmbeddingChunk, SearchOptions, StoreError,
+        VectorReader, VectorStore,
     };
-    use xynolog_vectors_drivers::qdrant::{CollectionNames, QdrantVectorStore, collection_names};
+    use xynolog_vectors_drivers::qdrant::{
+        CollectionNames, QdrantVectorReader, QdrantVectorStore, collection_names,
+    };
 
     use super::store_contract;
 
@@ -139,6 +146,27 @@ mod live {
                 vectors_token_cases(&protocol()).expect("the token table reads as its type");
             let claims = serde_json::to_value(&table.cases[0].claims.smelter).expect("claims");
             self.mint(&claims, &self.key)
+        }
+
+        /// The token table's first two knowledge bases: the one `smelter`'s
+        /// and `librarian`'s tokens are of, and another.
+        fn stated(&self) -> (KbDid, KbDid) {
+            let table =
+                vectors_token_cases(&protocol()).expect("the token table reads as its type");
+            let kb = |at: usize| KbDid::new(&table.cases[at].kb).expect("a DID");
+            (kb(0), kb(1))
+        }
+
+        /// The Librarian's token, of the claims the token table states for it.
+        fn librarian(&self) -> String {
+            let table =
+                vectors_token_cases(&protocol()).expect("the token table reads as its type");
+            let claims = serde_json::to_value(&table.cases[0].claims.librarian).expect("claims");
+            self.mint(&claims, &self.key)
+        }
+
+        async fn reader(&self, kb: &KbDid) -> Result<QdrantVectorReader, StoreError> {
+            QdrantVectorReader::connect(&self.host, self.port, kb, &self.librarian()).await
         }
 
         /// A knowledge base no other store of this run is of.
@@ -436,17 +464,161 @@ mod live {
         );
     }
 
+    fn nearest(limit: usize) -> SearchOptions {
+        SearchOptions {
+            limit,
+            score_threshold: None,
+            filter: None,
+        }
+    }
+
+    async fn a_reader_holding_the_librarians_token_answers_what_the_store_that_wrote_the_index_does(
+        live: Arc<Live>,
+    ) {
+        let (own, _) = live.stated();
+        let store = live.store(&own, fixed(2)).await;
+        let resource = |id: &str| ResourceId::new(id).expect("an id");
+        // Two chunks of the resource most like the first: a search by resource answers it once.
+        for (id, embeddings) in [
+            ("res-1", vec![[1.0, 0.0]]),
+            ("res-2", vec![[0.9, 0.1], [0.8, 0.2]]),
+            ("res-3", vec![[0.0, 1.0]]),
+        ] {
+            let chunks: Vec<EmbeddingChunk> = embeddings
+                .iter()
+                .zip(0..)
+                .map(|(embedding, chunk_index)| EmbeddingChunk {
+                    chunk_index,
+                    text: format!("passage {chunk_index} of {id}"),
+                    embedding: embedding.to_vec(),
+                })
+                .collect();
+            store
+                .upsert_resource_vectors(
+                    &resource(id),
+                    &chunks,
+                    "checksum",
+                    "text/plain",
+                    &["Person".to_owned()],
+                    false,
+                )
+                .await
+                .expect("written");
+        }
+        let annotated = AnnotationPayload {
+            annotation_id: AnnotationId::new("ann-1").expect("an id"),
+            resource_id: resource("res-1"),
+            motivation: Motivation::Highlighting,
+            entity_types: Vec::new(),
+            exact_text: "some words".into(),
+            machine_read: false,
+        };
+        store
+            .upsert_annotation_vector(&[1.0, 0.0], &annotated)
+            .await
+            .expect("written");
+
+        let reader = live
+            .reader(&own)
+            .await
+            .expect("the Qdrant takes the Librarian's token");
+        let (at, ten) = ([1.0, 0.0], nearest(10));
+        let found = reader.search_resources(&at, &ten).await.expect("searched");
+        assert_eq!(found.len(), 4);
+        assert_eq!(
+            found,
+            store.search_resources(&at, &ten).await.expect("searched")
+        );
+        let found = reader
+            .search_annotations(&at, &ten)
+            .await
+            .expect("searched");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found,
+            store.search_annotations(&at, &ten).await.expect("searched")
+        );
+        let first = resource("res-1");
+        let alike = reader
+            .search_by_resource(&first, &ten)
+            .await
+            .expect("searched");
+        let ids: Vec<&str> = alike
+            .iter()
+            .map(|result| result.resource_id.as_str())
+            .collect();
+        assert_eq!(ids, ["res-2", "res-3"]);
+        assert_eq!(
+            alike,
+            store
+                .search_by_resource(&first, &ten)
+                .await
+                .expect("searched")
+        );
+        let stamp = reader.get_resource_stamp(&first).await.expect("read");
+        assert!(stamp.is_some());
+        assert_eq!(stamp, store.get_resource_stamp(&first).await.expect("read"));
+    }
+
+    async fn a_reader_makes_nothing_in_a_qdrant_that_holds_nothing(live: Arc<Live>) {
+        let (own, _) = live.stated();
+        let reader = live
+            .reader(&own)
+            .await
+            .expect("the Qdrant takes the Librarian's token");
+        let searched = reader.search_resources(&[1.0, 0.0], &nearest(1)).await;
+        assert!(
+            matches!(searched, Err(StoreError::CollectionAbsent(_))),
+            "{searched:?}"
+        );
+        let listed = live.result(Method::GET, "/collections", None).await;
+        assert_eq!(listed["collections"], json!([]));
+    }
+
+    async fn a_reader_holding_the_librarians_token_is_refused_another_knowledge_bases_index(
+        live: Arc<Live>,
+    ) {
+        let (_, another) = live.stated();
+        live.store(&another, fixed(2)).await;
+        // Connecting asks only which collections the token may read. Every read is refused.
+        let reader = live
+            .reader(&another)
+            .await
+            .expect("the Qdrant takes the Librarian's token");
+        let one = nearest(1);
+        let resource = ResourceId::new("res-1").expect("an id");
+        for (read, refused) in [
+            (
+                "search_resources",
+                reader.search_resources(&[1.0, 0.0], &one).await.err(),
+            ),
+            (
+                "search_annotations",
+                reader.search_annotations(&[1.0, 0.0], &one).await.err(),
+            ),
+            (
+                "search_by_resource",
+                reader.search_by_resource(&resource, &one).await.err(),
+            ),
+            (
+                "get_resource_stamp",
+                reader.get_resource_stamp(&resource).await.err(),
+            ),
+        ] {
+            let Some(StoreError::Answered(said)) = refused else {
+                panic!("{read} of another knowledge base's index: {refused:?}");
+            };
+            assert!(said.starts_with("Qdrant answered 403 "), "{read}: {said}");
+        }
+    }
+
     async fn the_tokens_the_table_states_are_what_the_qdrant_allows(live: Arc<Live>) {
         let table = vectors_token_cases(&protocol()).expect("the token table reads as its type");
-        let (own, another) = (&table.cases[0], &table.cases[1]);
-        let (own_kb, another_kb) = (
-            KbDid::new(&own.kb).expect("a DID"),
-            KbDid::new(&another.kb).expect("a DID"),
-        );
+        let own = &table.cases[0];
+        let (own_kb, another_kb) = live.stated();
         live.store(&own_kb, fixed(2)).await;
         live.store(&another_kb, fixed(2)).await;
-        let claims = serde_json::to_value(&own.claims.librarian).expect("claims");
-        let librarian = live.mint(&claims, &live.key);
+        let librarian = live.librarian();
         // The Librarian's reads its own collections, and nobody else's.
         for (word, name) in in_order(&collection_names(&own_kb)) {
             let path = format!("/collections/{name}/points/count");
@@ -499,6 +671,14 @@ mod live {
             "{:?}",
             refused.err()
         );
+        let claims = serde_json::to_value(&own.claims.librarian).expect("claims");
+        let forged = live.mint(&claims, "another-key");
+        let refused = QdrantVectorReader::connect(&live.host, live.port, &own_kb, &forged).await;
+        assert!(
+            matches!(refused, Err(StoreError::Answered(_))),
+            "{:?}",
+            refused.err()
+        );
         // Whether it is ready is answered with no token.
         let (status, _) = live.ask(Method::GET, "/readyz", None, None).await;
         assert_eq!(status, 200);
@@ -530,7 +710,7 @@ mod live {
                 .expect("a client"),
             made: AtomicUsize::new(0),
         });
-        let checks: [(&str, Check); 8] = [
+        let checks: [(&str, Check); 11] = [
             ("every history of both tables", |live| {
                 Box::pin(every_history_of_both_tables(live))
             }),
@@ -577,6 +757,22 @@ mod live {
             ("a listing reads every page of a scroll", |live| {
                 Box::pin(a_listing_reads_every_page_of_a_scroll(live))
             }),
+            (
+                "a reader holding the Librarian's token answers what the store that wrote the index does",
+                |live| {
+                    Box::pin(a_reader_holding_the_librarians_token_answers_what_the_store_that_wrote_the_index_does(live))
+                },
+            ),
+            (
+                "a reader makes nothing in a Qdrant that holds nothing",
+                |live| Box::pin(a_reader_makes_nothing_in_a_qdrant_that_holds_nothing(live)),
+            ),
+            (
+                "a reader holding the Librarian's token is refused another knowledge base's index",
+                |live| {
+                    Box::pin(a_reader_holding_the_librarians_token_is_refused_another_knowledge_bases_index(live))
+                },
+            ),
             (
                 "the tokens the table states are what the Qdrant allows",
                 |live| Box::pin(the_tokens_the_table_states_are_what_the_qdrant_allows(live)),
