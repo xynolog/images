@@ -5,7 +5,7 @@
 # neo4j-image.sh and qdrant-image.sh read its image from.
 #
 # What runs a store as the launcher does asks here, so the row is read in one
-# place and one way: scripts/test-service-suites.sh, test-bolt-live.sh and
+# place and one way: scripts/run-service-suites.sh, test-bolt-live.sh and
 # test-neo4j-live.sh.
 #
 # A descriptors file that is not checked out, or that has no row of that

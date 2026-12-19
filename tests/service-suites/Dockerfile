@@ -1,7 +1,7 @@
 # The image one of Protocol's service conformance suites runs in: the image
 # of the service the suite holds, so the service runs in exactly what ships,
 # with the suite's harness, the Rust services the suites start beside it and
-# the broker's nats-server. scripts/test-service-suites.sh builds one for each
+# the broker's nats-server. scripts/run-service-suites.sh builds one for each
 # suite it runs, from the repository root, once the images are built, and
 # once the harness for the service image's Alpine release (harness.Dockerfile,
 # beside this one) is exported to .local/service-suites/harness-<release>.

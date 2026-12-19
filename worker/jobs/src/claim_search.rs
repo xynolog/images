@@ -13,13 +13,28 @@
 //! allowed between any two of them, which bridges a word broken at a line's
 //! end. Every place either finds is a place of the claim.
 //!
+//! A claim the text has more than once is cited at one place: the one where
+//! the compiler says the cited span ended, which the worker asked it when it
+//! made the PDF. No place is taken where none is there, so a citation is never
+//! anchored in the wrong place.
+//!
 //! Protocol's `specs/src/annotations/pdf-locate-cases.json` holds the rule,
-//! under `claims`.
+//! under `claims` and `landing`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use xynolog::text_offsets::Offsets;
+use xynolog::types::{AnchoredText, PdfTextItem};
+use xynolog_worker_typst::Landed;
+
+/// How far, in points, a landing may be before the start of the word a place
+/// ends in, or after its end, and still be at it.
+///
+/// The compiler's point and the word's box are measured by two readings of one
+/// layout, which agree to within a hundredth of a point. Half a point is no
+/// letter's width.
+const LANDING_SLACK: f64 = 0.5;
 
 /// Every place `text` has `claim`: the offsets of each place's first
 /// character and of the one after its last, in the text's order.
@@ -41,6 +56,44 @@ pub fn find_claim_spans(text: &str, claim: &str) -> Vec<Range<u64>> {
         .into_iter()
         .map(|(start, end)| start as u64..end as u64)
         .collect()
+}
+
+/// The place of `claim` in `anchored`'s text where the compiler says it ended,
+/// or `None` where it is at no place.
+///
+/// A place is at the landing when the item that holds its last character is on
+/// the landed page, that item's baseline is within half its height of the
+/// landed `y`, and the landed `x` is within [`LANDING_SLACK`] of the item's
+/// stretch along its line. Of the places at it, the one whose end is nearest
+/// the landed `x`, an end being placed along its item by the share of the
+/// item's characters before it.
+pub fn find_landed_claim(
+    anchored: &AnchoredText,
+    claim: &str,
+    landed: &Landed,
+) -> Option<Range<u64>> {
+    find_claim_spans(&anchored.text, claim)
+        .into_iter()
+        .filter_map(|place| {
+            let item = holding(&anchored.items, place.end - 1)?;
+            let at = item.page == landed.page
+                && (item.y - landed.y).abs() <= item.height / 2.0
+                && item.x - LANDING_SLACK <= landed.x
+                && landed.x <= item.x + item.width + LANDING_SLACK;
+            let before = (place.end - item.start) as f64 / (item.end - item.start) as f64;
+            let off = (item.x + item.width * before - landed.x).abs();
+            at.then_some((off, place))
+        })
+        .min_by(|(off, _), (other, _)| off.total_cmp(other))
+        .map(|(_, place)| place)
+}
+
+/// The item whose stretch of the text holds the character at `offset`, or
+/// `None` where none does.
+fn holding(items: &[PdfTextItem], offset: u64) -> Option<&PdfTextItem> {
+    items
+        .iter()
+        .find(|item| (item.start..item.end).contains(&offset))
 }
 
 /// The strict search: `sought` in `text` with each run of its white space made

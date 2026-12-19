@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Print the image build groups a change between two commits affects.
+"""Print the image build groups CI runs for a change between two commits.
 
 Usage: changed-images.py <base commit> <head commit>
 
-An image is affected when a changed path is one of its inputs:
+An image the service suites run on (scripts/run-service-suites.sh --images) is
+always built: they run on every change. Any other is built when the change
+affects it, which is when a changed path is one of its inputs:
 - its Dockerfile, and every path the Dockerfile copies from the build context
   (the repository root);
 - its language's shared root, the Makefile group it belongs to naming the
@@ -20,9 +22,11 @@ staged fails the run, by its path: a new input must be added here, not missed.
 Whether a path exists is git's answer, so the check needs no submodule checked
 out.
 
-The output is the build matrix: a JSON list of {"name", "images"} groups, the
-Rust images together, since they share the workspace's toolchain and recipe,
-and the images whose builders build the same binaries share one compile.
+The output is the build matrix: a JSON list of {"name", "images", "suites"}
+groups, "suites" those of its images the service suites run on. The Rust images
+whose builders are the same text (scripts/rust-builder.sh) are a group, since
+they share one compile; every other image takes seconds, less than a job of its
+own costs, so those are one.
 """
 
 import json
@@ -52,8 +56,11 @@ STAGED = {
 
 
 def group(variable: str) -> list[str]:
-    output = subprocess.check_output([str(ROOT / "scripts/image-groups.sh"), variable], text=True)
-    return output.split()
+    return lines("scripts/image-groups.sh", variable)
+
+
+def lines(script: str, *arguments: str) -> list[str]:
+    return subprocess.check_output([str(ROOT / script), *arguments], text=True).split()
 
 
 def git(*arguments: str) -> str:
@@ -120,20 +127,27 @@ def main() -> None:
         print(f"No base commit to compare with ({base or 'none'}): every image is affected", file=sys.stderr)
         changed = []
 
-    affected: list[str] = []
+    suites = lines("scripts/run-service-suites.sh", "--images")
+    built: list[str] = []
     for image in every:
         inputs = copied_paths(image, tracked, submodules) + SHARED_ROOT[language_of[image]] + EVERY_BUILD
         hits = sorted({path for path in changed for each in inputs if touches(path, each)})
-        if not known_base or hits:
-            affected.append(image)
-            print(f"{image}: {', '.join(hits[:5]) if hits else 'every image'}", file=sys.stderr)
+        if not known_base or hits or image in suites:
+            built.append(image)
+            print(f"{image}: {', '.join(hits[:5]) or ('the service suites' if known_base else 'every image')}", file=sys.stderr)
 
-    rust = [image for image in affected if language_of[image] == "RUST_IMAGES"]
-    rest = [image for image in affected if language_of[image] != "RUST_IMAGES"]
-    groups = [
-        {"name": name, "images": " ".join(images)} for name, images in (("the Rust images", rust), ("the other images", rest)) if images
-    ]
-    print(json.dumps(groups))
+    groups: dict[str, list[str]] = {}
+    for image in built:
+        rust = language_of[image] == "RUST_IMAGES"
+        groups.setdefault(lines("scripts/rust-builder.sh", image)[0] if rust else "", []).append(image)
+    print(
+        json.dumps(
+            [
+                {"name": ", ".join(images), "images": " ".join(images), "suites": " ".join(image for image in images if image in suites)}
+                for images in groups.values()
+            ]
+        )
+    )
 
 
 if __name__ == "__main__":

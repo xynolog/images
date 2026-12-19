@@ -1,8 +1,9 @@
 //! What the Worker does of a job that Protocol's tables state: the element
 //! each detection asks a model for, the pieces a text is asked about in,
-//! what a reply is read as, the citations of a generated text, and where a
-//! claim is in a made PDF's text. A model is asked through
-//! `xynolog-inference`'s client, and what answers is not known here.
+//! what a reply is read as, the citations of a generated text, where a claim
+//! is in a made PDF's text, and the class a failure is reported in. A model is
+//! asked through `xynolog-inference`'s client, and what answers is not known
+//! here.
 //!
 //! Every position and every length here counts Unicode code points, as a
 //! text offset does. A string's own index is met only through the SDK's

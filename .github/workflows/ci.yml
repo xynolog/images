@@ -34,16 +34,18 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@812ee50594a2302c5883997f309ae309dc29ef30
+    uses: xynolog/sdk/.github/workflows/upstream.yml@bf6b9df793aab22765482c9153cb2848f9d985fe
     with:
       languages: typescript python rust
       release: false
 
   checks:
-    name: Make help and the images this change affects
+    name: Make help and what this run builds
     runs-on: ubuntu-latest
     outputs:
       groups: ${{ steps.groups.outputs.groups }}
+      suites: ${{ steps.lists.outputs.suites }}
+      rust: ${{ steps.lists.outputs.rust }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -59,18 +61,25 @@ jobs:
       - name: The Rust images share their build stages
         run: node scripts/check-rust-images.mjs
 
-      # An image builds when this change touches one of its inputs (its Dockerfile's
-      # copies, its language's shared code, what every build reads). The Rust images
-      # share the workspace's toolchain and recipe, and those whose builders build
-      # the same binaries share one compile, so the affected ones build together;
-      # every other image takes seconds, less than a job of its own costs.
-      - name: Group the images this change affects
+      # The images the service suites run on are built on every run. Any other
+      # is built when this change touches one of its inputs (its Dockerfile's
+      # copies, its language's shared code, what every build reads).
+      - name: Group the images this run builds
         id: groups
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           groups=$(python3 scripts/changed-images.py "$BASE" "$GITHUB_SHA")
           echo "groups=$groups" >> "$GITHUB_OUTPUT"
+
+      # Each script says what it can run, and the jobs' matrices are those
+      # lists, so a suite or a part added there runs here.
+      - name: List the service suites and the parts of the Rust checks
+        id: lists
+        run: |
+          suites="$(scripts/run-service-suites.sh --list | jq -Rnc '[inputs]')"
+          rust="$(scripts/test-rust.sh --list | jq -Rnc '[inputs]')"
+          printf '%s\n' "suites=$suites" "rust=$rust" | tee -a "$GITHUB_OUTPUT"
 
       - name: Only the broker's implementations name NATS
         run: node scripts/check-broker-boundary.mjs
@@ -115,10 +124,11 @@ jobs:
       - name: Regenerate and compare
         run: npm run generate:model-catalogue:check
 
+  # Each image is built once in a run. The service suites' are handed to their
+  # jobs as Docker saves them, an artifact for each group, kept a day.
   images:
     name: Build ${{ matrix.group.name }}
     needs: [checks, sdk]
-    if: needs.checks.outputs.groups != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -136,6 +146,8 @@ jobs:
           path: ${{ runner.temp }}/sdk-artifacts
 
       - uses: docker/setup-buildx-action@v4.4.1
+        with:
+          driver-opts: default-load=true
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for build-session.sh's buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
@@ -144,6 +156,26 @@ jobs:
           IMAGES: ${{ matrix.group.images }}
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make $IMAGES
+
+      - name: Save the images the service suites run on
+        if: matrix.group.suites != ''
+        env:
+          SUITES: ${{ matrix.group.suites }}
+          JOB: ${{ strategy.job-index }}
+        run: |
+          tags=()
+          for service in $SUITES; do tags+=("$(scripts/local-image.sh "$service")"); done
+          docker save "${tags[@]}" | zstd -T0 -o "$RUNNER_TEMP/images-$JOB.tar.zst"
+          ls -l "$RUNNER_TEMP/images-$JOB.tar.zst"
+      - name: Hand them to the service suites
+        if: matrix.group.suites != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: service-images-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/images-${{ strategy.job-index }}.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
 
   # No dependency in any lockfile has a published advisory that advisories.toml
   # does not ignore with a reason, and no ignore outlives its finding
@@ -234,11 +266,15 @@ jobs:
 
   # The Rust workspace's format, lints, tests and dependency boundaries
   # (`make test-rust`, scripts/test-rust.sh), against the SDK's crates from the
-  # bundle.
+  # bundle, each part of them in a job of its own.
   rust:
-    name: The Rust workspace is formatted, lint-free, tested and within its boundaries
-    needs: sdk
+    name: The Rust checks pass (${{ matrix.part }})
+    needs: [checks, sdk]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.checks.outputs.rust) }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -251,8 +287,8 @@ jobs:
           path: ${{ runner.temp }}/sdk-artifacts
 
       # The target keeps cargo's registry and target directory here
-      # (scripts/test-rust.sh). Every run reads main's, and only a run on main
-      # saves it, as only a run on main writes the image builds' cache
+      # (scripts/test-rust.sh), what its part uses of them. Every run reads
+      # main's, and only a run on main saves it, as only a run on main writes the image builds' cache
       # (scripts/gha-cache.sh says why). It is saved even when the checks
       # fail: what compiled is still good.
       - name: Restore cargo's registry and target directory
@@ -260,14 +296,15 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/xynolog-images/rust
-          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('packages/rust/rust-toolchain.toml', 'packages/rust/Cargo.lock', 'upstream.lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ matrix.part }}-${{ hashFiles('packages/rust/rust-toolchain.toml', 'packages/rust/Cargo.lock', 'upstream.lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-rust-
+            ${{ runner.os }}-${{ runner.arch }}-rust-${{ matrix.part }}-
 
-      - name: Run the workspace's checks
+      - name: Run the part's checks
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make test-rust
+          PART: ${{ matrix.part }}
+        run: scripts/test-rust.sh "$PART"
 
       - name: Save cargo's registry and target directory
         if: always() && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
@@ -498,24 +535,16 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make check-e2e
 
-  # Protocol's conformance suites for the Smelter, the gateway, the
-  # dispatcher, the Archivist and the Weaver, each against its service's
-  # image, in a test image built FROM it, beside the broker and the stores the
-  # suite needs (`make test-service-suites`, scripts/test-service-suites.sh).
-  # They run on every change, one after another in one job, so the images and
-  # the harness are built once: a skipped job passes the gate, and what each
-  # service is held to moves with Protocol, the SDK, the cli's broker and
-  # stores and every image a suite starts. Every suite runs whether or not one
-  # before it failed. The job's builder loads each image it builds into
-  # Docker's store, where the test images are built from them, and reads the
-  # Rust images' layers and the harness's from GitHub's cache, which a run on
-  # main writes. Those builds are most of the job, and have taken up to 45
-  # minutes.
-  service-suites:
-    name: Each service image passes Protocol's suite for it
+  # Protocol's conformance harness, which every service suite runs, built on
+  # each Alpine release the suites' images are built on
+  # (scripts/build-service-suites-harness.sh). It needs none of those images,
+  # so it is built beside them. Its layers come from GitHub's cache, which a
+  # run on main writes; a change of Protocol's builds it again.
+  service-suites-harness:
+    name: Protocol's conformance harness builds
     needs: sdk
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -528,15 +557,73 @@ jobs:
           path: ${{ runner.temp }}/sdk-artifacts
 
       - uses: docker/setup-buildx-action@v4.4.1
-        with:
-          driver-opts: default-load=true
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
-      - name: Run Protocol's Smelter, gateway, dispatcher, Archivist and Weaver suites against their images
+      - name: Build the harness
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make test-service-suites
+        run: scripts/build-service-suites-harness.sh
+
+      # An artifact keeps no file's mode, and the harness is a program.
+      - name: Pack the harness
+        run: tar -C .local/service-suites -cf "$RUNNER_TEMP/harness.tar" .
+      - name: Hand it to the service suites
+        uses: actions/upload-artifact@v7
+        with:
+          name: service-suites-harness
+          path: ${{ runner.temp }}/harness.tar
+          retention-days: 1
+          overwrite: true
+
+  # Protocol's conformance suites for images' services, each against its
+  # service's image, in a test image built FROM it, beside the broker and the
+  # stores the suite needs (scripts/run-service-suites.sh), a job to a suite.
+  # Each takes the images the `images` jobs built and the harness the job above
+  # did. They run on every change: a skipped job passes the gate, and what each
+  # service is held to moves with Protocol, the SDK, the cli's broker and
+  # stores and every image a suite starts.
+  service-suites:
+    name: The ${{ matrix.suite }} image passes Protocol's suite for it
+    needs: [checks, sdk, images, service-suites-harness]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.checks.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+      - name: Download the services' images
+        uses: actions/download-artifact@v8
+        with:
+          pattern: service-images-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/service-images
+      - name: Download the harness
+        uses: actions/download-artifact@v8
+        with:
+          name: service-suites-harness
+          path: ${{ runner.temp }}
+
+      - name: Put the images in Docker's store, and the harness in place
+        run: |
+          for images in "$RUNNER_TEMP"/service-images/*.tar.zst; do zstd -dc "$images" | docker load; done
+          mkdir -p .local/service-suites
+          tar -C .local/service-suites -xf "$RUNNER_TEMP/harness.tar"
+      - name: Run the suite
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+          SUITE: ${{ matrix.suite }}
+        run: scripts/run-service-suites.sh "$SUITE"
 
   # What the ruleset requires. It waits for every other job, a census holds
   # that list to the workflow's jobs, and it fails when any of them failed or
@@ -544,7 +631,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites-harness, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
