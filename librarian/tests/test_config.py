@@ -1,7 +1,8 @@
 """The Librarian's document: what it refuses that no schema can state, and the secrets it reads by the names the document gives.
 
-`protocol/contract/LIBRARIAN.md` § Settings states each refusal. A refusal names
-the member as the document spells it, and what was expected of it.
+`protocol/contract/LIBRARIAN.md` § Settings states each refusal but that of a
+JanusGraph, whose words are this Librarian's. A refusal names the member as the
+document spells it, and what was expected of it.
 """
 
 import json
@@ -15,7 +16,15 @@ from xynolog.timing import HELD_JOB_STALL_MS
 from xynolog.types import KbIdentity, LibrarianConfig
 from xynolog_service.config import Refused
 
-from xynolog_librarian.config import SERVICE, api_key_of, embedding_key_of, graph_password_of, read_librarian_config, vectors_token_of
+from xynolog_librarian.config import (
+    SERVICE,
+    api_key_of,
+    embedding_key_of,
+    graph_of,
+    graph_password_of,
+    read_librarian_config,
+    vectors_token_of,
+)
 
 NEO4J: Final[dict[str, JsonValue]] = {
     "type": "neo4j",
@@ -92,6 +101,11 @@ def test_a_graph_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) ->
     assert refused(tmp_path, graph={"type": "memory"}) == service_texts.librarian_messages_boot_graph_in_memory()
 
 
+def test_a_graph_in_a_janusgraph_is_refused_by_its_member_and_its_kind(tmp_path: Path) -> None:
+    said = "graph.type is janusgraph: the librarian has no reader of a JanusGraph, and reads the graph the Weaver keeps in a Neo4j"
+    assert refused(tmp_path, graph=JANUSGRAPH) == said
+
+
 def test_an_index_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) -> None:
     assert refused(tmp_path, vectors={"type": "memory"}) == service_texts.librarian_messages_boot_vectors_in_memory()
 
@@ -116,15 +130,14 @@ def test_a_settle_bound_that_is_no_number_above_zero_is_refused_by_the_schema(tm
 
 
 def test_the_graph_databases_password_is_read_from_the_variable_the_document_names() -> None:
-    assert graph_password_of(stating(), {"NEO4J_PASSWORD": "n30"}) == "n30"
+    graph = graph_of(stating())
+    assert graph_password_of(graph, {"NEO4J_PASSWORD": "n30"}) == "n30"
     unset: list[dict[str, str]] = [{}, {"NEO4J_PASSWORD": ""}]
     for environment in unset:
         with pytest.raises(Refused) as refusal:
-            graph_password_of(stating(), environment)
+            graph_password_of(graph, environment)
         assert str(refusal.value) == service_texts.librarian_messages_boot_secret_unset(member="graph.passwordEnv")
         assert "NEO4J_PASSWORD" not in str(refusal.value)
-    # A database that takes no password names no variable, and none is read for it.
-    assert graph_password_of(stating(graph=JANUSGRAPH), {}) is None
 
 
 def test_the_embedding_providers_key_is_read_from_the_variable_the_document_names() -> None:

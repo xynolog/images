@@ -24,8 +24,6 @@ pub mod mock;
 pub mod ollama;
 #[cfg(any(feature = "ollama", feature = "anthropic"))]
 pub mod requests;
-#[cfg(feature = "anthropic")]
-mod said;
 
 #[cfg(all(test, feature = "ollama"))]
 mod python_census;

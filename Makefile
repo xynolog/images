@@ -4,9 +4,9 @@
 # groups are written (scripts/image-groups.sh reads them). The Rust images share
 # the Rust workspace's toolchain and recipe; the Python images, the shared Python
 # packages.
-RUST_IMAGES := gateway archivist dispatcher smelter
+RUST_IMAGES := gateway archivist dispatcher smelter weaver
 TYPESCRIPT_IMAGES := browser
-PYTHON_IMAGES := librarian weaver worker
+PYTHON_IMAGES := librarian worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
 .PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live stack-up e2e stack-down smoke
@@ -78,7 +78,7 @@ test-qdrant-live:
 test-bolt-live:
 	@./scripts/test-bolt-live.sh
 
-## test-neo4j-live: The graph's Neo4j stores' live legs (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
+## test-neo4j-live: The live legs of the graph's Neo4j store and readers (graph-drivers' examples/neo4j_live.rs over Bolt and the Query API, then shared/python/graph's tests/neo4j_live.py), each against a Neo4j of its own, the image the launcher runs (Docker)
 test-neo4j-live:
 	@./scripts/test-neo4j-live.sh
 

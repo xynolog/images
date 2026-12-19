@@ -449,7 +449,10 @@ fn install_fatal_hook() {
 
 #[cfg(test)]
 mod tests {
-    use super::{TELEMETRY, Telemetry, resident_bytes, resource, sample, service_name, telemetry};
+    use super::{
+        TELEMETRY, Telemetry, register_process_start, resident_bytes, resource, sample,
+        service_name, telemetry,
+    };
     use opentelemetry::Key;
     use opentelemetry::metrics::MeterProvider as _;
     use opentelemetry_sdk::Resource;
@@ -573,7 +576,9 @@ mod tests {
 
     /// What the process's metrics are exported to in these tests. The first
     /// call registers the process's telemetry, as `initialize` does, over an
-    /// exporter that keeps in memory what it is sent.
+    /// exporter that keeps in memory what it is sent. It registers the
+    /// process's start too, which is always reported: the SDK exports nothing
+    /// at all where no instrument reports.
     fn exported() -> &'static InMemoryMetricExporter {
         static EXPORTED: OnceLock<InMemoryMetricExporter> = OnceLock::new();
         EXPORTED.get_or_init(|| {
@@ -598,6 +603,7 @@ mod tests {
                 registered.is_ok(),
                 "nothing else in these tests registers the process's telemetry"
             );
+            register_process_start();
             exporter
         })
     }
@@ -608,17 +614,22 @@ mod tests {
     /// Tests run at once, each sampling a gauge of its own name, and each
     /// reads the last export after its own. That export is of its gauge as
     /// its own flush found it: its sampler runs on its test's runtime, which
-    /// is blocked until this answers.
+    /// is blocked until this answers. An export made before this was called is
+    /// never read: it may hold a number that is reported no more.
     fn reported(name: &str) -> Vec<u64> {
-        let exporting = telemetry().expect("these tests' telemetry is registered");
-        exporting
+        let exports = || {
+            exported()
+                .get_finished_metrics()
+                .expect("what was exported is read")
+        };
+        let before = exports().len();
+        telemetry()
+            .expect("these tests' telemetry is registered")
             .meter_provider
             .force_flush()
             .expect("the metrics are exported");
-        let exports = exported()
-            .get_finished_metrics()
-            .expect("what was exported is read");
-        let now = exports.last().expect("a flush exports");
+        let since = exports().split_off(before);
+        let now = since.last().expect("a flush exports");
         now.scope_metrics()
             .flat_map(|scope| scope.metrics())
             .filter(|metric| metric.name() == name)

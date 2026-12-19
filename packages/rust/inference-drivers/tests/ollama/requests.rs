@@ -15,8 +15,8 @@ use xynolog_inference::client::{InferenceClient, InferenceResponse, StructuredRe
 use xynolog_inference::error::InferenceError;
 use xynolog_inference_drivers::ollama::OllamaInferenceClient;
 
-use crate::played::{GENERATE, Ollama, SHOW, generated, window};
-use crate::{element, llama3, protocol};
+use crate::played::{GENERATE, Ollama, SHOW, generated, refused, window};
+use crate::{element, llama3, protocol, settle};
 
 /// The one generation `ollama` was asked for: its options, and all it states
 /// beside them.
@@ -223,4 +223,30 @@ async fn the_temperature_is_always_sent() {
         .map(|generation| generation["options"]["temperature"].clone())
         .collect();
     assert_eq!(temperatures, [json!(0.3), json!(0.9)]);
+}
+
+// No request is asked again, so one sent on a connection that had died unseen would fail its caller. Each has its own.
+
+#[tokio::test]
+async fn two_generations_in_turn_arrive_on_two_connections() {
+    let ollama = Ollama::scripted(["one", "two"].map(|said| generated(said, &json!({})))).await;
+    let client = llama3(&ollama);
+    for said in ["one", "two"] {
+        let answer = client.generate_text("p", 100, 0.0).await.expect("a text");
+        assert_eq!(answer.text, said);
+        // A connection that is kept is free again by the next generation.
+        settle().await;
+    }
+    assert_eq!(ollama.connections(GENERATE), 2);
+}
+
+#[tokio::test]
+async fn limits_asked_for_twice_in_turn_are_asked_for_on_two_connections() {
+    let ollama = Ollama::showing(refused(503, "loading")).await;
+    let client = llama3(&ollama);
+    for _ in 0..2 {
+        client.limits().await.expect_err("its limits are refused");
+        settle().await;
+    }
+    assert_eq!(ollama.connections(SHOW), 2);
 }

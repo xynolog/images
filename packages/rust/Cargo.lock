@@ -3494,6 +3494,7 @@ dependencies = [
  "tokio",
  "xynolog",
  "xynolog-logging",
+ "xynolog-text",
 ]
 
 [[package]]
@@ -3513,6 +3514,25 @@ dependencies = [
  "xynolog",
  "xynolog-inference",
  "xynolog-logging",
+]
+
+[[package]]
+name = "xynolog-librarian-answers"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-inference",
+ "xynolog-logging",
+ "xynolog-service",
+ "xynolog-vectors",
+ "xynolog-vectors-drivers",
 ]
 
 [[package]]
@@ -3694,15 +3714,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-weaver"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-weaver-follow",
+]
+
+[[package]]
 name = "xynolog-weaver-follow"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "proptest",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "xynolog",
  "xynolog-graph",
  "xynolog-graph-drivers",
+ "xynolog-logging",
+ "xynolog-service",
 ]
 
 [[package]]

@@ -202,6 +202,63 @@ async fn what_the_compiler_says_of_a_source_it_compiles_is_no_refusal() {
 }
 
 #[tokio::test]
+async fn the_compiler_is_told_nothing_of_the_worker_s_environment_and_every_fetch_is_refused() {
+    // Cargo sets variables of its own for a test, none of which the compiler may be told.
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let stand_in = StandIn::new("environment").await;
+    let typst = stand_in.does("env > \"$kept/env\"\nprintf '%%PDF-STAND-IN' > \"$5\"");
+
+    typst
+        .compile(SOURCE)
+        .await
+        .expect("the compiler runs")
+        .expect("the source compiles");
+
+    let told = stand_in.kept("env");
+    let told: BTreeSet<&str> = told
+        .lines()
+        // What a shell sets for itself is no part of what it was told.
+        .filter(|line| {
+            !["PATH=", "PWD=", "OLDPWD=", "SHLVL=", "_="]
+                .iter()
+                .any(|own| line.starts_with(own))
+        })
+        .collect();
+    assert_eq!(told, BTreeSet::from(["HTTPS_PROXY=http://127.0.0.1:0"]));
+}
+
+/// What a source is told to be whose compile was ended.
+const ENDED: &str = "error: the source was still compiling after 30 seconds and was stopped. Look for a loop that runs too long";
+
+// The clock is paused: it stands still while there is work to do, and goes to the next wait's end when there is none.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_is_not_done_in_its_time_is_ended_and_its_source_is_as_one_refused() {
+    let stand_in = StandIn::new("timed-out").await;
+    let began = tokio::time::Instant::now();
+
+    let compiled = stand_in.does("exec sleep 600").compile("#endless").await;
+    assert_eq!(compiled, refused(ENDED));
+    assert_eq!(began.elapsed().as_secs(), COMPILE_TIMEOUT.as_secs());
+    stand_in.left_nothing();
+
+    // The asking where the marks landed is a run of its own. While a thread works the paused clock stands still, so this one
+    // holds it until the asking has begun: the compile before it is done in its time.
+    let asking = stand_in.directory.join("asking");
+    let begun = tokio::task::spawn_blocking(move || {
+        while !asking.exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let landed = stand_in
+        .does("case \"$1\" in\ncompile) printf '%%PDF-MARKED' > \"$5\";;\neval) : > \"$kept/asking\"; exec sleep 600;;\nesac")
+        .compile_landing("Tea is hot.", &[11])
+        .await;
+    assert_eq!(landed, refused(ENDED));
+    begun.await.expect("the asking began");
+    stand_in.left_nothing();
+}
+
+#[tokio::test]
 async fn nothing_is_left_of_a_compile_s_directory_however_it_ended() {
     let stand_in = StandIn::new("nothing-left").await;
     for (how, body) in [

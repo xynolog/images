@@ -12,6 +12,14 @@
 //! line and the column and point at the fault, and they are what the model
 //! is handed to repair its source by.
 //!
+//! **What a source is held to.** It is a model's, written from whatever the
+//! model read, and Typst is a language with loops. So each run of the
+//! compiler has [`COMPILE_TIMEOUT`], after which it is ended and the source
+//! is as one refused. And a source reaches nothing but itself: the compiler
+//! reads no file outside the source's directory, is told nothing of the
+//! Worker's environment, and is given a proxy that refuses every fetch of a
+//! package.
+//!
 //! **What fails.** A compiler that can't be run, and one that exits well and
 //! leaves no PDF or prints anything other than what it was asked, is
 //! [`CompilerFailed`]: the source is not at fault, and no repair of it would
@@ -38,11 +46,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
 use tokio::process::Command;
 use uuid::Uuid;
 use xynolog::text_offsets::Offsets;
 
-/// The program, as it is named on the path and in what fails.
+/// The program, as it is named in what fails.
 const PROGRAM: &str = "typst";
 
 /// The creation time every compile states, in seconds since the start of
@@ -54,6 +63,21 @@ const PROGRAM: &str = "typst";
 /// always the same one does.
 pub const PINNED_CREATION_TIMESTAMP: i64 = 1_700_000_000;
 
+/// How long one run of the compiler may take before it is ended.
+///
+/// A source of 64000 tokens of prose compiles in under a fifth of a second,
+/// so one that reaches this is at fault, and is not only long.
+pub const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What is said of a source whose compile was ended, in the place of what
+/// the compiler says of one it refuses.
+const TIMED_OUT: &str = "error: the source was still compiling after {seconds} seconds and was stopped. Look for a loop that runs too long";
+
+/// The proxy the compiler is told to fetch packages through. No program can
+/// listen there, so every fetch is refused at once. The compiler fetches a
+/// package a source names from packages.typst.org, and has no option not to.
+const CLOSED_PROXY: &str = "http://127.0.0.1:0";
+
 /// The label every mark carries, and the one the compiler is asked about.
 const LABEL: &str = "xynolog-citation";
 
@@ -62,7 +86,7 @@ const QUOTED: usize = 400;
 
 /// A source the compiler refused, by what the compiler said: its standard
 /// error as it said it, or where it said nothing there, the status it exited
-/// with.
+/// with. Of a source still compiling after [`COMPILE_TIMEOUT`], it says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
@@ -106,13 +130,9 @@ pub struct TypstCompiler {
 }
 
 impl TypstCompiler {
-    /// A compiler that runs the `typst` program found on the path.
-    pub fn on_path() -> TypstCompiler {
-        TypstCompiler::running(PathBuf::from(PROGRAM))
-    }
-
-    /// A compiler that runs the program at `program` in the place of the one
-    /// on the path.
+    /// A compiler that runs the `typst` program at `program`, its whole
+    /// path: it is told nothing of the environment, and so of no path that a
+    /// name would be looked for on.
     pub fn running(program: PathBuf) -> TypstCompiler {
         TypstCompiler { program }
     }
@@ -190,21 +210,29 @@ impl TypstCompiler {
 
     /// What the program prints on its standard output, run with `asked`, or
     /// what it said where it exited with a failure. The program is ended if
-    /// the caller stops waiting for it.
+    /// the caller stops waiting for it, and after [`COMPILE_TIMEOUT`].
     async fn run(&self, asked: &[&OsStr]) -> Result<Result<Vec<u8>, Refused>, CompilerFailed> {
-        let output = Command::new(&self.program)
+        let ran = Command::new(&self.program)
             .args(asked)
+            // A variable of the Worker's could widen what a source reaches: `TYPST_ROOT` is where the compiler may read files
+            // from, which is otherwise the source's own directory, and `TYPST_FONT_PATHS` changes the PDF.
+            .env_clear()
+            .env("HTTPS_PROXY", CLOSED_PROXY)
             .stdin(Stdio::null())
             .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|error| match error.kind() {
-                ErrorKind::NotFound => CompilerFailed(format!(
-                    "the `{PROGRAM}` program is not installed: {} was not found",
-                    self.program.display()
-                )),
-                _ => CompilerFailed(format!("the `{PROGRAM}` program was not run: {error}")),
-            })?;
+            .output();
+        let Ok(ran) = tokio::time::timeout(COMPILE_TIMEOUT, ran).await else {
+            return Ok(Err(Refused(
+                TIMED_OUT.replace("{seconds}", &COMPILE_TIMEOUT.as_secs().to_string()),
+            )));
+        };
+        let output = ran.map_err(|error| match error.kind() {
+            ErrorKind::NotFound => CompilerFailed(format!(
+                "the `{PROGRAM}` program is not installed: {} was not found",
+                self.program.display()
+            )),
+            _ => CompilerFailed(format!("the `{PROGRAM}` program was not run: {error}")),
+        })?;
         if output.status.success() {
             return Ok(Ok(output.stdout));
         }

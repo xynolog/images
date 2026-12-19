@@ -20,8 +20,19 @@ use xynolog_worker_typst::{
 
 const DOCUMENT: &str = "= The Analytical Engine\n\nIt was never built, and caf\u{e9}s were.\n";
 
+/// The compiler on the path, by its whole path.
+fn on_path() -> TypstCompiler {
+    let path = std::env::var_os("PATH").expect("the tests have a path");
+    TypstCompiler::running(
+        std::env::split_paths(&path)
+            .map(|directory| directory.join("typst"))
+            .find(|program| program.is_file())
+            .expect("the `typst` program is on the path"),
+    )
+}
+
 async fn compile(source: &str) -> Result<Vec<u8>, Refused> {
-    TypstCompiler::on_path()
+    on_path()
         .compile(source)
         .await
         .expect("the compiler on the path is run")
@@ -73,6 +84,30 @@ async fn a_source_the_compiler_refuses_comes_back_with_where_it_is_wrong() {
     assert!(said.contains("doc.typ:2:14"), "{said}");
 }
 
+#[tokio::test]
+async fn a_source_that_names_a_package_is_refused() {
+    for source in [
+        "#import \"@preview/example:0.1.0\": *\n",
+        // A package's name can be put together, so no reading of a source finds each.
+        "#let package = \"@pre\" + \"view/example:0.1.0\"\n#import package: *\n",
+    ] {
+        let Err(Refused(said)) = compile(source).await else {
+            panic!("the compiler did not refuse it: {source}");
+        };
+        // Refused at the proxy, and so by no answer of the packages' own server.
+        assert!(said.contains("failed to download package"), "{said}");
+        assert!(said.contains("Connection refused"), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_outside_the_source_s_directory_is_refused() {
+    let Err(Refused(said)) = compile("#read(\"/etc/passwd\")").await else {
+        panic!("the compiler read it");
+    };
+    assert!(said.contains("file not found"), "{said}");
+}
+
 // ── where each cited span landed, as the compiler says ─────────────────
 
 /// A page of a known height, so that where a mark landed can be held to it,
@@ -82,7 +117,7 @@ fn page(text: &str) -> String {
 }
 
 async fn landed(source: &str, ends: &[usize]) -> Vec<Option<Landed>> {
-    let LandedCompile { pdf, landed } = TypstCompiler::on_path()
+    let LandedCompile { pdf, landed } = on_path()
         .compile_landing(source, ends)
         .await
         .expect("the compiler on the path is run")

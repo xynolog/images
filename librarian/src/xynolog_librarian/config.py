@@ -8,15 +8,17 @@ embedding provider's key, the one that holds the token the Librarian presents
 to its vector index and the one that holds each actor's key, and the
 environment is read for each here. A refusal of a secret names the member of
 the document that names its variable, and never the variable.
-`protocol/contract/LIBRARIAN.md` § Settings states each refusal.
+`protocol/contract/LIBRARIAN.md` § Settings states each refusal but one: that of a
+JanusGraph, which the page lets a document name and this Librarian cannot read.
 """
 
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, assert_never
 
 from xynolog import service_texts
 from xynolog.timing import HELD_JOB_STALL_MS
 from xynolog.types import (
+    JanusGraphConfig,
     LibrarianConfig,
     LibrarianEngineConfig,
     LibrarianHealthActorsItem,
@@ -30,7 +32,7 @@ from xynolog_service.config import Refused, read_config, set_in
 
 from xynolog_librarian.knowledge_graph import GRAPH_WAIT_BUDGET
 
-__all__ = ["SERVICE", "api_key_of", "embedding_key_of", "graph_password_of", "read_librarian_config", "vectors_token_of"]
+__all__ = ["SERVICE", "api_key_of", "embedding_key_of", "graph_of", "graph_password_of", "read_librarian_config", "vectors_token_of"]
 
 SERVICE: Final = "librarian"
 """What the service is called among a knowledge base's services, as its image and its container are named."""
@@ -44,7 +46,9 @@ def read_librarian_config(path: str) -> LibrarianConfig:
 
     A graph and a vector index held in one process's memory are kinds the
     schema has, and a Librarian refuses each: it reads what another service
-    writes, and neither could be shared with that service.
+    writes, and neither could be shared with that service. A graph in a
+    JanusGraph is a kind the schema has too, and this Librarian cannot read
+    one.
 
     The settle bound is refused where a gather that waited it out, after the
     longest wait for the graph, would not have answered before a held job is
@@ -53,8 +57,7 @@ def read_librarian_config(path: str) -> LibrarianConfig:
     answered with less.
     """
     config = read_config(SERVICE, LibrarianConfig, path)
-    if isinstance(config.graph, MemoryGraphConfig):
-        raise Refused(service_texts.librarian_messages_boot_graph_in_memory())
+    graph_of(config)
     if isinstance(config.vectors, MemoryVectorsConfig):
         raise Refused(service_texts.librarian_messages_boot_vectors_in_memory())
     if config.gather.settle_timeout_ms + _GRAPH_WAIT_MS >= HELD_JOB_STALL_MS:
@@ -66,11 +69,23 @@ def read_librarian_config(path: str) -> LibrarianConfig:
     return config
 
 
-def graph_password_of(config: LibrarianConfig, environment: Mapping[str, str]) -> str | None:
-    """The graph database's password, read from the variable the document names for it. Nothing for a database that takes none."""
-    graph = config.graph
-    if not isinstance(graph, Neo4jGraphConfig):
-        return None
+def graph_of(config: LibrarianConfig) -> Neo4jGraphConfig:
+    """The graph database the document names, where it is a Neo4j: the one kind this Librarian reads. Every other is refused."""
+    match config.graph:
+        case Neo4jGraphConfig() as graph:
+            return graph
+        case JanusGraphConfig():
+            raise Refused(
+                "graph.type is janusgraph: the librarian has no reader of a JanusGraph, and reads the graph the Weaver keeps in a Neo4j"
+            )
+        case MemoryGraphConfig():
+            raise Refused(service_texts.librarian_messages_boot_graph_in_memory())
+        case _ as unknown:
+            assert_never(unknown)
+
+
+def graph_password_of(graph: Neo4jGraphConfig, environment: Mapping[str, str]) -> str:
+    """The graph database's password, read from the variable the document names for it."""
     password = set_in(environment, graph.password_env)
     if password is None:
         raise Refused(service_texts.librarian_messages_boot_secret_unset(member="graph.passwordEnv"))

@@ -69,7 +69,7 @@ HANDED = [
 
 # What a database's client and a provider's library are imported as. The graph package and the inference drivers
 # import them, each in the one module that asks through it.
-VENDORS = ("neo4j", "gremlin_python", "qdrant_client", "anthropic", "openai", "google", "together")
+VENDORS = ("neo4j", "qdrant_client", "anthropic", "openai", "google", "together")
 
 FORCED = re.compile(r"\bcast\(|#\s*type:\s*ignore|#\s*pyright:\s*ignore|#\s*noqa\b|\btyping\.Any\b|^\s*from typing import [^\n]*\bAny\b")
 
@@ -149,6 +149,7 @@ def test_every_module_states_its_public_names_and_has_each() -> None:
         "SERVICE",
         "api_key_of",
         "embedding_key_of",
+        "graph_of",
         "graph_password_of",
         "read_librarian_config",
         "vectors_token_of",

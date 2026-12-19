@@ -224,7 +224,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/crates"
           cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/crates/metadata.json"
-          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-supervisor; do
+          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-weaver xynolog-supervisor; do
             for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
               cargo tree --locked -p "$binary" -e normal,no-proc-macro --target "$target" --prefix none --format '{p}' \
                 > "$RUNNER_TEMP/crates/linked-$binary-$target.txt"
@@ -330,12 +330,12 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-bolt-live
 
-  # The graph's Neo4j stores held against a real Neo4j (`make
+  # The graph's Neo4j store and readers held against a real Neo4j (`make
   # test-neo4j-live`, scripts/test-neo4j-live.sh): graph-drivers'
   # examples/neo4j_live.rs, built in the toolchain's container against the
   # SDK's crates from the bundle, with the store and its readers over Bolt
-  # and over the Query API; then shared/python/graph's tests/neo4j_live.py,
-  # against the SDK's wheel from the bundle. Each against a Neo4j of its
+  # and over the Query API; then the Python reader, by shared/python/graph's
+  # tests/neo4j_live.py, against the SDK's wheel from the bundle. Each against a Neo4j of its
   # own, the image the cli submodule's neo4j-image.sh prints, in the memory
   # the launcher gives it, with a password made for the run.
   neo4j-live:

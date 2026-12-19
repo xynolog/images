@@ -13,7 +13,7 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 | `error` | How a call fails: the four failures Protocol's `worker/failure-class-cases.json` names of a driver, each in the words of `worker/messages.json`; and the three with no status: a request that went unanswered, which keeps what ended it as its source, limits a provider did not state, and a generation over its model's window, which is not asked for. |
 | `structured` | A reply read as the JSON array it was asked for, and the failure of one that is not. |
 | `tokens` | The tokens a provider says a generation cost, read from its reply under its own names, and answered as a usage only where it counted both. |
-| `estimate` | About how many tokens a prompt is, and whether it and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |
+| `estimate` | Whether a prompt, at `xynolog-text`'s estimate of its tokens, and its budget fit a model's window, for a driver whose server does not refuse what does not fit. |
 | `once` | `Once`, what a driver learns once for every caller: shared by the callers that ask at once, ended by none of them, and not kept when it fails. |
 | `limits_report` | `answer_limits_requests`: a service's answer to the bus's requests for its models' limits, on the `{Job,Gather,Match}LimitsRequested` operations. |
 | `said` | `Line`, a line of the log at the level and in the message Protocol's `worker/messages.json` states under `logged`, written through `xynolog-logging`; the limits report's lines, and the one every driver says of a reply that could not be read. A driver builds its own provider's with `Line::of`. |
