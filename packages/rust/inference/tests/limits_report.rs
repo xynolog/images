@@ -35,7 +35,8 @@ use xynolog::protocol_data::worker_messages;
 use xynolog::testing::FaultyTransport;
 use xynolog::timing::{ClientTiming, INFERENCE_LIMITS_TIMEOUT};
 use xynolog::transport::{
-    BoxFuture, FailureListener, Failures, Frame, Frames, PendingReply, ResourceHold, Transport,
+    BoxFuture, FailureListener, Failures, Frame, Frames, PendingReply, ResourceHold,
+    STREAM_BACKLOG, Transport,
 };
 use xynolog::types::{
     BusFrame, CommandError, ConnectionState, Envelope, FrameRefusal, FrameRefusalReason,
@@ -989,6 +990,38 @@ fn an_engine_whose_limits_are_late_is_said_in_the_log_with_how_long_was_waited()
                 &INFERENCE_LIMITS_TIMEOUT.as_millis().to_string(),
             ),
         ],
+        json!({}),
+    );
+}
+
+#[tokio::test]
+async fn requests_missed_by_falling_behind_are_counted_and_the_rest_are_answered() {
+    logging();
+    let transport = transport();
+    let answering = answering::<JobLimitsRequested>(Arc::new(transport.clone()), vec![mock()]);
+    turns().await;
+    // More than the stream holds for a reader that has not come for them.
+    for request in 0..STREAM_BACKLOG + 3 {
+        transport.deliver(asked::<JobLimitsRequested>(&request.to_string(), None));
+    }
+    until(|| transport.emitted().len() >= STREAM_BACKLOG).await;
+    turns().await;
+    stopped(answering).await;
+
+    // The first are the ones it never read.
+    let answered: Vec<_> = said(&transport).into_iter().map(|(_, id, _)| id).collect();
+    let rest: Vec<_> = (3..STREAM_BACKLOG + 3)
+        .map(|request| Some(request.to_string()))
+        .collect();
+    assert_eq!(answered, rest);
+}
+
+#[test]
+fn requests_never_read_are_said_in_the_log_by_how_many() {
+    says(
+        "requests_missed_by_falling_behind_are_counted_and_the_rest_are_answered",
+        "limits-missed",
+        &[("missed", "3")],
         json!({}),
     );
 }

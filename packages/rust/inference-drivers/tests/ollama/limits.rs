@@ -102,10 +102,21 @@ async fn limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
     };
     assert_eq!(refusal.status, 500);
 
+    ollama.show(refused(404, r#"{"error":{"message":"no such model"}}"#));
+    assert_eq!(
+        client.limits().await.expect_err("refused").to_string(),
+        worker_messages_errors_limits_refused(
+            "llama3",
+            &worker_messages_said_limits_from_ollama(),
+            "404",
+            "no such model"
+        )
+    );
+
     // The provider recovers, and the next call asks again.
     ollama.show(window(8192));
     assert_eq!(client.limits().await.expect("its limits"), shared(8192));
-    assert_eq!(ollama.shows().len(), 2);
+    assert_eq!(ollama.shows().len(), 3);
 }
 
 #[tokio::test]

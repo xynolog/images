@@ -21,10 +21,10 @@ mod refused;
 mod requests;
 mod waits;
 
+#[path = "../support/clock.rs"]
+mod clock;
+
 use std::error::Error;
-use std::future::Future;
-use std::pin::pin;
-use std::time::Duration;
 
 use xynolog::service_texts::{
     worker_messages_errors_refused, worker_messages_errors_wait_stated,
@@ -35,6 +35,7 @@ use xynolog_inference::error::{InferenceError, ProviderStatusError, ProviderUnan
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use api::{Anthropic, element};
+use clock::{LONG, at_once, hurried, soon};
 
 const MODEL: &str = "claude-x";
 /// No key of any provider's.
@@ -78,61 +79,6 @@ async fn both_failures(
         ("text", text.expect_err("no text")),
         ("structured", structured.expect_err("no array")),
     ]
-}
-
-/// A step of `hurried`'s clock, where what is waited is minutes.
-const LONG: Duration = Duration::from_millis(250);
-/// A step of it, where what is waited is about a second.
-const SHORT: Duration = Duration::from_millis(25);
-
-/// `asked`, on a clock moved by hand a `step` at a time while what it waits
-/// for of the stand-in comes in its own time.
-///
-/// A paused clock runs ahead to the next timer whenever every task waits,
-/// and a task that waits on a socket is one: the driver's bounds on a
-/// request would end it. It stands still while a thread is asked to work.
-///
-/// A moment the machine is busy is many steps here, so a wait is held from
-/// below, and from above by no less than 120 steps. A machine that stops
-/// for a while stops this clock too.
-async fn hurried<T>(step: Duration, asked: impl Future<Output = T>) -> T {
-    let mut asked = pin!(asked);
-    loop {
-        let settled = tokio::task::spawn_blocking(|| {
-            std::thread::sleep(Duration::from_millis(2));
-        });
-        tokio::select! {
-            biased;
-            answer = &mut asked => return answer,
-            settled = settled => settled.expect("a thread that slept"),
-        }
-        tokio::time::advance(step).await;
-    }
-}
-
-/// `asked`, on a paused clock that stands still: it ends only where it
-/// waits for nothing but the stand-in.
-async fn at_once<T>(asked: impl Future<Output = T>) -> T {
-    let (ended, asking) = std::sync::mpsc::channel::<()>();
-    let standing = tokio::task::spawn_blocking(move || {
-        // Until `ended` is dropped, or it has waited so long that it waits for the clock.
-        let _ = asking.recv_timeout(Duration::from_secs(60));
-    });
-    tokio::select! {
-        answer = asked => {
-            drop(ended);
-            answer
-        }
-        _ = standing => panic!("it waits on a clock that stands still"),
-    }
-}
-
-/// `asked`, which is not to take long: a minute, so that a machine that
-/// stops for a while fails no test.
-async fn soon<T>(asked: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(60), asked)
-        .await
-        .expect("an end within a minute")
 }
 
 /// What Protocol calls the provider.

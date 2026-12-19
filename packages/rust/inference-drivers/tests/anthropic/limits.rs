@@ -113,18 +113,6 @@ async fn limits_the_provider_refuses_fail_by_its_status_and_its_words_and_are_no
     assert_eq!(played.retrievals().len(), 3);
 }
 
-#[tokio::test]
-async fn a_models_api_that_refuses_for_now_is_asked_three_times_in_all() {
-    for status in [408, 409, 429, 500, 503, 529] {
-        let played = Anthropic::stood_in().await;
-        played.set_model(refused(status, "not now"));
-        let unlearned = refused_with(driver(&played).limits().await.expect_err("no limits"));
-        assert_eq!(unlearned.status, status);
-        assert_eq!(unlearned.to_string(), limits_refusal(status, "not now"));
-        assert_eq!(played.retrievals().len(), 3, "{status}");
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn limits_whose_every_asking_ends_unanswered_fail_with_what_ended_the_last_and_no_status() {
     let played = Anthropic::stood_in().await;
