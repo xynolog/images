@@ -45,7 +45,6 @@ dependencies = [
 [project.optional-dependencies]
 anthropic = ["xynolog-inference[anthropic]"]
 google = ["xynolog-inference[google]"]
-janusgraph = ["xynolog-graph[janusgraph]"]
 llamacpp = ["xynolog-inference[llamacpp]"]
 neo4j = ["xynolog-graph[neo4j]"]
 openai = ["xynolog-inference[openai]"]
@@ -70,7 +69,7 @@ xynolog-vectors = { path = "../shared/python/vectors", editable = true }
 [dependency-groups]
 dev = [
     # Every extra: the service is checked with every database's client and every provider's library, as its image has them.
-    "xynolog-librarian[anthropic,google,janusgraph,llamacpp,neo4j,openai,together,vllm]",
+    "xynolog-librarian[anthropic,google,llamacpp,neo4j,openai,together,vllm]",
     # What makes the histories of a property test.
     "hypothesis>=6.130,<7",
     "mypy==2.4.1",

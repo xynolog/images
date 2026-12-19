@@ -36,10 +36,3 @@
 # text; the project is Together's, github.com/togethercomputer/detect_agent.
 # Read at 0.6.0, 2026-10-10.
 detect_agent Apache-2.0
-
-# PyPI, required by aiohttp, which gremlinpython requires: the Librarian's
-# image carries it with its graph drivers. Its metadata states
-# `License: PSF-2.0` and the classifier "License :: OSI Approved :: Python
-# Software Foundation License". The scanner reads the classifier before the
-# field, and the classifier's words are no SPDX id. Read at 2.7.1, 2026-10-12.
-aiohappyeyeballs "Python-Software-Foundation-License" PSF-2.0

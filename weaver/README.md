@@ -149,7 +149,7 @@ installs or fetches nothing at start.
 address's scheme says, and JanusGraph's, over HTTP
 ([`xynolog-graph-drivers`](../packages/rust/graph-drivers/README.md)). The image is not rebuilt
 to be pointed at another database. The launcher writes its document for Neo4j alone, the one
-graph database it runs.
+graph database it runs, and the Librarian reads no other: it refuses to start on a JanusGraph.
 
 ## Working on it
 

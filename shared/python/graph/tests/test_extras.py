@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 # The modules of a database's own client that a program has imported.
-LOADED = 'sorted(name for name in sys.modules if name.split(".")[0] in ("neo4j", "gremlin_python"))'
+LOADED = 'sorted(name for name in sys.modules if name.split(".")[0] == "neo4j")'
 
 NEO4J = 'Neo4jGraphConfig(type="neo4j", uri="bolt://127.0.0.1:1", username="neo4j", password_env="NEO4J_PASSWORD", database="neo4j")'
 
@@ -22,7 +22,7 @@ from xynolog_graph.factory import create_graph_reader
 from xynolog_graph.interface import GraphReader
 
 reader = create_graph_reader(MemoryGraphConfig(type="memory"), password=None)
-print(type(reader).__name__, {LOADED}, "xynolog_graph.neo4j" in sys.modules, "xynolog_graph.janusgraph" in sys.modules)
+print(type(reader).__name__, {LOADED}, "xynolog_graph.neo4j" in sys.modules)
 """
 
 ASKING_FOR_NEO4J = f"""
@@ -53,13 +53,12 @@ print(type(create_graph_reader(MemoryGraphConfig(type="memory"), password=None))
 """
 
 ASKING_FOR_EACH_READER = f"""
-from xynolog.types import JanusGraphConfig, MemoryGraphConfig, Neo4jGraphConfig
+from xynolog.types import MemoryGraphConfig, Neo4jGraphConfig
 from xynolog_graph.factory import create_graph_reader
 
-# No server listens at any of these addresses: a reader that dialled when it was made would fail here.
+# No server listens at that address: a reader that dialled when it was made would fail here.
 for config, password in (
     ({NEO4J}, "p"),
-    (JanusGraphConfig(type="janusgraph", host="127.0.0.1", port=1), None),
     (MemoryGraphConfig(type="memory"), None),
 ):
     print(type(create_graph_reader(config, password=password)).__name__)
@@ -114,7 +113,7 @@ def alone(program: str) -> str:
 
 
 def test_the_package_its_codec_and_a_reader_in_memory_import_no_part_of_a_databases_client() -> None:
-    assert alone(ASKING_FOR_NEITHER) == "MemoryGraphDatabase [] False False\n"
+    assert alone(ASKING_FOR_NEITHER) == "MemoryGraphDatabase [] False\n"
 
 
 def test_asking_for_the_neo4j_reader_is_what_imports_the_client_and_making_it_dials_nothing() -> None:
@@ -134,7 +133,6 @@ def test_without_the_client_the_neo4j_reader_fails_naming_the_extra_and_the_one_
 def test_a_reader_of_each_kind_is_made_and_dials_nothing_and_neo4js_is_refused_without_its_password() -> None:
     assert alone(ASKING_FOR_EACH_READER).splitlines() == [
         "Neo4jGraphReader",
-        "JanusGraphReader",
         "MemoryGraphDatabase",
         "password is required for the neo4j reader",
         "password is required for the neo4j reader",

@@ -2,7 +2,7 @@
 
 [![codecov](https://codecov.io/gh/xynolog/images/graph/badge.svg?component=python-graph)](https://app.codecov.io/gh/xynolog/images/components)
 
-The graph databases [Xynolog][xynolog]'s Python services read, behind one
+The graph database [Xynolog][xynolog]'s Python services read, behind an
 interface: what the graph holds of a resource and of an annotation, and the
 questions only a graph answers.
 
@@ -28,22 +28,18 @@ reader is asked for:
 | --- | --- | --- | --- |
 | `memory` | `xynolog-graph` | Nothing: the graph is in the process | It needs none |
 | `neo4j` | `xynolog-graph[neo4j]` | Neo4j's `neo4j` client | Yes: every case of the graph store table |
-| `janusgraph` | `xynolog-graph[janusgraph]` | Apache TinkerPop's `gremlinpython` | **Never** |
 
-An image built for one database installs that database's extra alone. One
-that may be configured for any database installs every extra. Asked for a
-reader whose client is not installed, `create_graph_reader` raises a
-`ModuleNotFoundError` that names the extra to install.
+Asked for a reader whose client is not installed, `create_graph_reader`
+raises a `ModuleNotFoundError` that names the extra to install.
 
-**The JanusGraph reader does not read the graph the Weaver keeps in a
-JanusGraph.** It asks for other names than the Weaver keeps, over another
-transport, and is tested against a fake client alone. Its module's first
-lines say what it is known to get wrong.
+**Nothing here reads a JanusGraph.** The Weaver can keep its graph in one,
+and a configuration document can name one, so a Python service refuses that
+document when it starts: the Librarian does.
 
 ## A first use
 
 A reader is made from what a service's configuration document states of its
-graph database (`GraphConfig`), and reaches the database when it is
+graph database (`Neo4jGraphConfig`), and reaches the database when it is
 connected. A password is never in the document: the document names the
 environment variable that holds it, and whoever reads the environment hands
 the password over. Neo4j's reader speaks Bolt, at a `bolt://` or `bolt+s://`
@@ -54,11 +50,11 @@ written there.
 
 ```python
 from xynolog.identifiers import ResourceId
-from xynolog.types import GraphConfig, ResourceDescriptor
+from xynolog.types import Neo4jGraphConfig, ResourceDescriptor
 from xynolog_graph.factory import create_graph_reader
 
 
-async def read(config: GraphConfig, password: str | None, resource_id: ResourceId) -> ResourceDescriptor | None:
+async def read(config: Neo4jGraphConfig, password: str, resource_id: ResourceId) -> ResourceDescriptor | None:
     graph = create_graph_reader(config, password=password)
     await graph.connect()
     try:
@@ -75,7 +71,6 @@ nothing. What `create_graph_reader` answers for each kind of database:
 | Kind | The reader | What connecting it does |
 | --- | --- | --- |
 | `neo4j` | `Neo4jGraphReader` | Asks the database for an answer |
-| `janusgraph` | `JanusGraphReader` | Asks the server one traversal that reads |
 | `memory` | `MemoryGraphDatabase` | Nothing: it is a graph of its own, which holds nothing |
 
 ## What is where
@@ -97,7 +92,7 @@ exports nothing.
   graph is to hold of an annotation.
 - `xynolog_graph.factory`: `create_graph_reader`, which makes the reader a
   service's configuration document names.
-- `xynolog_graph.neo4j`, `xynolog_graph.janusgraph`: one reader each.
+- `xynolog_graph.neo4j`: the reader of a Neo4j.
 - `xynolog_graph.memory`: the store that holds its graph in the process, for
   tests.
 
