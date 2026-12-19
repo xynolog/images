@@ -4,8 +4,7 @@
 //! The table is the one every implementation of a follower runs: a case is a
 //! record, the cursors a follower starts with and what happens to it, and
 //! what it must take of each log. What a follower does in each case is stated
-//! in the table once, and not once for each language: Python's follower runs
-//! it too (shared/python/service/tests/test_follow_cases.py).
+//! in the table once, and not once for each language.
 //!
 //! Every type the table names is first shown to be an event of the record,
 //! by the SDK's list of them (`PERSISTED_EVENT_TYPES`), and every log and
