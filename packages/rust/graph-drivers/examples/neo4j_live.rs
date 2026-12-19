@@ -335,7 +335,7 @@ mod live {
     async fn a_schema_another_store_made_under_other_names_is_taken_as_it_is(live: Arc<Live>) {
         for (over, config) in live.over() {
             live.wipe().await;
-            // The Python store's, which keeps no entity type one of its name.
+            // The names the Weaver gave them while it was written in Python, with none that keeps an entity type one of its name.
             for made in [
                 "CREATE CONSTRAINT doc_id IF NOT EXISTS FOR (d:Resource) REQUIRE d.id IS UNIQUE",
                 "CREATE CONSTRAINT sel_id IF NOT EXISTS FOR (s:Annotation) REQUIRE s.id IS UNIQUE",

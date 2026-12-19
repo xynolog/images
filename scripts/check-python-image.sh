@@ -1,6 +1,6 @@
 #!/bin/sh
 # check-python-image.sh <service> <image> [runtime] — what the image of a
-# Python service promises (the worker's, the weaver's, the librarian's),
+# Python service promises (the worker's, the librarian's),
 # checked against a built image:
 #
 #   1. No installer and no Node: as its user, nothing on its PATH installs a

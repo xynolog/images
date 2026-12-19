@@ -1,21 +1,16 @@
-"""A resource's bytes and its annotations, read from an Archivist a test plays over real HTTP.
+"""A resource's bytes, read from an Archivist a test plays over real HTTP.
 
 The Archivist's content route is `protocol/specs/src/archivist/openapi.json`'s: the
 bytes as they are stored, under the content type the record stores, or a 404
 that says which half of the lookup failed. Here is what the reader asks,
 what it hands over of each answer, and that whatever keeps the bytes from
 being read is a `ContentUnread` that says what it was, and names the service
-that could not sign in by the word the service handed in. A resource's
-annotations are read the same way, from its annotations route, and whatever
-keeps them from being read is an `AnnotationsUnread`. So is the record, by
-position: every stream with the sequence number of its last event, and one
-answer's worth of a stream's events after a sequence number. Whatever keeps it
-from being read is a `RecordUnread`.
+that could not sign in by the word the service handed in.
 """
 
 import asyncio
 import json
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from types import TracebackType
@@ -23,18 +18,15 @@ from typing import Final, Self, final, override
 
 import pytest
 from aio import run
-from pydantic import JsonValue
 from xynolog.errors import SignInError, XynologError
 from xynolog.identifiers import ResourceId
-from xynolog.types import GetAnnotationsResponse, StoredEventResponse
 
-from xynolog_service.archivist import AnnotationsUnread, Archivist, Authorizes
+from xynolog_service.archivist import Archivist, Authorizes
 from xynolog_service.content import Content, ContentUnread
-from xynolog_service.follower import SYSTEM, RecordUnread
 
 RESOURCE: Final = ResourceId("res-1")
 TOKEN: Final = "Bearer the-services-own-token"
-SERVICE: Final = "weaver"
+SERVICE: Final = "librarian"
 """The word of the service that reads, where a test does not say another."""
 
 
@@ -222,7 +214,7 @@ def test_an_archivist_that_hangs_up_or_is_not_there_is_unread() -> None:
     run(scenario())
 
 
-@pytest.mark.parametrize("service", ["weaver", "librarian"])
+@pytest.mark.parametrize("service", ["worker", "librarian"])
 def test_an_account_that_cannot_sign_in_is_unread_names_the_service_and_the_archivist_is_asked_nothing(service: str) -> None:
     async def scenario() -> None:
         refused = Account(refused=SignInError("exchange", f"Client-credentials grant for xynolog-{service} failed (HTTP 401)"))
@@ -245,185 +237,5 @@ def test_a_reader_that_is_not_held_open_reads_nothing() -> None:
         content = Archivist(SERVICE, host="127.0.0.1", port=1, account=Account())
         with pytest.raises(RuntimeError, match="hold it with `async with`"):
             await content.read(RESOURCE)
-
-    run(scenario())
-
-
-async def annotations_of(says: Said) -> tuple[GetAnnotationsResponse, PlayedArchivist]:
-    """What the reader hands over of one answer to a read of annotations, and the Archivist that gave it."""
-    async with (
-        PlayedArchivist(says) as archivist,
-        Archivist(SERVICE, host="127.0.0.1", port=archivist.port, account=Account()) as content,
-    ):
-        return await content.read_annotations(RESOURCE), archivist
-
-
-async def annotations_unread(says: Said) -> str:
-    """What the reader says of an answer that gives it no annotations."""
-    with pytest.raises(AnnotationsUnread) as failure:
-        await annotations_of(says)
-    return str(failure.value)
-
-
-ANNOTATIONS: Final = {
-    "annotations": [
-        {
-            "@context": "http://www.w3.org/ns/anno.jsonld",
-            "type": "Annotation",
-            "id": "ann-1",
-            "motivation": "highlighting",
-            "target": {"source": "res-1"},
-            "created": "2026-01-01T00:00:00.000Z",
-        }
-    ],
-    "total": 1,
-}
-
-
-def test_the_annotations_are_asked_for_by_the_resource_s_id_as_the_account_and_handed_over_as_answered() -> None:
-    async def scenario() -> None:
-        served = json.dumps(ANNOTATIONS).encode("utf-8")
-        listed, archivist = await annotations_of(Said(headers={"Content-Type": "application/json"}, body=served))
-        (asked,) = archivist.asked
-        assert (asked.method, asked.path) == ("GET", "/resources/res-1/annotations")
-        assert asked.headers["authorization"] == TOKEN
-        assert listed == GetAnnotationsResponse.model_validate(ANNOTATIONS)
-
-    run(scenario())
-
-
-def test_annotations_of_a_resource_the_record_does_not_hold_are_unread() -> None:
-    body = json.dumps({"error": "Resource not found"}).encode("utf-8")
-    said = run(annotations_unread(Said(status=404, headers={"Content-Type": "application/json"}, body=body)))
-    assert said == "the Archivist has no annotations of res-1: the record holds no such resource"
-
-
-@pytest.mark.parametrize("status", [401, 500, 503])
-def test_annotations_answered_with_any_other_failing_status_are_unread_and_state_the_status(status: int) -> None:
-    assert run(annotations_unread(Said(status=status))) == f"the Archivist answered {status} for the annotations of res-1"
-
-
-def test_an_answer_that_is_no_list_of_annotations_is_unread() -> None:
-    said = run(annotations_unread(Said(headers={"Content-Type": "application/json"}, body=b'{"total": 1}')))
-    assert said.startswith("the Archivist's answer for the annotations of res-1 is no list of annotations: ")
-
-
-type JsonObject = dict[str, JsonValue]
-
-
-def stored(log: str, sequence: int) -> JsonObject:
-    """An event of a log, as the record holds it: `__system__`'s name no resource."""
-    event: JsonObject = {
-        "type": "mark:archived",
-        "userId": "did:web:example.org:users:ada",
-        "version": 1,
-        "payload": {},
-        "id": f"{log}-{sequence}",
-        "timestamp": "2026-01-01T00:00:00.000Z",
-        "metadata": {"sequenceNumber": sequence},
-    }
-    if log != SYSTEM:
-        event["resourceId"] = log
-    return event
-
-
-def answered(body: JsonObject) -> Said:
-    """The Archivist's answer of `body`, as JSON."""
-    return Said(headers={"Content-Type": "application/json"}, body=json.dumps(body).encode("utf-8"))
-
-
-async def logs_of(says: Said) -> tuple[Mapping[str, int], PlayedArchivist]:
-    """What the reader hands over of one answer to a listing of the streams, and the Archivist that gave it."""
-    async with (
-        PlayedArchivist(says) as archivist,
-        Archivist(SERVICE, host="127.0.0.1", port=archivist.port, account=Account()) as record,
-    ):
-        return await record.logs(), archivist
-
-
-async def after_of(says: Said, log: str, sequence: int) -> tuple[Sequence[StoredEventResponse], PlayedArchivist]:
-    """What the reader hands over of one answer to a read of a log after `sequence`, and the Archivist that gave it."""
-    async with (
-        PlayedArchivist(says) as archivist,
-        Archivist(SERVICE, host="127.0.0.1", port=archivist.port, account=Account()) as record,
-    ):
-        return await record.after(log, sequence), archivist
-
-
-async def record_unread(read: Awaitable[object]) -> str:
-    """What the reader says of an answer that gives it nothing of the record."""
-    with pytest.raises(RecordUnread) as failure:
-        await read
-    return str(failure.value)
-
-
-def test_the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_last_sequence() -> None:
-    async def scenario() -> None:
-        streams: JsonObject = {"streams": [{"resourceId": "res-1", "lastSequence": 3}, {"resourceId": SYSTEM, "lastSequence": 7}]}
-        logs, archivist = await logs_of(answered(streams))
-        (asked,) = archivist.asked
-        assert (asked.method, asked.path) == ("GET", "/events")
-        assert asked.headers["authorization"] == TOKEN
-        assert logs == {"res-1": 3, SYSTEM: 7}
-
-    run(scenario())
-
-
-@pytest.mark.parametrize("log", ["res-1", SYSTEM])
-def test_a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_handed_over(log: str) -> None:
-    async def scenario() -> None:
-        page: list[JsonValue] = [stored(log, 4), stored(log, 5)]
-        events, archivist = await after_of(answered({"events": page, "lastSequence": 9}), log, 3)
-        (asked,) = archivist.asked
-        assert (asked.method, asked.path) == ("GET", f"/events/{log}?fromSequence=4")
-        assert asked.headers["authorization"] == TOKEN
-        assert list(events) == [StoredEventResponse.model_validate(event) for event in page]
-
-    run(scenario())
-
-
-def test_a_log_with_none_after_the_sequence_is_read_as_none() -> None:
-    async def scenario() -> None:
-        events, _ = await after_of(answered({"events": [], "lastSequence": 3}), "res-1", 3)
-        assert list(events) == []
-
-    run(scenario())
-
-
-@pytest.mark.parametrize("status", [401, 404, 500, 503])
-def test_the_record_answered_with_a_failing_status_is_unread_and_states_the_status(status: int) -> None:
-    async def scenario() -> None:
-        failed = answered({"error": "it could not be read"})
-        failing = Said(status=status, headers=failed.headers, body=failed.body)
-        assert await record_unread(logs_of(failing)) == f"the Archivist answered {status} for the streams of the record"
-        assert await record_unread(after_of(failing, "res-1", 0)) == f"the Archivist answered {status} for the events of res-1"
-
-    run(scenario())
-
-
-def test_an_answer_that_is_no_listing_or_no_page_is_unread() -> None:
-    async def scenario() -> None:
-        listing = await record_unread(logs_of(answered({"logs": []})))
-        assert listing.startswith("the Archivist's answer for the streams of the record is no list of streams: ")
-        page = await record_unread(after_of(answered({"events": []}), "res-1", 0))
-        assert page.startswith("the Archivist's answer for the events of res-1 is no page of events: ")
-
-    run(scenario())
-
-
-def test_a_record_the_archivist_does_not_answer_for_or_the_account_cannot_ask_for_is_unread() -> None:
-    async def scenario() -> None:
-        unlisted = await record_unread(logs_of(Said(hang_up=True)))
-        assert unlisted.startswith("the Archivist did not answer for the streams of the record: ")
-        unread_page = await record_unread(after_of(Said(hang_up=True), "res-1", 0))
-        assert unread_page.startswith("the Archivist did not answer for the events of res-1: ")
-        refused = Account(refused=SignInError("exchange", "Client-credentials grant for xynolog-weaver failed (HTTP 401)"))
-        async with (
-            PlayedArchivist(Said()) as archivist,
-            Archivist("weaver", host="127.0.0.1", port=archivist.port, account=refused) as record,
-        ):
-            said = await record_unread(record.after("res-1", 0))
-            assert said.startswith("the events of res-1 were not asked for: the weaver could not sign in ")
-            assert archivist.asked == []
 
     run(scenario())
