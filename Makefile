@@ -9,7 +9,7 @@ TYPESCRIPT_IMAGES := browser
 PYTHON_IMAGES := librarian weaver worker
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live stack-up e2e stack-down smoke
+.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -85,6 +85,10 @@ test-neo4j-live:
 ## test-janusgraph-live: The graph's JanusGraph store's live leg (graph-drivers' examples/janusgraph_live.rs), against two JanusGraphs of its own, the image the script pins by its digest, serving Gremlin over HTTP (Docker)
 test-janusgraph-live:
 	@./scripts/test-janusgraph-live.sh
+
+## test-ollama-live: The Ollama driver's live leg (inference-drivers' examples/ollama_live.rs), in its toolchain's container, against an Ollama of the run's own, the image and the model the launcher runs; it pulls about 3.5 GB (Docker)
+test-ollama-live:
+	@./scripts/test-ollama-live.sh
 
 ##@ Stack and E2E
 ## stack-up: Boot and check the SMOKE_TAG images, and leave them up
