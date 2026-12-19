@@ -10,17 +10,26 @@
 
 #![forbid(unsafe_code)]
 
+pub mod annotation_gather;
 mod cut;
+pub mod gathering;
 pub mod grace;
 pub mod knowledge_graph;
 pub mod limit;
+pub mod naming;
+pub mod progress;
 pub mod prompts;
 #[cfg(test)]
 mod python_census;
 pub mod reads;
+pub mod record;
 pub mod reference_search;
 pub mod replies;
+pub mod resource_gather;
 pub mod resource_text;
 pub mod score;
+pub mod searching;
+pub mod summary;
+pub mod telemetry;
 pub mod text_search;
 pub mod window;
