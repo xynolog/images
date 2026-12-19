@@ -15,9 +15,12 @@ use xynolog::protocol_data::{
 use xynolog::types::{MatchSearchRequest, MatchSearchResult, ResourceDescriptor, ResourceId};
 use xynolog_graph::store::{ResourceListing, ResourceQuery};
 use xynolog_librarian_answers::reference_search::{Unmatched, search};
+use xynolog_librarian_answers::searching::Sources;
 use xynolog_vectors::store::{SearchFilter, SearchOptions};
 
-use crate::doubles::{ById, Embedding, Graph, HeldRecord, Index, IndexFailure, Model, hit, id};
+use crate::doubles::{
+    ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, hit, id,
+};
 use crate::table::{Verdicts, differs, holds, protocol, read, wire};
 
 /// The resources a case describes, by id.
@@ -114,10 +117,13 @@ impl World {
         let now: Timestamp = now.parse().expect("a case's `now` is a moment");
         search(
             &request,
-            &self.graph,
-            &self.record,
-            &self.index,
-            &self.embedding,
+            &Sources {
+                graph: &self.graph,
+                record: &self.record,
+                vectors: &self.index,
+                embedding: &self.embedding,
+                profiles: &HeldProfiles::default(),
+            },
             &self.model,
             now,
         )

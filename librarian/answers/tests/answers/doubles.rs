@@ -9,8 +9,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::types::{
-    AnchoredTextAnswer, Annotation, AnnotationId, InferenceProvider, Motivation,
-    ResourceDescriptor, ResourceId, SmeltSettledOutcome,
+    AnchoredTextAnswer, Annotation, AnnotationId, InferenceProvider, Motivation, Profile,
+    ResourceDescriptor, ResourceId, SmeltSettledOutcome, UserId,
 };
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
@@ -19,7 +19,8 @@ use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, Stru
 use xynolog_inference::error::{InferenceError, StructuredReadError};
 use xynolog_librarian_answers::prompts::Prompt;
 use xynolog_librarian_answers::reads::{
-    AnchoredText, Degraded, Described, Projection, Record, SmeltWaits, Unsignalled, WeaveWaits,
+    AnchoredText, Degraded, Described, Profiles, ProfilesUnread, Projection, Record, SmeltWaits,
+    Unsignalled, WeaveWaits,
 };
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::RecordUnread;
@@ -74,7 +75,7 @@ pub fn reference(annotation: &str, on: &str, more: Value) -> Annotation {
             "id": annotation,
             "motivation": "linking",
             "target": {"source": on, "selector": {"type": "TextQuoteSelector", "exact": "some words"}},
-            "creator": {"@type": "Person", "@id": "did:web:kb.example:users:ada", "name": "Ada"},
+            "creator": {"@type": "Person", "@id": ADA, "name": "Ada"},
             "created": "2026-03-30T12:00:00.000Z",
         }),
         more,
@@ -99,7 +100,7 @@ pub fn described(resource: &str, more: Value) -> ResourceDescriptor {
             "name": resource,
             "representations": [{"mediaType": "text/markdown", "checksum": "sha256:1", "rel": "original"}],
             "dateCreated": "2025-06-01T00:00:00.000Z",
-            "wasAttributedTo": {"@type": "Person", "@id": "did:web:kb.example:users:ada", "name": "Ada"},
+            "wasAttributedTo": {"@type": "Person", "@id": ADA, "name": "Ada"},
         }),
         more,
     ))
@@ -273,6 +274,47 @@ impl Record for HeldRecord {
             .iter()
             .find(|(on, held)| on == resource_id && held.id == *annotation_id)
             .map(|(_, held)| held.clone()))
+    }
+}
+
+/// The person every resource a test describes is attributed to.
+pub const ADA: &str = "did:web:kb.example:users:ada";
+
+/// The profiles a knowledge base holds. They cannot be read where `unread`
+/// says why.
+#[derive(Default)]
+pub struct HeldProfiles {
+    pub held: BTreeMap<String, Profile>,
+    pub unread: Option<&'static str>,
+    pub asked: Asked<Vec<UserId>>,
+}
+
+impl HeldProfiles {
+    /// Ada has a profile, and nobody else has.
+    pub fn of_ada() -> HeldProfiles {
+        HeldProfiles {
+            held: BTreeMap::from([(ADA.to_owned(), called("Ada Lovelace"))]),
+            ..HeldProfiles::default()
+        }
+    }
+}
+
+/// The profile of a principal that gave this name.
+pub fn called(name: &str) -> Profile {
+    read(&json!({"name": name, "since": "2026-01-01T00:00:00.000Z"}))
+}
+
+impl Profiles for HeldProfiles {
+    async fn of(&self, dids: &[UserId]) -> Result<BTreeMap<String, Profile>, ProfilesUnread> {
+        self.asked.of(dids.to_vec()).await;
+        if let Some(why) = self.unread {
+            return Err(ProfilesUnread(why.to_owned()));
+        }
+        let held = dids.iter().filter_map(|did| {
+            let profile = self.held.get(did.as_str())?;
+            Some((did.to_string(), profile.clone()))
+        });
+        Ok(held.collect())
     }
 }
 

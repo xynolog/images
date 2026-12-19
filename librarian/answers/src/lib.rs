@@ -16,6 +16,7 @@ pub mod gathering;
 pub mod grace;
 pub mod knowledge_graph;
 pub mod limit;
+pub mod naming;
 pub mod progress;
 pub mod prompts;
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub mod replies;
 pub mod resource_gather;
 pub mod resource_text;
 pub mod score;
+pub mod searching;
 pub mod summary;
 pub mod telemetry;
 pub mod text_search;

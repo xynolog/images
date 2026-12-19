@@ -3528,6 +3528,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-inference",

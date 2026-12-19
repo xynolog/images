@@ -1,4 +1,4 @@
-//! The record, read over the bus: each read is answered here as the
+//! The record and the profiles, read over the bus: each read is answered here as the
 //! Archivist answers it, through a transport whose stream names the replies
 //! of `AWAITED` and no other, so an operation that is asked and is not among
 //! them is never answered.
@@ -11,11 +11,11 @@ use xynolog::testing::faulty_transport::FaultyTransport;
 use xynolog::testing::kit::FaultAction;
 use xynolog::timing::ClientTiming;
 use xynolog::transport::Transport;
-use xynolog::types::{Annotation, AnnotationId};
-use xynolog_librarian_answers::reads::{Described, Record};
-use xynolog_librarian_answers::record::{AWAITED, BusRecord};
+use xynolog::types::{Annotation, AnnotationId, UserId};
+use xynolog_librarian_answers::reads::{Described, Profiles, Record};
+use xynolog_librarian_answers::record::{AWAITED, BusProfiles, BusRecord};
 
-use crate::doubles::{annotation_id, described, id, reference};
+use crate::doubles::{ADA, HeldProfiles, annotation_id, described, id, reference};
 use crate::table::wire;
 
 const ROCK: &str = "res-rock";
@@ -25,8 +25,8 @@ fn note() -> Annotation {
     reference(NOTE, ROCK, json!({}))
 }
 
-/// What the Archivist answers of the one resource it holds, and of the one
-/// annotation on it.
+/// What the Archivist answers of the one resource it holds, of the one
+/// annotation on it, and of profiles, of which Ada alone has one.
 fn answered(operation: &str) -> Value {
     let resource = wire(&described(ROCK, json!({})));
     match operation {
@@ -34,13 +34,16 @@ fn answered(operation: &str) -> Value {
         "browse:annotation-requested" => {
             json!({"annotation": wire(&note()), "resource": resource, "resolvedResource": null})
         }
+        "browse:profiles-requested" => {
+            json!({"profiles": wire(&HeldProfiles::of_ada().held)})
+        }
         other => panic!("the Librarian asked {other}, which it is not to"),
     }
 }
 
 /// An Archivist that answers each request as `schedule` lets its reply
 /// through, or refuses every one with `refusal`.
-fn archivist(schedule: Vec<FaultAction>, refusal: Option<Value>) -> (BusRecord, FaultyTransport) {
+fn on_the_bus(schedule: Vec<FaultAction>, refusal: Option<Value>) -> (Bus, FaultyTransport) {
     let transport = FaultyTransport::answering(
         &reply_channels_for(&AWAITED),
         schedule,
@@ -50,7 +53,20 @@ fn archivist(schedule: Vec<FaultAction>, refusal: Option<Value>) -> (BusRecord, 
         transport.refuse_when(move |_, _| Some(refusal.clone()));
     }
     let bus = Bus::new(Arc::new(transport.clone()), ClientTiming::default());
+    (bus, transport)
+}
+
+fn archivist(schedule: Vec<FaultAction>, refusal: Option<Value>) -> (BusRecord, FaultyTransport) {
+    let (bus, transport) = on_the_bus(schedule, refusal);
     (BusRecord::new(bus), transport)
+}
+
+fn of_profiles(
+    schedule: Vec<FaultAction>,
+    refusal: Option<Value>,
+) -> (BusProfiles, FaultyTransport) {
+    let (bus, transport) = on_the_bus(schedule, refusal);
+    (BusProfiles::new(bus), transport)
 }
 
 /// Each request sent, by its channel, with what it asked.
@@ -148,4 +164,67 @@ async fn a_read_over_a_bus_that_is_closed_is_unread() {
     transport.close().await;
     assert!(record.described(&id(ROCK)).await.is_err());
     assert!(record.annotation(&id(ROCK), &on_the_rock()).await.is_err());
+}
+
+fn did(text: &str) -> UserId {
+    UserId::new(text).expect("it is a DID")
+}
+
+#[tokio::test]
+async fn the_profiles_are_those_of_the_dids_given_that_have_one() {
+    let (profiles, transport) = of_profiles(vec![], None);
+    let grace = "did:web:kb.example:users:grace";
+
+    let read = profiles.of(&[did(ADA), did(grace)]).await;
+
+    assert_eq!(read, Ok(HeldProfiles::of_ada().held));
+    assert_eq!(
+        asked(&transport),
+        [(
+            "browse:profiles-requested".to_owned(),
+            json!({"dids": [ADA, grace]})
+        )]
+    );
+}
+
+#[tokio::test]
+async fn more_principals_than_one_request_may_ask_after_are_asked_after_in_parts() {
+    let (profiles, transport) = of_profiles(vec![], None);
+    let mut many: Vec<UserId> = (0..500)
+        .map(|n| did(&format!("did:web:kb.example:users:person-{n}")))
+        .collect();
+    many.push(did(ADA));
+
+    let read = profiles.of(&many).await;
+
+    assert_eq!(read, Ok(HeldProfiles::of_ada().held));
+    let parts: Vec<Value> = asked(&transport)
+        .into_iter()
+        .map(|(_, part)| part)
+        .collect();
+    assert_eq!(
+        parts,
+        [json!({"dids": many[..500]}), json!({"dids": many[500..]})]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn profiles_the_archivist_refuses_or_does_not_answer_are_unread() {
+    let refusal = json!({"code": "peer-unavailable", "message": "nothing answers"});
+    let (refused, _) = of_profiles(vec![], Some(refusal));
+    let unread = refused.of(&[did(ADA)]).await.expect_err("refused");
+    assert!(unread.0.contains("nothing answers"), "{unread}");
+
+    let (unanswered, _) = of_profiles(vec![FaultAction::DropReply], None);
+    assert!(unanswered.of(&[did(ADA)]).await.is_err());
+}
+
+/// One part of the profiles that cannot be read leaves them all unread: a
+/// reply is named in whole or not at all.
+#[tokio::test(start_paused = true)]
+async fn a_part_that_is_not_answered_leaves_them_all_unread() {
+    let (profiles, _) = of_profiles(vec![FaultAction::Deliver, FaultAction::DropReply], None);
+    let mut many = vec![did(ADA)];
+    many.extend((0..500).map(|n| did(&format!("did:web:kb.example:users:person-{n}"))));
+    assert!(profiles.of(&many).await.is_err());
 }

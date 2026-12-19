@@ -1,21 +1,28 @@
-//! The record, as a Librarian reads it: asked of the Archivist, over the
-//! bus.
+//! The record, and the profiles of the knowledge base's principals, as a
+//! Librarian reads them: each asked of the Archivist, over the bus.
 
+use std::collections::BTreeMap;
+
+use xynolog::bounds_of;
 use xynolog::bus::Bus;
-use xynolog::channels::{BrowseAnnotationRequested, BrowseResourceRequested, Channel};
+use xynolog::channels::{
+    BrowseAnnotationRequested, BrowseProfilesRequested, BrowseResourceRequested, Channel,
+};
 use xynolog::errors::{BusRequestErrorCode, RequestFailure};
 use xynolog::types::{
-    Annotation, AnnotationId, BrowseAnnotationRequest, BrowseResourceRequest, ResourceId,
+    Annotation, AnnotationId, BrowseAnnotationRequest, BrowseProfilesRequest,
+    BrowseResourceRequest, Profile, ResourceId, UserId,
 };
 use xynolog_service::follower::RecordUnread;
 
-use crate::reads::{Described, Record};
+use crate::reads::{Described, Profiles, ProfilesUnread, Record};
 
-/// The operations `BusRecord` awaits: the stream of the bus it is given
-/// names their replies.
-pub const AWAITED: [&str; 2] = [
+/// The operations `BusRecord` and `BusProfiles` await: the stream of the bus
+/// they are given names their replies.
+pub const AWAITED: [&str; 3] = [
     BrowseResourceRequested::NAME,
     BrowseAnnotationRequested::NAME,
+    BrowseProfilesRequested::NAME,
 ];
 
 /// The record, read over the bus.
@@ -75,5 +82,41 @@ impl Record for BusRecord {
             .request::<BrowseAnnotationRequested>(&asking, None)
             .await;
         Ok(held(read, BusRequestErrorCode::Rejected)?.map(|answered| answered.response.annotation))
+    }
+}
+
+/// The profiles, read over the bus.
+pub struct BusProfiles {
+    bus: Bus,
+    /// How many principals one request may ask after, as its schema states.
+    asked_at_once: usize,
+}
+
+impl BusProfiles {
+    pub fn new(bus: Bus) -> BusProfiles {
+        let asked_at_once = bounds_of::<BrowseProfilesRequest>("dids")
+            .and_then(|dids| dids.max_items)
+            .expect("BrowseProfilesRequest states how many principals it asks after at most");
+        BusProfiles { bus, asked_at_once }
+    }
+}
+
+impl Profiles for BusProfiles {
+    /// More principals than one request may ask after are asked after in
+    /// parts, in order.
+    async fn of(&self, dids: &[UserId]) -> Result<BTreeMap<String, Profile>, ProfilesUnread> {
+        let mut profiles = BTreeMap::new();
+        for part in dids.chunks(self.asked_at_once) {
+            let asking = BrowseProfilesRequest {
+                dids: part.to_vec(),
+            };
+            let answered = self
+                .bus
+                .request::<BrowseProfilesRequested>(&asking, None)
+                .await
+                .map_err(|failure| ProfilesUnread(failure.to_string()))?;
+            profiles.extend(answered.response.profiles);
+        }
+        Ok(profiles)
     }
 }

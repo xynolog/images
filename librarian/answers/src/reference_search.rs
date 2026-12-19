@@ -34,10 +34,12 @@ use xynolog_vectors::store::{
 
 use crate::grace::{Graced, resource_with_view_grace};
 use crate::limit::{LimitRefused, refuse_limit_below_least};
+use crate::naming::named;
 use crate::prompts::{self, CANDIDATES, passage};
-use crate::reads::Record;
+use crate::reads::{Profiles, Record};
 use crate::replies::{SCORE_ELEMENT, Unanswered, ask_for_elements, read_scores};
 use crate::score::{Score, Sought};
+use crate::searching::Sources;
 
 /// The most resources the graph's listing by name is asked for.
 pub(crate) const MOST_BY_NAME: usize = 20;
@@ -66,6 +68,8 @@ pub enum Unmatched {
     /// The vector index has no such collection, which no store has made yet.
     /// Any other failure of the index is a search without it.
     Index(StoreError),
+    /// The reply, its principals named, is no longer a reply.
+    Reply(serde_json::Error),
 }
 
 impl fmt::Display for Unmatched {
@@ -80,6 +84,7 @@ impl fmt::Display for Unmatched {
             Unmatched::Context(invalid) => invalid.fmt(f),
             Unmatched::Graph(failed) => failed.fmt(f),
             Unmatched::Index(absent) => absent.fmt(f),
+            Unmatched::Reply(unread) => unread.fmt(f),
         }
     }
 }
@@ -92,6 +97,7 @@ impl std::error::Error for Unmatched {
             }
             Unmatched::Graph(failed) => failed.source(),
             Unmatched::Index(absent) => absent.source(),
+            Unmatched::Reply(unread) => unread.source(),
         }
     }
 }
@@ -382,20 +388,32 @@ fn scored(resource: ResourceDescriptor, score: &Score) -> ScoredResource {
 }
 
 /// The reply to a reference search: its candidates by score, the highest
-/// first, and no more of them than the request's limit.
+/// first, and no more of them than the request's limit, with its principals
+/// named.
 ///
 /// A listing of the graph that fails fails the search. A vector index or a
 /// model that fails does not: it is logged, and the search is answered
 /// without it. `now` is the moment the search is made.
 pub async fn search(
     request: &MatchSearchRequest,
-    graph: &impl GraphReader,
-    record: &impl Record,
-    vectors: &impl VectorReader,
-    embedding: &impl EmbeddingProvider,
+    sources: &Sources<
+        '_,
+        impl GraphReader,
+        impl Record,
+        impl VectorReader,
+        impl EmbeddingProvider,
+        impl Profiles,
+    >,
     inference: &impl InferenceClient,
     now: Timestamp,
 ) -> Result<MatchSearchResult, Unmatched> {
+    let Sources {
+        graph,
+        record,
+        vectors,
+        embedding,
+        profiles,
+    } = *sources;
     let context = &request.context;
     let focus = match &context.focus {
         GatheredContextFocus::Annotation(focus) => focus,
@@ -425,7 +443,7 @@ pub async fn search(
         .map_err(Unmatched::Context)?
         .connections;
 
-    let (named, typed, hits) = try_join!(
+    let (by_name, typed, hits) = try_join!(
         listed(graph, Vec::new(), Some(term.clone()), MOST_BY_NAME),
         by_entity_type(graph, entity_types),
         hits_for(&term, own, vectors, embedding),
@@ -450,7 +468,7 @@ pub async fn search(
         candidates: Vec::new(),
         places: HashMap::new(),
     };
-    for resource in named {
+    for resource in by_name {
         found.by(Source::Name, resource);
     }
     for resource in typed {
@@ -521,12 +539,13 @@ pub async fn search(
     );
 
     let most = request.limit.map_or(candidates.len(), usize::from);
-    Ok(MatchSearchResult {
+    let reply = MatchSearchResult {
         reference_id: request.reference_id.clone(),
         response: candidates
             .into_iter()
             .take(most)
             .map(|(resource, score)| scored(resource, &score))
             .collect(),
-    })
+    };
+    named(reply, profiles).await.map_err(Unmatched::Reply)
 }

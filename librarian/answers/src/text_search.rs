@@ -1,6 +1,6 @@
 //! A search of the knowledge base's resources by text: the graph's page, the
-//! vector index's where the graph found nothing, and the previews
-//! (Protocol's `specs/src/librarian/search-cases.json`).
+//! vector index's where the graph found nothing, the previews
+//! (Protocol's `specs/src/librarian/search-cases.json`), and the reply.
 //!
 //! The graph is asked first, and applies every filter before it cuts the
 //! page. Only a first page that found nothing is answered by meaning.
@@ -9,7 +9,10 @@ use std::fmt;
 
 use futures::future::join_all;
 use serde_json::{Value, json};
-use xynolog::types::{MatchResourcesRequest, MatchResourcesResponseMatchKind, ResourceDescriptor};
+use xynolog::types::{
+    MatchResourcesRequest, MatchResourcesResponse, MatchResourcesResponseMatchKind,
+    MatchResourcesResult, ResourceDescriptor,
+};
 use xynolog_graph::store::{GraphError, GraphReader, ResourceQuery};
 use xynolog_service::content::ContentReads;
 use xynolog_vectors::embedding::EmbeddingProvider;
@@ -20,8 +23,10 @@ use xynolog_vectors::store::{
 
 use crate::grace::{Graced, resource_with_view_grace};
 use crate::limit::{LimitRefused, refuse_limit_below_least};
-use crate::reads::Record;
+use crate::naming::named;
+use crate::reads::{Profiles, Record};
 use crate::resource_text::preview_of;
+use crate::searching::Sources;
 
 /// Where a search that states no offset begins.
 const FIRST_OFFSET: u64 = 0;
@@ -56,7 +61,7 @@ impl Page {
     }
 }
 
-/// Why a text search has no page.
+/// Why a text search has no answer.
 #[derive(Debug)]
 pub enum Unsearched {
     Limit(LimitRefused),
@@ -65,6 +70,8 @@ pub enum Unsearched {
     /// The vector index has no such collection, which no store has made yet.
     /// Any other failure of the index is a page that found nothing.
     Index(StoreError),
+    /// The reply, its principals named, is no longer a reply.
+    Reply(serde_json::Error),
 }
 
 impl fmt::Display for Unsearched {
@@ -73,6 +80,7 @@ impl fmt::Display for Unsearched {
             Unsearched::Limit(refused) => refused.fmt(f),
             Unsearched::Graph(failed) => failed.fmt(f),
             Unsearched::Index(absent) => absent.fmt(f),
+            Unsearched::Reply(unread) => unread.fmt(f),
         }
     }
 }
@@ -83,8 +91,19 @@ impl std::error::Error for Unsearched {
             Unsearched::Limit(_) => None,
             Unsearched::Graph(failed) => failed.source(),
             Unsearched::Index(absent) => absent.source(),
+            Unsearched::Reply(unread) => unread.source(),
         }
     }
+}
+
+/// Where a search's page begins.
+fn offset_of(filters: &MatchResourcesRequest) -> u64 {
+    filters.offset.unwrap_or(FIRST_OFFSET)
+}
+
+/// How many resources a search's page has at most.
+fn limit_of(filters: &MatchResourcesRequest) -> u16 {
+    filters.limit.unwrap_or(PAGE_LIMIT)
 }
 
 /// A resource with `content` as its content.
@@ -109,8 +128,8 @@ pub async fn search_resources(
     semantic_floor: f64,
 ) -> Result<Page, Unsearched> {
     refuse_limit_below_least(filters.limit).map_err(Unsearched::Limit)?;
-    let offset = filters.offset.unwrap_or(FIRST_OFFSET) as usize;
-    let limit = usize::from(filters.limit.unwrap_or(PAGE_LIMIT));
+    let offset = offset_of(filters) as usize;
+    let limit = usize::from(limit_of(filters));
     let search = filters.search.trim();
     if search.is_empty() {
         return Ok(Page::nothing());
@@ -262,4 +281,49 @@ pub async fn with_previews(
         with_content(resource, preview)
     }))
     .await
+}
+
+/// The reply to a text search: its page, with the offset and the limit the
+/// search was made with, and its principals named.
+///
+/// A resource of a lexical page is given a preview. One of a semantic page
+/// keeps the passage that matched.
+pub async fn answer(
+    request: &MatchResourcesRequest,
+    sources: &Sources<
+        '_,
+        impl GraphReader,
+        impl Record,
+        impl VectorReader,
+        impl EmbeddingProvider,
+        impl Profiles,
+    >,
+    content: &impl ContentReads,
+    semantic_floor: f64,
+) -> Result<MatchResourcesResult, Unsearched> {
+    let page = search_resources(
+        request,
+        sources.graph,
+        sources.record,
+        sources.vectors,
+        sources.embedding,
+        semantic_floor,
+    )
+    .await?;
+    let resources = match page.match_kind {
+        MatchResourcesResponseMatchKind::Lexical => with_previews(page.resources, content).await,
+        MatchResourcesResponseMatchKind::Semantic => page.resources,
+    };
+    let reply = MatchResourcesResult {
+        response: MatchResourcesResponse {
+            resources,
+            total: page.total as u64,
+            offset: offset_of(request),
+            limit: u64::from(limit_of(request)),
+            match_kind: page.match_kind,
+        },
+    };
+    named(reply, sources.profiles)
+        .await
+        .map_err(Unsearched::Reply)
 }

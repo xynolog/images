@@ -15,8 +15,8 @@ that writes a store.
 
 | Module | What it is |
 |---|---|
-| `reads` | What it is handed beside the shared crates' traits: the record, the anchored texts, the two waits, and the count of what a gather went without |
-| `record` | The record, read over the bus |
+| `reads` | What it is handed beside the shared crates' traits: the record, the profiles, the anchored texts, the two waits, and the count of what a gather went without |
+| `record` | The record and the profiles, read over the bus |
 | `progress` | The two waits: what `weave:applied` and `smelt:settled` have signalled of each resource |
 | `telemetry` | The count, on the meter the process installed |
 | `annotation_gather`, `resource_gather` | The context gathered around an annotation, and around a resource |
@@ -25,7 +25,9 @@ that writes a store.
 | `knowledge_graph` | The knowledge graph around a resource, and the wait for a graph that is behind the record |
 | `reference_search` | What a reference could refer to: four sources, scored, and scored again by a model |
 | `score` | One candidate's score, its reason, and the one rounding |
-| `text_search` | Resources found by text, by meaning where the graph finds none, and their previews |
+| `text_search` | Resources found by text, by meaning where the graph finds none, their previews, and the reply |
+| `searching` | What both searches read by |
+| `naming` | Whose profiles a search's reply is named by: `xynolog-core` names it |
 | `window` | The text around an annotation's selection |
 | `prompts`, `replies` | The five prompts a model is sent, and what is read of its reply |
 | `resource_text` | A resource's text, and its preview |
@@ -36,14 +38,17 @@ Of the traits in `reads`, the anchored texts have no implementation here:
 the gateway is the binary's to ask. The binary also tells the two waits of
 each signal, and stops them.
 
-What refers to a resource is not answered here yet, and no answer writes the
-names of people yet.
+What refers to a resource is not answered here yet.
+
+The replies to the two searches have their principals named. A gather's and
+a summary's do not: what is in them is as the Archivist answered it, which
+has named their principals already.
 
 ## Tests
 
 - `tests/answers/` runs the score, search, knowledge-graph, derive-views,
-  window, prompt and reply tables of Protocol's `specs/src/librarian`, read
-  through the SDK, and what the contract says that no row of them states:
+  window, prompt and reply tables of Protocol's `specs/src/librarian` and the
+  naming table of its `specs/src/principals`, read through the SDK, and what the contract says that no row of them states:
   the gathers, the summary and the two waits among it.
   The derive-views table judges the SDK's own reading, which this crate
   asks and has no second one of.

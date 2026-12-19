@@ -1,15 +1,16 @@
 //! What a Librarian is handed to read by, beside what the shared crates
 //! state (the graph, the vector index, the embedding provider, a resource's
-//! bytes and a model): the record, the anchored texts, the two waits, and
-//! the count of what a gather went without.
+//! bytes and a model): the record, the profiles, the anchored texts, the two
+//! waits, and the count of what a gather went without.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use xynolog::errors::TransportError;
 use xynolog::types::{
-    AnchoredTextAnswer, Annotation, AnnotationId, ResourceDescriptor, ResourceId,
-    SmeltSettledOutcome,
+    AnchoredTextAnswer, Annotation, AnnotationId, Profile, ResourceDescriptor, ResourceId,
+    SmeltSettledOutcome, UserId,
 };
 use xynolog_service::follower::RecordUnread;
 
@@ -37,6 +38,28 @@ pub trait Record: Send + Sync {
         resource_id: &ResourceId,
         annotation_id: &AnnotationId,
     ) -> impl Future<Output = Result<Option<Annotation>, RecordUnread>> + Send;
+}
+
+/// The profiles of some principals could not be read, as it says. A principal
+/// that has none is not this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfilesUnread(pub String);
+
+impl fmt::Display for ProfilesUnread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProfilesUnread {}
+
+/// What the knowledge base's principals last said they are called.
+pub trait Profiles: Send + Sync {
+    /// The profile of each of `dids` that has one, by its DID.
+    fn of(
+        &self,
+        dids: &[UserId],
+    ) -> impl Future<Output = Result<BTreeMap<String, Profile>, ProfilesUnread>> + Send;
 }
 
 /// The anchored texts the gateway keeps. The binary hands over what asks it:

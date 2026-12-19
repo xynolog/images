@@ -4,14 +4,16 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use xynolog::types::MatchSearchRequest;
+use xynolog::types::{MatchSearchRequest, MatchSearchResult};
 use xynolog_graph::store::{ResourceListing, ResourceQuery};
 use xynolog_librarian_answers::reference_search::{Unmatched, search};
 use xynolog_librarian_answers::replies::SCORE_ELEMENT;
 use xynolog_librarian_answers::score::{Score, Sought, rounded};
+use xynolog_librarian_answers::searching::Sources;
 
 use crate::doubles::{
-    ById, Embedding, Graph, HeldRecord, Index, IndexFailure, Model, described, hit, id,
+    ADA, ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, described,
+    hit, id,
 };
 use crate::table::{read, wire};
 
@@ -69,6 +71,7 @@ struct World {
     record: HeldRecord,
     index: Index,
     embedding: Embedding,
+    profiles: HeldProfiles,
     model: Model,
 }
 
@@ -95,25 +98,28 @@ fn world() -> World {
             ..Index::default()
         },
         embedding: Embedding::of(Some(vec![1.0])),
+        profiles: HeldProfiles::default(),
         model: Model::of(Some(Vec::new())),
     }
 }
 
 impl World {
+    async fn replied(&self, request: &MatchSearchRequest) -> Result<MatchSearchResult, Unmatched> {
+        let sources = Sources {
+            graph: &self.graph,
+            record: &self.record,
+            vectors: &self.index,
+            embedding: &self.embedding,
+            profiles: &self.profiles,
+        };
+        search(request, &sources, &self.model, now()).await
+    }
+
     async fn searched(
         &self,
         request: &MatchSearchRequest,
     ) -> Result<Vec<(String, f64, String)>, Unmatched> {
-        let reply = search(
-            request,
-            &self.graph,
-            &self.record,
-            &self.index,
-            &self.embedding,
-            &self.model,
-            now(),
-        )
-        .await?;
+        let reply = self.replied(request).await?;
         let answered = reply.response.into_iter().map(|candidate| {
             (
                 candidate.id.to_string(),
@@ -191,17 +197,7 @@ async fn a_candidate_carries_every_member_of_its_description_and_says_nothing_it
     let mut asked = request(json!({}), json!({}));
     asked.context.graph.edges.clear();
 
-    let reply = search(
-        &asked,
-        &world.graph,
-        &world.record,
-        &world.index,
-        &world.embedding,
-        &world.model,
-        now(),
-    )
-    .await
-    .expect("the search answers");
+    let reply = world.replied(&asked).await.expect("the search answers");
 
     let mut stated = wire(&rock);
     stated["score"] = json!(0);
@@ -373,4 +369,38 @@ async fn the_model_is_shown_the_first_item_of_a_body_whose_purpose_is_commenting
             .find(|line| line.starts_with("Comment: ") || line.starts_with("Assessment: "));
         assert_eq!(said, line, "{motivation}: {body}");
     }
+}
+
+#[tokio::test]
+async fn the_principals_of_the_reply_are_named_and_asked_after_once_and_no_others_are() {
+    let grace = json!({"@type": "Person", "@id": "did:web:kb.example:users:grace"});
+    let mut world = world();
+    world.profiles = HeldProfiles::of_ada();
+    world.graph.by_id.insert(
+        id(FORT),
+        ById::Holds(Box::new(described(FORT, json!({"wasAttributedTo": grace})))),
+    );
+    let first = request(json!({}), json!({"limit": 1}));
+
+    let reply = world.replied(&first).await.expect("the search answers");
+
+    let candidates = wire(&reply)["response"].take();
+    assert_eq!(
+        candidates[0]["wasAttributedTo"],
+        json!({"@type": "Person", "@id": ADA, "name": "Ada Lovelace"})
+    );
+    assert_eq!(candidates.as_array().map(Vec::len), Some(1));
+    let asked: Vec<String> = world
+        .profiles
+        .asked
+        .all()
+        .concat()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        asked,
+        [ADA],
+        "the fort, whose person is Grace, is past the limit"
+    );
 }
