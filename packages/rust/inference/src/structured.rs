@@ -36,7 +36,7 @@ pub(crate) fn read_json(text: &str, stop_reason: &str) -> Result<Value, Structur
 }
 
 /// What kind of JSON `value` is, in JSON's word for it.
-pub(crate) fn kind(value: &Value) -> &'static str {
+fn kind(value: &Value) -> &'static str {
     match value {
         Value::Array(_) => "array",
         Value::Object(_) => "object",
