@@ -20,8 +20,8 @@
     "show-report": "playwright show-report"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
-    "@types/node": "^26.6.11",
+    "@playwright/test": "1.66.0",
+    "@types/node": "^26.6.12",
     "@xynolog/core": "0.8.3",
     "@xynolog/sdk": "0.8.3",
     "prettier": "3.10.2",
