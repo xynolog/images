@@ -574,6 +574,13 @@ impl GraphDatabase for Neo4jGraphDatabase {
         // anything is deleted. Where one does, the node is left a stub, its
         // id with that edge still on it, as when a link arrives before its
         // target.
+        //
+        // The id is looked for again once the resource is gone, for the lock
+        // that takes: Neo4j keeps an id that a writing statement looked for
+        // by its unique constraint, and found no node of, from every other
+        // writer until this one commits. Another that stores the resource,
+        // or links to it, waits and then finds no node. Without the lock it
+        // finds the node, waits for that, and fails once it is gone.
         self.0
             .run(statement(
                 "MATCH (d:Resource {id: $id})
@@ -587,7 +594,10 @@ impl GraphDatabase for Neo4jGraphDatabase {
                  FOREACH (_ IN CASE WHEN linked THEN [1] ELSE [] END |
                    SET d = {id: $id, stub: true})
                  FOREACH (_ IN CASE WHEN linked THEN [] ELSE [1] END |
-                   DETACH DELETE d)",
+                   DETACH DELETE d)
+                 WITH count(*) AS deleted
+                 OPTIONAL MATCH (stub:Resource {id: $id})
+                 RETURN count(stub) AS stubs",
                 [("id", Value::from(resource_id.as_str()))],
             ))
             .await
