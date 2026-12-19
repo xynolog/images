@@ -56,8 +56,13 @@ pub(crate) fn address(uri: &Neo4jUri) -> Result<Address, GraphError> {
         .host_str()
         .filter(|host| !host.is_empty())
         .ok_or_else(|| refused("names no host"))?;
+    // The brackets round an IPv6 address are a URL's, and no part of it.
+    let dialled = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
     let bolt = |transport| Address::Bolt {
-        host: host.to_owned(),
+        host: dialled.to_owned(),
         port: url.port().unwrap_or(BOLT_PORT),
         transport,
     };
