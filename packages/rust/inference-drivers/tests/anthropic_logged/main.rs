@@ -49,7 +49,7 @@ fn expected() -> Vec<(&'static str, Vec<Expected>)> {
     let streamed = |row| asked(row, "64000");
     let answered = |length, stop_reason, request: Value| {
         let facts = vec![("textLength", length), ("stopReason", stop_reason)];
-        ("anthropic-answered", facts, json!({"requestId": request}))
+        ("answered", facts, json!({"providerRequestId": request}))
     };
     let empty = |stop_reason, content_types: Value| {
         let facts = vec![("stopReason", stop_reason)];
@@ -59,44 +59,47 @@ fn expected() -> Vec<(&'static str, Vec<Expected>)> {
             json!({"contentTypes": content_types}),
         )
     };
-    let withheld = |category: Value| ("withheld", vec![], json!({"category": category}));
+    let withheld = |category: Value| {
+        (
+            "withheld",
+            vec![("reason", "refusal")],
+            json!({"category": category}),
+        )
+    };
     vec![
         (
             "text",
             vec![
-                whole("anthropic-asked"),
+                whole("asked"),
                 answered("6", "end_turn", json!("req_played_1")),
             ],
         ),
         (
             "text-streamed",
             vec![
-                streamed("anthropic-asked"),
+                streamed("asked"),
                 answered("6", "end_turn", json!("req_played_1")),
             ],
         ),
         (
             "text-with-no-request-id",
-            vec![
-                whole("anthropic-asked"),
-                answered("2", "unknown", Value::Null),
-            ],
+            vec![whole("asked"), answered("2", "unknown", Value::Null)],
         ),
         (
             "array",
             vec![
-                whole("anthropic-asked-structured"),
+                whole("asked-structured"),
                 (
-                    "anthropic-answered-structured",
+                    "answered-structured",
                     vec![("items", "2"), ("stopReason", "end_turn")],
-                    json!({"requestId": "req_played_1"}),
+                    json!({"providerRequestId": "req_played_1"}),
                 ),
             ],
         ),
         (
             "array-unreadable",
             vec![
-                whole("anthropic-asked-structured"),
+                whole("asked-structured"),
                 (
                     "unreadable",
                     vec![("textLength", "6"), ("stopReason", "end_turn")],
@@ -107,24 +110,21 @@ fn expected() -> Vec<(&'static str, Vec<Expected>)> {
         (
             "array-empty",
             vec![
-                whole("anthropic-asked-structured"),
+                whole("asked-structured"),
                 empty("max_tokens", json!(["thinking", "text"])),
             ],
         ),
         (
             "text-empty",
-            vec![streamed("anthropic-asked"), empty("unknown", json!([]))],
+            vec![streamed("asked"), empty("unknown", json!([]))],
         ),
         (
             "text-withheld",
-            vec![whole("anthropic-asked"), withheld(json!("cyber"))],
+            vec![whole("asked"), withheld(json!("cyber"))],
         ),
         (
             "array-withheld",
-            vec![
-                streamed("anthropic-asked-structured"),
-                withheld(Value::Null),
-            ],
+            vec![streamed("asked-structured"), withheld(Value::Null)],
         ),
         // A model that is not asked for an array is asked nothing.
         ("array-unsupported", vec![]),
@@ -225,7 +225,12 @@ fn each_line_is_at_the_level_in_the_words_and_with_the_facts_its_row_states() {
     let this_drivers: BTreeSet<&str> = rows
         .iter()
         .map(|row| row.name.as_str())
-        .filter(|name| name.starts_with("anthropic-") || ["withheld", "unreadable"].contains(name))
+        .filter(|name| {
+            name.starts_with("anthropic-")
+                || name.starts_with("asked")
+                || name.starts_with("answered")
+                || ["withheld", "unreadable"].contains(name)
+        })
         .collect();
     assert_eq!(seen, this_drivers);
 }

@@ -1,14 +1,12 @@
-//! How a call to a model fails: the four failures every driver gives alike,
-//! so that what a worker decides by one does not depend on the provider,
-//! and the three with no status: a request that went unanswered, limits a
-//! provider did not state, and a generation over its model's window, which is
-//! not asked for.
+//! How a call to a model fails: the failures every driver gives alike, so
+//! that what a worker decides by one does not depend on the provider.
 //!
 //! A failure's words are Protocol's (`worker/messages`), through the SDK's
 //! texts, where Protocol states them. Which class a worker reports a failure
 //! as is the worker's to decide, by Protocol's `worker/failure-class-cases`:
-//! here are only the failures that table names of a driver, and what each
-//! carries.
+//! here are the failures that table names of a driver, the two it names of
+//! none (a request that went unanswered, and limits a provider did not
+//! state), and what each carries.
 
 use std::fmt;
 use std::sync::Arc;

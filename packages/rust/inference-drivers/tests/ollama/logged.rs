@@ -72,8 +72,12 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
         answered("3"),
         asked(0.0, false),
         (
-            "ollama-refused",
-            vec![("status", "503"), ("body", r#"{"error":"busy"}"#)],
+            "generation-refused",
+            vec![
+                ("provider", "ollama"),
+                ("status", "503"),
+                ("message", r#"{"error":"busy"}"#),
+            ],
             json!({}),
         ),
         asked(0.0, false),
@@ -128,7 +132,9 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
     let of_this_driver: BTreeSet<&str> = rows
         .iter()
         .map(|row| row.name.as_str())
-        .filter(|name| name.starts_with("ollama-") || *name == "unreadable")
+        .filter(|name| {
+            name.starts_with("ollama-") || ["generation-refused", "unreadable"].contains(name)
+        })
         .collect();
     assert_eq!(said, of_this_driver);
 }

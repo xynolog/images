@@ -287,7 +287,7 @@ async fn an_answer_the_provider_withheld_is_a_failure_of_its_own_and_nothing_it_
                             assert_eq!(withheld.reason, "refusal", "{path}");
                             assert_eq!(
                                 withheld.to_string(),
-                                worker_messages_errors_withheld(&why),
+                                worker_messages_errors_withheld("refusal", &why),
                                 "{path}"
                             );
                         }

@@ -15,8 +15,9 @@ use reqwest::{Client, StatusCode};
 use serde_json::{Map, Value, json};
 use xynolog::service_texts::{
     worker_messages_details_empty, worker_messages_details_not_an_object,
-    worker_messages_errors_no_context_length, worker_messages_errors_ollama_limits_refused,
-    worker_messages_errors_ollama_refused,
+    worker_messages_errors_generation_unanswered, worker_messages_errors_limits_refused,
+    worker_messages_errors_limits_unanswered, worker_messages_errors_limits_unstated,
+    worker_messages_errors_refused, worker_messages_said_limits_from_ollama,
 };
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
@@ -26,11 +27,12 @@ use xynolog_inference::error::{
 };
 use xynolog_inference::estimate::estimate_that_fits;
 use xynolog_inference::once::Once;
-use xynolog_inference::said::unreadable;
+use xynolog_inference::said::{generation_refused, unreadable};
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 use xynolog_inference::tokens::Counts;
 
+use crate::keys::keys;
 use crate::requests::{self, Connections, Timeouts};
 
 /// The request for a model's limits. An Ollama answers it from what it holds
@@ -122,21 +124,19 @@ impl OllamaInferenceClient {
         }
 
         said::asked(model, prompt, max_tokens, temperature, element.is_some()).write();
+        let called = &keys(self.provider()).called;
         let generation = Generation::begun(self.provider(), model);
         let url = format!("{}/api/generate", self.base_url);
         let (status, answer) = posted(&self.generation, &url, &asked)
             .await
             .map_err(|ended| {
-                // Protocol words no generation that ended with no status (F3), so these words are this driver's own.
-                ProviderUnansweredError::new(
-                    format!("Failed to generate with '{model}' from Ollama's /api/generate"),
-                    ended,
-                )
+                let unanswered = worker_messages_errors_generation_unanswered(model, called);
+                ProviderUnansweredError::new(unanswered, ended)
             })?;
         if !status.is_success() {
             let body = String::from_utf8_lossy(&answer);
-            said::refused(model, status, &body).write();
-            let refusal = worker_messages_errors_ollama_refused(status.as_str(), &body);
+            generation_refused(self.provider(), model, status.as_str(), &body).write();
+            let refusal = worker_messages_errors_refused(called, status.as_str(), &body);
             return Err(ProviderStatusError::new(refusal, status.as_u16()).into());
         }
         let answer = serde_json::from_slice(&answer)
@@ -245,22 +245,21 @@ async fn posted(
 
 /// The limits of `model`, as the `/api/show` at `url` states them.
 async fn learned(client: Client, url: String, model: String) -> Result<Limits, InferenceError> {
+    let source = worker_messages_said_limits_from_ollama();
     let (status, answer) = posted(&client, &url, &json!({"model": model}))
         .await
         .map_err(|ended| {
-            // Protocol words the Models API unanswered, and not this, so these words are this driver's own.
-            ProviderUnansweredError::new(
-                format!("Failed to discover model limits for '{model}' from Ollama's /api/show"),
-                ended,
-            )
+            let unanswered = worker_messages_errors_limits_unanswered(&model, &source);
+            ProviderUnansweredError::new(unanswered, ended)
         })?;
     if !status.is_success() {
         let said = String::from_utf8_lossy(&answer);
-        let refusal = worker_messages_errors_ollama_limits_refused(&model, status.as_str(), &said);
+        let refusal =
+            worker_messages_errors_limits_refused(&model, &source, status.as_str(), &said);
         return Err(ProviderStatusError::new(refusal, status.as_u16()).into());
     }
     let context_tokens = context_length(&answer).ok_or_else(|| {
-        LimitsUnstatedError::new(worker_messages_errors_no_context_length(&model))
+        LimitsUnstatedError::new(worker_messages_errors_limits_unstated(&model, &source))
     })?;
     Ok(Limits {
         wire: InferenceLimits {

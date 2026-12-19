@@ -17,14 +17,13 @@
 //! that holds a key: the Worker answers `job:limits-requested`, and the
 //! Librarian `gather:limits-requested` and `match:limits-requested`.
 
-use std::time::Duration;
-
 use futures::StreamExt;
 use futures::future::join_all;
 use futures::stream::FuturesUnordered;
 use xynolog::bus::{Bus, HandlerError, StreamError};
 use xynolog::channels::{Channel, Request, Unscoped};
 use xynolog::errors::BusRequestError;
+use xynolog::timing::INFERENCE_LIMITS_TIMEOUT;
 use xynolog::types::{
     CommandError, Delivered, Engine, EngineLimits, FrameRefusal, InferenceLimits,
     InferenceLimitsRequest, InferenceLimitsResult, InferenceLimitsResultResponse,
@@ -33,16 +32,15 @@ use xynolog::types::{
 use crate::client::InferenceClient;
 use crate::said;
 
-/// How long one client is waited on. A discovery states no bound of its own
-/// that is this short, and without one a provider that hangs would hold
-/// every report. Nothing is lost by not waiting: the client's asking goes
-/// on, and the next report has what it learned.
-pub(crate) const BUDGET: Duration = Duration::from_millis(1500);
-
 /// The limits of `engine`, as the wire carries them, asked of its `client`,
 /// or `None` where they were not learned in time.
+///
+/// A discovery states no bound of its own that is as short as this one, and
+/// without one a provider that hangs would hold every report. Nothing is
+/// lost by not waiting: the client's asking goes on, and the next report has
+/// what it learned.
 async fn consult<C: InferenceClient>(engine: &Engine, client: &C) -> Option<InferenceLimits> {
-    match tokio::time::timeout(BUDGET, client.limits()).await {
+    match tokio::time::timeout(INFERENCE_LIMITS_TIMEOUT, client.limits()).await {
         Ok(Ok(limits)) => Some(limits.wire),
         Ok(Err(unlearned)) => {
             said::limits_unlearned(engine, &unlearned).write();
@@ -120,7 +118,7 @@ async fn answer<R, C>(
 /// trace it was sent under. Each is answered as its own report is made, so a
 /// provider that is slow to one request holds up no other. Each distinct
 /// engine among `clients` is reported once, in the order given, and one
-/// whose limits are not learned within a second and a half is left out. An
+/// whose limits are not learned within `INFERENCE_LIMITS_TIMEOUT` is left out. An
 /// engine left out, and an answer the bus does not take, are said in the log.
 ///
 /// It ends when the bus's frames end, once the answers under way are sent.

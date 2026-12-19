@@ -2,7 +2,7 @@
 //! models' limits.
 //!
 //! A report never fails and never waits on a provider: a discovery that
-//! fails, and one that has not answered within a second and a half, each
+//! fails, and one that has not answered within Protocol's bound, each
 //! leave that engine out, and the engines that answered are still reported.
 //! An engine left out is asked about again at the next report.
 //!
@@ -33,7 +33,7 @@ use xynolog::errors::{BusRequestError, TransportError, TransportErrorCode};
 use xynolog::event_bus::EventBus;
 use xynolog::protocol_data::worker_messages;
 use xynolog::testing::FaultyTransport;
-use xynolog::timing::ClientTiming;
+use xynolog::timing::{ClientTiming, INFERENCE_LIMITS_TIMEOUT};
 use xynolog::transport::{
     BoxFuture, FailureListener, Failures, Frame, Frames, PendingReply, ResourceHold, Transport,
 };
@@ -47,6 +47,9 @@ use xynolog_inference::error::{InferenceError, ProviderStatusError};
 use xynolog_inference::limits_report::answer_limits_requests;
 use xynolog_inference::once::Once;
 use xynolog_logging::testing::{line_of, logged_by, logging};
+
+/// How far short of the bound, and how far past it, a test moves the clock.
+const MOMENT: Duration = Duration::from_millis(100);
 
 fn locked<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().expect("no test thread panicked holding it")
@@ -528,10 +531,10 @@ async fn a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and
     turns().await;
     transport.deliver(asked::<JobLimitsRequested>("request-1", None));
     until(|| played.holding.load(Ordering::SeqCst) == 1).await;
-    tokio::time::advance(Duration::from_millis(1400)).await;
+    tokio::time::advance(INFERENCE_LIMITS_TIMEOUT - MOMENT).await;
     turns().await;
     nothing_said(&transport);
-    tokio::time::advance(Duration::from_millis(200)).await;
+    tokio::time::advance(2 * MOMENT).await;
     until(|| !transport.emitted().is_empty()).await;
     assert_eq!(
         said(&transport),
@@ -713,12 +716,12 @@ async fn no_request_waits_for_the_report_of_another() {
     transport.deliver(asked::<JobLimitsRequested>("request-1", None));
     transport.deliver(asked::<JobLimitsRequested>("request-2", None));
     until(|| played.holding.load(Ordering::SeqCst) == 1).await;
-    tokio::time::advance(Duration::from_millis(1400)).await;
+    tokio::time::advance(INFERENCE_LIMITS_TIMEOUT - MOMENT).await;
     turns().await;
     nothing_said(&transport);
 
-    // A second and a half after they were asked, both are answered: the second did not wait out the first's report and then its own.
-    tokio::time::advance(Duration::from_millis(200)).await;
+    // Once the bound is past, both are answered: the second did not wait out the first's report and then its own.
+    tokio::time::advance(2 * MOMENT).await;
     until(|| transport.emitted().len() == 2).await;
     let mut said = said(&transport);
     said.sort_by(|one, other| one.1.cmp(&other.1));
@@ -978,7 +981,14 @@ fn an_engine_whose_limits_are_late_is_said_in_the_log_with_how_long_was_waited()
     says(
         "a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and_its_answer_is_kept_when_it_comes",
         "limits-late",
-        &[("provider", "ollama"), ("model", "llama3")],
+        &[
+            ("provider", "ollama"),
+            ("model", "llama3"),
+            (
+                "budgetMs",
+                &INFERENCE_LIMITS_TIMEOUT.as_millis().to_string(),
+            ),
+        ],
         json!({}),
     );
 }

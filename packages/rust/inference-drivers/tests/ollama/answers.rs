@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 use xynolog::service_texts::{
     worker_messages_details_empty, worker_messages_details_not_an_object,
     worker_messages_details_not_array, worker_messages_details_not_json,
-    worker_messages_errors_ollama_refused, worker_messages_errors_unreadable,
+    worker_messages_errors_generation_unanswered, worker_messages_errors_refused,
+    worker_messages_errors_unreadable,
 };
 use xynolog_inference::client::{InferenceClient, TokenUsage};
 use xynolog_inference::error::{InferenceError, StructuredReadError};
@@ -188,7 +189,7 @@ async fn a_refused_generation_is_a_status_error_that_says_what_the_provider_said
             .expect_err("a refusal");
         assert_eq!(
             failure.to_string(),
-            worker_messages_errors_ollama_refused(&status.to_string(), "error body")
+            worker_messages_errors_refused("Ollama", &status.to_string(), "error body")
         );
         let InferenceError::ProviderStatus(refusal) = failure else {
             panic!("{failure:?}");
@@ -210,7 +211,10 @@ async fn a_generation_whose_connection_ends_unanswered_fails_with_what_ended_it_
         matches!(failure, InferenceError::ProviderUnanswered(_)),
         "{failure:?}"
     );
-    assert!(failure.to_string().contains("'llama3'"), "{failure}");
+    assert_eq!(
+        failure.to_string(),
+        worker_messages_errors_generation_unanswered("llama3", "Ollama")
+    );
     let cause = failure.source().expect("what ended it");
     assert!(cause.is::<reqwest::Error>(), "{cause:?}");
     assert!(!failure.to_string().contains(&cause.to_string()));

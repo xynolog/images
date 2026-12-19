@@ -17,13 +17,13 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Map, Value, json};
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_errors_anthropic_limits_refused,
-    worker_messages_errors_anthropic_limits_unanswered, worker_messages_errors_anthropic_refused,
-    worker_messages_errors_no_ceilings, worker_messages_errors_no_structured_outputs,
-    worker_messages_errors_wait_stated, worker_messages_errors_withheld,
-    worker_messages_said_anthropic, worker_messages_stop_details_category,
-    worker_messages_stop_details_explanation, worker_messages_waits_milliseconds,
-    worker_messages_waits_seconds,
+    worker_messages_details_empty, worker_messages_errors_generation_unanswered,
+    worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
+    worker_messages_errors_limits_unstated, worker_messages_errors_no_structured_outputs,
+    worker_messages_errors_refused, worker_messages_errors_wait_stated,
+    worker_messages_errors_withheld, worker_messages_said_limits_from_anthropic,
+    worker_messages_stop_details_category, worker_messages_stop_details_explanation,
+    worker_messages_waits_milliseconds, worker_messages_waits_seconds,
 };
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
@@ -32,11 +32,14 @@ use xynolog_inference::error::{
     ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
 };
 use xynolog_inference::once::Once;
-use xynolog_inference::said::unreadable;
+use xynolog_inference::said::{
+    answered, answered_structured, asked, asked_structured, unreadable, withheld,
+};
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 
-use crate::requests::{self, Again, Connections, Failed, GaveUp, StatedWait, Timeouts, answered};
+use crate::keys::keys;
+use crate::requests::{self, Again, Connections, Failed, GaveUp, StatedWait, Timeouts};
 use reply::{Ended, Reply};
 
 /// The version of the API every request names.
@@ -166,9 +169,15 @@ impl InferenceClient for AnthropicInferenceClient {
         temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
         let model = &self.api.model;
-        said::asked(model, prompt, max_tokens, temperature).write();
+        asked(model, prompt, max_tokens, temperature).write();
         self.generated(&request(model, prompt, max_tokens), |reply, text| {
-            said::answered(model, text, reply).write();
+            answered(
+                model,
+                text,
+                reply.stop_reason(),
+                reply.request_id.as_deref(),
+            )
+            .write();
             Ok(InferenceResponse {
                 text: text.to_owned(),
                 stop_reason: reply.stop_reason().to_owned(),
@@ -197,12 +206,13 @@ impl InferenceClient for AnthropicInferenceClient {
                 "schema": {"type": "array", "items": element_schema},
             },
         });
-        said::asked_structured(model, prompt, max_tokens, temperature).write();
+        asked_structured(model, prompt, max_tokens, temperature).write();
         self.generated(&request, |reply, text| {
             let items = read_array(text, reply.stop_reason()).inspect_err(|unread| {
                 unreadable(model, text, unread).write();
             })?;
-            said::answered_structured(model, items.len(), reply).write();
+            let request_id = reply.request_id.as_deref();
+            answered_structured(model, items.len(), reply.stop_reason(), request_id).write();
             Ok(StructuredResponse {
                 items,
                 stop_reason: reply.stop_reason().to_owned(),
@@ -237,7 +247,7 @@ fn text_of<'a>(model: &str, reply: &'a Reply) -> Result<&'a str, InferenceError>
     if stop_reason == "refusal" {
         let category = reply.stop_detail("category");
         let explanation = reply.stop_detail("explanation");
-        said::withheld(model, category).write();
+        withheld(model, stop_reason, category).write();
         let why: String = [
             category.map(worker_messages_stop_details_category),
             explanation.map(worker_messages_stop_details_explanation),
@@ -245,8 +255,8 @@ fn text_of<'a>(model: &str, reply: &'a Reply) -> Result<&'a str, InferenceError>
         .into_iter()
         .flatten()
         .collect();
-        let withheld = worker_messages_errors_withheld(&why);
-        return Err(ProviderWithheldError::new(withheld, stop_reason.to_owned()).into());
+        let refusal = worker_messages_errors_withheld(stop_reason, &why);
+        return Err(ProviderWithheldError::new(refusal, stop_reason.to_owned()).into());
     }
     reply.text().ok_or_else(|| {
         said::empty(model, reply).write();
@@ -274,7 +284,7 @@ impl Api {
     async fn learn(&self) -> Result<Learned, InferenceError> {
         let model = utf8_percent_encode(&self.model, IN_A_PATH);
         let path = format!("/v1/models/{model}");
-        let body = answered(&AGAIN, || async {
+        let body = requests::answered(&AGAIN, || async {
             let response = sent(self.request(Method::GET, &path)).await?;
             response.bytes().await.map_err(unanswered)
         })
@@ -287,7 +297,10 @@ impl Api {
             info["max_tokens"].as_u64(),
         );
         let (Some(context_tokens), Some(max_output_tokens)) = stated else {
-            let unstated = worker_messages_errors_no_ceilings(&self.model);
+            let unstated = worker_messages_errors_limits_unstated(
+                &self.model,
+                &worker_messages_said_limits_from_anthropic(),
+            );
             return Err(LimitsUnstatedError::new(unstated).into());
         };
         Ok(Learned {
@@ -306,7 +319,7 @@ impl Api {
     /// again: the provider answered, and may have written most of it.
     async fn message(&self, request: &Value) -> Result<Reply, InferenceError> {
         let streams = request["stream"] == true;
-        answered(&AGAIN, || async {
+        requests::answered(&AGAIN, || async {
             let response = sent(self.request(Method::POST, "/v1/messages").json(request)).await?;
             if streams {
                 reply::streamed(response)
@@ -322,17 +335,19 @@ impl Api {
 
     /// Why the model's limits were not learned.
     fn unlearned(&self, gave_up: GaveUp<Box<Failure>>) -> InferenceError {
+        let source = worker_messages_said_limits_from_anthropic();
         match *gave_up.failure {
-            Failure::Refused { status, said } => {
-                let refusal = worker_messages_errors_anthropic_limits_refused(
+            Failure::Refused { status, message } => {
+                let refusal = worker_messages_errors_limits_refused(
                     &self.model,
+                    &source,
                     status.as_str(),
-                    &said,
+                    &message,
                 );
                 refused(status, refusal, gave_up.unwaited)
             }
             Failure::Unanswered(ended) => ProviderUnansweredError::new(
-                worker_messages_errors_anthropic_limits_unanswered(&self.model),
+                worker_messages_errors_limits_unanswered(&self.model, &source),
                 ended,
             )
             .into(),
@@ -341,14 +356,14 @@ impl Api {
 
     /// Why a generation came to no reply.
     fn unwritten(&self, gave_up: GaveUp<Box<Failure>>) -> InferenceError {
+        let called = &keys(InferenceProvider::Anthropic).called;
         match *gave_up.failure {
-            Failure::Refused { status, said } => refused(status, said, gave_up.unwaited),
+            Failure::Refused { status, message } => {
+                let refusal = worker_messages_errors_refused(called, status.as_str(), &message);
+                refused(status, refusal, gave_up.unwaited)
+            }
             Failure::Unanswered(ended) => ProviderUnansweredError::new(
-                // Protocol words no generation that ended with no status (F3), so these words are this driver's own.
-                format!(
-                    "Failed to generate with '{}' from the Messages API",
-                    self.model
-                ),
+                worker_messages_errors_generation_unanswered(&self.model, called),
                 ended,
             )
             .into(),
@@ -372,9 +387,8 @@ fn refused(status: StatusCode, refusal: String, unwaited: Option<StatedWait>) ->
 
 /// How one asking of a request failed.
 enum Failure {
-    /// The provider refused it, and `said` is what `anthropic-refused` says
-    /// of it.
-    Refused { status: StatusCode, said: String },
+    /// The provider refused it, in the words `message`.
+    Refused { status: StatusCode, message: String },
     /// It ended with no status refusing it.
     Unanswered(Ended),
 }
@@ -408,14 +422,11 @@ async fn sent(request: RequestBuilder) -> Result<Response, Failed<Box<Failure>>>
     let message = stated
         .as_ref()
         .and_then(|stated| stated["error"]["message"].as_str())
-        .map_or_else(|| String::from_utf8_lossy(&body), Cow::from);
-    let said = worker_messages_errors_anthropic_refused(&worker_messages_said_anthropic(
-        status.as_str(),
-        &message,
-    ));
+        .map_or_else(|| String::from_utf8_lossy(&body), Cow::from)
+        .into_owned();
     Err(Failed::Refused {
         status,
         headers,
-        failure: Box::new(Failure::Refused { status, said }),
+        failure: Box::new(Failure::Refused { status, message }),
     })
 }

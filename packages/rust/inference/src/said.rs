@@ -5,9 +5,9 @@
 //! Each line is built as a value, at the level and in the message its row
 //! states, and written by `Line::write`. Its facts are the row's fields, each
 //! in the form the SDK's text of it gives, and the facts the row carries
-//! beside them. Here are the lines of a limits report, and the one every
-//! driver says alike; a line that is one provider's is its driver's, through
-//! `line`.
+//! beside them. Here are the lines of a limits report, and those more than
+//! one provider's driver says alike; a line that is one provider's is its
+//! driver's, through `line`.
 
 use std::sync::LazyLock;
 
@@ -15,18 +15,36 @@ use serde_json::{Value, json};
 use xynolog::errors::TransportError;
 use xynolog::service_tables;
 use xynolog::service_texts::{
+    worker_messages_logged_answered_fields_model,
+    worker_messages_logged_answered_fields_stop_reason,
+    worker_messages_logged_answered_fields_text_length,
+    worker_messages_logged_answered_structured_fields_items,
+    worker_messages_logged_answered_structured_fields_model,
+    worker_messages_logged_answered_structured_fields_stop_reason,
+    worker_messages_logged_asked_fields_max_tokens, worker_messages_logged_asked_fields_model,
+    worker_messages_logged_asked_fields_prompt_length,
+    worker_messages_logged_asked_structured_fields_max_tokens,
+    worker_messages_logged_asked_structured_fields_model,
+    worker_messages_logged_asked_structured_fields_prompt_length,
+    worker_messages_logged_generation_refused_fields_model,
+    worker_messages_logged_generation_refused_fields_provider,
+    worker_messages_logged_generation_refused_fields_said,
+    worker_messages_logged_generation_refused_fields_status,
+    worker_messages_logged_limits_late_fields_budget_ms,
     worker_messages_logged_limits_late_fields_engine,
     worker_messages_logged_limits_unlearned_fields_engine,
     worker_messages_logged_limits_unsent_fields_operation,
     worker_messages_logged_unreadable_fields_model,
     worker_messages_logged_unreadable_fields_stop_reason,
     worker_messages_logged_unreadable_fields_text_length,
+    worker_messages_logged_withheld_fields_model,
+    worker_messages_logged_withheld_fields_stop_reason,
 };
-use xynolog::types::{Engine, WorkerMessages};
+use xynolog::timing::INFERENCE_LIMITS_TIMEOUT;
+use xynolog::types::{Engine, InferenceProvider, WorkerMessages};
 use xynolog_logging::Line;
 
 use crate::error::{InferenceError, StructuredReadError};
-use crate::limits_report::BUDGET;
 
 /// The line of the row named `name`, with `fields`.
 pub fn line<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
@@ -49,10 +67,191 @@ pub fn line<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
     }
 }
 
+/// How long `text` is, in code points, in decimal digits.
+fn length(text: &str) -> String {
+    text.chars().count().to_string()
+}
+
+/// Text asked of `model`. `temperature` is the caller's, whether or not it
+/// is sent.
+pub fn asked(model: &str, prompt: &str, max_tokens: u64, temperature: f64) -> Line {
+    line(
+        "asked",
+        [
+            (
+                "model",
+                json!(worker_messages_logged_asked_fields_model(model)),
+            ),
+            (
+                "promptLength",
+                json!(worker_messages_logged_asked_fields_prompt_length(&length(
+                    prompt
+                ))),
+            ),
+            (
+                "maxTokens",
+                json!(worker_messages_logged_asked_fields_max_tokens(
+                    &max_tokens.to_string()
+                )),
+            ),
+            ("temperature", json!(temperature)),
+        ],
+    )
+}
+
+/// An array asked of `model`. `temperature` is the caller's, whether or not
+/// it is sent.
+pub fn asked_structured(model: &str, prompt: &str, max_tokens: u64, temperature: f64) -> Line {
+    line(
+        "asked-structured",
+        [
+            (
+                "model",
+                json!(worker_messages_logged_asked_structured_fields_model(model)),
+            ),
+            (
+                "promptLength",
+                json!(
+                    worker_messages_logged_asked_structured_fields_prompt_length(&length(prompt))
+                ),
+            ),
+            (
+                "maxTokens",
+                json!(worker_messages_logged_asked_structured_fields_max_tokens(
+                    &max_tokens.to_string()
+                )),
+            ),
+            ("temperature", json!(temperature)),
+        ],
+    )
+}
+
+/// `text` answered by `model`, which stopped for `stop_reason`, in the
+/// answer its provider names `provider_request_id`, where it names it.
+pub fn answered(
+    model: &str,
+    text: &str,
+    stop_reason: &str,
+    provider_request_id: Option<&str>,
+) -> Line {
+    line(
+        "answered",
+        [
+            (
+                "model",
+                json!(worker_messages_logged_answered_fields_model(model)),
+            ),
+            (
+                "textLength",
+                json!(worker_messages_logged_answered_fields_text_length(&length(
+                    text
+                ))),
+            ),
+            (
+                "stopReason",
+                json!(worker_messages_logged_answered_fields_stop_reason(
+                    stop_reason
+                )),
+            ),
+            ("providerRequestId", json!(provider_request_id)),
+        ],
+    )
+}
+
+/// An array of `items` elements answered by `model`, which stopped for
+/// `stop_reason`, in the answer its provider names `provider_request_id`,
+/// where it names it.
+pub fn answered_structured(
+    model: &str,
+    items: usize,
+    stop_reason: &str,
+    provider_request_id: Option<&str>,
+) -> Line {
+    line(
+        "answered-structured",
+        [
+            (
+                "model",
+                json!(worker_messages_logged_answered_structured_fields_model(
+                    model
+                )),
+            ),
+            (
+                "items",
+                json!(worker_messages_logged_answered_structured_fields_items(
+                    &items.to_string()
+                )),
+            ),
+            (
+                "stopReason",
+                json!(worker_messages_logged_answered_structured_fields_stop_reason(stop_reason)),
+            ),
+            ("providerRequestId", json!(provider_request_id)),
+        ],
+    )
+}
+
+/// An answer of `model`'s that its provider withheld for `reason`, and the
+/// `category` it states of the refusal, where it states one.
+pub fn withheld(model: &str, reason: &str, category: Option<&str>) -> Line {
+    line(
+        "withheld",
+        [
+            (
+                "model",
+                json!(worker_messages_logged_withheld_fields_model(model)),
+            ),
+            (
+                "stopReason",
+                json!(worker_messages_logged_withheld_fields_stop_reason(reason)),
+            ),
+            ("category", json!(category)),
+        ],
+    )
+}
+
+/// A generation of `model` that `provider` refused with `status`, and the
+/// `message` it refused it in.
+pub fn generation_refused(
+    provider: InferenceProvider,
+    model: &str,
+    status: &str,
+    message: &str,
+) -> Line {
+    line(
+        "generation-refused",
+        [
+            (
+                "provider",
+                json!(worker_messages_logged_generation_refused_fields_provider(
+                    provider.as_str()
+                )),
+            ),
+            (
+                "model",
+                json!(worker_messages_logged_generation_refused_fields_model(
+                    model
+                )),
+            ),
+            (
+                "status",
+                json!(worker_messages_logged_generation_refused_fields_status(
+                    status
+                )),
+            ),
+            (
+                "said",
+                json!(worker_messages_logged_generation_refused_fields_said(
+                    message
+                )),
+            ),
+        ],
+    )
+}
+
 /// The answer `text` of `model`, asked for as an array, that could not be
 /// read as one, for `failure`.
 pub fn unreadable(model: &str, text: &str, failure: &StructuredReadError) -> Line {
-    let length = text.chars().count().to_string();
     line(
         "unreadable",
         [
@@ -63,7 +262,7 @@ pub fn unreadable(model: &str, text: &str, failure: &StructuredReadError) -> Lin
             (
                 "textLength",
                 json!(worker_messages_logged_unreadable_fields_text_length(
-                    &length
+                    &length(text)
                 )),
             ),
             (
@@ -108,8 +307,12 @@ pub(crate) fn limits_late(engine: &Engine) -> Line {
                     &engine.model
                 )),
             ),
-            // The SDK has no text of this field: the row states the number itself.
-            ("budgetMs", json!(BUDGET.as_millis().to_string())),
+            (
+                "budgetMs",
+                json!(worker_messages_logged_limits_late_fields_budget_ms(
+                    &INFERENCE_LIMITS_TIMEOUT.as_millis().to_string()
+                )),
+            ),
         ],
     )
 }

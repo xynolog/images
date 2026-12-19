@@ -27,9 +27,8 @@ use std::pin::pin;
 use std::time::Duration;
 
 use xynolog::service_texts::{
-    worker_messages_errors_anthropic_refused, worker_messages_errors_wait_stated,
-    worker_messages_said_anthropic, worker_messages_waits_milliseconds,
-    worker_messages_waits_seconds,
+    worker_messages_errors_refused, worker_messages_errors_wait_stated,
+    worker_messages_waits_milliseconds, worker_messages_waits_seconds,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, StructuredResponse};
 use xynolog_inference::error::{InferenceError, ProviderStatusError, ProviderUnansweredError};
@@ -136,13 +135,13 @@ async fn soon<T>(asked: impl Future<Output = T>) -> T {
         .expect("an end within a minute")
 }
 
-/// What `anthropic-refused` says of a refusal of `status` that says
+/// What Protocol calls the provider.
+const CALLED: &str = "Anthropic";
+
+/// What a failure says of a generation refused with `status`, in the words
 /// `message`.
 fn refusal(status: u16, message: &str) -> String {
-    worker_messages_errors_anthropic_refused(&worker_messages_said_anthropic(
-        &status.to_string(),
-        message,
-    ))
+    worker_messages_errors_refused(CALLED, &status.to_string(), message)
 }
 
 /// What a failure says of the refusal `refusal`, whose header `header`
