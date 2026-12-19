@@ -582,6 +582,28 @@ async fn a_graph_changed_behind_the_weaver_is_found_and_healed_from_the_record()
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_annotation_the_record_states_no_creator_of_is_not_healed_at_every_start() {
+    let first = Rig::start().await;
+    first
+        .happened(&[
+            created("res-1", &[]),
+            added("res-1", 2, "ann-1", &[]),
+            added_by_nobody("res-1", 3, "ann-nobodys"),
+        ])
+        .await;
+    assert_eq!(first.health().following.refused, 1);
+
+    let second = Rig::start_on(first.stop().await).await;
+
+    assert_eq!(second.reconciled(), summary(1, 0, 0, 0, 0));
+    assert_eq!(second.annotations("res-1").await, ["ann-1"]);
+    // Its log was not taken again: nothing was signalled, and the annotation was not refused a second time.
+    assert_eq!(second.signalled(), marks([]));
+    assert_eq!(second.health().following.refused, 0);
+    second.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_annotation_in_the_graph_the_record_states_no_creator_of_is_healed_out_of_it() {
     let first = Rig::start().await;
     first.happened(&[created("res-1", &[])]).await;

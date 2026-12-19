@@ -49,6 +49,15 @@ fn recorded(id: &str) -> Annotation {
     read_as(annotation).expect("a scenario's annotation is one")
 }
 
+/// The same, where the record states no creator of it. A view keeps one, and
+/// the fold refuses it.
+fn by_nobody(id: &str) -> Annotation {
+    Annotation {
+        creator: None,
+        ..recorded(id)
+    }
+}
+
 /// What the graph is to hold of an annotation.
 fn held(annotation: &Annotation) -> Annotation {
     intended_graph_annotation(annotation).expect("the graph can hold it")
@@ -115,17 +124,41 @@ fn annotations_the_graph_and_the_record_do_not_both_hold_are_another_set() {
 }
 
 #[test]
+fn an_annotation_the_record_states_no_creator_of_and_the_graph_does_not_hold_is_no_difference() {
+    let (one, nobodys) = (recorded("ann-1"), by_nobody("ann-2"));
+    // The fold refused it, so the graph is as the record leaves it.
+    assert_eq!(
+        of_annotations(std::slice::from_ref(&nobodys), &[]),
+        Ok(None)
+    );
+    let of_record = [one.clone(), nobodys];
+    assert_eq!(of_annotations(&of_record, &[held(&one)]), Ok(None));
+}
+
+#[test]
 fn an_annotation_in_the_graph_whose_creator_the_record_does_not_state_is_named_so() {
     let in_graph = held(&recorded("ann-1"));
-    let of_record = Annotation {
-        creator: None,
-        ..recorded("ann-1")
-    };
+    let differs = Ok(Some(Divergence::AnnotationCreatorUnrecorded));
+    let of_record = [by_nobody("ann-1"), by_nobody("ann-2")];
     // The graph can hold nothing of it: that is the reason, and no failure of the pass.
+    let graph = std::slice::from_ref(&in_graph);
+    assert_eq!(of_annotations(&of_record[..1], graph), differs);
+    // And so it is beside another the graph rightly does not hold.
+    assert_eq!(of_annotations(&of_record, graph), differs);
+}
+
+#[test]
+fn an_annotation_no_creator_is_recorded_of_hides_no_other_difference_of_the_two_sets() {
+    let (one, other) = (recorded("ann-1"), recorded("ann-2"));
+    let differs = Ok(Some(Divergence::AnnotationSetMismatch));
+    let of_record = [one.clone(), by_nobody("ann-3")];
+    // One the graph lost, one the record does not hold, and one in the other's place.
+    assert_eq!(of_annotations(&of_record, &[]), differs);
     assert_eq!(
-        of_annotations(&[of_record], &[in_graph]),
-        Ok(Some(Divergence::AnnotationCreatorUnrecorded))
+        of_annotations(&of_record, &[held(&one), held(&other)]),
+        differs
     );
+    assert_eq!(of_annotations(&of_record, &[held(&other)]), differs);
 }
 
 #[test]
