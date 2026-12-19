@@ -3490,6 +3490,7 @@ dependencies = [
  "futures",
  "opentelemetry",
  "opentelemetry_sdk",
+ "serde",
  "serde_json",
  "tokio",
  "xynolog",

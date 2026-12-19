@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod catalogue;
 pub mod client;
 pub mod error;
 pub mod estimate;

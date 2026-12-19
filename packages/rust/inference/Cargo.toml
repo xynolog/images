@@ -10,6 +10,8 @@ description = "What a Xynolog service asks of a model, with no provider in it: t
 futures.workspace = true
 # The meter of the counts, taken from whatever provider the process installed.
 opentelemetry = { workspace = true, features = ["metrics"] }
+# The model catalogue, read strictly.
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 xynolog.workspace = true
