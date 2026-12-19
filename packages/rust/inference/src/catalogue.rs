@@ -138,6 +138,9 @@ pub fn read_catalogue(path: &Path) -> Result<Catalogue, CatalogueError> {
 }
 
 // The file, member by member. One no caller reads is an `IgnoredAny`: it has to be there, and may say anything.
+// The package, its version and its licence are the record of where the data came from. `input` is the most a model
+// reads, which some state below their window. `reasoning`, `status` and a budget's `max` are there for Python's reader
+// alone.
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

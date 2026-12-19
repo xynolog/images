@@ -13,6 +13,7 @@ version: 2
 # schedule; neither the cooldown nor the one-PR limit holds them back.
 # Rust's crates and toolchain are not: whether an entry in a
 # multi-ecosystem group may also have groups of its own is undocumented.
+# The model catalogue's entry has one package, so it needs no group.
 
 multi-ecosystem-groups:
   rust:
@@ -79,6 +80,7 @@ updates:
     open-pull-requests-limit: 1
     cooldown:
       default-days: 7
+      semver-major-days: 30
     commit-message:
       prefix: deps
 
