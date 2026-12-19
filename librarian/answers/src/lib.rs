@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod annotation_gather;
+mod bounds;
 mod cut;
 pub mod gathering;
 pub mod grace;
@@ -25,6 +26,7 @@ mod python_census;
 pub mod reads;
 pub mod record;
 pub mod reference_search;
+pub mod referenced_by;
 pub mod replies;
 pub mod resource_gather;
 pub mod resource_text;
