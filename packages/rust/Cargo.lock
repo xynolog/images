@@ -3713,6 +3713,7 @@ dependencies = [
  "xynolog-inference-drivers",
  "xynolog-logging",
  "xynolog-text",
+ "xynolog-worker-typst",
 ]
 
 [[package]]

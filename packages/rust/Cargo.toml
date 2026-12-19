@@ -62,6 +62,7 @@ xynolog-telemetry = "=0.8.4-dev.20261218152907.gf7a5d98"
 xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
+xynolog-worker-typst = { path = "../../worker/typst" }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

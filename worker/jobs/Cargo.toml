@@ -16,6 +16,8 @@ xynolog.workspace = true
 xynolog-inference.workspace = true
 xynolog-logging.workspace = true
 xynolog-text.workspace = true
+# Where the compiler says a cited claim ended.
+xynolog-worker-typst.workspace = true
 
 [dev-dependencies]
 # The counts read back, from a reader in memory.
