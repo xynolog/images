@@ -27,7 +27,9 @@ use xynolog_inference::error::{
 };
 use xynolog_inference::estimate::estimate_that_fits;
 use xynolog_inference::once::Once;
-use xynolog_inference::said::{generation_refused, unreadable};
+use xynolog_inference::said::{
+    generation_refused, generation_unanswered, not_an_object, unreadable,
+};
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 use xynolog_inference::tokens::Counts;
@@ -58,6 +60,8 @@ pub(crate) const GENERATION: Timeouts = Timeouts {
 /// memory.
 pub(crate) const ESTIMATED_TO_A_SLACK_TOKEN: u64 = 5;
 pub(crate) const TEMPLATE_ALLOWANCE: u64 = 64;
+
+const PROVIDER: InferenceProvider = InferenceProvider::Ollama;
 
 /// Why the model stopped, where its provider does not say.
 const UNKNOWN: &str = "unknown";
@@ -90,15 +94,16 @@ impl OllamaInferenceClient {
         })
     }
 
-    /// The model's answer to `prompt`: an array of `element`s where one is
-    /// stated, and a text where none is.
-    async fn generate(
+    /// What `read` reads of the model's answer to `prompt`: an array of
+    /// `element`s where one is stated, and a text where none is.
+    async fn generate<T>(
         &self,
         prompt: &str,
         max_tokens: u64,
         temperature: f64,
         element: Option<&Map<String, Value>>,
-    ) -> Result<InferenceResponse, InferenceError> {
+        read: impl FnOnce(InferenceResponse) -> Result<T, StructuredReadError>,
+    ) -> Result<T, InferenceError> {
         let model = &self.model;
         let window = self.limits().await?.wire.context_tokens;
         let prompt_tokens = estimate_that_fits(prompt, max_tokens, window)
@@ -124,24 +129,27 @@ impl OllamaInferenceClient {
         }
 
         said::asked(model, prompt, max_tokens, temperature, element.is_some()).write();
-        let called = &keys(self.provider()).called;
-        let generation = Generation::begun(self.provider(), model);
+        let called = &keys(PROVIDER).called;
+        let generation = Generation::begun(PROVIDER, model);
         let url = format!("{}/api/generate", self.base_url);
         let (status, answer) = posted(&self.generation, &url, &asked)
             .await
             .map_err(|ended| {
                 let unanswered = worker_messages_errors_generation_unanswered(model, called);
-                ProviderUnansweredError::new(unanswered, ended)
+                let failure = ProviderUnansweredError::new(unanswered, ended);
+                generation_unanswered(PROVIDER, model, &failure).write();
+                failure
             })?;
         if !status.is_success() {
-            let body = String::from_utf8_lossy(&answer);
-            generation_refused(self.provider(), model, status.as_str(), &body).write();
-            let refusal = worker_messages_errors_refused(called, status.as_str(), &body);
+            let message = requests::refused_in(&answer);
+            generation_refused(PROVIDER, model, status.as_str(), &message).write();
+            let refusal = worker_messages_errors_refused(called, status.as_str(), &message);
             return Err(ProviderStatusError::new(refusal, status.as_u16()).into());
         }
         let answer = serde_json::from_slice(&answer)
             .map(Value::Object)
             .map_err(|unread| {
+                not_an_object(PROVIDER, model).write();
                 let detail = worker_messages_details_not_an_object();
                 StructuredReadError::caused_by(&detail, UNKNOWN, unread)
             })?;
@@ -159,19 +167,20 @@ impl OllamaInferenceClient {
             let detail = worker_messages_details_empty();
             return Err(StructuredReadError::new(&detail, stop_reason).into());
         };
-        generation.ended(Outcome::Success, counts);
         said::answered(model, text, stop_reason).write();
-        Ok(InferenceResponse {
+        let read = read(InferenceResponse {
             text: text.to_owned(),
             stop_reason: stop_reason.to_owned(),
             usage: counts.usage(),
-        })
+        });
+        generation.ended(Outcome::of(&read), counts);
+        Ok(read?)
     }
 }
 
 impl InferenceClient for OllamaInferenceClient {
     fn provider(&self) -> InferenceProvider {
-        InferenceProvider::Ollama
+        PROVIDER
     }
 
     fn model_id(&self) -> &str {
@@ -207,7 +216,8 @@ impl InferenceClient for OllamaInferenceClient {
         max_tokens: u64,
         temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        self.generate(prompt, max_tokens, temperature, None).await
+        self.generate(prompt, max_tokens, temperature, None, Ok)
+            .await
     }
 
     async fn generate_structured(
@@ -217,17 +227,18 @@ impl InferenceClient for OllamaInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        let answer = self
-            .generate(prompt, max_tokens, temperature, Some(element_schema))
-            .await?;
-        // A model served locally is held to the schema. One served from Ollama's cloud takes it as advice.
-        let items = read_array(&answer.text, &answer.stop_reason)
-            .inspect_err(|unread| unreadable(&self.model, &answer.text, unread).write())?;
-        Ok(StructuredResponse {
-            items,
-            stop_reason: answer.stop_reason,
-            usage: answer.usage,
+        let element = Some(element_schema);
+        self.generate(prompt, max_tokens, temperature, element, |answer| {
+            // A model served locally is held to the schema. One served from Ollama's cloud takes it as advice.
+            let items = read_array(&answer.text, &answer.stop_reason)
+                .inspect_err(|unread| unreadable(&self.model, &answer.text, unread).write())?;
+            Ok(StructuredResponse {
+                items,
+                stop_reason: answer.stop_reason,
+                usage: answer.usage,
+            })
         })
+        .await
     }
 }
 
@@ -253,9 +264,9 @@ async fn learned(client: Client, url: String, model: String) -> Result<Limits, I
             ProviderUnansweredError::new(unanswered, ended)
         })?;
     if !status.is_success() {
-        let said = String::from_utf8_lossy(&answer);
+        let message = requests::refused_in(&answer);
         let refusal =
-            worker_messages_errors_limits_refused(&model, &source, status.as_str(), &said);
+            worker_messages_errors_limits_refused(&model, &source, status.as_str(), &message);
         return Err(ProviderStatusError::new(refusal, status.as_u16()).into());
     }
     let context_tokens = context_length(&answer).ok_or_else(|| {

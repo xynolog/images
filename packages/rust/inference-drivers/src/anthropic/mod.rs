@@ -8,7 +8,6 @@
 mod reply;
 mod said;
 
-use std::borrow::Cow;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +16,8 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{Map, Value, json};
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_errors_generation_unanswered,
+    worker_messages_details_empty, worker_messages_details_not_an_object,
+    worker_messages_errors_generation_failed, worker_messages_errors_generation_unanswered,
     worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
     worker_messages_errors_limits_unstated, worker_messages_errors_no_structured_outputs,
     worker_messages_errors_refused, worker_messages_errors_wait_stated,
@@ -28,19 +28,23 @@ use xynolog::service_texts::{
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, ProviderStatusError, ProviderUnansweredError,
-    ProviderWithheldError, StructuredReadError, StructuredUnsupportedError,
+    InferenceError, LimitsUnstatedError, ProviderFailedError, ProviderStatusError,
+    ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
+    StructuredUnsupportedError,
 };
 use xynolog_inference::once::Once;
 use xynolog_inference::said::{
-    answered, answered_structured, asked, asked_structured, unreadable, withheld,
+    answered, answered_structured, asked, asked_structured, generation_failed, generation_refused,
+    generation_unanswered, not_an_object, unreadable, withheld,
 };
 use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 
 use crate::keys::keys;
 use crate::requests::{self, Again, Connections, Failed, GaveUp, StatedWait, Timeouts};
-use reply::{Ended, Reply};
+use reply::{Answer, Ended, Reply, UNKNOWN};
+
+const PROVIDER: InferenceProvider = InferenceProvider::Anthropic;
 
 /// The version of the API every request names.
 const VERSION: &str = "2026-10-21";
@@ -132,18 +136,14 @@ impl AnthropicInferenceClient {
         let reply = self.api.message(request).await?;
         let read = text_of(model, &reply)
             .and_then(|text| read(&reply, text).map_err(InferenceError::from));
-        let outcome = match read {
-            Ok(_) => Outcome::Success,
-            Err(_) => Outcome::Error,
-        };
-        generation.ended(outcome, reply.counts);
+        generation.ended(Outcome::of(&read), reply.counts);
         read
     }
 }
 
 impl InferenceClient for AnthropicInferenceClient {
     fn provider(&self) -> InferenceProvider {
-        InferenceProvider::Anthropic
+        PROVIDER
     }
 
     fn model_id(&self) -> &str {
@@ -319,7 +319,7 @@ impl Api {
     /// again: the provider answered, and may have written most of it.
     async fn message(&self, request: &Value) -> Result<Reply, InferenceError> {
         let streams = request["stream"] == true;
-        requests::answered(&AGAIN, || async {
+        let answer = requests::answered(&AGAIN, || async {
             let response = sent(self.request(Method::POST, "/v1/messages").json(request)).await?;
             if streams {
                 reply::streamed(response)
@@ -330,7 +330,25 @@ impl Api {
             }
         })
         .await
-        .map_err(|gave_up| self.unwritten(gave_up))
+        .map_err(|gave_up| self.unwritten(gave_up))?;
+        match answer {
+            Answer::Reply(reply) => Ok(reply),
+            Answer::NoObject(unread) => {
+                not_an_object(PROVIDER, &self.model).write();
+                let detail = worker_messages_details_not_an_object();
+                Err(StructuredReadError::caused_by(&detail, UNKNOWN, unread).into())
+            }
+            Answer::Failed { code, message } => {
+                generation_failed(PROVIDER, &self.model, &code).write();
+                let why = message.as_deref();
+                let failure = worker_messages_errors_generation_failed(
+                    &keys(PROVIDER).called,
+                    &code,
+                    &why.map_or_else(String::new, worker_messages_stop_details_explanation),
+                );
+                Err(ProviderFailedError::new(failure).into())
+            }
+        }
     }
 
     /// Why the model's limits were not learned.
@@ -356,17 +374,21 @@ impl Api {
 
     /// Why a generation came to no reply.
     fn unwritten(&self, gave_up: GaveUp<Box<Failure>>) -> InferenceError {
-        let called = &keys(InferenceProvider::Anthropic).called;
+        let called = &keys(PROVIDER).called;
         match *gave_up.failure {
             Failure::Refused { status, message } => {
+                generation_refused(PROVIDER, &self.model, status.as_str(), &message).write();
                 let refusal = worker_messages_errors_refused(called, status.as_str(), &message);
                 refused(status, refusal, gave_up.unwaited)
             }
-            Failure::Unanswered(ended) => ProviderUnansweredError::new(
-                worker_messages_errors_generation_unanswered(&self.model, called),
-                ended,
-            )
-            .into(),
+            Failure::Unanswered(ended) => {
+                let failure = ProviderUnansweredError::new(
+                    worker_messages_errors_generation_unanswered(&self.model, called),
+                    ended,
+                );
+                generation_unanswered(PROVIDER, &self.model, &failure).write();
+                failure.into()
+            }
         }
     }
 }
@@ -418,12 +440,7 @@ async fn sent(request: RequestBuilder) -> Result<Response, Failed<Box<Failure>>>
     while let Ok(Some(more)) = response.chunk().await {
         body.extend_from_slice(&more);
     }
-    let stated: Option<Value> = serde_json::from_slice(&body).ok();
-    let message = stated
-        .as_ref()
-        .and_then(|stated| stated["error"]["message"].as_str())
-        .map_or_else(|| String::from_utf8_lossy(&body), Cow::from)
-        .into_owned();
+    let message = requests::refused_in(&body);
     Err(Failed::Refused {
         status,
         headers,

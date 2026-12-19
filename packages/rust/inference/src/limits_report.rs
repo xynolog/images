@@ -119,7 +119,8 @@ async fn answer<R, C>(
 /// provider that is slow to one request holds up no other. Each distinct
 /// engine among `clients` is reported once, in the order given, and one
 /// whose limits are not learned within `INFERENCE_LIMITS_TIMEOUT` is left out. An
-/// engine left out, and an answer the bus does not take, are said in the log.
+/// engine left out, an answer the bus does not take, and requests this fell
+/// behind and never read, are said in the log.
 ///
 /// It ends when the bus's frames end, once the answers under way are sent.
 /// Dropped, it stops listening and ends the reports it was making.
@@ -144,9 +145,11 @@ where
                     None => break,
                     Some(Ok(request)) => Ok(request),
                     Some(Err(StreamError::Refused(refusal))) => Err(*refusal),
-                    // What the stream dropped as this reader fell behind is not known here, and its askers' own
-                    // waits end their requests.
-                    Some(Err(StreamError::Lagged(_))) => continue,
+                    // Which they were is not known here, and their askers' own waits end them.
+                    Some(Err(StreamError::Lagged(missed))) => {
+                        said::limits_missed(missed).write();
+                        continue;
+                    }
                 };
                 answering.push(answer::<R, C>(bus, clients, asked));
             }

@@ -26,9 +26,16 @@ use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use serde_json::json;
 use xynolog::protocol_data::{
-    InferenceDriverCases, InferenceDriverCasesInferenceProvider, inference_driver_cases,
+    InferenceDriverCases, InferenceDriverCasesCountedItem, InferenceDriverCasesInferenceProvider,
+    inference_driver_cases,
+};
+use xynolog::service_texts::{
+    worker_messages_details_empty, worker_messages_details_not_an_object,
+    worker_messages_details_not_array, worker_messages_details_not_json,
+    worker_messages_errors_unreadable,
 };
 use xynolog::types::{Engine, InferenceProvider};
+use xynolog_inference::error::InferenceError;
 use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 
 #[cfg(feature = "ollama")]
@@ -146,6 +153,61 @@ fn outcomes(
     outcomes
 }
 
+/// How the generation of `case` ended, of a `provider` that is played here.
+/// One that is not has no driver.
+async fn ended(
+    provider: InferenceProvider,
+    case: &InferenceDriverCasesCountedItem,
+) -> Option<Result<(), InferenceError>> {
+    match provider {
+        #[cfg(feature = "anthropic")]
+        InferenceProvider::Anthropic => Some(anthropic::counted(case).await),
+        #[cfg(feature = "ollama")]
+        InferenceProvider::Ollama => Some(ollama::counted(case).await),
+        unplayed => {
+            assert!(
+                !driven(unplayed),
+                "{unplayed:?} has a driver, and this is not run against it: {}",
+                case.name
+            );
+            None
+        }
+    }
+}
+
+/// Holds that a generation `ended` as `case` states: answered, or failed
+/// by the row it names.
+fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), InferenceError>) {
+    let name = &case.name;
+    let failure = match (case.fails.as_deref(), ended) {
+        (None, Ok(())) => return,
+        (Some(_), Err(failure)) => failure,
+        (fails, ended) => panic!("{name}: {ended:?}, where the case fails by {fails:?}"),
+    };
+    match (case.fails.as_deref().expect("a row"), &failure) {
+        ("unreadable", InferenceError::StructuredRead(unread)) => {
+            let detail = match case.detail.as_deref() {
+                Some("empty") => worker_messages_details_empty(),
+                Some("not-an-object") => worker_messages_details_not_an_object(),
+                Some("not-json") => worker_messages_details_not_json(),
+                // What the stand-ins answer in the place of an array.
+                Some("not-array") => worker_messages_details_not_array("object"),
+                other => panic!("{name}: nothing here is unreadable as {other:?}"),
+            };
+            assert_eq!(
+                unread.to_string(),
+                worker_messages_errors_unreadable(&detail, &unread.stop_reason),
+                "{name}"
+            );
+        }
+        ("refused" | "wait-stated", InferenceError::ProviderStatus(_))
+        | ("withheld", InferenceError::ProviderWithheld(_))
+        | ("generation-unanswered", InferenceError::ProviderUnanswered(_))
+        | ("no-structured-outputs", InferenceError::StructuredUnsupported(_)) => {}
+        (row, failure) => panic!("{name}: {failure:?}, where the case fails by {row}"),
+    }
+}
+
 #[tokio::test]
 async fn each_generation_is_counted_once_with_the_outcome_its_case_states() {
     let exporter = InMemoryMetricExporter::default();
@@ -157,23 +219,10 @@ async fn each_generation_is_counted_once_with_the_outcome_its_case_states() {
     let mut stated: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
     for case in cases().counted {
         for each in &case.providers {
-            let asked = named(*each);
-            match asked {
-                #[cfg(feature = "anthropic")]
-                InferenceProvider::Anthropic => {
-                    ends::as_stated(&case, anthropic::counted(&case).await);
-                }
-                #[cfg(feature = "ollama")]
-                InferenceProvider::Ollama => ends::as_stated(&case, ollama::counted(&case).await),
-                unplayed => {
-                    assert!(
-                        !driven(unplayed),
-                        "{unplayed:?} is not played: {}",
-                        case.name
-                    );
-                    continue;
-                }
-            }
+            let Some(ended) = ended(named(*each), &case).await else {
+                continue;
+            };
+            as_stated(&case, ended);
             if let Some(outcome) = &case.outcome {
                 stated.insert(
                     (each.as_str().to_owned(), counted_model(&case.name)),
@@ -184,48 +233,4 @@ async fn each_generation_is_counted_once_with_the_outcome_its_case_states() {
     }
     provider.force_flush().expect("the metrics are exported");
     assert_eq!(outcomes(&exporter), stated);
-}
-
-#[cfg(any(feature = "ollama", feature = "anthropic"))]
-mod ends {
-    use xynolog::protocol_data::InferenceDriverCasesCountedItem;
-    use xynolog::service_texts::{
-        worker_messages_details_empty, worker_messages_details_not_an_object,
-        worker_messages_details_not_array, worker_messages_details_not_json,
-        worker_messages_errors_unreadable,
-    };
-    use xynolog_inference::error::InferenceError;
-
-    /// Holds that a generation `ended` as `case` states: answered, or failed
-    /// by the row it names.
-    pub fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), InferenceError>) {
-        let name = &case.name;
-        let failure = match (case.fails.as_deref(), ended) {
-            (None, Ok(())) => return,
-            (Some(_), Err(failure)) => failure,
-            (fails, ended) => panic!("{name}: {ended:?}, where the case fails by {fails:?}"),
-        };
-        match (case.fails.as_deref().expect("a row"), &failure) {
-            ("unreadable", InferenceError::StructuredRead(unread)) => {
-                let detail = match case.detail.as_deref() {
-                    Some("empty") => worker_messages_details_empty(),
-                    Some("not-an-object") => worker_messages_details_not_an_object(),
-                    Some("not-json") => worker_messages_details_not_json(),
-                    // What the stand-ins answer in the place of an array.
-                    Some("not-array") => worker_messages_details_not_array("object"),
-                    other => panic!("{name}: nothing here is unreadable as {other:?}"),
-                };
-                assert_eq!(
-                    unread.to_string(),
-                    worker_messages_errors_unreadable(&detail, &unread.stop_reason),
-                    "{name}"
-                );
-            }
-            ("refused" | "wait-stated", InferenceError::ProviderStatus(_))
-            | ("withheld", InferenceError::ProviderWithheld(_))
-            | ("generation-unanswered", InferenceError::ProviderUnanswered(_))
-            | ("no-structured-outputs", InferenceError::StructuredUnsupported(_)) => {}
-            (row, failure) => panic!("{name}: {failure:?}, where the case fails by {row}"),
-        }
-    }
 }

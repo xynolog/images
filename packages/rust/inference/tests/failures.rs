@@ -15,13 +15,13 @@ use xynolog::protocol_data::{
     WorkerFailureClassCasesFailure, WorkerFailureClassCasesStatus, worker_failure_class_cases,
 };
 use xynolog::service_texts::{
-    worker_messages_details_not_json, worker_messages_errors_limits_unstated,
-    worker_messages_errors_no_structured_outputs, worker_messages_errors_over_window,
-    worker_messages_errors_refused, worker_messages_errors_unreadable,
-    worker_messages_errors_withheld,
+    worker_messages_details_not_json, worker_messages_errors_generation_failed,
+    worker_messages_errors_limits_unstated, worker_messages_errors_no_structured_outputs,
+    worker_messages_errors_over_window, worker_messages_errors_refused,
+    worker_messages_errors_unreadable, worker_messages_errors_withheld,
 };
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, OverWindowError, ProviderStatusError,
+    InferenceError, LimitsUnstatedError, OverWindowError, ProviderFailedError, ProviderStatusError,
     ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
     StructuredUnsupportedError,
 };
@@ -49,7 +49,9 @@ fn named(failure: &InferenceError) -> Option<&'static str> {
         InferenceError::ProviderStatus(_) => std::any::type_name::<ProviderStatusError>(),
         InferenceError::ProviderWithheld(_) => std::any::type_name::<ProviderWithheldError>(),
         InferenceError::OverWindow(_) => std::any::type_name::<OverWindowError>(),
-        InferenceError::ProviderUnanswered(_) | InferenceError::LimitsUnstated(_) => return None,
+        InferenceError::ProviderUnanswered(_)
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::LimitsUnstated(_) => return None,
     };
     named.rsplit("::").next()
 }
@@ -192,6 +194,14 @@ fn a_request_that_went_unanswered_says_what_was_asked_and_keeps_what_ended_it_as
         cause.downcast_ref::<io::Error>().map(io::Error::kind),
         Some(io::ErrorKind::ConnectionReset)
     );
+}
+
+#[test]
+fn a_generation_its_provider_says_failed_says_so_in_its_drivers_words_with_no_cause() {
+    let failed = worker_messages_errors_generation_failed("Anthropic", "overloaded_error", "");
+    let failure = InferenceError::from(ProviderFailedError::new(failed.clone()));
+    assert_eq!(failure.to_string(), failed);
+    assert!(failure.source().is_none(), "{:?}", failure.source());
 }
 
 #[test]

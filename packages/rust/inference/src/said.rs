@@ -26,14 +26,22 @@ use xynolog::service_texts::{
     worker_messages_logged_asked_structured_fields_max_tokens,
     worker_messages_logged_asked_structured_fields_model,
     worker_messages_logged_asked_structured_fields_prompt_length,
+    worker_messages_logged_generation_failed_fields_code,
+    worker_messages_logged_generation_failed_fields_model,
+    worker_messages_logged_generation_failed_fields_provider,
     worker_messages_logged_generation_refused_fields_model,
     worker_messages_logged_generation_refused_fields_provider,
     worker_messages_logged_generation_refused_fields_said,
     worker_messages_logged_generation_refused_fields_status,
+    worker_messages_logged_generation_unanswered_fields_model,
+    worker_messages_logged_generation_unanswered_fields_provider,
     worker_messages_logged_limits_late_fields_budget_ms,
     worker_messages_logged_limits_late_fields_engine,
+    worker_messages_logged_limits_missed_fields_missed,
     worker_messages_logged_limits_unlearned_fields_engine,
     worker_messages_logged_limits_unsent_fields_operation,
+    worker_messages_logged_not_an_object_fields_model,
+    worker_messages_logged_not_an_object_fields_provider,
     worker_messages_logged_unreadable_fields_model,
     worker_messages_logged_unreadable_fields_stop_reason,
     worker_messages_logged_unreadable_fields_text_length,
@@ -44,7 +52,7 @@ use xynolog::timing::INFERENCE_LIMITS_TIMEOUT;
 use xynolog::types::{Engine, InferenceProvider, WorkerMessages};
 use xynolog_logging::Line;
 
-use crate::error::{InferenceError, StructuredReadError};
+use crate::error::{InferenceError, ProviderUnansweredError, StructuredReadError};
 
 /// The line of the row named `name`, with `fields`.
 pub fn line<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
@@ -249,6 +257,75 @@ pub fn generation_refused(
     )
 }
 
+/// A generation of `model` that `provider` left unanswered, for `failure`.
+pub fn generation_unanswered(
+    provider: InferenceProvider,
+    model: &str,
+    failure: &ProviderUnansweredError,
+) -> Line {
+    line(
+        "generation-unanswered",
+        [
+            (
+                "provider",
+                json!(
+                    worker_messages_logged_generation_unanswered_fields_provider(provider.as_str())
+                ),
+            ),
+            (
+                "model",
+                json!(worker_messages_logged_generation_unanswered_fields_model(
+                    model
+                )),
+            ),
+            ("reason", json!(xynolog_logging::chain(failure))),
+        ],
+    )
+}
+
+/// A generation of `model` that `provider` answered as failed, with `code`.
+pub fn generation_failed(provider: InferenceProvider, model: &str, code: &str) -> Line {
+    line(
+        "generation-failed",
+        [
+            (
+                "provider",
+                json!(worker_messages_logged_generation_failed_fields_provider(
+                    provider.as_str()
+                )),
+            ),
+            (
+                "model",
+                json!(worker_messages_logged_generation_failed_fields_model(model)),
+            ),
+            (
+                "code",
+                json!(worker_messages_logged_generation_failed_fields_code(code)),
+            ),
+        ],
+    )
+}
+
+/// A whole answer of `provider`'s to a generation of `model` whose body is
+/// no JSON object.
+pub fn not_an_object(provider: InferenceProvider, model: &str) -> Line {
+    line(
+        "not-an-object",
+        [
+            (
+                "provider",
+                json!(worker_messages_logged_not_an_object_fields_provider(
+                    provider.as_str()
+                )),
+            ),
+            (
+                "model",
+                json!(worker_messages_logged_not_an_object_fields_model(model)),
+            ),
+        ],
+    )
+}
+
 /// The answer `text` of `model`, asked for as an array, that could not be
 /// read as one, for `failure`.
 pub fn unreadable(model: &str, text: &str, failure: &StructuredReadError) -> Line {
@@ -314,6 +391,19 @@ pub(crate) fn limits_late(engine: &Engine) -> Line {
                 )),
             ),
         ],
+    )
+}
+
+/// So many requests for limits that were never read, and are not answered.
+pub(crate) fn limits_missed(missed: u64) -> Line {
+    line(
+        "limits-missed",
+        [(
+            "missed",
+            json!(worker_messages_logged_limits_missed_fields_missed(
+                &missed.to_string()
+            )),
+        )],
     )
 }
 

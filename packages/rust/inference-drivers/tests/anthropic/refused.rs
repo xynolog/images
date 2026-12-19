@@ -11,6 +11,7 @@ use xynolog::service_texts::{
     worker_messages_errors_generation_failed, worker_messages_stop_details_explanation,
 };
 use xynolog_inference::client::InferenceClient;
+use xynolog_inference::error::InferenceError;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use crate::api::{Answer, Anthropic, Ended, event, refused, reply, saying, streaming, told};
@@ -198,6 +199,10 @@ async fn an_error_inside_a_stream_is_a_generation_that_failed_and_is_not_asked_a
                 );
                 // Its words hold what the provider said, and nothing beneath them says it again.
                 assert!(failure.source().is_none(), "{path}: {failure:?}");
+                assert!(
+                    matches!(failure, InferenceError::ProviderFailed(_)),
+                    "{path}: {failure:?}"
+                );
             }
             assert_eq!(played.generations().len(), 2);
         }
