@@ -32,5 +32,5 @@ xynolog-vectors.workspace = true
 xynolog-vectors-drivers = { workspace = true, features = ["qdrant", "ollama", "voyage"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "process", "rt"] }
+tokio = { workspace = true, features = ["macros", "net", "process", "rt", "time"] }
 xynolog-service = { workspace = true, features = ["testing"] }
