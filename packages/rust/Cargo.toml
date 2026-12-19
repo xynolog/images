@@ -25,6 +25,7 @@ members = [
     "../../dispatcher/handlers",
     "../../dispatcher/jetstream",
     "../../gateway",
+    "../../librarian/answers",
     "../../smelter",
     "../../smelter/extraction",
     "../../smelter/follow",

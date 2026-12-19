@@ -522,13 +522,17 @@ async def _generated_pdf_text(client: XynologClient[Transport], resource_id: Res
     as many times as the timing table states, and `waiting` is called before
     each further ask.
 
-    Why it is not to be had is answered and never raised. The resource exists
-    by now, and a failed job is retried, which would make it a second time.
+    Why it is not to be had is answered and never raised, a failure to ask
+    included. The resource exists by now, and is whole without its citations:
+    failing the job would tell whoever asked for it that there is none.
     """
     for ask in range(GENERATED_TEXT_ASKS_COUNT):
         if ask > 0:
             waiting()
-        answer = await client.browse.resource_anchored_text(resource_id)
+        try:
+            answer = await client.browse.resource_anchored_text(resource_id)
+        except XynologError as failure:
+            return words_of(failure)
         match answer:
             case ExtractedText():
                 return answer

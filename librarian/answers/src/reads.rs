@@ -1,0 +1,105 @@
+//! What a Librarian is handed to read by, beside what the shared crates
+//! state (the graph, the vector index, the embedding provider, a resource's
+//! bytes and a model): the record, the wait for the graph, and the count of
+//! what a gather went without.
+
+use std::fmt;
+use std::time::Duration;
+
+use xynolog::types::{ResourceDescriptor, ResourceId};
+use xynolog_service::follower::RecordUnread;
+
+/// A resource as the record describes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Described {
+    pub resource: ResourceDescriptor,
+    /// The sequence number of the resource's last event.
+    pub last_sequence: u64,
+}
+
+/// The record the Archivist keeps, read a resource at a time.
+pub trait Record: Send + Sync {
+    /// A resource as the record describes it. `None` where the record holds
+    /// no such resource.
+    fn described(
+        &self,
+        resource_id: &ResourceId,
+    ) -> impl Future<Output = Result<Option<Described>, RecordUnread>> + Send;
+}
+
+/// Why a wait for the graph ended without the signal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WeaveUnsignalled {
+    /// The bound ran out first.
+    TimedOut,
+    /// The wait itself failed, as it says.
+    Failed(String),
+}
+
+impl fmt::Display for WeaveUnsignalled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WeaveUnsignalled::TimedOut => f.write_str("the wait for the graph ran out of time"),
+            WeaveUnsignalled::Failed(said) => f.write_str(said),
+        }
+    }
+}
+
+impl std::error::Error for WeaveUnsignalled {}
+
+/// What `weave:applied` has signalled of each resource, as something to
+/// wait on.
+pub trait WeaveWaits: Send + Sync {
+    /// Wait, for `within` at most, until the graph is signalled to have
+    /// applied a resource's events up to `sequence`. Answers at once where
+    /// it already has.
+    fn when_applied(
+        &self,
+        resource_id: &ResourceId,
+        sequence: u64,
+        within: Duration,
+    ) -> impl Future<Output = Result<(), WeaveUnsignalled>> + Send;
+}
+
+/// What a gather went without: the values of `projection`, the attribute of
+/// `xynolog.gather.degraded` in Protocol's telemetry table, which
+/// `tests/answers/projections.rs` holds these to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// The graph did not come to hold the resource.
+    Graph,
+    /// The vector index failed, or did not settle in time.
+    Vectors,
+    /// A model gave no summary and no suggestions of a resource.
+    Suggestions,
+    /// A model gave no summary of the resource an annotation links to.
+    Summary,
+    /// A model gave no relationship sentence.
+    Relationship,
+}
+
+impl Projection {
+    pub const ALL: [Projection; 5] = [
+        Projection::Graph,
+        Projection::Vectors,
+        Projection::Suggestions,
+        Projection::Summary,
+        Projection::Relationship,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Projection::Graph => "graph",
+            Projection::Vectors => "vectors",
+            Projection::Suggestions => "suggestions",
+            Projection::Summary => "summary",
+            Projection::Relationship => "relationship",
+        }
+    }
+}
+
+/// What counts a gather that went without something.
+pub trait Degraded: Send + Sync {
+    /// Count one gather that went without `projection`.
+    fn note(&self, projection: Projection);
+}

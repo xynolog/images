@@ -3516,6 +3516,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-librarian-answers"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "xynolog",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-inference",
+ "xynolog-logging",
+ "xynolog-service",
+ "xynolog-vectors",
+ "xynolog-vectors-drivers",
+]
+
+[[package]]
 name = "xynolog-logging"
 version = "0.0.0"
 dependencies = [

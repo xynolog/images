@@ -22,12 +22,13 @@
 //! and never through the store: that a reader makes nothing; that a
 //! JanusGraph that holds data without the store's indexes is refused when
 //! the store connects, naming them, and that nothing is made in it; that
-//! the store makes its indexes when it connects, and makes them once; that
-//! what the store writes is the table's labels, edge labels and stub, each
-//! vertex exactly its codec's row; that writers at once leave one vertex of
-//! each key; that every key, and the one lookup a read finds by, is served
-//! by its index; that any text is written into a statement and read back as
-//! itself; and that no transaction is left open.
+//! the store makes its indexes when it connects, makes them once, and is
+//! connected only when the server has taken them in; that what the store
+//! writes is the table's labels, edge labels and stub, each vertex exactly
+//! its codec's row; that writers at once leave one vertex of each key; that
+//! every key, and the one lookup a read finds by, is served by its index;
+//! that any text is written into a statement and read back as itself; and
+//! that no transaction is left open.
 
 #[cfg(feature = "janusgraph")]
 #[path = "../tests/store_cases/mod.rs"]
@@ -188,6 +189,25 @@ mod live {
             .expect("a count")
         }
 
+        /// The time, by the clock the server stamps its management log with.
+        async fn server_time(&self) -> String {
+            let time = self
+                .ask("groovy.json.JsonOutput.toJson(graph.getConfiguration().getTimestampProvider().getTime().toString())")
+                .await;
+            time.as_str().expect("a time").to_owned()
+        }
+
+        /// Whether the server has taken in every change of its schema made
+        /// before `time`.
+        async fn has_taken_in_changes_before(&self, time: &str) -> bool {
+            self.ask(&format!(
+                "groovy.json.JsonOutput.toJson(graph.getBackend().getSystemMgmtLog().getReadProgress().isAfter(java.time.Instant.parse('{time}')))"
+            ))
+            .await
+            .as_bool()
+            .expect("a yes or no")
+        }
+
         /// How many transactions the graph holds open.
         async fn open_transactions(&self) -> u64 {
             self.ask("groovy.json.JsonOutput.toJson(graph.getOpenTransactions().size())")
@@ -306,7 +326,12 @@ mod live {
     }
 
     async fn the_store_makes_its_indexes_when_it_connects_and_makes_them_once(live: Arc<Live>) {
+        let before = live.server_time().await;
         live.store().await;
+        assert!(
+            live.has_taken_in_changes_before(&before).await,
+            "the store is connected before the server has taken in the indexes it made: a transaction that closes while it does can leave another open for good"
+        );
         assert_eq!(live.indexes_of(&live.janusgraph).await, stated());
         live.store().await;
         assert_eq!(
