@@ -18,6 +18,18 @@
 //! holds nothing, and refuses a graph that holds data without them, naming
 //! each it lacks. Every index it keeps must be enabled, or the store is
 //! refused, naming it.
+//!
+//! A JanusGraph takes in a change of its schema after the change is made:
+//! it logs which elements changed, and a thread of its own reads that log
+//! every few seconds and renews each in every transaction open by then.
+//! JanusGraph 1.2.0 leaks there: where a request's transaction closes while
+//! the thread renews an element in it, the thread is given a transaction of
+//! its own, which nothing closes. It holds its read locks until the server
+//! stops, and an index made later on a key the graph already has is never
+//! registered, and so never enabled. Giving an index its lock is logged so,
+//! even where the index is new. So making the indexes ends once the server
+//! has taken them in, and the store has nothing open while it does. Another
+//! client of the server can still have.
 
 use serde::Deserialize;
 use xynolog_graph::schema::nodes;

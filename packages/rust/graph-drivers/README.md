@@ -83,6 +83,11 @@ without them, naming them: JanusGraph indexes only what is written after an
 index is made. An index that is not enabled, or not as the store makes it,
 is refused by name. A reader makes nothing.
 
+The first connection to a JanusGraph that holds nothing takes some seconds:
+it ends once the server has taken in the indexes it made, since JanusGraph
+1.2.0 can leave a transaction open for good where a request closes while it
+does (`gremlin/indexes.rs`).
+
 A listing, the order annotations are answered in and the count of entity
 types are `xynolog_graph::listing`'s, from what the graph holds, as the
 memory store answers them.
@@ -114,9 +119,10 @@ memory store answers them.
   JanusGraphs, the image `scripts/test-janusgraph-live.sh` pins by its
   digest: the store table with the store and a reader; that a reader makes
   nothing; that a JanusGraph holding data without the store's indexes is
-  refused, naming them; the indexes the store makes, made once; that what
-  the store writes is the table's labels, edge labels and stub, each vertex
-  its codec's row; that writers at once leave one vertex of each key; that
+  refused, naming them; the indexes the store makes, made once, and taken in
+  by the server once the store is connected; that what the store writes is
+  the table's labels, edge labels and stub, each vertex its codec's row;
+  that writers at once leave one vertex of each key; that
   each index serves its lookup, by `profile()`; a property test that any
   text is written into a statement and read back as itself; and that no
   transaction is left open.
