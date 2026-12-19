@@ -92,6 +92,11 @@ def test_a_graph_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) ->
     assert refused(tmp_path, graph={"type": "memory"}) == service_texts.librarian_messages_boot_graph_in_memory()
 
 
+def test_a_graph_in_a_janusgraph_is_refused_by_its_member_and_its_kind(tmp_path: Path) -> None:
+    said = "graph.type is janusgraph: the librarian has no reader of a JanusGraph, and reads the graph the Weaver keeps in a Neo4j"
+    assert refused(tmp_path, graph=JANUSGRAPH) == said
+
+
 def test_an_index_held_in_the_librarians_own_memory_is_refused(tmp_path: Path) -> None:
     assert refused(tmp_path, vectors={"type": "memory"}) == service_texts.librarian_messages_boot_vectors_in_memory()
 
