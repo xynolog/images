@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-qdrant-live.sh — the Rust Qdrant store held against a real Qdrant
+# test-qdrant-live.sh — the Rust Qdrant store and reader held against a real Qdrant
 # (`make test-qdrant-live`): packages/rust/vectors-drivers'
 # examples/qdrant_live.rs, run against the launcher's Qdrant.
 #

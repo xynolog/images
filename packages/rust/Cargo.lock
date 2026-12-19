@@ -3720,6 +3720,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-worker-typst"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "xynolog",
+]
+
+[[package]]
 name = "yoke"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
