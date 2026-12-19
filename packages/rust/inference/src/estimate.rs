@@ -6,9 +6,7 @@
 //! is never answered as what a call cost: that is the provider's own count
 //! (`crate::tokens`).
 
-/// About four code points to a token, rounded up: the estimate Protocol's
-/// `text/chunk-cases.json` states of every text it cuts.
-const CODE_POINTS_PER_TOKEN: u64 = 4;
+use xynolog_text::estimate_tokens;
 
 /// A prompt and a budget that are together over a model's window, in the
 /// estimate's tokens.
@@ -36,7 +34,7 @@ pub fn estimate_that_fits(
     max_tokens: u64,
     context_tokens: u64,
 ) -> Result<u64, OverWindow> {
-    let prompt_tokens = (prompt.chars().count() as u64).div_ceil(CODE_POINTS_PER_TOKEN);
+    let prompt_tokens = estimate_tokens(prompt) as u64;
     if prompt_tokens.saturating_add(max_tokens) > context_tokens {
         return Err(OverWindow {
             prompt_tokens,

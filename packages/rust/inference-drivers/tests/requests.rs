@@ -4,19 +4,21 @@
 
 #![cfg(any(feature = "ollama", feature = "anthropic"))]
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::ConnectInfo;
 use axum::http::{StatusCode as Answer, header};
 use axum::routing::get;
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::time::Instant;
 use xynolog_inference_drivers::requests::{
-    Again, Failed, GaveUp, StatedWait, Timeouts, answered, client,
+    Again, Connections, Failed, GaveUp, StatedWait, Timeouts, answered, client,
 };
 
 type Outcome = Result<&'static str, Failed<&'static str>>;
@@ -263,6 +265,7 @@ async fn standing_in(app: Router) -> String {
         .await
         .expect("a port");
     let origin = format!("http://{}", listener.local_addr().expect("its address"));
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, app).await });
     origin
 }
@@ -289,10 +292,13 @@ async fn a_redirect_is_answered_as_it_came_and_not_followed() {
             }),
         );
     let origin = standing_in(app).await;
-    let client = client(Timeouts {
-        reach: Duration::from_secs(10),
-        read: None,
-    })
+    let client = client(
+        Timeouts {
+            reach: Duration::from_secs(10),
+            read: None,
+        },
+        Connections::Closed,
+    )
     .expect("a client");
     let answer = client
         .get(format!("{origin}/asked"))
@@ -310,10 +316,13 @@ async fn a_redirect_is_answered_as_it_came_and_not_followed() {
 async fn an_answer_slower_than_its_read_bound_is_ended() {
     let app = Router::new().route("/asked", get(std::future::pending::<&'static str>));
     let origin = standing_in(app).await;
-    let client = client(Timeouts {
-        reach: Duration::from_secs(10),
-        read: Some(Duration::from_millis(200)),
-    })
+    let client = client(
+        Timeouts {
+            reach: Duration::from_secs(10),
+            read: Some(Duration::from_millis(200)),
+        },
+        Connections::Closed,
+    )
     .expect("a client");
     let ended = client
         .get(format!("{origin}/asked"))
@@ -321,4 +330,39 @@ async fn an_answer_slower_than_its_read_bound_is_ended() {
         .await
         .expect_err("an answer that never came");
     assert!(ended.is_timeout(), "{ended:?}");
+}
+
+#[tokio::test]
+async fn a_connection_is_kept_for_the_next_request_where_the_driver_says_so_and_closed_where_not() {
+    for (connections, made) in [(Connections::Kept, 1), (Connections::Closed, 3)] {
+        let came: Arc<Mutex<HashSet<SocketAddr>>> = Arc::default();
+        let noted = Arc::clone(&came);
+        let app = Router::new().route(
+            "/asked",
+            get(
+                move |ConnectInfo(from): ConnectInfo<SocketAddr>| async move {
+                    noted.lock().expect("the connections").insert(from);
+                    "answered"
+                },
+            ),
+        );
+        let origin = standing_in(app).await;
+        let timeouts = Timeouts {
+            reach: Duration::from_secs(10),
+            read: None,
+        };
+        let client = client(timeouts, connections).expect("a client");
+        for _ in 0..3 {
+            let answer = client.get(format!("{origin}/asked")).send().await;
+            let read = answer.expect("an answer").text().await;
+            assert_eq!(read.expect("its body"), "answered");
+            // A connection that is kept is free again by the next request.
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        assert_eq!(
+            came.lock().expect("the connections").len(),
+            made,
+            "{connections:?}"
+        );
+    }
 }

@@ -31,7 +31,7 @@ use xynolog_inference::structured::read_array;
 use xynolog_inference::telemetry::{Generation, Outcome};
 use xynolog_inference::tokens::Counts;
 
-use crate::requests::{self, Timeouts};
+use crate::requests::{self, Connections, Timeouts};
 
 /// The request for a model's limits. An Ollama answers it from what it holds
 /// of the model, without running it.
@@ -78,11 +78,12 @@ impl OllamaInferenceClient {
         model: &str,
         base_url: &str,
     ) -> Result<OllamaInferenceClient, Box<dyn Error + Send + Sync>> {
+        // Neither request is asked again, so neither is sent on a connection that may have died since the last.
         Ok(OllamaInferenceClient {
             model: model.to_owned(),
             base_url: base_url.trim_end_matches('/').to_owned(),
-            discovery: requests::client(DISCOVERY)?,
-            generation: requests::client(GENERATION)?,
+            discovery: requests::client(DISCOVERY, Connections::Closed)?,
+            generation: requests::client(GENERATION, Connections::Closed)?,
             limits: Once::default(),
         })
     }
