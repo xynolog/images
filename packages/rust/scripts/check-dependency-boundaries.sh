@@ -195,6 +195,12 @@ if [[ -n "$slim" ]]; then
   sed 's/^/    /' <<<"$slim" >&2
   status=1
 fi
+janusgraph="$(linked xynolog-graph-drivers 'xynolog-bolt|rustls|tokio-rustls' --no-default-features --features janusgraph)"
+if [[ -n "$janusgraph" ]]; then
+  echo "xynolog-graph-drivers links the Bolt client or TLS with only the janusgraph feature, whose server is asked over plain HTTP:" >&2
+  sed 's/^/    /' <<<"$janusgraph" >&2
+  status=1
+fi
 
 refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
