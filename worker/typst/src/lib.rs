@@ -5,7 +5,8 @@
 //! **How it is asked.** `typst compile --creation-timestamp <time> doc.typ
 //! doc.pdf`, the time always [`PINNED_CREATION_TIMESTAMP`], on the source
 //! written as it was given to a directory made for the one compile, and
-//! removed however the compile ends.
+//! removed however the compile ends. The compiler runs in that directory, so
+//! it names the source `doc.typ` in what it says, and no path of the Worker's.
 //!
 //! **A source the compiler refuses** is an answer and no failure:
 //! [`Refused`], with what the compiler said. Typst's diagnostics name the
@@ -161,16 +162,19 @@ impl TypstCompiler {
             return Ok(Err(refused));
         }
         let asked = self
-            .run(&[
-                "eval".as_ref(),
-                format!("query(<{LABEL}>).map(it => it.value)").as_ref(),
-                "--in".as_ref(),
-                directory.source().as_ref(),
-                "--format".as_ref(),
-                "json".as_ref(),
-                "--creation-timestamp".as_ref(),
-                PINNED_CREATION_TIMESTAMP.to_string().as_ref(),
-            ])
+            .run(
+                &directory,
+                &[
+                    "eval".as_ref(),
+                    format!("query(<{LABEL}>).map(it => it.value)").as_ref(),
+                    "--in".as_ref(),
+                    directory.source().as_ref(),
+                    "--format".as_ref(),
+                    "json".as_ref(),
+                    "--creation-timestamp".as_ref(),
+                    PINNED_CREATION_TIMESTAMP.to_string().as_ref(),
+                ],
+            )
             .await?;
         let points = match asked {
             Ok(printed) => points(&printed)?,
@@ -197,23 +201,31 @@ impl TypstCompiler {
         directory: &Directory,
     ) -> Result<Result<(), Refused>, CompilerFailed> {
         let ran = self
-            .run(&[
-                "compile".as_ref(),
-                "--creation-timestamp".as_ref(),
-                PINNED_CREATION_TIMESTAMP.to_string().as_ref(),
-                directory.source().as_ref(),
-                directory.pdf().as_ref(),
-            ])
+            .run(
+                directory,
+                &[
+                    "compile".as_ref(),
+                    "--creation-timestamp".as_ref(),
+                    PINNED_CREATION_TIMESTAMP.to_string().as_ref(),
+                    directory.source().as_ref(),
+                    directory.pdf().as_ref(),
+                ],
+            )
             .await?;
         Ok(ran.map(drop))
     }
 
-    /// What the program prints on its standard output, run with `asked`, or
-    /// what it said where it exited with a failure. The program is ended if
-    /// the caller stops waiting for it, and after [`COMPILE_TIMEOUT`].
-    async fn run(&self, asked: &[&OsStr]) -> Result<Result<Vec<u8>, Refused>, CompilerFailed> {
+    /// What the program prints on its standard output, run in `directory` with
+    /// `asked`, or what it said where it exited with a failure. The program is
+    /// ended if the caller stops waiting for it, and after [`COMPILE_TIMEOUT`].
+    async fn run(
+        &self,
+        directory: &Directory,
+        asked: &[&OsStr],
+    ) -> Result<Result<Vec<u8>, Refused>, CompilerFailed> {
         let ran = Command::new(&self.program)
             .args(asked)
+            .current_dir(&directory.0)
             // A variable of the Worker's could widen what a source reaches: `TYPST_ROOT` is where the compiler may read files
             // from, which is otherwise the source's own directory, and `TYPST_FONT_PATHS` changes the PDF.
             .env_clear()

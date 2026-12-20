@@ -41,8 +41,9 @@ provider whose library is not installed, `create_inference_client` raises a
 `create_inference_client` makes a client for every provider the protocol
 names, which is all seven. It is handed the path of a model catalogue file,
 or `None`: `google`, `openai` and `together` are made with what the file
-says of the model, and are refused without one (`CatalogueRequired`). No
-other provider has the file read. A provider that takes a key is refused
+says of the model, and are refused without one (`CatalogueRequired`). So is
+a Google model whose least effort, as the file names it, is one Google's API
+has no level for. No other provider has the file read. A provider that takes a key is refused
 without it (`KeyRequired`).
 
 ## A first call
@@ -127,15 +128,26 @@ library:
 - `StructuredReadError`: the reply could not be read as the array asked for,
   or had nothing in it. It carries the provider's `stop_reason`: `max_tokens`
   means the reply was cut off.
-- Anything else is passed on as it came: a connection that ended, a network
-  failure.
+- `OverWindowError`: the prompt and the length asked for are together over
+  the model's window, and nothing was asked of the provider. The Ollama and
+  llama.cpp drivers raise it, whose servers would clip the prompt and say
+  nothing.
+- Anything else is a plain `RuntimeError` that carries no status: no whole
+  answer came (a connection that ended, a network failure, a stream that
+  broke off), with the library's own failure as its cause, or the provider
+  answered that the generation failed, with the code it stated.
+
+Every failure is said in the words Protocol states for it
+(`worker/messages`), whichever provider it is, and one of a generation asked
+of the provider is logged once, by the driver that raises it.
 
 Limits that cannot be learned are not kept: the provider is asked again at
 the next call. Where the provider refused with a status, a wrong key or a
 provider that is overloaded, the failure is a `ProviderStatusError` whose
-message says what was being learned and the status. Where there was no
-status (a connection that ended, an answer that does not state the limits, a
-model a list does not have) it is a plain error.
+message says what was being learned, the status and the provider's own words.
+Where there was no status (a connection that ended, an answer that does not
+state the limits or states 0, a model a list does not have) it is a plain
+`RuntimeError`.
 
 Anthropic's library asks again for a request the provider refused for the
 moment, and waits first as long as the refusal says. The Anthropic driver
@@ -172,13 +184,13 @@ to:
   `catalogue_facts` answers one model's facts from what was read, or `None`
   for a model the file does not have. A fact the catalogue does not state is
   `None`, and never a value in its place.
-- The file is made when an image is built, by
-  `shared/python/inference/scripts/generate-model-catalogue.mjs` of the repository, from the
-  npm package `@opencode-ai/models` at the one version
-  `shared/python/inference/package.json` pins. The script writes `model-catalogue.json`, which says
-  that package and that version at its top, and `model-catalogue.LICENSE`
-  beside it: the catalogue is models.dev's, under the MIT licence, which asks
-  that its notice go with a copy.
+- The file is made by `generate-model-catalogue.mjs` in the repository's
+  `packages/rust/inference/catalogue`, from the npm package
+  `@opencode-ai/models` at the one version the `package.json` there pins. The
+  script writes `model-catalogue.json`, which says that package and that
+  version at its top, and `model-catalogue.LICENSE` beside it: the catalogue
+  is models.dev's, under the MIT licence, which asks that its notice go with a
+  copy.
 
 A file is as old as the image that carries it, and a model released since is
 not in it.
@@ -205,8 +217,8 @@ not say it holds a reply to a schema, with a `StructuredUnsupportedError`. A
 catalogue leaves that unsaid of many models, and such a model is refused
 whatever its provider would have done.
 
-The repository keeps one generated file, in this package's `tests/catalogue`.
-It is the tests' fixture: real data at the pin, which
+The repository keeps one generated file, beside the script, and an image
+carries that one. It is the tests' fixture: real data at the pin, which
 `npm run generate:model-catalogue` writes and CI holds to the pin. Neither a
 wheel nor a source distribution of the package holds it.
 

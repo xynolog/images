@@ -198,12 +198,13 @@ fn what_is_recorded_is_what_the_table_lists() {
                 panic!("{name} is listed as a {listed:?}, and recorded as {recorded:?}")
             }
         }
-        // The table states no unit and no description of a metric: one set here would restate nothing it states.
         assert_eq!(
-            (metric.unit.as_str(), metric.description.as_str()),
-            ("", ""),
+            metric.unit,
+            row.unit.as_ref().map_or("", |unit| unit.as_str()),
             "{name}"
         );
+        // The table states no description of a metric: one set here would restate nothing it states.
+        assert_eq!(metric.description, "", "{name}");
         let keys: BTreeSet<&str> = row
             .attributes
             .iter()

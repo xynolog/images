@@ -10,7 +10,10 @@ description = "What a Xynolog service asks of a model, with no provider in it: t
 futures.workspace = true
 # The meter of the counts, taken from whatever provider the process installed.
 opentelemetry = { workspace = true, features = ["metrics"] }
-serde_json.workspace = true
+# The model catalogue, read strictly.
+serde = { workspace = true, features = ["derive"] }
+# In the order it was written: a provider held to a schema writes an element's members in the schema's order.
+serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 xynolog.workspace = true
 xynolog-logging.workspace = true

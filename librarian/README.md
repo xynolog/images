@@ -33,7 +33,7 @@ message:
 | `gather:requested` | What surrounds an annotation |
 | `gather:resource-requested` | What surrounds a resource |
 | `gather:summary-requested` | An annotation's summary |
-| `gather:referenced-by-requested` | The annotations elsewhere that refer to a resource |
+| `gather:referenced-by-requested` | A page of the annotations elsewhere that refer to a resource, and how many there are in all |
 | `gather:limits-requested` | The limits of the Gatherer's engine |
 
 Two actors ask a model: the **Matcher**, in a reference search, and the **Gatherer**, in a
@@ -200,7 +200,7 @@ uv run pytest
 The [librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) holds a
 Librarian to [LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md), as a process behind a real
 gateway and a real Archivist, reading a Neo4j a real Weaver writes and a Qdrant a real Smelter
-writes.
+writes. CI runs it against the Librarian's image (`make test-service-suites`).
 
 ## Building it
 

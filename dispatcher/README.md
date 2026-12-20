@@ -98,9 +98,9 @@ concurrent workers never share a job.
 One document, `DispatcherConfig` in [protocol/specs/](https://github.com/xynolog/protocol/blob/main/definitions/schemas/dispatcher/dispatcher_config.ml),
 at the path `--config` names. The launcher writes it, resolved, and mounts it where the image's
 `CMD` passes it: `/etc/xynolog/dispatcher.json`. Started without `--config`, or with a path that
-names no file, the dispatcher refuses to start and says which; a document that does not validate
-is refused naming each failing field. **Secrets are never values in it:** a field that needs one
-names the environment variable holding it.
+names no file, the dispatcher refuses to start and says which; a document that is not its schema's
+is refused for its first fault, named by the way to its member. **Secrets are never values in it:**
+a field that needs one names the environment variable holding it.
 
 Every other variable it reads, what sets it and what it changes, is in
 [`protocol/specs/src/service-environment/variables.json`](https://github.com/xynolog/protocol/blob/main/definitions/tables/service_environment/variables.ml).

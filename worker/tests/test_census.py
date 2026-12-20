@@ -173,7 +173,7 @@ def test_the_sdk_the_inference_drivers_and_the_service_package_are_the_ones_in_t
     # that package is the project, so without the SDK's own line here the SDK would come from an index.
     sources = table(table(table(toml(PROJECT / "pyproject.toml")["tool"], "tool")["uv"], "uv")["sources"], "sources")
     assert sources == {
-        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl"},
+        "xynolog": {"path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220041022+gc9f4b41-py3-none-any.whl"},
         "xynolog-inference": {"path": "../shared/python/inference", "editable": True},
         "xynolog-service": {"path": "../shared/python/service", "editable": True},
     }
@@ -184,7 +184,7 @@ def test_the_sdk_the_inference_drivers_and_the_service_package_are_the_ones_in_t
     assert isinstance(locked, list)
     taken_from = {table(package, "a package")["name"]: table(package, "a package")["source"] for package in locked}
     assert taken_from["xynolog"] == {
-        "path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl"
+        "path": "../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220041022+gc9f4b41-py3-none-any.whl"
     }
     assert taken_from["xynolog-inference"] == {"editable": "../shared/python/inference"}
     assert taken_from["xynolog-service"] == {"editable": "../shared/python/service"}
@@ -214,7 +214,7 @@ def test_the_source_does_nothing_by_provider() -> None:
     # what a client is, what it answers and how it fails, and names no driver.
     beyond_what_a_client_is = {
         # The module that boots the service makes each agent's client, from what the configuration document names.
-        "service.py": {"xynolog_inference.factory"},
+        "service.py": {"xynolog_inference.catalogue", "xynolog_inference.factory"},
         # The module that is one agent answers a request for the limits of the service's models.
         "agent.py": {"xynolog_inference.limits_report"},
     }

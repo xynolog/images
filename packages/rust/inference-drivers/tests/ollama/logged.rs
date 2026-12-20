@@ -3,14 +3,18 @@
 
 use std::collections::BTreeSet;
 
+use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
 use xynolog::protocol_data::worker_messages;
 use xynolog::service_texts::{
-    worker_messages_details_not_array, worker_messages_errors_unreadable,
+    worker_messages_details_not_array, worker_messages_errors_generation_unanswered,
+    worker_messages_errors_unreadable,
 };
+use xynolog::types::InferenceProvider;
 use xynolog_inference::client::InferenceClient;
 use xynolog_logging::testing::{line_of, logged_by, logging};
 
+use crate::lines::of_a_driver;
 use crate::played::{Answer, Ollama, generated, refused, window};
 use crate::{element, llama3, protocol};
 
@@ -28,6 +32,7 @@ async fn generations_that_end_each_way() {
         generated("", &json!({"done_reason": "length", "thinking": "«é»"})),
         generated(r#""«é»""#, &json!({})),
         generated("[]", &json!({"thinking": "x".repeat(500)})),
+        Answer::Said(StatusCode::OK, "<html>".to_owned()),
         Answer::HungUp,
     ])
     .await;
@@ -41,7 +46,9 @@ async fn generations_that_end_each_way() {
             .generate_structured(PROMPT, 100, 0.3, &element())
             .await;
     }
-    let _ = client.generate_text(PROMPT, 100, 0.0).await;
+    for _ in 0..2 {
+        let _ = client.generate_text(PROMPT, 100, 0.0).await;
+    }
 
     // None of these is asked for: each is over the window, or of a model whose window is not known.
     let _ = client.generate_text(PROMPT, 8192, 0.0).await;
@@ -72,8 +79,8 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
         answered("3"),
         asked(0.0, false),
         (
-            "ollama-refused",
-            vec![("status", "503"), ("body", r#"{"error":"busy"}"#)],
+            "generation-refused",
+            vec![("status", "503"), ("message", r#"{"error":"busy"}"#)],
             json!({}),
         ),
         asked(0.0, false),
@@ -100,6 +107,9 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
         ("ollama-thinking", vec![("thinkingChars", "500")], json!({})),
         answered("2"),
         asked(0.0, false),
+        ("not-an-object", vec![], json!({})),
+        asked(0.0, false),
+        ("generation-unanswered", vec![], json!({"reason": null})),
     ];
 
     let rows = worker_messages(&protocol())
@@ -114,7 +124,7 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
                 .find(|row| row.name == name)
                 .unwrap_or_else(|| panic!("the worker's messages state no {name}"));
             said.insert(name);
-            facts.push(("model", "llama3"));
+            facts.extend([("model", "llama3"), ("provider", "ollama")]);
             line_of(
                 row,
                 &facts,
@@ -122,13 +132,28 @@ fn each_generation_asked_for_and_what_comes_of_it_is_said_in_its_rows_line() {
             )
         })
         .collect();
-    assert_eq!(logged_by("logged::generations_that_end_each_way"), expected);
+    let mut logged = logged_by("logged::generations_that_end_each_way");
+    // Why a connection ended names the address it was made to, which is another at each run.
+    let unanswered = worker_messages_errors_generation_unanswered("llama3", "Ollama");
+    let reason = logged
+        .last_mut()
+        .and_then(|line| line.insert("reason".to_owned(), Value::Null));
+    let reason = reason.expect("the last line says why");
+    let reason = reason.as_str().expect("a reason is a text");
+    let cause = reason.strip_prefix(&format!("{unanswered}: "));
+    assert!(cause.is_some_and(|cause| !cause.is_empty()), "{reason}");
+    assert_eq!(logged, expected);
 
-    // A row the table gains for this driver fails here until a generation above logs it.
-    let of_this_driver: BTreeSet<&str> = rows
-        .iter()
-        .map(|row| row.name.as_str())
-        .filter(|name| name.starts_with("ollama-") || *name == "unreadable")
-        .collect();
-    assert_eq!(said, of_this_driver);
+    // Every other provider's driver says these; this one says a generation asked for and answered in lines of its
+    // own, and no Ollama withholds an answer, says that one failed, or gives more than one.
+    let never = [
+        "asked",
+        "asked-structured",
+        "answered",
+        "answered-structured",
+        "generation-failed",
+        "several",
+        "withheld",
+    ];
+    assert_eq!(said, of_a_driver(&rows, InferenceProvider::Ollama, &never));
 }

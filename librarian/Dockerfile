@@ -14,7 +14,7 @@
 ARG PYTHON_FLOOR
 
 # uv makes the environment, in the builder stage alone.
-FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:${PYTHON_FLOOR}-alpine AS builder
 ARG SDK_ARTIFACT_BUNDLE
@@ -66,7 +66,7 @@ RUN uv sync --project librarian --locked --no-dev --no-editable --all-extras \
       --no-install-package xynolog-service \
       --no-install-package xynolog-vectors && \
     uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219023645+g812ee50-py3-none-any.whl \
+      .local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220041022+gc9f4b41-py3-none-any.whl \
       .local/shared-python-packages/xynolog_graph-*.whl \
       .local/shared-python-packages/xynolog_inference-*.whl \
       .local/shared-python-packages/xynolog_service-*.whl \
@@ -94,11 +94,12 @@ COPY LICENSE librarian/NOTICE /home/xynolog/
 # Together can take, which those providers' own APIs do not say. A model of one
 # of them is asked with these facts, and the service's document names this
 # path (modelCatalogue). It is the repository's one generated copy, made by
-# shared/python/inference/scripts/generate-model-catalogue.mjs from the npm package
-# shared/python/inference/package.json pins, and held to that pin by CI's drift job. Nothing is fetched
-# to build it here. Its licence notice goes with it.
-COPY shared/python/inference/tests/catalogue/model-catalogue.json /usr/share/xynolog/model-catalogue.json
-COPY shared/python/inference/tests/catalogue/model-catalogue.LICENSE /usr/share/xynolog/model-catalogue.LICENSE
+# packages/rust/inference/catalogue/generate-model-catalogue.mjs from the npm
+# package that directory's package.json pins, and held to that pin by CI's
+# drift job. Nothing is fetched to build it here. Its licence notice goes with
+# it.
+COPY packages/rust/inference/catalogue/model-catalogue.json /usr/share/xynolog/model-catalogue.json
+COPY packages/rust/inference/catalogue/model-catalogue.LICENSE /usr/share/xynolog/model-catalogue.LICENSE
 COPY shared/supervise.sh /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
 

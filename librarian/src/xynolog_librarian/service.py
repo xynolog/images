@@ -58,7 +58,8 @@ from xynolog.transport import ContentTransport
 from xynolog.types import AnchoredTextAnswer, LibrarianConfig, LibrarianEngineConfig, LibrarianHealth, LibrarianHealthActorsItem
 from xynolog_graph.factory import create_graph_reader
 from xynolog_graph.interface import GraphReader
-from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
+from xynolog_inference.catalogue import CatalogueRequired
+from xynolog_inference.factory import KeyRequired, create_inference_client
 from xynolog_inference.interface import InferenceClient
 from xynolog_service.archivist import Archivist
 from xynolog_service.config import Refused, config_path_of, service_account_of

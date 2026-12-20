@@ -25,7 +25,7 @@ module's tests.
 | `health` | `bind_health`: the service's `GET /health`, its port taken first and answered once told to serve, what it says asked afresh for each request. |
 | `stream` | `naming`: a stream at the gateway, as the service's agent, that names the channels it is handed. |
 | `stopping` | `told_to_stop`: a token cancelled once the process gets SIGTERM or SIGINT. |
-| `testing` | What a service's boot tests run it with, behind the `testing` feature: the service as a process, and its issuer, its gateway, its knowledge base and its store stood in for over HTTP. No binary turns it on. |
+| `testing` | What a service's boot tests run it with, behind the `testing` feature: the service as a process, and its issuer, its gateway, its knowledge base and its stores stood in for over HTTP. No binary turns it on. |
 
 The timings it restates from its Python twin, which no table of Protocol
 owns, are held to the twin's by a census

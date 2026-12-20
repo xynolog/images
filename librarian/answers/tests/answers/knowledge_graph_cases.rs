@@ -23,6 +23,7 @@ use xynolog_graph::store::{
 };
 use xynolog_librarian_answers::knowledge_graph::{Unbuilt, build_knowledge_graph};
 use xynolog_librarian_answers::reads::Projection;
+use xynolog_logging::testing::logging;
 
 use crate::doubles::{Asked, Counted, HeldRecord, Signal, Weave, described, id};
 use crate::table::{Verdicts, differs, holds, protocol, read, wire};
@@ -268,7 +269,7 @@ async fn a_build_gives_the_graph_or_the_failure_the_table_states_after_the_wait_
         whys.push(why.as_str());
         verdicts.note(why, wrong);
     }
-    holds(45, &whys);
+    holds(53, &whys);
     verdicts.given();
 }
 
@@ -338,6 +339,7 @@ async fn a_wait_that_fails_in_any_way_but_running_out_fails_the_build_and_the_st
 
 #[tokio::test(start_paused = true)]
 async fn a_graph_that_stays_behind_is_waited_for_875_milliseconds_and_is_not_said_to_be_missing() {
+    logging();
     let began = Instant::now();
 
     let failed = build_knowledge_graph(

@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
@@ -53,7 +54,7 @@ pub enum Answer {
     /// Answers it, whole.
     Said {
         status: u16,
-        headers: Vec<(&'static str, String)>,
+        headers: Vec<(String, String)>,
         body: Bytes,
     },
     /// Answers it with a body in these pieces: a stream of events, or a body
@@ -62,6 +63,12 @@ pub enum Answer {
         status: u16,
         pieces: Vec<Bytes>,
         ended: Ended,
+    },
+    /// Answers it with a stream of events in these pieces, and says nothing
+    /// for `silence` before each.
+    Slow {
+        pieces: Vec<Bytes>,
+        silence: Duration,
     },
     /// Says nothing until `release`, or until the client leaves.
     Held,
@@ -82,7 +89,7 @@ pub enum Ended {
 pub fn saying(status: u16, value: &Value) -> Answer {
     Answer::Said {
         status,
-        headers: vec![("content-type", "application/json".to_owned())],
+        headers: vec![("content-type".to_owned(), "application/json".to_owned())],
         body: Bytes::from(value.to_string()),
     }
 }
@@ -94,13 +101,13 @@ pub fn refused(status: u16, message: &str) -> Answer {
 }
 
 /// A refusal as the API states one, whose headers say `beside` beside.
-pub fn told(status: u16, message: &str, beside: &[(&'static str, &str)]) -> Answer {
+pub fn told(status: u16, message: &str, beside: &[(&str, &str)]) -> Answer {
     let error = json!({"type": "error", "error": {"type": "played_error", "message": message}});
-    let mut headers = vec![("content-type", "application/json".to_owned())];
+    let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
     headers.extend(
         beside
             .iter()
-            .map(|(name, value)| (*name, (*value).to_owned())),
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
     Answer::Said {
         status,
@@ -243,6 +250,14 @@ pub fn streaming(events: &[Value]) -> Answer {
     }
 }
 
+/// A stream of `events`, with `silence` before each.
+pub fn slowly(events: &[Value], silence: Duration) -> Answer {
+    Answer::Slow {
+        pieces: events.iter().map(event).collect(),
+        silence,
+    }
+}
+
 /// What a generation is answered with.
 #[derive(Clone)]
 pub enum Scripted {
@@ -264,6 +279,7 @@ impl From<Answer> for Scripted {
 
 struct Played {
     model: Mutex<Answer>,
+    models: Mutex<VecDeque<Answer>>,
     scripted: Mutex<VecDeque<Scripted>>,
     asked: Mutex<Vec<Asked>>,
     unscripted: Mutex<Vec<String>>,
@@ -286,6 +302,7 @@ impl Anthropic {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let played = Arc::new(Played {
             model: Mutex::new(saying(200, &model_info(200_000, 64_000))),
+            models: Mutex::default(),
             scripted: Mutex::default(),
             asked: Mutex::default(),
             unscripted: Mutex::default(),
@@ -307,6 +324,16 @@ impl Anthropic {
     /// What the Models API answers from now on.
     pub fn set_model(&self, answer: Answer) {
         *self.played.model.lock().expect("the model") = answer;
+    }
+
+    /// What the next requests of the Models API are answered with, in
+    /// order, before what it answers from then on.
+    pub fn script_models(&self, answers: impl IntoIterator<Item = Answer>) {
+        self.played
+            .models
+            .lock()
+            .expect("the script")
+            .extend(answers);
     }
 
     /// What the next generations are answered with, in order, after those
@@ -423,7 +450,8 @@ async fn answered(State(played): State<Arc<Played>>, request: Request) -> Respon
     };
     played.arrival.notify_waiters();
     let mut answer = if parts.method == Method::GET && asked.what.starts_with("GET /v1/models/") {
-        played.model.lock().expect("the model").clone()
+        let next = played.models.lock().expect("the script").pop_front();
+        next.unwrap_or_else(|| played.model.lock().expect("the model").clone())
     } else if asked.what == "POST /v1/messages" {
         generated(&played, &asked.json(), generation)
     } else {
@@ -469,8 +497,8 @@ fn generated(played: &Played, body: &Value, generation: usize) -> Answer {
     Answer::Said {
         status: 200,
         headers: vec![
-            ("content-type", kind.to_owned()),
-            ("request-id", format!("req_played_{generation}")),
+            ("content-type".to_owned(), kind.to_owned()),
+            ("request-id".to_owned(), format!("req_played_{generation}")),
         ],
         body: said,
     }
@@ -486,6 +514,16 @@ fn unscripted(played: &Played, what: String) -> Answer {
     told(400, "the stand-in has no answer scripted", &[])
 }
 
+/// An answer that says it is a stream of events, with `body`.
+fn events(body: Body) -> Response {
+    let mut response = Response::new(body);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
+}
+
 fn sent(answer: Answer) -> Response {
     match answer {
         Answer::Said {
@@ -497,7 +535,7 @@ fn sent(answer: Answer) -> Response {
             *response.status_mut() = StatusCode::from_u16(status).expect("a status");
             for (name, value) in headers {
                 response.headers_mut().insert(
-                    HeaderName::from_static(name),
+                    HeaderName::try_from(name).expect("a header's name"),
                     HeaderValue::from_str(&value).expect("a header's value"),
                 );
             }
@@ -514,14 +552,16 @@ fn sent(answer: Answer) -> Response {
                 Err(io::Error::other("the connection is dropped here"))
             });
             let pieces = stream::iter(pieces.into_iter().map(Ok)).chain(dropped);
-            let mut response = Response::new(Body::from_stream(pieces));
+            let mut response = events(Body::from_stream(pieces));
             *response.status_mut() = StatusCode::from_u16(status).expect("a status");
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/event-stream"),
-            );
             response
         }
+        Answer::Slow { pieces, silence } => events(Body::from_stream(stream::iter(pieces).then(
+            move |piece| async move {
+                tokio::time::sleep(silence).await;
+                Ok::<_, io::Error>(piece)
+            },
+        ))),
         // The task that serves the connection ends with it, and prints nothing.
         Answer::HungUp => std::panic::resume_unwind(Box::new("hung up")),
         Answer::Held => unreachable!("a held request is answered with what it is released with"),

@@ -1,22 +1,107 @@
 //! What a job tells OpenTelemetry of the calls it makes and of the spans it
-//! anchors: the `xynolog.detection.*` rows of Protocol's
-//! `specs/src/service-telemetry/telemetry.json`.
+//! anchors: the `inference:*` and `detection:prepare` spans and the `xynolog.detection.*` metrics of
+//! Protocol's `specs/src/service-telemetry/telemetry.json`.
 //!
 //! A worker serves several knowledge bases, so its resource names none: each
-//! data point names the one its job is of, as `xynolog.kb`. The meter is
-//! taken from `opentelemetry::global` under the SDK's scope at each count;
-//! with no provider installed nothing is recorded.
+//! span and each data point names the one its job is of, as `xynolog.kb`. The
+//! tracer and the meter are taken from `opentelemetry::global` under the
+//! SDK's scope at each use; with no provider installed nothing is recorded.
 
-use opentelemetry::{KeyValue, global};
+use opentelemetry::trace::{SpanKind, Status, TraceContextExt};
+use opentelemetry::{Context, KeyValue, global};
 use tokio::time::Instant;
-use xynolog::types::{AnchorMethod, KbDid};
-use xynolog_inference::client::TokenUsage;
+use xynolog::types::{AnchorMethod, KbDid, ResourceId};
+use xynolog_inference::client::{InferenceClient, TokenUsage};
+use xynolog_logging::chain;
+use xynolog_telemetry::in_span;
 
 const CALLS: &str = "xynolog.detection.calls";
 const CALL_DURATION: &str = "xynolog.detection.call.duration";
 const CALL_ITEMS: &str = "xynolog.detection.call.items";
 const CALL_TOKENS: &str = "xynolog.detection.call.tokens";
 const ANCHORS: &str = "xynolog.detection.anchors";
+
+/// What a generation is asked for: text, or an array of objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Generation {
+    Text,
+    Structured,
+}
+
+impl Generation {
+    /// The span of one, as the table names it.
+    fn span(self) -> &'static str {
+        match self {
+            Generation::Text => "inference:text",
+            Generation::Structured => "inference:structured",
+        }
+    }
+}
+
+/// One generation asked of `model`, in a span for as long as `work` runs: a
+/// failure it ends with is recorded on the span, which is then an error's.
+pub(crate) async fn generating<Answer, Failure: std::error::Error + 'static>(
+    generation: Generation,
+    kb: &KbDid,
+    model: &impl InferenceClient,
+    max_tokens: u64,
+    work: impl Future<Output = Result<Answer, Failure>>,
+) -> Result<Answer, Failure> {
+    let attributes = vec![
+        of_kb(kb),
+        KeyValue::new("inference.provider", model.provider().as_str()),
+        KeyValue::new("inference.model", model.model_id().to_owned()),
+        KeyValue::new(
+            "inference.max_tokens",
+            i64::try_from(max_tokens).expect("a length a job states is a count a span can carry"),
+        ),
+    ];
+    spanning(generation.span(), SpanKind::Internal, attributes, work).await
+}
+
+/// The reading of what a detection works from, in a span for as long as
+/// `work` runs: which resource of `kb`'s, and of what media type.
+pub(crate) fn reading<Answer, Failure: std::error::Error + 'static>(
+    kb: &KbDid,
+    resource_id: &ResourceId,
+    media_type: &str,
+    work: impl Future<Output = Result<Answer, Failure>>,
+) -> impl Future<Output = Result<Answer, Failure>> {
+    let attributes = vec![
+        of_kb(kb),
+        KeyValue::new("resource.id", resource_id.as_str().to_owned()),
+        KeyValue::new("media.type", media_type.to_owned()),
+    ];
+    spanning("detection:prepare", SpanKind::Internal, attributes, work)
+}
+
+/// `work` in a span of `kind` named `name`, a child of whatever span is
+/// current, with the failure it ends with recorded on it.
+pub async fn spanning<Answer, Failure: std::error::Error + 'static>(
+    name: &str,
+    kind: SpanKind,
+    attributes: Vec<KeyValue>,
+    work: impl Future<Output = Result<Answer, Failure>>,
+) -> Result<Answer, Failure> {
+    let recorded = async {
+        let ended = work.await;
+        if let Err(failure) = &ended {
+            let current = Context::current();
+            let span = current.span();
+            span.record_error(failure);
+            span.set_status(Status::error(chain(failure)));
+        }
+        ended
+    };
+    in_span(
+        name.to_owned(),
+        kind,
+        attributes,
+        Context::current(),
+        recorded,
+    )
+    .await
+}
 
 /// Which kind of `mark` job a call was made for, or a span anchored for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +222,7 @@ impl Drop for DetectionCall<'_> {
         meter.u64_counter(CALLS).build().add(1, &filed);
         meter
             .f64_histogram(CALL_DURATION)
+            .with_unit("ms")
             .build()
             .record(self.begun.elapsed().as_secs_f64() * 1000.0, &filed);
         meter
@@ -175,7 +261,7 @@ pub(crate) fn record_anchor(kb: &KbDid, label: DetectionLabel, method: AnchorMet
         );
 }
 
-/// What names the knowledge base a data point is of.
-fn of_kb(kb: &KbDid) -> KeyValue {
+/// What names the knowledge base a span or a data point is of.
+pub fn of_kb(kb: &KbDid) -> KeyValue {
     KeyValue::new("xynolog.kb", kb.as_str().to_owned())
 }

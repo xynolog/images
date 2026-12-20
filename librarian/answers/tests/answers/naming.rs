@@ -31,9 +31,9 @@ fn asked(profiles: &HeldProfiles) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `xynolog_core::naming` is given the profiles of the principals this crate
-/// finds in a reply, and of no other: one it did not find goes unnamed here,
-/// where the table names it.
+/// The profiles asked for are those of the principals `xynolog_core::naming`
+/// lists, and of no other: one it did not list goes unnamed here, where the
+/// table names it.
 #[tokio::test]
 async fn a_reply_is_named_as_the_table_states_by_the_profiles_of_those_it_mentions() {
     let table = principals_naming_cases(&protocol()).expect("the table is read as its type");
@@ -116,21 +116,6 @@ async fn profiles_that_cannot_be_read_leave_the_reply_as_it_was_and_are_logged()
     let reply = json!({"creator": {"@type": "Person", "@id": ADA, "name": "a name it carried"}});
     assert_eq!(answered(&reply, &profiles).await, reply);
     assert_eq!(asked(&profiles), [[ADA]]);
-}
-
-#[test]
-fn a_reply_that_names_no_one_for_want_of_the_profiles_is_one_warning() {
-    let logged =
-        logged_by("naming::profiles_that_cannot_be_read_leave_the_reply_as_it_was_and_are_logged");
-    let warning = json!({
-        "level": "warn",
-        "message": "Profiles projection unreadable: this reply names no one",
-        "error": "the Archivist did not answer",
-    });
-    assert_eq!(
-        logged.into_iter().map(Value::Object).collect::<Vec<_>>(),
-        [warning]
-    );
 }
 
 #[tokio::test]

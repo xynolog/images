@@ -6,19 +6,37 @@ publish = false
 license = "Apache-2.0"
 description = "What the Worker does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates. No provider's driver, no network crate and no exporter."
 
+[features]
+# What the tests of a job and of the worker that claims it run it with: a
+# client over the SDK's doubles, the parties that answer it, and what it told
+# OpenTelemetry, read back from memory.
+testing = ["dep:opentelemetry_sdk", "xynolog/testing"]
+
 [dependencies]
-# The meter of the counts, taken from whatever provider the process installed.
-opentelemetry = { workspace = true, features = ["metrics"] }
+# As many entity types with a model at once as its provider has room for, and the first failure ends them all.
+futures.workspace = true
+# The meter of the counts and the spans' own failures, taken from whatever provider the process installed.
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"], optional = true }
 # An answer's schema with its members in the order its table writes them, which a provider has its model write in.
 serde_json = { workspace = true, features = ["preserve_order"] }
-tokio = { workspace = true, features = ["sync", "time"] }
-xynolog.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# A resource's bytes are read in the charset its media type states.
+xynolog = { workspace = true, features = ["charsets"] }
 xynolog-inference.workspace = true
 xynolog-logging.workspace = true
+# A service's span around work that waits.
+xynolog-telemetry.workspace = true
 xynolog-text.workspace = true
+# Where the compiler says a cited claim ended.
+xynolog-worker-typst.workspace = true
 
 [dev-dependencies]
-# The counts read back, from a reader in memory.
-opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
+# The counts and the spans read back, from a reader and an exporter in memory.
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# A client over a transport and contents a test scripts.
+xynolog = { workspace = true, features = ["testing"] }
 xynolog-inference-drivers.workspace = true
+# What a test logs, read back.
+xynolog-logging = { workspace = true, features = ["testing"] }

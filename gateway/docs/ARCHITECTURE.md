@@ -47,9 +47,9 @@ without a length once it passes the limit.
 step — the process exits non-zero, saying what is missing and never a secret:
 
 1. **The document** — the JSON file `--config` names
-   (`/etc/xynolog/gateway.json` in the image), validated against `GatewayConfig`
-   ([src/config.rs](../src/config.rs), reading with `xynolog_core::config`); a
-   failing field is named by its JSON pointer.
+   (`/etc/xynolog/gateway.json` in the image), held to `GatewayConfig`
+   ([src/config.rs](../src/config.rs), reading with `xynolog_core::config`); its
+   first fault is named by the way to its member.
 2. **The key ring** (`JWT_SECRET`) and **the service account**
    (`XYNOLOG_OIDC_CLIENT_ID`, `XYNOLOG_OIDC_CLIENT_SECRET`).
 3. **Logging and telemetry**, as the document and the environment say.

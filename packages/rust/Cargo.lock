@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261219023645.g812ee50"
+version = "0.8.4-dev.20261220041022.gc9f4b41"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261219023645.g812ee50"
+version = "0.8.4-dev.20261220041022.gc9f4b41"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3490,6 +3490,7 @@ dependencies = [
  "futures",
  "opentelemetry",
  "opentelemetry_sdk",
+ "serde",
  "serde_json",
  "tokio",
  "xynolog",
@@ -3504,6 +3505,7 @@ dependencies = [
  "axum",
  "futures",
  "jiff",
+ "jsonschema",
  "opentelemetry",
  "opentelemetry_sdk",
  "percent-encoding",
@@ -3514,6 +3516,29 @@ dependencies = [
  "xynolog",
  "xynolog-inference",
  "xynolog-logging",
+]
+
+[[package]]
+name = "xynolog-librarian"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-inference-drivers",
+ "xynolog-librarian-answers",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-vectors-drivers",
 ]
 
 [[package]]
@@ -3674,7 +3699,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261219023645.g812ee50"
+version = "0.8.4-dev.20261220041022.gc9f4b41"
 dependencies = [
  "opentelemetry",
  "xynolog",
@@ -3755,9 +3780,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-worker"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "opentelemetry",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-http-transport",
+ "xynolog-inference",
+ "xynolog-inference-drivers",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-worker-jobs",
+ "xynolog-worker-typst",
+]
+
+[[package]]
 name = "xynolog-worker-jobs"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "opentelemetry",
  "opentelemetry_sdk",
  "serde_json",
@@ -3766,7 +3816,9 @@ dependencies = [
  "xynolog-inference",
  "xynolog-inference-drivers",
  "xynolog-logging",
+ "xynolog-telemetry",
  "xynolog-text",
+ "xynolog-worker-typst",
 ]
 
 [[package]]

@@ -8,12 +8,13 @@ that does, kept by its maintainers from each provider's documentation.
 
 This package carries no copy of it and downloads nothing. A catalogue file
 holds the part of the database a driver reads. It is made by
-`shared/python/inference/scripts/generate-model-catalogue.mjs` of the
-repository, from the npm package `@opencode-ai/models` at the version
-`shared/python/inference/package.json` pins. The repository keeps one
-generated copy, and an image that runs such a driver carries that copy. Whoever runs a driver whose provider is silent reads the
-file with `read_catalogue`, at the path it was given, and looks its model up
-with `catalogue_facts`. There is no path this module reads on its own.
+`packages/rust/inference/catalogue/generate-model-catalogue.mjs` of the
+repository, from the npm package `@opencode-ai/models` at the version the
+`package.json` beside it pins. The repository keeps one generated copy there,
+and an image that runs such a driver carries that copy. Whoever runs a driver
+whose provider is silent reads the file with `read_catalogue`, at the path it
+was given, and looks its model up with `catalogue_facts`. There is no path
+this module reads on its own.
 
 **Whose word a fact from a catalogue is.** The catalogue's, and never the
 provider's: a third party's reading of the provider's documentation, as old
@@ -33,6 +34,7 @@ __all__ = [
     "CatalogueFacts",
     "CatalogueLimit",
     "CatalogueProvider",
+    "CatalogueRequired",
     "EffortOption",
     "ModelStatus",
     "ReasoningEffort",
@@ -50,6 +52,18 @@ type ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhig
 
 type ModelStatus = Literal["alpha", "beta", "deprecated"]
 """Where a model is in its life. `deprecated` is one the provider's public API no longer serves."""
+
+
+@final
+class CatalogueRequired(ValueError):
+    """A provider whose API does not state a model's facts was named, and no catalogue file states ones the model can be asked by.
+
+    None was named, or the one named cannot be read, or it lacks the model,
+    or the least effort it names for the model is one the provider's API has
+    no way to ask for. Its words say which of the four, and name the provider
+    and the model, or the file.
+    """
+
 
 # How every part of a catalogue file is read: a member that is not known is refused, and no value is made into another.
 _AS_WRITTEN: Final = ConfigDict(extra="forbid", strict=True)

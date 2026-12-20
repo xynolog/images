@@ -11,10 +11,12 @@
 #![forbid(unsafe_code)]
 
 pub mod annotation_gather;
+mod bounds;
 mod cut;
 pub mod gathering;
 pub mod grace;
 pub mod knowledge_graph;
+pub mod librarian;
 pub mod limit;
 pub mod naming;
 pub mod progress;
@@ -24,9 +26,11 @@ mod python_census;
 pub mod reads;
 pub mod record;
 pub mod reference_search;
+pub mod referenced_by;
 pub mod replies;
 pub mod resource_gather;
 pub mod resource_text;
+mod said;
 pub mod score;
 pub mod searching;
 pub mod summary;

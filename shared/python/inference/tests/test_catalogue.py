@@ -1,10 +1,9 @@
 """A model catalogue file, and what reads one: `xynolog_inference.catalogue`.
 
 The package carries no catalogue. It reads a file it is pointed to, which an
-image's build makes with `shared/python/inference/scripts/generate-model-catalogue.mjs`
-from the npm package the repository pins. `tests/catalogue` holds one such
-file, made by that script: real data at the pin. CI's drift job holds it to
-the script and the pin. What is held here is what that check cannot say: that
+image carries. The repository keeps one such file, beside the script that
+makes it from the npm package it pins (`packages/rust/inference/catalogue`):
+real data at the pin. CI's drift job holds it to the script and the pin. What is held here is what that check cannot say: that
 the file is the shape the reader takes, that the reader answers what a file
 has and nothing it does not, and that neither a wheel nor a source
 distribution of the package holds any of the catalogue.
@@ -22,7 +21,7 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue
 from refusals.a_provider_the_catalogue_lacks import facts_under_an_unknown_provider
-from spec import PACKAGE, JsonObject, read, text, thing
+from spec import MODEL_CATALOGUE, PACKAGE, JsonObject, read, text, thing
 
 from xynolog_inference.catalogue import (
     BudgetTokensOption,
@@ -35,11 +34,10 @@ from xynolog_inference.catalogue import (
     read_catalogue,
 )
 
-FIXTURE = PACKAGE / "tests/catalogue"
-FILE = FIXTURE / "model-catalogue.json"
-NOTICE = FIXTURE / "model-catalogue.LICENSE"
-WRITTEN = read(FILE)
-CATALOGUE = read_catalogue(FILE)
+NPM = read(MODEL_CATALOGUE.parent / "package.json")
+NOTICE = MODEL_CATALOGUE.with_suffix(".LICENSE")
+WRITTEN = read(MODEL_CATALOGUE)
+CATALOGUE = read_catalogue(MODEL_CATALOGUE)
 NPM_PACKAGE = "@opencode-ai/models"
 
 # The catalogue's name for each provider, by this package's name for it.
@@ -131,8 +129,8 @@ def as_written(facts: CatalogueFacts) -> JsonObject:
     }
 
 
-def test_the_fixture_says_which_package_it_was_made_from_at_the_version_this_package_pins() -> None:
-    pinned = thing(read(PACKAGE / "package.json")["devDependencies"], "this package's devDependencies")[NPM_PACKAGE]
+def test_the_fixture_says_which_package_it_was_made_from_at_the_version_the_repository_pins() -> None:
+    pinned = thing(NPM["devDependencies"], "the generator's devDependencies")[NPM_PACKAGE]
     assert isinstance(pinned, str)
     assert re.fullmatch(r"\d+\.\d+\.\d+", pinned), f"{NPM_PACKAGE} is pinned as {pinned}, which is not one version"
     assert list(WRITTEN) == ["package", "version", "generatedAt", "license", "providers"]
@@ -143,13 +141,11 @@ def test_the_fixture_says_which_package_it_was_made_from_at_the_version_this_pac
     assert CATALOGUE.generated_at == WRITTEN["generatedAt"]
 
 
-def test_the_fixture_is_where_this_packages_scripts_write_and_check_it() -> None:
+def test_the_fixture_is_where_the_generators_scripts_write_and_check_it() -> None:
     # CI's drift job runs the second of these: it is this directory that is held to the generator and the pin.
-    scripts = thing(read(PACKAGE / "package.json")["scripts"], "this package's scripts")
-    generator, directory = "node scripts/generate-model-catalogue.mjs", FIXTURE.relative_to(PACKAGE).as_posix()
-    assert scripts["generate:model-catalogue"] == f"{generator} --out {directory}"
-    assert scripts["generate:model-catalogue:check"] == f"{generator} --check {directory}"
-    assert sorted(path.name for path in FIXTURE.iterdir()) == ["model-catalogue.LICENSE", "model-catalogue.json"]
+    scripts = thing(NPM["scripts"], "the generator's scripts")
+    assert scripts["generate:model-catalogue"] == "node generate-model-catalogue.mjs --out ."
+    assert scripts["generate:model-catalogue:check"] == "node generate-model-catalogue.mjs --check ."
 
 
 def test_the_fixture_holds_the_providers_whose_apis_do_not_state_a_models_facts_and_no_other() -> None:
@@ -175,7 +171,7 @@ def test_every_entry_states_each_fact_or_null_and_a_window_and_an_output_ceiling
 
 def test_the_fixture_is_in_order_with_a_model_to_a_line() -> None:
     # A bump's diff is then one line for each model whose facts moved, with the model's name on it.
-    written = FILE.read_text(encoding="utf-8")
+    written = MODEL_CATALOGUE.read_text(encoding="utf-8")
     assert written.endswith("\n}\n")
     held = 0
     for provider in NAMES.values():

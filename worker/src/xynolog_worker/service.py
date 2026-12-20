@@ -39,7 +39,8 @@ from xynolog import service_texts
 from xynolog.model import written
 from xynolog.timing import ClientTiming, TransportTiming
 from xynolog.types import WorkerConfig, WorkerEngineConfig
-from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
+from xynolog_inference.catalogue import CatalogueRequired
+from xynolog_inference.factory import KeyRequired, create_inference_client
 from xynolog_inference.interface import InferenceClient
 from xynolog_service.config import Refused, config_path_of, key_account_of, read_config
 from xynolog_service.health import bind_health

@@ -7,14 +7,11 @@
  *
  * An image carries no Cargo.lock and no source, so this is where the crates'
  * licenses are held, before the image exists. What a binary links is cargo's
- * own answer, `cargo tree` for that binary on each platform the images are
- * built for, over normal dependencies: a procedural macro runs when the binary
- * is compiled and ships nothing, and build scripts' and tests' dependencies
- * are not normal ones. It is asked per binary because the workspace's
- * resolution is not it: there a feature one crate's tests turn on counts for
- * every crate, so a test harness's dependencies would read as shipped. Each
- * crate's license, and whether it compiles native code in, is `cargo
- * metadata`'s. Cargo's legacy `A/B` license form means `A OR B`.
+ * own answer for the build the image's Dockerfile compiles it in, on each
+ * platform the images are built for: scripts/list-image-crates.sh lists it,
+ * and says why it is asked so. Each crate's license, and whether it compiles
+ * native code in, is `cargo metadata`'s. Cargo's legacy `A/B` license form
+ * means `A OR B`.
  *
  * A crate that compiles native code into the binary (`links` in its manifest)
  * is one whose license field may not cover all it ships, and metadata cannot
@@ -22,10 +19,8 @@
  * a linked crate with `links` that NATIVE does not describe fails the check, and
  * so does an entry for a crate that is not linked.
  *
- * Usage (CI's crates job runs it), over a directory holding both:
- *   cargo metadata --format-version 1 --locked > <dir>/metadata.json
- *   cargo tree --locked -p <binary> -e normal,no-proc-macro --target <target> --prefix none --format '{p}' \
- *     > <dir>/linked-<binary>-<target>.txt                          # per binary, per target
+ * Usage (CI's crates job runs it):
+ *   scripts/list-image-crates.sh <dir>                         # list, with cargo
  *   node scripts/check-image-crates.mjs <dir>                  # check
  *   node scripts/check-image-crates.mjs --write <dir>          # rewrite the NOTICEs' crate lists
  */
@@ -63,7 +58,7 @@ const args = process.argv.slice(2);
 const write = args.includes('--write');
 const [directory, ...rest] = args.filter((a) => a !== '--write');
 if (!directory || rest.length > 0) {
-  console.error('Usage: node scripts/check-image-crates.mjs [--write] <directory of metadata.json and linked-<binary>-<target>.txt>');
+  console.error('Usage: node scripts/check-image-crates.mjs [--write] <directory scripts/list-image-crates.sh wrote>');
   process.exit(2);
 }
 
@@ -71,25 +66,38 @@ const metadata = JSON.parse(readFileSync(join(directory, 'metadata.json'), 'utf8
 const packages = new Map(metadata.packages.map((p) => [`${p.name} v${p.version}`, p]));
 const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 
+/** Each image's listings, one a platform, by its service: linked-<service>-<target>.txt. */
+const listingsOf = new Map();
+for (const name of readdirSync(directory)) {
+  const service = /^linked-([a-z]+)-.*\.txt$/.exec(name)?.[1];
+  if (service) listingsOf.set(service, [...(listingsOf.get(service) ?? []), name]);
+}
+
 /**
- * What `binaries` link, over every platform's listing of each: each crate from
- * crates.io by name, with its license, and those that compile native code.
+ * What `binaries` link in the builds of `service`'s image, over every
+ * platform: each crate from crates.io by name, with its license, and those
+ * that compile native code.
  */
-function linkedBy(binaries) {
+function linkedBy(service, binaries) {
   const linked = new Map();
   const native = new Set();
-  const listings = binaries.flatMap((binary) => {
-    const found = readdirSync(directory).filter((name) => name.startsWith(`linked-${binary}-`) && name.endsWith('.txt'));
-    if (found.length === 0) throw new Error(`${directory} holds no linked-${binary}-<target>.txt`);
-    return found;
-  });
+  const listings = listingsOf.get(service);
+  if (!listings) throw new Error(`${directory} holds no linked-${service}-<target>.txt`);
   for (const listing of listings) {
+    const built = new Set();
+    let root = '';
     for (const line of readFileSync(join(directory, listing), 'utf8').split('\n')) {
       if (line === '') continue;
-      // `name vX.Y.Z`, then a workspace crate's path and, where cargo has listed the crate before, `(*)`.
-      const named = /^(\S+ v\S+)( \(.*\))?$/.exec(line);
-      const pkg = named && packages.get(named[1]);
+      // The crate's depth in its tree, `name vX.Y.Z`, and a workspace crate's path.
+      const named = /^(\d+) ((\S+) v\S+)( \(.*\))?$/.exec(line);
+      const pkg = named && packages.get(named[2]);
       if (!pkg) throw new Error(`${listing}: metadata.json has no package for "${line}"`);
+      if (named[1] === '0') {
+        root = named[3];
+        built.add(root);
+      }
+      // Built beside this image's binaries, and in no image of this service.
+      if (!binaries.includes(root)) continue;
       // A crate by path is Xynolog's own, which the NOTICE credits as a whole:
       // the workspace's, or the SDK's, which the bundle stages and the
       // workspace patches in. Every other crate comes from crates.io.
@@ -97,6 +105,9 @@ function linkedBy(binaries) {
       if (pkg.source !== CRATES_IO) throw new Error(`${listing}: ${pkg.name} v${pkg.version} comes from ${pkg.source}, not crates.io`);
       linked.set(pkg.name, pkg.license ?? null);
       if (pkg.links) native.add(pkg.name);
+    }
+    for (const binary of binaries) {
+      if (!built.has(binary)) throw new Error(`${listing}: ${service}/Dockerfile builds no ${binary}`);
     }
   }
   return { linked, native };
@@ -107,9 +118,12 @@ const spdx = (license) => license.replace(/\s*\/\s*/g, ' OR ');
 const problems = [];
 const rewritten = [];
 const nativeAnywhere = new Set();
+for (const service of listingsOf.keys()) {
+  if (!IMAGES.some((image) => image.service === service)) problems.push(`${service}/Dockerfile builds a Rust binary, and IMAGES does not list it`);
+}
 for (const { service, binary, notice: noticePath } of IMAGES) {
   const binaries = `${binary} and ${SUPERVISOR}`;
-  const { linked, native } = linkedBy([binary, SUPERVISOR]);
+  const { linked, native } = linkedBy(service, [binary, SUPERVISOR]);
   if (linked.size === 0) {
     problems.push(`the listings name no crate ${binaries} link. Silence is not agreement.`);
     continue;

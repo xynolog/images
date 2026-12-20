@@ -8,6 +8,8 @@ PACKAGE = Path(__file__).resolve().parents[1]
 ROOT = PACKAGE.parents[2]
 SPEC = ROOT / "protocol/specs/src"
 SDK = ROOT / ".local/sdk-artifacts/current/python/sdk-manifest"
+MODEL_CATALOGUE = ROOT / "packages/rust/inference/catalogue/model-catalogue.json"
+"""The one catalogue file the repository keeps, which the images carry: real entries, at the version it pins."""
 
 type JsonObject = dict[str, JsonValue]
 

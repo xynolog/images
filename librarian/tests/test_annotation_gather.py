@@ -147,7 +147,8 @@ def test_a_gather_answers_the_selection_the_graph_the_frequencies_the_relationsh
         metadata: JsonObject = {
             "resourceType": "document",
             "entityTypes": ["Deity"],
-            "entityTypeFrequencies": {"Deity": 3, "Place": 1},
+            # Of the annotation's own entity types, and of no other the graph counts.
+            "entityTypeFrequencies": {"Deity": 3},
         }
         assert said["metadata"] == metadata
         assert said["inferredRelationshipSummary"] == "The passage names a god."
@@ -260,7 +261,30 @@ def test_without_the_source_context_no_text_is_read_and_no_model_and_no_provider
         assert world.vectors.asked == []
         # The graph and the frequencies are gathered all the same.
         assert thing(said["graph"], "graph")["nodes"] != []
-        assert thing(said["metadata"], "metadata")["entityTypeFrequencies"] == {"Deity": 3, "Place": 1}
+        assert thing(said["metadata"], "metadata")["entityTypeFrequencies"] == {"Deity": 3}
+
+    run(scenario())
+
+
+def test_an_annotation_of_more_than_100_entity_types_is_stated_by_its_first_100_and_how_many_resources_carry_each_of_those() -> None:
+    async def scenario() -> None:
+        kinds = [f"Kind {number:03d}" for number in range(101)]
+        world = a_world_of_the_myths(*[tag(kind) for kind in kinds])
+        # The graph counts the first, the last that is stated and the one that is left out. No resource carries any other.
+        world.graph.entity_type_stats = [EntityTypeCount(type=kind, count=2) for kind in (kinds[100], kinds[99], kinds[0])]
+        world.inference.say("The passage is of many kinds.")
+
+        said = written(await world.gathered())
+
+        metadata: JsonObject = {
+            "resourceType": "document",
+            "entityTypes": [*kinds[:100]],
+            "entityTypeFrequencies": {kinds[0]: 2, kinds[99]: 2},
+        }
+        assert said["metadata"] == metadata
+        # The prompt names every one the annotation has.
+        (asked,) = world.inference.asked
+        assert asked == sent(relationship_prompt(passage="Zeus", connected=[], cited_by=[], sibling_entity_types=[], entity_types=kinds))
 
     run(scenario())
 

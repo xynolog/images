@@ -1,13 +1,17 @@
-//! The ceiling on a graph's resources, over the graph in memory: 200
-//! resources written out are more than a table's reader can check.
+//! The ceiling on a graph's resources where the links further out reach it,
+//! over the graph in memory, and that the view of a resource left out is not
+//! read. Protocol's table states the rest of what bounds a graph.
 
 use serde_json::json;
 use xynolog::types::{Annotation, KnowledgeGraph, KnowledgeGraphNodesItem};
-use xynolog_graph::store::GraphDatabase;
+use xynolog_graph::store::{GraphConnection, GraphDatabase};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_librarian_answers::knowledge_graph::{RESOURCE_CEILING, build_knowledge_graph};
 
-use crate::doubles::{Counted, HeldRecord, Signal, Weave, described, id};
+use crate::doubles::{
+    Around, ById, Counted, Graph, HeldRecord, Signal, Weave, described, id, reference,
+};
+use crate::gathering::link;
 use crate::table::read;
 
 const MAIN: &str = "res-main";
@@ -158,4 +162,98 @@ async fn one_link_out_is_not_cut_at_the_ceiling() {
 
     assert_eq!(resources(&built).len(), RESOURCE_CEILING + 6);
     assert_eq!(built.truncated, None);
+}
+
+/// A graph that holds the main resource, and answers what is around each
+/// resource named.
+fn around<'a>(stated: impl IntoIterator<Item = (&'a str, Around)>) -> Graph {
+    let main = ById::Holds(Box::new(described(MAIN, json!({}))));
+    Graph {
+        by_id: [(id(MAIN), main)].into(),
+        around: stated
+            .into_iter()
+            .map(|(resource, around)| (id(resource), around))
+            .collect(),
+        ..Graph::default()
+    }
+}
+
+fn connected(to: &[String]) -> Vec<GraphConnection> {
+    to.iter()
+        .map(|resource| GraphConnection {
+            target_resource: described(resource, json!({})),
+            annotations: Vec::new(),
+            bidirectional: false,
+        })
+        .collect()
+}
+
+/// The graph around the main resource, with what the record was asked for it.
+async fn built_reading(graph: &Graph, depth: u64) -> (KnowledgeGraph, Vec<String>) {
+    let record = HeldRecord::default();
+    let built = build_knowledge_graph(
+        &id(MAIN),
+        depth,
+        graph,
+        &record,
+        &Weave::of(Signal::Applied),
+        &Counted::default(),
+    )
+    .await
+    .expect("the graph holds the resource");
+    let asked = record.asked.all().iter().map(ToString::to_string).collect();
+    (built, asked)
+}
+
+#[tokio::test]
+async fn the_view_of_a_citing_resource_there_is_no_room_for_is_not_read() {
+    // The connections leave room for one node of the 500. A citation from a resource the graph has not is two.
+    let near = numbered("near", 498);
+    let cites =
+        |annotation: &str, on: &str| reference(annotation, on, json!({"body": [link(MAIN)]}));
+    let graph = around([(
+        MAIN,
+        Around {
+            connections: connected(&near),
+            referenced_by: vec![cites("ann-apart", "res-apart"), cites("ann-near", &near[0])],
+            ..Around::default()
+        },
+    )]);
+
+    let (built, asked) = built_reading(&graph, 1).await;
+
+    assert_eq!(resources(&built).len(), 499);
+    let Some(KnowledgeGraphNodesItem::GraphAnnotationNode(last)) = built.nodes.last() else {
+        panic!("the citation there is room for is the last node");
+    };
+    assert_eq!((last.id.as_str(), built.nodes.len()), ("ann-near", 500));
+    assert_eq!(built.truncated, Some(true));
+    assert_eq!(asked, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_view_of_a_resource_the_ceiling_kept_out_is_not_read() {
+    // One resource one link out is cited from 198 others, which fills the graph, and then from one too many.
+    let near = numbered("near", 1);
+    let far = numbered("far", RESOURCE_CEILING - 2);
+    let beyond = "res-beyond".to_owned();
+    let referenced_by = far.iter().chain([&beyond]).map(|source| {
+        let body = json!({"body": [link(&near[0])]});
+        reference(&format!("ann-{source}"), source, body)
+    });
+    let of_main = Around {
+        connections: connected(&near),
+        ..Around::default()
+    };
+    let of_near = Around {
+        referenced_by: referenced_by.collect(),
+        ..Around::default()
+    };
+    let graph = around([(MAIN, of_main), (near[0].as_str(), of_near)]);
+
+    let (built, asked) = built_reading(&graph, 2).await;
+
+    assert_eq!(resources(&built).len(), RESOURCE_CEILING);
+    assert_eq!(built.truncated, Some(true));
+    assert_eq!(asked, far);
 }

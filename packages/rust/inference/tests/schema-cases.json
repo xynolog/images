@@ -1,5 +1,5 @@
 {
-  "about": "An element schema, the dialect it is rewritten into, the schema a provider is then sent for an array of such elements, an answer, and what is read from it. tests/test_schema.py runs every case. A case with `format` is one of the five a detection asks for, held to protocol/specs/src/worker/answer-formats.json. A case with `refused` is a schema that is not rewritten, and the words it is refused in. `answer` is the reply as JSON; `answerText` is a reply that is not JSON, as its text.",
+  "about": "An element schema, the dialect it is rewritten into, the schema a provider is then sent for an array of such elements, an answer, and what is read from it. tests/schema.rs runs every case, and so does shared/python/inference/tests/test_schema.py. A case with `format` is one of the five a detection asks for, held to protocol/specs/src/worker/answer-formats.json. A case with `refused` is a schema that is not rewritten, and the words it is refused in. `answer` is the reply as JSON; `answerText` is a reply that is not JSON, as its text.",
   "wrapper": "elements",
   "cases": [
     {
@@ -252,6 +252,15 @@
       "items": [{"exact": "x"}, {"exact": "y", "weight": "low", "kind": "span"}]
     },
     {
+      "name": "an optional `enum` and an optional `const` that refuse the null their `type` names are each what they were or null",
+      "dialect": "object-root-all-required",
+      "schema": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"type": ["string", "null"], "enum": ["high", "low"]}, "kind": {"type": ["string", "null"], "const": "span"}}, "required": ["exact"], "additionalProperties": false},
+      "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"anyOf": [{"type": ["string", "null"], "enum": ["high", "low"]}, {"type": "null"}]}, "kind": {"anyOf": [{"type": ["string", "null"], "const": "span"}, {"type": "null"}]}}, "required": ["exact", "weight", "kind"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
+      "answer": {"elements": [{"exact": "a", "weight": null, "kind": null}, {"exact": "b", "weight": "low", "kind": "span"}]},
+      "stopReason": "end_turn",
+      "items": [{"exact": "a"}, {"exact": "b", "weight": "low", "kind": "span"}]
+    },
+    {
       "name": "a required `enum` and a required `const` are sent as written",
       "dialect": "object-root-all-required",
       "schema": {"type": "object", "properties": {"exact": {"type": "string"}, "weight": {"type": "string", "enum": ["high", "low"]}, "kind": {"type": "string", "const": "span"}}, "required": ["exact", "weight", "kind"], "additionalProperties": false},
@@ -357,7 +366,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}, "prefix": {"type": ["string", "null"]}, "suffix": {"type": ["string", "null"]}}, "required": ["exact", "prefix", "suffix"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {},
       "stopReason": "end_turn",
-      "failure": "the object has no `elements`"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "an array under another name is not the wrapper",
@@ -366,7 +375,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"items": ["a"]},
       "stopReason": "end_turn",
-      "failure": "the object has no `elements`"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapper that holds null is a failure",
@@ -375,7 +384,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"elements": null},
       "stopReason": "end_turn",
-      "failure": "`elements` parsed to null, not an array"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapper that holds one element and not an array of them is a failure",
@@ -384,7 +393,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}}, "required": ["exact"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"elements": {"exact": "x"}},
       "stopReason": "end_turn",
-      "failure": "`elements` parsed to object, not an array"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "an array at the root, where an object was asked for, is a failure",
@@ -393,7 +402,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": ["a"],
       "stopReason": "end_turn",
-      "failure": "parsed to array, not the object asked for"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "text at the root, where an object was asked for, is a failure",
@@ -402,7 +411,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": "Nothing in this text is worth a highlight.",
       "stopReason": "end_turn",
-      "failure": "parsed to string, not the object asked for"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapped answer cut off by its budget is a failure that carries the stop reason",

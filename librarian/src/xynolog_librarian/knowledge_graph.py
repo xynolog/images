@@ -10,8 +10,12 @@ That is the graph one link out, and a depth of 1. A greater depth reaches
 further, a link at a time and nearest first: each resource the last step
 added is asked for what it links to and for what cites it, and each of those
 is a resource node with a `link` edge between the two. Only the resource the
-graph is built around has its annotations as nodes. The graph stops taking
-resources at `RESOURCE_CEILING`, and then says that it is `truncated`.
+graph is built around has its annotations as nodes.
+
+Each thing is taken whole or not at all, in that order. One there is no room
+for is left out and the next is taken where there is room for it, and the
+graph then says that it is `truncated`. The bounds are `MOST_NODES` and
+`MOST_EDGES`, and `RESOURCE_CEILING` from the second link out on.
 
 The graph database is written after the record, by the Weaver. A resource
 the record holds and the graph database does not is waited for (§ The two
@@ -25,6 +29,7 @@ words. Only the resource the graph is built around is waited for.
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Final, final
 
 from xynolog.annotations import entity_types, target_source
@@ -41,6 +46,7 @@ from xynolog.types import (
     ResourceDescriptor,
 )
 
+from xynolog_librarian.bounds import most_items
 from xynolog_librarian.grace import described_if_readable
 from xynolog_librarian.log import LOG
 from xynolog_librarian.reads import Degraded, GraphReads, Record, WeaveWaits, WeaveWaitTimedOut
@@ -49,6 +55,8 @@ __all__ = [
     "GRAPH_WAIT_BUDGET",
     "LARGEST_DEPTH",
     "LEAST_DEPTH",
+    "MOST_EDGES",
+    "MOST_NODES",
     "RESOURCE_CEILING",
     "DepthRefused",
     "GraphBehind",
@@ -62,6 +70,12 @@ LEAST_DEPTH: Final = 1
 
 LARGEST_DEPTH: Final = 3
 """The greatest depth a graph is built to."""
+
+MOST_NODES: Final = most_items(KnowledgeGraph, "nodes")
+"""How many nodes a graph holds at most, resources and annotations together."""
+
+MOST_EDGES: Final = most_items(KnowledgeGraph, "edges")
+"""How many edges a graph holds at most."""
 
 RESOURCE_CEILING: Final = 200
 """How many resource nodes a graph holds before a further link out adds no more."""
@@ -77,6 +91,9 @@ GRAPH_WAIT_BUDGET: Final[float] = _SIGNAL_SECONDS + sum(_PAUSES_SECONDS)
 
 _LINK: Final = "link"
 """The type of an edge between two resources. A connection, as the graph package answers one, names no relationship type of its own."""
+
+_ANNOTATION_OF: Final = "annotation-of"
+"""The type of the edge from an annotation to the resource it is on."""
 
 
 @final
@@ -95,41 +112,86 @@ class GraphBehind(Exception):
 
 
 @final
-class _Built:
-    """A knowledge graph as it is built: a thing is a node once, and keeps the name it was first given."""
+@dataclass(frozen=True, slots=True)
+class _Thing:
+    """What the graph takes whole or not at all: the nodes it states, and the edges between them and what the graph has."""
 
-    def __init__(self) -> None:
-        self.nodes: Final[list[KnowledgeGraphNodesItem]] = []
-        self.edges: Final[list[KnowledgeGraphEdgesItem]] = []
+    resource: ResourceId
+    """The resource it reaches, which may be a node already."""
+    described: ResourceDescriptor | None
+    """The resource as the graph database described it, and `None` where only the record can."""
+    annotation: Annotation | None
+    edges: tuple[KnowledgeGraphEdgesItem, ...]
+    further: bool
+    """Whether it was found beyond the first link out."""
+
+
+@final
+class _Built:
+    """A knowledge graph as it is built: a thing is a node once, and keeps the name it was first given.
+
+    What bounds it is decided in `_has_room_for`, and nothing is added but by `take`.
+    """
+
+    def __init__(self, main: ResourceDescriptor, record: Record) -> None:
+        """A graph that has the resource it is built around, and nothing else."""
+        self._record: Final = record
+        self._nodes: Final[list[KnowledgeGraphNodesItem]] = []
+        self._edges: Final[list[KnowledgeGraphEdgesItem]] = []
         self.resources: Final[list[ResourceId]] = []
         """Each resource that is a node, in the order it became one."""
-        self.kept_out = False
-        """Whether the ceiling kept a resource out."""
+        self._truncated = False
+        """Whether a bound kept anything out."""
         self._seen: Final[set[str]] = set()
         self._linked: Final[set[tuple[str, str]]] = set()
         self._both_ways: Final[set[tuple[str, str]]] = set()
+        self._add_resource(main.id, main)
 
-    def holds(self, node: str) -> bool:
-        return node in self._seen
+    def _has_room_for(self, thing: _Thing) -> bool:
+        """Whether the graph may take a thing whole. A resource that is a node already takes no room."""
+        adds_a_resource = thing.resource not in self._seen
+        nodes = int(adds_a_resource) + int(thing.annotation is not None)
+        if thing.further and adds_a_resource and len(self.resources) >= RESOURCE_CEILING:
+            return False
+        return len(self._nodes) + nodes <= MOST_NODES and len(self._edges) + len(thing.edges) <= MOST_EDGES
 
-    def resource(self, resource_id: ResourceId, label: str, types: list[str]) -> None:
-        """A resource's node, unless the graph has it already."""
-        if resource_id in self._seen:
+    async def take(self, thing: _Thing) -> None:
+        """Take a thing whole: the resource it reaches, its annotation, and then its edges.
+
+        One whose annotation is a node already is in the graph. One there is
+        no room for is left out whole, and that is noted. The record is asked
+        of its resource only once the thing is to be taken: the view of what
+        is left out is not read.
+        """
+        if thing.annotation is not None and thing.annotation.id in self._seen:
             return
-        self.nodes.append(GraphResourceNode(id=resource_id, type="resource", label=label, entity_types=types))
+        if not self._has_room_for(thing):
+            self._truncated = True
+            return
+        if thing.resource not in self._seen:
+            described = await self._recorded(thing.resource) if thing.described is None else thing.described
+            self._add_resource(thing.resource, described)
+        if thing.annotation is not None:
+            self._add_annotation(thing.annotation)
+        for edge in thing.edges:
+            self._add_edge(edge)
+
+    async def _recorded(self, resource_id: ResourceId) -> ResourceDescriptor | None:
+        """A resource as the record describes it, and `None` where it cannot be."""
+        recorded = await described_if_readable(self._record, resource_id)
+        return None if recorded is None else recorded.resource
+
+    def _add_resource(self, resource_id: ResourceId, described: ResourceDescriptor | None) -> None:
+        """A resource's node: named and typed by its description, and by its id alone where nobody described it."""
+        label = resource_id if described is None else described.name
+        types = [] if described is None else resource_entity_types(described)
+        self._nodes.append(GraphResourceNode(id=resource_id, type="resource", label=label, entity_types=types))
         self._seen.add(resource_id)
         self.resources.append(resource_id)
 
-    def has_room_for(self, resource_id: ResourceId) -> bool:
-        """Whether a resource is a node already, or may become one. One the ceiling keeps out is noted as kept out."""
-        if resource_id in self._seen or len(self.resources) < RESOURCE_CEILING:
-            return True
-        self.kept_out = True
-        return False
-
-    def annotation(self, annotation: Annotation) -> None:
+    def _add_annotation(self, annotation: Annotation) -> None:
         """An annotation's node: the whole annotation, labelled by its motivation and typed by its tagging bodies."""
-        self.nodes.append(
+        self._nodes.append(
             GraphAnnotationNode(
                 id=annotation.id,
                 type="annotation",
@@ -140,30 +202,20 @@ class _Built:
         )
         self._seen.add(annotation.id)
 
-    def connection(self, source: ResourceId, target: ResourceId, bidirectional: bool) -> None:
-        """The edge of a connection of the resource the graph is built around: each connection has its own, whatever the graph has."""
-        self.edges.append(KnowledgeGraphEdgesItem(source=source, target=target, type=_LINK, bidirectional=bidirectional))
-        self._note(source, target, bidirectional)
+    def _add_edge(self, edge: KnowledgeGraphEdgesItem) -> None:
+        self._edges.append(edge)
+        if edge.type == _LINK:
+            self._linked.add((edge.source, edge.target))
+            if edge.bidirectional:
+                self._both_ways.add((edge.source, edge.target))
 
-    def link(self, source: ResourceId, target: ResourceId, bidirectional: bool | None) -> None:
-        """The edge of a link found further out, unless the graph has it. `bidirectional` is `None` where nothing said.
+    def has_link(self, source: ResourceId, target: ResourceId) -> bool:
+        """Whether the graph has a link: an edge from the one resource to the other, or one the other way that says it goes both ways."""
+        return (source, target) in self._linked or (target, source) in self._both_ways
 
-        The graph has a link where it has an edge from the one resource to
-        the other, and where it has the edge the other way and that edge
-        says it goes both ways.
-        """
-        if (source, target) in self._linked or (target, source) in self._both_ways:
-            return
-        if bidirectional is None:
-            self.edges.append(KnowledgeGraphEdgesItem(source=source, target=target, type=_LINK))
-        else:
-            self.edges.append(KnowledgeGraphEdgesItem(source=source, target=target, type=_LINK, bidirectional=bidirectional))
-        self._note(source, target, bidirectional)
-
-    def _note(self, source: ResourceId, target: ResourceId, bidirectional: bool | None) -> None:
-        self._linked.add((source, target))
-        if bidirectional:
-            self._both_ways.add((source, target))
+    def finished(self) -> KnowledgeGraph:
+        """The graph. `truncated` is said only where it is true."""
+        return stated(KnowledgeGraph(nodes=self._nodes, edges=self._edges, truncated=True if self._truncated else None))
 
 
 def refuse_depth_out_of_bounds(depth: int) -> None:
@@ -213,42 +265,28 @@ async def _held(resource_id: ResourceId, graph: GraphReads, record: Record, weav
     )
 
 
-async def _one_link_further(built: _Built, frontier: Sequence[ResourceId], *, graph: GraphReads, record: Record) -> list[ResourceId]:
-    """Take the graph one link further out from `frontier`, the resources its last step added. Answers the resources this step added.
+async def _one_link_further(built: _Built, frontier: Sequence[ResourceId], graph: GraphReads) -> None:
+    """Take the graph one link further out from `frontier`, the resources its last step added.
 
     Each resource of the frontier is asked, in order, for what it links to
-    and then for what cites it. Each answer is a resource node, unless the
-    graph has it or has no room for it, and a `link` edge between the two,
-    unless the graph has it. A resource that links to another is named and
-    typed by the description the graph database answers with the connection;
-    one that cites another as the record describes it, or by its id where it
-    cannot be. No annotation becomes a node.
+    and then for what cites it. Each answer is a resource node, and a `link`
+    edge between the two unless the graph has that link. A resource that
+    links to another is named and typed by the description the graph database
+    answers with the connection; one that cites another as the record
+    describes it. No annotation becomes a node.
     """
-    added_from = len(built.resources)
     for at in frontier:
         for connection in await graph.get_resource_connections(at):
             peer = connection.target_resource
-            if not built.has_room_for(peer.id):
-                continue
-            built.resource(peer.id, peer.name, resource_entity_types(peer))
-            built.link(at, peer.id, connection.bidirectional)
+            link = KnowledgeGraphEdgesItem(source=at, target=peer.id, type=_LINK, bidirectional=connection.bidirectional)
+            edges = () if built.has_link(at, peer.id) else (link,)
+            await built.take(_Thing(resource=peer.id, described=peer, annotation=None, edges=edges, further=True))
         for annotation in await graph.get_resource_referenced_by(at, None):
             source = target_source(annotation.target)
-            if source == at or not built.has_room_for(source):
+            if source == at:
                 continue
-            if not built.holds(source):
-                await _cited_from(built, source, record)
-            built.link(source, at, None)
-    return built.resources[added_from:]
-
-
-async def _cited_from(built: _Built, source: ResourceId, record: Record) -> None:
-    """The node of a resource that cites another: named and typed as the record describes it, and by its id alone where it cannot be."""
-    recorded = await described_if_readable(record, source)
-    if recorded is None:
-        built.resource(source, source, [])
-    else:
-        built.resource(source, recorded.resource.name, resource_entity_types(recorded.resource))
+            edges = () if built.has_link(source, at) else (KnowledgeGraphEdgesItem(source=source, target=at, type=_LINK),)
+            await built.take(_Thing(resource=source, described=None, annotation=None, edges=edges, further=True))
 
 
 async def build_knowledge_graph(
@@ -268,37 +306,33 @@ async def build_knowledge_graph(
     referring = await graph.get_resource_referenced_by(resource_id, None)
     on_it = await graph.get_resource_annotations(resource_id)
 
-    built = _Built()
-    built.resource(resource_id, main.name, resource_entity_types(main))
+    built = _Built(main, record)
 
+    # Each connection has an edge of its own, whatever the graph has.
     for connection in connections:
         peer = connection.target_resource
-        built.resource(peer.id, peer.name, resource_entity_types(peer))
-        built.connection(resource_id, peer.id, connection.bidirectional)
+        link = KnowledgeGraphEdgesItem(source=resource_id, target=peer.id, type=_LINK, bidirectional=connection.bidirectional)
+        await built.take(_Thing(resource=peer.id, described=peer, annotation=None, edges=(link,), further=False))
 
     # A citation is its linking annotation: a node, placed on its citing resource by `annotation-of` and pointed at
     # this resource by `cites`. An annotation on this resource is no citation of it.
     for annotation in referring:
         source = target_source(annotation.target)
-        if source == resource_id or built.holds(annotation.id):
+        if source == resource_id:
             continue
-        # A citing resource that is a node already, as one this resource links to is, is not read again.
-        if not built.holds(source):
-            await _cited_from(built, source, record)
-        built.annotation(annotation)
-        built.edges.append(KnowledgeGraphEdgesItem(source=annotation.id, target=source, type="annotation-of"))
-        built.edges.append(KnowledgeGraphEdgesItem(source=annotation.id, target=resource_id, type="cites"))
+        placed = KnowledgeGraphEdgesItem(source=annotation.id, target=source, type=_ANNOTATION_OF)
+        cites = KnowledgeGraphEdgesItem(source=annotation.id, target=resource_id, type="cites")
+        await built.take(_Thing(resource=source, described=None, annotation=annotation, edges=(placed, cites), further=False))
 
     for annotation in on_it:
-        if built.holds(annotation.id):
-            continue
-        built.annotation(annotation)
-        built.edges.append(KnowledgeGraphEdgesItem(source=annotation.id, target=resource_id, type="annotation-of"))
+        placed = KnowledgeGraphEdgesItem(source=annotation.id, target=resource_id, type=_ANNOTATION_OF)
+        await built.take(_Thing(resource=resource_id, described=main, annotation=annotation, edges=(placed,), further=False))
 
     # That is one link out. Each further link out starts from the resources the last one added, so the nearest come first.
-    frontier: Sequence[ResourceId] = built.resources[1:]
+    reached = 1
     for _ in range(LEAST_DEPTH, depth):
-        frontier = await _one_link_further(built, frontier, graph=graph, record=record)
+        frontier = built.resources[reached:]
+        reached = len(built.resources)
+        await _one_link_further(built, frontier, graph)
 
-    # `truncated` is said only where it is true.
-    return stated(KnowledgeGraph(nodes=built.nodes, edges=built.edges, truncated=True if built.kept_out else None))
+    return built.finished()

@@ -21,6 +21,7 @@ from xynolog import service_texts
 from xynolog_inference.interface import (
     InferenceLimits,
     InferenceResponse,
+    OverWindowError,
     ProviderStatusError,
     StructuredReadError,
     StructuredResponse,
@@ -77,6 +78,36 @@ def test_the_architectures_own_context_length_is_taken_before_any_other() -> Non
     run(scenario())
 
 
+def test_a_length_of_nothing_is_passed_over_for_one_that_is_stated() -> None:
+    async def scenario() -> None:
+        async with Ollama() as ollama:
+            ollama.show = shown(
+                {
+                    "general.architecture": "llama",
+                    "llama.context_length": 0,
+                    "a.context_length": 0,
+                    "b.context_length": "4096",
+                    "c.context_length": 2048,
+                }
+            )
+            assert await OllamaInferenceClient(model="llama3", base_url=ollama.origin).limits() == shared(2048)
+
+    run(scenario())
+
+
+def test_a_refusal_that_states_its_words_as_a_message_of_its_error_is_told_in_them() -> None:
+    async def scenario() -> None:
+        async with Ollama() as ollama:
+            ollama.script(saying({"error": {"message": "the model is loading"}}, status=503))
+            with pytest.raises(ProviderStatusError) as refused:
+                await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_text("p", 100, 0)
+            assert str(refused.value) == service_texts.worker_messages_errors_refused(
+                called="Ollama", status="503", message="the model is loading"
+            )
+
+    run(scenario())
+
+
 def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_the_status_and_ollama_s_words_and_are_not_kept() -> None:
     async def scenario() -> None:
         async with Ollama() as ollama:
@@ -85,10 +116,12 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_the_s
             with pytest.raises(ProviderStatusError) as refused:
                 await client.limits()
             # A refused discovery is classed as a refused generation is, by its status, and says what Ollama said.
-            assert str(refused.value).startswith(
-                service_texts.worker_messages_errors_ollama_limits_refused(model="llama3", status="500", said="")
+            assert str(refused.value) == service_texts.worker_messages_errors_limits_refused(
+                model="llama3",
+                source=service_texts.worker_messages_said_limits_from_ollama(),
+                status="500",
+                message='{"error":"the model is loading"}',
             )
-            assert "the model is loading" in str(refused.value)
             assert refused.value.status == 500
 
             # The provider recovers, and the next call asks again.
@@ -117,7 +150,9 @@ def test_a_show_that_states_no_context_length_is_refused(said: Answer) -> None:
             ollama.show = said
             with pytest.raises(RuntimeError) as refused:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).limits()
-            assert str(refused.value) == service_texts.worker_messages_errors_no_context_length(model="llama3")
+            assert str(refused.value) == service_texts.worker_messages_errors_limits_unstated(
+                model="llama3", source=service_texts.worker_messages_said_limits_from_ollama()
+            )
 
     run(scenario())
 
@@ -171,8 +206,9 @@ def test_the_request_for_the_limits_gives_up_after_five_minutes() -> None:
             await pass_time(290, step=29)
             assert not asking.done()
             await pass_time(20, step=5)
-            with pytest.raises(httpx.ReadTimeout):
+            with pytest.raises(RuntimeError) as unanswered:
                 await soon(asking)
+            assert isinstance(unanswered.value.__cause__, httpx.ReadTimeout)
 
     run(scenario())
 
@@ -297,13 +333,13 @@ def test_a_prompt_and_answer_over_the_window_are_refused_and_nothing_is_asked_of
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="10000", max_tokens="500", model="llama3", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 40_000, 500, 0.3)
             # One token over is over.
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="1549", max_tokens="500", model="llama3", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 6196, 500, 0.3)
             assert ollama.generations == []
 
@@ -495,7 +531,7 @@ def test_a_call_logs_what_typescripts_does_at_the_same_levels(caplog: pytest.Log
         ("DEBUG", "Generating text with Ollama"),
         ("INFO", "Text generation completed"),
         ("DEBUG", "Generating text with Ollama"),
-        ("ERROR", "Ollama API error"),
+        ("ERROR", "The provider refused a generation"),
         ("DEBUG", "Generating text with Ollama"),
         ("ERROR", "Empty response from Ollama"),
         ("DEBUG", "Generating text with Ollama"),
@@ -515,10 +551,11 @@ def test_a_call_logs_what_typescripts_does_at_the_same_levels(caplog: pytest.Log
         "textLength": 5,
         "stopReason": "end_turn",
     }
-    assert {key: vars(refused)[key] for key in ("model", "status", "body")} == {
+    assert {key: vars(refused)[key] for key in ("provider", "model", "status", "said")} == {
+        "provider": "ollama",
         "model": "llama3",
-        "status": 503,
-        "body": '{"error":"busy"}',
+        "status": "503",
+        "said": '{"error":"busy"}',
     }
     assert vars(ours[6])["structured"] is True
 
@@ -535,7 +572,7 @@ def test_a_refused_generation_is_a_provider_status_error_that_says_what_the_prov
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_text("p", 100, 0)
             assert (refused.value.status, str(refused.value)) == (
                 status,
-                service_texts.worker_messages_errors_ollama_refused(status=str(status), body="error body"),
+                service_texts.worker_messages_errors_refused(called="Ollama", status=str(status), message="error body"),
             )
             # Asked once: a refusal is not asked again by the driver.
             assert len(ollama.generations) == 1
@@ -543,14 +580,47 @@ def test_a_refused_generation_is_a_provider_status_error_that_says_what_the_prov
     run(scenario())
 
 
-def test_a_connection_that_ends_unanswered_is_passed_on_as_it_came() -> None:
+def test_a_connection_that_ends_unanswered_is_a_plain_failure_with_the_http_librarys_as_its_cause(caplog: pytest.LogCaptureFixture) -> None:
     async def scenario() -> None:
         async with Ollama() as ollama:
             ollama.script(HANG_UP)
-            with pytest.raises(httpx.TransportError) as ended:
+            with pytest.raises(RuntimeError) as ended:
                 await OllamaInferenceClient(model="llama3", base_url=ollama.origin).generate_text("p", 100, 0)
+            # It carries no status: nothing refused the generation, and it is none of the failures the interface declares.
+            assert (type(ended.value), str(ended.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_generation_unanswered(model="llama3", called="Ollama"),
+            )
             assert not hasattr(ended.value, "status")
+            assert isinstance(ended.value.__cause__, httpx.TransportError)
             assert len(ollama.generations) == 1
+
+    caplog.set_level(logging.INFO, logger="xynolog_inference")
+    run(scenario())
+    (error,) = [record for record in caplog.records if record.name == "xynolog_inference"]
+    assert (error.levelname, error.getMessage()) == ("ERROR", "The provider left a generation unanswered")
+    assert {key: vars(error)[key] for key in ("provider", "model")} == {"provider": "ollama", "model": "llama3"}
+    assert vars(error)["reason"]
+
+
+def test_limits_a_connection_that_ends_leaves_unlearned_are_a_plain_failure_with_no_status_and_are_not_kept() -> None:
+    async def scenario() -> None:
+        async with Ollama() as ollama:
+            ollama.show = HANG_UP
+            client = OllamaInferenceClient(model="llama3", base_url=ollama.origin)
+            with pytest.raises(RuntimeError) as unreached:
+                await client.limits()
+            assert (type(unreached.value), str(unreached.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_limits_unanswered(
+                    model="llama3", source=service_texts.worker_messages_said_limits_from_ollama()
+                ),
+            )
+            assert not hasattr(unreached.value, "status")
+            assert isinstance(unreached.value.__cause__, httpx.TransportError)
+
+            ollama.show = window(8192)
+            assert await client.limits() == shared(8192)
 
     run(scenario())
 

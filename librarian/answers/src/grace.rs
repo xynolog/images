@@ -6,11 +6,11 @@
 //! whole, so nothing waits. The knowledge graph is not built this way: a
 //! description from the record has no edges.
 
-use serde_json::json;
 use xynolog::types::{ResourceDescriptor, ResourceId};
 use xynolog_graph::store::GraphReader;
 
 use crate::reads::{Described, Record};
+use crate::said;
 
 /// Who answered a resource's description.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,10 +33,7 @@ pub async fn described_if_readable(
     match record.described(resource_id).await {
         Ok(described) => described,
         Err(unread) => {
-            xynolog_logging::warn(
-                "A resource's view could not be read: the answer is made without it",
-                json!({"resourceId": resource_id, "error": unread.to_string()}),
-            );
+            said::view_unread(resource_id, &unread).write();
             None
         }
     }

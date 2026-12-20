@@ -65,12 +65,16 @@ COPY smelter/pdfium/Cargo.toml smelter/pdfium/
 COPY smelter/pdfium/src smelter/pdfium/src
 COPY smelter/tesseract/Cargo.toml smelter/tesseract/
 COPY smelter/tesseract/src smelter/tesseract/src
+COPY librarian/Cargo.toml librarian/
+COPY librarian/src librarian/src
 COPY librarian/answers/Cargo.toml librarian/answers/
 COPY librarian/answers/src librarian/answers/src
 COPY weaver/Cargo.toml weaver/
 COPY weaver/src weaver/src
 COPY weaver/follow/Cargo.toml weaver/follow/
 COPY weaver/follow/src weaver/follow/src
+COPY worker/Cargo.toml worker/
+COPY worker/src worker/src
 COPY worker/jobs/Cargo.toml worker/jobs/
 COPY worker/jobs/src worker/jobs/src
 COPY worker/typst/Cargo.toml worker/typst/

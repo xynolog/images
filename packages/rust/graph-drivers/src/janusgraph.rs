@@ -9,10 +9,13 @@
 //! of its own, every traversal of it, and answers in typed GraphSON 3.0.
 //!
 //! A failure is answered with a status that is no success and a body that
-//! names the server's exceptions. Where one of them is a lock JanusGraph's
-//! storage could not take, the write lost a race with another, and is sent
-//! again (`race`): every statement does the same thing twice
-//! (`gremlin::statements`).
+//! names the exception at the root of it. Two kinds say that the statement
+//! lost a race with another and was rolled back: a lock JanusGraph's storage
+//! could not take, and a deadlock its storage broke by cancelling this one.
+//! It is sent again (`race`): every statement does the same thing twice
+//! (`gremlin::statements`). After a deadlock that holds only for a statement
+//! the server commits: the one that makes the indexes may have made them by
+//! then, and is not sent again.
 
 use std::net::Ipv6Addr;
 
@@ -34,6 +37,12 @@ const GRAPHSON: HeaderValue = HeaderValue::from_static("application/vnd.gremlin-
 /// could not take a lock: another transaction held it, or changed what it
 /// guards first.
 const LOCKING: &str = "org.janusgraph.diskstorage.locking.";
+
+/// The exception BerkeleyDB, the storage of a JanusGraph as shipped, throws
+/// in the transaction it cancels to break a deadlock. Where JanusGraph was
+/// checking a lock then, it throws one of `LOCKING`'s with this at its root,
+/// and the server names the root alone.
+const DEADLOCK: &str = "com.sleepycat.je.DeadlockException";
 
 /// A JanusGraph's Gremlin server, as a store and a reader ask it.
 pub(crate) struct Connection {
@@ -129,18 +138,19 @@ impl Connection {
             ))
         })?;
         Err(race::Failed {
-            lost_a_race: lost_a_race(&failed),
+            lost_a_race: lost_a_race(statement, &failed),
             said: GraphError::Answered(failed.message),
         })
     }
 }
 
-/// Whether a failure is a write that lost a race for a lock.
-fn lost_a_race(failed: &Failed) -> bool {
-    failed
-        .exceptions
-        .iter()
-        .any(|exception| exception.starts_with(LOCKING))
+/// Whether a failure says that `statement` lost a race with another, and
+/// wrote nothing.
+fn lost_a_race(statement: &Statement, failed: &Failed) -> bool {
+    failed.exceptions.iter().any(|exception| {
+        exception.starts_with(LOCKING)
+            || (exception == DEADLOCK && statement.committed_by_the_server())
+    })
 }
 
 #[cfg(test)]
@@ -149,6 +159,7 @@ mod tests {
     use xynolog::types::JanusGraphConfig;
 
     use super::{Connection, Failed, lost_a_race};
+    use crate::gremlin::statements::reached;
 
     fn config(host: &str, port: u16) -> JanusGraphConfig {
         serde_json::from_value(json!({"type": "janusgraph", "host": host, "port": port}))
@@ -224,20 +235,27 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_to_take_a_lock_is_a_lost_race_and_nothing_else_is() {
-        let failed = |exception: &str| Failed {
-            message: String::new(),
-            exceptions: vec![exception.to_owned()],
+    fn a_lock_not_taken_and_a_deadlock_broken_are_lost_races_and_nothing_else_is() {
+        let lost = |exception: &str| {
+            lost_a_race(
+                &reached(),
+                &Failed {
+                    message: String::new(),
+                    exceptions: vec![exception.to_owned()],
+                },
+            )
         };
-        assert!(lost_a_race(&failed(
+        assert!(lost(
             "org.janusgraph.diskstorage.locking.PermanentLockingException"
-        )));
-        assert!(lost_a_race(&failed(
+        ));
+        assert!(lost(
             "org.janusgraph.diskstorage.locking.TemporaryLockingException"
-        )));
-        assert!(!lost_a_race(&failed("java.lang.IllegalStateException")));
-        assert!(!lost_a_race(&failed(
+        ));
+        assert!(lost("com.sleepycat.je.DeadlockException"));
+        assert!(!lost("com.sleepycat.je.LockTimeoutException"));
+        assert!(!lost("java.lang.IllegalStateException"));
+        assert!(!lost(
             "org.apache.tinkerpop.gremlin.language.grammar.GremlinParserException"
-        )));
+        ));
     }
 }
