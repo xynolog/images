@@ -8,6 +8,6 @@ mod linking;
 pub mod model;
 mod passages;
 mod pieces;
-mod ran;
+pub mod ran;
 mod reading;
 mod tagging;

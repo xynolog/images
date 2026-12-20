@@ -11,7 +11,7 @@ use xynolog_worker_jobs::mark::mark;
 use xynolog_worker_jobs::work::{AtWork, Ended, Stood};
 
 use super::model::Model;
-use crate::rig::{Rig, SOURCE, generator, quoted, sent_between_threads};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, quoted, sent_between_threads};
 
 /// How a job a test ran ended, and where it stood.
 pub struct Ran {
@@ -47,29 +47,54 @@ impl Ran {
     }
 }
 
-impl Rig {
+/// A mark job done on a rig, and what it left there.
+pub trait DoesMarkJobs {
     /// The job, handed over by a real claim, and the claiming it is held by.
-    pub async fn claimed(&self, params: Value, metadata: Value) -> (Claims, HeldMarkJob) {
+    async fn claimed(&self, params: Value, metadata: Value) -> (Claims, HeldMarkJob);
+
+    /// Do a first attempt of a job of these `params`.
+    async fn ran(&self, params: Value, model: &Model) -> Ran;
+
+    /// Do a job its record says `metadata` of: the units earlier attempts
+    /// finished, and the cursors they left.
+    async fn resumed(&self, params: Value, metadata: Value, model: &Model) -> Ran;
+
+    /// Do a job that was cancelled between its claim and its work.
+    async fn cancelled_at_once(&self, params: Value, model: &Model) -> Ran;
+
+    async fn done(&self, held: &HeldMarkJob, model: &Model) -> Ran;
+
+    /// Do a job, and give it up after `bound`. Answers where it then stood.
+    async fn given_up_after(&self, bound: Duration, params: Value, model: &Model) -> Value;
+
+    /// The batches the record took.
+    fn batches(&self) -> Vec<Vec<Value>>;
+
+    /// Every annotation the record took, in order.
+    fn committed(&self) -> Vec<Value>;
+
+    /// Each checkpoint: the units finished, and the units' cursors.
+    fn checkpoints(&self) -> Vec<(Value, Value)>;
+}
+
+impl DoesMarkJobs for Rig {
+    async fn claimed(&self, params: Value, metadata: Value) -> (Claims, HeldMarkJob) {
         match self.handed_over("mark", params, metadata).await {
             (claims, HeldJob::Mark(job)) => (claims, job),
             (_, HeldJob::Yield(_)) => panic!("a yield job was handed over"),
         }
     }
 
-    /// Do a first attempt of a job of these `params`.
-    pub async fn ran(&self, params: Value, model: &Model) -> Ran {
+    async fn ran(&self, params: Value, model: &Model) -> Ran {
         self.resumed(params, json!({}), model).await
     }
 
-    /// Do a job its record says `metadata` of: the units earlier attempts
-    /// finished, and the cursors they left.
-    pub async fn resumed(&self, params: Value, metadata: Value, model: &Model) -> Ran {
+    async fn resumed(&self, params: Value, metadata: Value, model: &Model) -> Ran {
         let (_claims, held) = self.claimed(params, metadata).await;
         self.done(&held, model).await
     }
 
-    /// Do a job that was cancelled between its claim and its work.
-    pub async fn cancelled_at_once(&self, params: Value, model: &Model) -> Ran {
+    async fn cancelled_at_once(&self, params: Value, model: &Model) -> Ran {
         let (_claims, held) = self.claimed(params, json!({})).await;
         self.cancelled(held.cancelled()).await;
         self.done(&held, model).await
@@ -91,8 +116,7 @@ impl Rig {
         }
     }
 
-    /// Do a job, and give it up after `bound`. Answers where it then stood.
-    pub async fn given_up_after(&self, bound: Duration, params: Value, model: &Model) -> Value {
+    async fn given_up_after(&self, bound: Duration, params: Value, model: &Model) -> Value {
         let (_claims, held) = self.claimed(params, json!({})).await;
         let generator = generator();
         let at = AtWork {
@@ -108,8 +132,7 @@ impl Rig {
         serde_json::to_value(stood.reached()).expect("where the job stood")
     }
 
-    /// The batches the record took.
-    pub fn batches(&self) -> Vec<Vec<Value>> {
+    fn batches(&self) -> Vec<Vec<Value>> {
         self.commits()
             .into_iter()
             .map(|(resource, batch)| {
@@ -119,13 +142,11 @@ impl Rig {
             .collect()
     }
 
-    /// Every annotation the record took, in order.
-    pub fn committed(&self) -> Vec<Value> {
+    fn committed(&self) -> Vec<Value> {
         self.batches().into_iter().flatten().collect()
     }
 
-    /// Each checkpoint: the units finished, and the units' cursors.
-    pub fn checkpoints(&self) -> Vec<(Value, Value)> {
+    fn checkpoints(&self) -> Vec<(Value, Value)> {
         self.sent("job:checkpoint")
             .into_iter()
             .map(|said| (said["completedUnits"].clone(), said["unitCursors"].clone()))

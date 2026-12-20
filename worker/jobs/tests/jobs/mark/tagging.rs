@@ -8,8 +8,8 @@ use xynolog::types::FailureClass;
 use xynolog_worker_jobs::failure::WorkError;
 
 use super::model::Model;
-use super::ran::{cursor, textual, words_of};
-use crate::rig::{Rig, position, report};
+use super::ran::{DoesMarkJobs, cursor, textual, words_of};
+use xynolog_worker_jobs::testing::{Rig, position, report};
 
 const CATEGORIES: [&str; 3] = ["catA", "catB", "Issue"];
 

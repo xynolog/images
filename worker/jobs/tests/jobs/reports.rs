@@ -8,7 +8,8 @@ use tokio::time::sleep;
 use xynolog::errors::TransportError;
 
 use crate::mark::model::Model;
-use crate::rig::Rig;
+use crate::mark::ran::DoesMarkJobs;
+use xynolog_worker_jobs::testing::Rig;
 
 const REPORTS: &str = "job:report-progress";
 

@@ -6,11 +6,18 @@ publish = false
 license = "Apache-2.0"
 description = "What the Worker does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates. No provider's driver, no network crate and no exporter."
 
+[features]
+# What the tests of a job and of the worker that claims it run it with: a
+# client over the SDK's doubles, the parties that answer it, and what it told
+# OpenTelemetry, read back from memory.
+testing = ["dep:opentelemetry_sdk", "xynolog/testing"]
+
 [dependencies]
 # As many entity types with a model at once as its provider has room for, and the first failure ends them all.
 futures.workspace = true
 # The meter of the counts and the spans' own failures, taken from whatever provider the process installed.
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"], optional = true }
 # An answer's schema with its members in the order its table writes them, which a provider has its model write in.
 serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

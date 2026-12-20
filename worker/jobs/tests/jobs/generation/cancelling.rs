@@ -7,9 +7,9 @@ use serde_json::json;
 use tokio::time::{sleep, timeout};
 
 use super::compiler::Compiler;
-use super::made::{NEW, generating, job, pdf_job};
+use super::made::{DoesYieldJobs, NEW, generating, job, pdf_job};
 use super::writer::Writer;
-use crate::rig::{Rig, SOURCE};
+use xynolog_worker_jobs::testing::{Rig, SOURCE};
 
 const BROKEN: &str = "#let broken = [unclosed";
 
@@ -17,7 +17,7 @@ const BROKEN: &str = "#let broken = [unclosed";
 async fn a_job_cancelled_by_the_time_its_model_has_answered_makes_nothing_of_the_answer_and_reports_nothing_more()
  {
     // Q3 and Q5.
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let cancel = rig.canceller();
     let writer = Writer::answering(move |_| {
         // It arrives while the generation is under way, and does not end it (Q4).
@@ -38,7 +38,7 @@ async fn a_job_cancelled_by_the_time_its_model_has_answered_makes_nothing_of_the
 async fn a_job_for_a_pdf_cancelled_while_its_model_writes_compiles_nothing_of_that_answer_be_it_the_first_or_a_repair()
  {
     for cancelled_on in [1, 2] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let cancel = rig.canceller();
         let writer = Writer::answering(move |nth| {
             if nth + 1 == cancelled_on {
@@ -69,7 +69,7 @@ async fn a_job_cancelled_while_its_source_compiles_stops_once_the_compile_has_en
         ("Tea is hot, says [[ctx-9]].", "end_turn", 1),
         ("Tea is hot, says [[ctx-9]].", "end_turn", 2),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let writer = Writer::stopped_for(stop_reason, written);
         let compiler = Compiler::recording();
         compiler.hold(compiles - 1);
@@ -99,7 +99,7 @@ async fn a_job_cancelled_while_its_source_compiles_stops_once_the_compile_has_en
 #[tokio::test(start_paused = true)]
 async fn a_job_cancelled_once_it_has_uploaded_runs_to_its_end() {
     // Q3: it is settled as it would have been. The cancellation arrives while the source's link is with the record.
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.cancel_as_it_commits();
     let writer = Writer::writing(&["[[ctx-9: Tea is hot]]."]);
     let made = rig.written(job(json!({ "cite": true })), &writer).await;

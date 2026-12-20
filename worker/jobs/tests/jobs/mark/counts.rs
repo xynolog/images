@@ -10,8 +10,8 @@ use xynolog_worker_jobs::prompts::{count_prompt, mention_prompt};
 
 use super::kinds::long_text;
 use super::model::{Asked, Model, budget_of, count_of, cuts_of, room_beside};
-use super::ran::cursor;
-use crate::rig::Rig;
+use super::ran::{DoesMarkJobs, cursor};
+use xynolog_worker_jobs::testing::Rig;
 
 fn markers() -> Value {
     json!({ "motivation": "linking", "entityTypes": ["Marker"] })
