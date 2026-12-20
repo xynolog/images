@@ -1,14 +1,12 @@
-//! How a call to a model fails: the four failures every driver gives alike,
-//! so that what a worker decides by one does not depend on the provider,
-//! and the three with no status: a request that went unanswered, limits a
-//! provider did not state, and a generation over its model's window, which is
-//! not asked for.
+//! How a call to a model fails: the failures every driver gives alike, so
+//! that what a worker decides by one does not depend on the provider.
 //!
 //! A failure's words are Protocol's (`worker/messages`), through the SDK's
 //! texts, where Protocol states them. Which class a worker reports a failure
 //! as is the worker's to decide, by Protocol's `worker/failure-class-cases`:
-//! here are only the failures that table names of a driver, and what each
-//! carries.
+//! here are the failures that table names of a driver, the three it names of
+//! none (a request that went unanswered, a generation its provider says
+//! failed, and limits a provider did not state), and what each carries.
 
 use std::fmt;
 use std::sync::Arc;
@@ -174,7 +172,7 @@ impl std::error::Error for ProviderWithheldError {}
 /// A request to the provider that ended with no whole answer, and with no
 /// status that refused it: a provider that could not be reached, a connection
 /// that ended, a request that ran out of time, or an answer's stream that
-/// ended partway or in which the provider reported an error.
+/// ended partway.
 ///
 /// The request is a generation, or a discovery. The message is the driver's
 /// own, and says what was asked; `cause` is what ended it, and is the
@@ -210,6 +208,31 @@ impl std::error::Error for ProviderUnansweredError {
         Some(&*self.cause)
     }
 }
+
+/// The provider answered a generation by saying that it failed, for a
+/// reason that withholds nothing: an error it reported in the stream of an
+/// answer it had begun.
+///
+/// No status refused it, and nothing failed beneath it: the message is the
+/// driver's own, and holds the provider's code and its words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderFailedError {
+    message: String,
+}
+
+impl ProviderFailedError {
+    pub fn new(message: String) -> ProviderFailedError {
+        ProviderFailedError { message }
+    }
+}
+
+impl fmt::Display for ProviderFailedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProviderFailedError {}
 
 /// The provider answered a discovery without stating the limits it was
 /// asked for: no context window, or no ceilings.
@@ -276,6 +299,7 @@ pub enum InferenceError {
     ProviderStatus(ProviderStatusError),
     ProviderWithheld(ProviderWithheldError),
     ProviderUnanswered(ProviderUnansweredError),
+    ProviderFailed(ProviderFailedError),
     LimitsUnstated(LimitsUnstatedError),
     OverWindow(OverWindowError),
 }
@@ -288,6 +312,7 @@ impl fmt::Display for InferenceError {
             InferenceError::ProviderStatus(failure) => failure.fmt(f),
             InferenceError::ProviderWithheld(failure) => failure.fmt(f),
             InferenceError::ProviderUnanswered(failure) => failure.fmt(f),
+            InferenceError::ProviderFailed(failure) => failure.fmt(f),
             InferenceError::LimitsUnstated(failure) => failure.fmt(f),
             InferenceError::OverWindow(failure) => failure.fmt(f),
         }
@@ -302,6 +327,7 @@ impl std::error::Error for InferenceError {
             InferenceError::ProviderStatus(failure) => failure.source(),
             InferenceError::ProviderWithheld(failure) => failure.source(),
             InferenceError::ProviderUnanswered(failure) => failure.source(),
+            InferenceError::ProviderFailed(failure) => failure.source(),
             InferenceError::LimitsUnstated(failure) => failure.source(),
             InferenceError::OverWindow(failure) => failure.source(),
         }
@@ -335,6 +361,12 @@ impl From<ProviderWithheldError> for InferenceError {
 impl From<ProviderUnansweredError> for InferenceError {
     fn from(failure: ProviderUnansweredError) -> InferenceError {
         InferenceError::ProviderUnanswered(failure)
+    }
+}
+
+impl From<ProviderFailedError> for InferenceError {
+    fn from(failure: ProviderFailedError) -> InferenceError {
+        InferenceError::ProviderFailed(failure)
     }
 }
 

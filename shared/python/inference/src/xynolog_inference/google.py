@@ -106,6 +106,10 @@ same):
   until the model finishes, and the replies are merged. That is turned off
   (`automatic_continuation`): one generation is one request, and its reason
   for stopping is the provider's word.
+- It writes a thinking setting it is given as its own type in names of its
+  own, and that type lists no `XHIGH` among the levels. The setting is
+  handed to it as a part of the request's body, which it sends as it is, in
+  the names the API's reference gives.
 - It builds a reply into typed models, takes the first of several
   candidates, and warns of a finish reason it does not know. A generation's
   reply is asked for as the HTTP response it was, and read here as the JSON
@@ -150,28 +154,28 @@ import time
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Final, Literal, Protocol, assert_never, final
+from urllib.parse import quote
 
 import httpx
 from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
 from xynolog.model import json_value
+from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 
+from xynolog_inference import _failures
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
-from xynolog_inference._once import Once, refused_discovery
+from xynolog_inference._once import Once
 from xynolog_inference._schema import array_schema
 from xynolog_inference._telemetry import record
 from xynolog_inference._tokens import Counts, as_usage, count
-from xynolog_inference.catalogue import BudgetTokensOption, CatalogueFacts, ReasoningEffort, ToggleOption
+from xynolog_inference.catalogue import BudgetTokensOption, CatalogueFacts, CatalogueRequired, ReasoningEffort, ToggleOption
 from xynolog_inference.interface import (
     ElementSchema,
     InferenceLimits,
     InferenceResponse,
-    ProviderStatusError,
-    ProviderWithheldError,
     StructuredReadError,
     StructuredResponse,
-    StructuredUnsupportedError,
 )
 
 try:
@@ -194,6 +198,9 @@ _OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
 # The version of the API that is asked. What a request says here (`responseJsonSchema`, `thinkingConfig`) is this
 # version's, so it is stated, and not left to what a release of the library takes as its default.
 _API_VERSION: Final = "v1beta"
+
+# What a model's limits are asked of.
+_LIMITS_FROM: Final = service_texts.worker_messages_said_limits_from_google()
 
 # How long a generation may take. Asked for whole, the provider's answer is one
 # HTTP response, and any bound on the wait for it would be a ceiling on a
@@ -281,50 +288,40 @@ def _stating(bounds: httpx.Timeout) -> Callable[[httpx.Request], Coroutine[None,
     return state
 
 
-def _level(effort: ReasoningEffort) -> types.ThinkingLevel | None:
-    """The thinking level Google's API has for an effort a catalogue names, or None where it has none."""
+def _level(model: str, effort: ReasoningEffort) -> str:
+    """The thinking level Google's API has for an effort a catalogue names.
+
+    Raises `CatalogueRequired` for one it has no level for. No other level
+    is sent in its place.
+    """
     match effort:
-        case "minimal":
-            return types.ThinkingLevel.MINIMAL
-        case "low":
-            return types.ThinkingLevel.LOW
-        case "medium":
-            return types.ThinkingLevel.MEDIUM
-        case "high":
-            return types.ThinkingLevel.HIGH
-        case "none" | "xhigh" | "max":
-            return None
+        case "minimal" | "low" | "medium" | "high" | "xhigh":
+            return effort.upper()
+        case "none" | "max":
+            called = INFERENCE_PROVIDER_KEYS.providers["google"].called
+            raise CatalogueRequired(service_texts.worker_messages_factory_effort_unsendable(effort=effort, model=model, called=called))
         case _:
             assert_never(effort)
 
 
-def _least_thinking(model: str, facts: CatalogueFacts) -> types.ThinkingConfig | None:
-    """The least thinking the model's facts allow, as the one thinking setting a request carries, or None where they state no way to set it.
+def _least_thinking(model: str, facts: CatalogueFacts) -> dict[str, JsonValue] | None:
+    """The least thinking the model's facts allow, as the `thinkingConfig` a request carries, or None where they state no way to set it.
 
     Turned off, where the facts say it can be: a toggle, or a budget that
     can be nothing. Otherwise the least level they name. Otherwise the least
     budget they state. A budget whose least is not stated, or is below
     nothing (the catalogue writes -1 for one the model sets itself), states
     no number to send.
-
-    Raises `ValueError` where the least effort named is one Google's API has
-    no level for: no other level is sent in its place.
     """
     options = facts.reasoning_options or ()
     budgets = [option.min for option in options if isinstance(option, BudgetTokensOption) and option.min is not None and option.min >= 0]
     if any(isinstance(option, ToggleOption) for option in options) or 0 in budgets:
-        return types.ThinkingConfig(thinking_budget=0)
+        return {"thinkingBudget": 0}
     least = least_effort(facts)
     if least is not None:
-        level = _level(least)
-        if level is None:
-            raise ValueError(
-                f"The model catalogue names `{least}` as the least reasoning effort of '{model}', and Google's API has no thinking "
-                "level of that name: its levels are minimal, low, medium and high. No other level is sent in its place."
-            )
-        return types.ThinkingConfig(thinking_level=level)
+        return {"thinkingLevel": _level(model, least)}
     if budgets:
-        return types.ThinkingConfig(thinking_budget=min(budgets))
+        return {"thinkingBudget": min(budgets)}
     return None
 
 
@@ -389,6 +386,15 @@ def _text(candidate: dict[str, JsonValue]) -> str:
     return "".join(texts)
 
 
+def _body(refused: errors.APIError) -> str:
+    """The body of a refusal, as the provider sent it."""
+    # The library states the response as any of its HTTP clients', one of which a type checker reads as unknown.
+    answered: object = vars(refused)["response"]
+    if not isinstance(answered, httpx.Response):
+        raise RuntimeError("Google's library refused without the HTTP response it was refused with") from refused
+    return answered.text
+
+
 class _Generating(Protocol):
     """What this driver asks of the library's models: one generation, by a prompt that is text.
 
@@ -430,6 +436,8 @@ class GoogleInferenceClient:
             )
         self.provider: Final = "google"
         self.model_id: Final = model
+        # The model's name is one part of a path, whatever it holds.
+        self._asked_as: Final = quote(model, safe="")
         # A hosted API whose limits are rates of a project: requests a minute, tokens read a minute, requests a day. Google
         # publishes none of the numbers and says nothing of calls in flight. Four is what the Anthropic driver runs at, where
         # it was measured. Nothing has been measured against this provider. What could bind here is the requests a minute of
@@ -462,7 +470,7 @@ class GoogleInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Text generation completed",
-            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "requestId": said.get("responseId")},
+            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "providerRequestId": said.get("responseId")},
         )
         return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -473,13 +481,7 @@ class GoogleInferenceClient:
         # refused. A generation held to nothing can come back unreadable, and an unreadable reply taken
         # for an empty one completes a job that found nothing.
         if self._holds_to_a_schema is not True:
-            said_of_it = "says it does not" if self._holds_to_a_schema is False else "does not say that it does"
-            raise StructuredUnsupportedError(
-                f"Model '{self.model_id}' is not known to hold a reply to a JSON Schema: the model catalogue it was given "
-                f"{said_of_it} (structured_output). Google's API states this of no model, so the catalogue's word is all there is. "
-                "It is refused: a generation the provider does not hold to the schema can come back unreadable. "
-                "Give the agent that does this work a model the catalogue says holds a reply to a schema."
-            )
+            raise _failures.not_held_to_a_schema(self.model_id)
 
         # Google's API takes JSON Schema with an array at its root and a property left out of `required`, so
         # the schema goes as its caller wrote it, and an element is read as the model wrote it. It ignores a
@@ -508,7 +510,7 @@ class GoogleInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Structured generation completed",
-            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "requestId": said.get("responseId")},
+            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "providerRequestId": said.get("responseId")},
         )
         return StructuredResponse(items=items, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -533,24 +535,20 @@ class GoogleInferenceClient:
         feedback = said.get("promptFeedback")
         block = feedback.get("blockReason") if isinstance(feedback, dict) else None
         if isinstance(block, str) and block:
-            raise self._withheld(started, counts, block, f"the prompt was blocked: {block}", "prompt")
+            self._record(started, "error", counts)
+            raise _failures.withheld(self.model_id, block, service_texts.worker_messages_stop_details_prompt_blocked())
 
         candidates = _candidates(said)
         candidate = candidates[0] if candidates else {}
         finish_reason = candidate.get("finishReason")
         if isinstance(finish_reason, str) and finish_reason in _WITHHELD:
-            explanation = candidate.get("finishMessage")
-            why = f": {explanation}" if isinstance(explanation, str) and explanation else ""
-            raise self._withheld(started, counts, finish_reason, f"{finish_reason}{why}", "answer")
+            self._record(started, "error", counts)
+            raise _failures.withheld(self.model_id, finish_reason, _failures.explained(candidate.get("finishMessage")))
 
         stop_reason = _stop_reason(finish_reason)
         if len(candidates) > 1:
             self._record(started, "error", counts)
-            LOG.error(
-                "More than one candidate from Google",
-                extra={"model": self.model_id, "stopReason": stop_reason, "candidates": len(candidates)},
-            )
-            raise StructuredReadError(f"the reply holds {len(candidates)} candidates, not one", stop_reason)
+            raise _failures.several(self.provider, self.model_id, stop_reason, len(candidates))
         text = _text(candidate)
         if not text:
             self._record(started, "error", counts)
@@ -560,14 +558,6 @@ class GoogleInferenceClient:
             )
             raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
         return text, stop_reason
-
-    def _withheld(
-        self, started: float, counts: Counts, reason: str, detail: str, blocked: Literal["prompt", "answer"]
-    ) -> ProviderWithheldError:
-        """The failure of a reply the provider withheld, for the provider's own word `reason`. It is counted and logged here."""
-        self._record(started, "error", counts)
-        LOG.error("The provider withheld its answer", extra={"model": self.model_id, "reason": reason, "blocked": blocked})
-        return ProviderWithheldError(f"The provider withheld its answer: {detail}", reason)
 
     @asynccontextmanager
     async def _library(self, bounds: httpx.Timeout) -> AsyncGenerator[Client, None]:
@@ -614,16 +604,18 @@ class GoogleInferenceClient:
                 library.close()
 
     async def _discover_limits(self) -> InferenceLimits:
-        learning = f"Failed to discover model limits for '{self.model_id}' from Google's models.get"
         try:
             async with self._library(_DISCOVERY_TIMEOUT) as library:
-                model = await library.aio.models.get(model=self.model_id)
+                model = await library.aio.models.get(model=self._asked_as)
         except errors.APIError as refused:
-            raise refused_discovery(learning, refused.code, str(refused)) from refused
+            raise _failures.limits_refused(self.model_id, _LIMITS_FROM, refused.code, _body(refused)) from refused
+        except ValueError as not_read:
+            # An answer that is no JSON, or is none the library reads as a model.
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM) from not_read
         except Exception as unlearned:
-            raise RuntimeError(learning) from unlearned
-        if model.input_token_limit is None or model.output_token_limit is None:
-            raise RuntimeError(f"Google's models.get states no input and output token limits for '{self.model_id}'")
+            raise _failures.limits_unanswered(self.model_id, _LIMITS_FROM) from unlearned
+        if not model.input_token_limit or not model.output_token_limit:
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM)
         # Two ceilings: the most the model reads, and the most it writes, which is taken from nothing else.
         return InferenceLimits(
             context_tokens=model.input_token_limit,
@@ -640,12 +632,17 @@ class GoogleInferenceClient:
             return await self._request(prompt, max_tokens, temperature, held_to)
         except errors.APIError as refused:
             self._record(started, "error", (None, None))
-            raise ProviderStatusError(str(refused), refused.code) from refused
+            raise _failures.refused(self.provider, self.model_id, refused.code, _body(refused)) from refused
+        except StructuredReadError:
+            self._record(started, "error", (None, None))
+            raise
+        except Exception as unanswered:
+            # A connection that ended, and a provider that could not be reached.
+            self._record(started, "error", (None, None))
+            raise _failures.unanswered(self.provider, self.model_id, unanswered) from unanswered
         except BaseException:
-            # An answer that could not be read at all, a failure of the HTTP library's with no status (a
-            # connection that ended), which is passed on as it came, and a caller that cancelled. The
-            # library has no failure of its own for a cancelled call and catches no cancellation, so
-            # that reaches the caller as it is.
+            # A caller that cancelled. The library has no failure of its own for a cancelled call
+            # and catches no cancellation, so that reaches the caller as it is.
             self._record(started, "error", (None, None))
             raise
 
@@ -661,7 +658,11 @@ class GoogleInferenceClient:
         config = types.GenerateContentConfig(
             max_output_tokens=max_tokens,
             temperature=temperature if self._takes_temperature is True else None,
-            thinking_config=self._thinking,
+            # Said as the API's reference says it: the library writes the names of a thinking setting in a form of its own,
+            # and lists no `XHIGH` among the levels.
+            http_options=None
+            if self._thinking is None
+            else types.HttpOptions(extra_body={"generationConfig": {"thinkingConfig": self._thinking}}),
             response_mime_type=None if held_to is None else "application/json",
             response_json_schema=held_to,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
@@ -672,14 +673,14 @@ class GoogleInferenceClient:
             store=False,
         )
         async with self._library(_GENERATION_TIMEOUT) as library:
-            response = await _generated(library.aio.models, self.model_id, prompt, config)
+            response = await _generated(library.aio.models, self._asked_as, prompt, config)
         answered = response.sdk_http_response
         if answered is None or answered.body is None:
             raise RuntimeError("Google's library answered a generation without the HTTP response it was asked to return")
         try:
             return _OBJECT.validate_python(json_value(answered.body))
         except ValueError as not_an_object:
-            raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
+            raise _failures.not_an_object(self.provider, self.model_id) from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:
         input_tokens, output_tokens = counts

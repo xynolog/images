@@ -132,7 +132,7 @@ def test_a_structured_generation_a_model_is_not_known_to_hold_to_a_schema_is_ref
 
 
 def test_a_refusal_carries_the_status_as_a_number() -> None:
-    refusal = service_texts.worker_messages_errors_ollama_refused(status="503", body="loading")
+    refusal = service_texts.worker_messages_errors_refused(called="Ollama", status="503", message="loading")
     error = ProviderStatusError(refusal, 503)
     assert str(error) == refusal
     assert error.status == 503
@@ -140,8 +140,9 @@ def test_a_refusal_carries_the_status_as_a_number() -> None:
 
 def test_an_answer_withheld_carries_the_providers_word_for_what_it_did() -> None:
     withheld = service_texts.worker_messages_errors_withheld(
+        reason="refusal",
         why=service_texts.worker_messages_stop_details_category(category="cyber")
-        + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm.")
+        + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm."),
     )
     error = ProviderWithheldError(withheld, "refusal")
     assert str(error) == withheld
@@ -155,7 +156,13 @@ def test_the_failures_the_failure_class_table_names_of_a_driver_are_the_ones_dec
     described = [case["failure"] for case in cases]
     named = {text(failure["name"], "a name") for failure in described if isinstance(failure, dict) and "name" in failure}
     of_the_worker = {"DeterministicJobError", "YieldCollapseError", "InferenceTimeoutError"}
-    assert named - of_the_worker == {"ProviderStatusError", "ProviderWithheldError", "StructuredReadError", "StructuredUnsupportedError"}
+    assert named - of_the_worker == {
+        "OverWindowError",
+        "ProviderStatusError",
+        "ProviderWithheldError",
+        "StructuredReadError",
+        "StructuredUnsupportedError",
+    }
     assert {name for name in interface.__all__ if name.endswith("Error")} == named - of_the_worker
 
     built = 0

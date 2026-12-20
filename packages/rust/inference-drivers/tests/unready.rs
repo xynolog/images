@@ -12,6 +12,7 @@ use std::error::Error;
 use std::path::Path;
 
 use xynolog::protocol_data::inference_provider_keys;
+use xynolog::service_texts::worker_messages_factory_unready;
 use xynolog::types::{Engine, InferenceProvider};
 use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 
@@ -24,7 +25,7 @@ const MADE: &[InferenceProvider] = &[
 ];
 
 /// Holds that an engine of `provider` is refused as one no client can be
-/// made for, by what Protocol calls the provider, and answers the cause.
+/// made for, in Protocol's words, and answers why.
 fn refused(provider: InferenceProvider) -> String {
     let engine = Engine {
         provider,
@@ -33,24 +34,25 @@ fn refused(provider: InferenceProvider) -> String {
     let refusal = create_inference_client(&engine, "http://127.0.0.1:1", Some("k"), None)
         .err()
         .expect("no client is made");
-    assert!(
-        matches!(refusal, FactoryError::Unready { provider: refused, .. } if refused == provider),
-        "{refusal:?}"
-    );
+    // A log line that follows the causes says each once: why is in the words, and nothing is beneath them.
+    assert!(refusal.source().is_none(), "{refusal:?}");
+    let said = refusal.to_string();
+    let FactoryError::Unready {
+        provider: refused,
+        why,
+    } = refusal
+    else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(refused, provider);
     let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
     let keys = inference_provider_keys(&protocol).expect("Protocol's provider-keys table is read");
-    let said = refusal.to_string();
-    assert!(
-        said.contains(&keys.providers[provider.as_str()].called),
-        "{said}"
+    assert_eq!(
+        said,
+        worker_messages_factory_unready(&keys.providers[&provider].called, &why)
     );
-    let cause = refusal.source().expect("what it was refused for");
-    let cause = xynolog_logging::chain(cause);
-    assert!(
-        !cause.is_empty() && !said.contains(&cause),
-        "{said}: {cause}"
-    );
-    cause
+    assert!(!why.is_empty());
+    why
 }
 
 #[test]
@@ -70,8 +72,8 @@ fn a_machine_with_no_certificates_to_trust_is_refused_a_client() {
     if std::env::var(CERTIFICATES).is_ok_and(|file| file == NONE) {
         let _ = rustls::crypto::ring::default_provider().install_default();
         for &provider in MADE {
-            let cause = refused(provider);
-            assert!(cause.contains("certificates"), "{provider:?}: {cause}");
+            let why = refused(provider);
+            assert!(why.contains("certificates"), "{provider:?}: {why}");
         }
         return;
     }

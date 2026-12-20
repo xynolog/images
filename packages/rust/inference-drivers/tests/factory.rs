@@ -53,7 +53,7 @@ fn takes(
     provider: InferenceProvider,
 ) -> &InferenceProviderKeysProvidersValue {
     keys.providers
-        .get(provider.as_str())
+        .get(&provider)
         .unwrap_or_else(|| panic!("Protocol's provider-keys table has no {provider:?}"))
 }
 

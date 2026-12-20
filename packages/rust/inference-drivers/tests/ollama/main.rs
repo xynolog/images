@@ -19,12 +19,19 @@ mod played;
 mod requests;
 mod waits;
 
+#[allow(dead_code)]
+#[path = "../support/clock.rs"]
+mod clock;
+#[path = "../support/lines.rs"]
+mod lines;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use xynolog_inference_drivers::ollama::OllamaInferenceClient;
 
+use clock::soon;
 use played::Ollama;
 
 fn protocol() -> PathBuf {
@@ -45,13 +52,6 @@ fn element() -> Map<String, Value> {
         "additionalProperties": false,
     });
     element.as_object().expect("an object's schema").clone()
-}
-
-/// Fail a test that waits on what never comes, rather than hang it.
-async fn soon<T>(waited: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(60), waited)
-        .await
-        .expect("what was waited for came")
 }
 
 /// Long enough, in real time, for what is on a socket of this machine to be

@@ -8,25 +8,15 @@ from xynolog import service_texts
 from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.types import InferenceProvider
 
-from xynolog_inference.catalogue import Catalogue, CatalogueFacts, CatalogueProvider, catalogue_facts, read_catalogue
+from xynolog_inference.catalogue import Catalogue, CatalogueFacts, CatalogueProvider, CatalogueRequired, catalogue_facts, read_catalogue
 from xynolog_inference.interface import InferenceClient
 
-__all__ = ["CatalogueRequired", "KeyRequired", "create_inference_client"]
+__all__ = ["KeyRequired", "create_inference_client"]
 
 
 @final
 class KeyRequired(ValueError):
     """A provider that always takes a key was named with none. Its words call the provider by its `called` in `inference/provider-keys`."""
-
-
-@final
-class CatalogueRequired(ValueError):
-    """A provider whose API does not state a model's facts was named with no catalogue file to read them from.
-
-    None was named, or the one named cannot be read, or it lacks the model.
-    Its words say which of the three, and name the provider and the model,
-    or the file.
-    """
 
 
 def _unsupported(provider: Never) -> NoReturn:

@@ -15,7 +15,7 @@ import asyncio
 
 from xynolog.retry import JOB, RetryFacts
 from xynolog.types import FailureClass
-from xynolog_inference.interface import ProviderWithheldError, StructuredReadError, StructuredUnsupportedError
+from xynolog_inference.interface import OverWindowError, ProviderWithheldError, StructuredReadError, StructuredUnsupportedError
 
 from xynolog_worker.inference_call import InferenceTimeoutError
 
@@ -52,6 +52,9 @@ def classify_failure(failure: object) -> FailureClass | None:
     # What an inference driver raised of a generation, beside a status.
     if isinstance(failure, StructuredUnsupportedError):
         # A model not known to hold a reply to a schema, refused with no request made: no attempt changes what is known of it.
+        return "deterministic"
+    if isinstance(failure, OverWindowError):
+        # A prompt and a length together over the model's window, refused with no request made: the window is as small on every attempt.
         return "deterministic"
     if isinstance(failure, StructuredReadError):
         # Only `max_tokens` says the reply was cut off, and the same text is cut off the same way again.

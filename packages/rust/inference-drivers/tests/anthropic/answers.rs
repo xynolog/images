@@ -5,10 +5,10 @@
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_details_not_array,
-    worker_messages_details_not_json, worker_messages_errors_unreadable,
-    worker_messages_errors_withheld, worker_messages_stop_details_category,
-    worker_messages_stop_details_explanation,
+    worker_messages_details_empty, worker_messages_details_not_an_object,
+    worker_messages_details_not_array, worker_messages_details_not_json,
+    worker_messages_errors_unreadable, worker_messages_errors_withheld,
+    worker_messages_stop_details_category, worker_messages_stop_details_explanation,
 };
 use xynolog_inference::client::TokenUsage;
 use xynolog_inference::error::{InferenceError, StructuredReadError};
@@ -172,12 +172,15 @@ async fn an_answer_with_nothing_in_it_is_a_failure_that_says_why_the_model_stopp
 }
 
 #[tokio::test]
-async fn an_answer_that_is_no_message_has_nothing_in_it() {
-    for body in [
-        "",
-        "<html>a proxy's page</html>",
-        "[]",
-        r#"{"type":"message"}"#,
+async fn a_whole_answer_that_is_no_object_is_a_failure_that_says_so_and_one_with_nothing_in_it_says_that()
+ {
+    let no_object = worker_messages_details_not_an_object();
+    for (body, detail) in [
+        ("", no_object.clone()),
+        ("<html>a proxy's page</html>", no_object.clone()),
+        ("[]", no_object.clone()),
+        ("null", no_object),
+        (r#"{"type":"message"}"#, worker_messages_details_empty()),
     ] {
         let played = Anthropic::stood_in().await;
         let answer = Answer::Said {
@@ -185,9 +188,17 @@ async fn an_answer_that_is_no_message_has_nothing_in_it() {
             headers: Vec::new(),
             body: Bytes::from(body),
         };
-        played.script([answer]);
-        let failure = text(&driver(&played), WHOLE).await.expect_err("no text");
-        assert_eq!(unread(failure).stop_reason, "unknown", "{body}");
+        played.script([answer.clone(), answer]);
+        for (path, failure) in both_failures(&driver(&played), WHOLE).await {
+            let unread = unread(failure);
+            assert_eq!(unread.stop_reason, "unknown", "{path}: {body}");
+            assert_eq!(
+                unread.to_string(),
+                worker_messages_errors_unreadable(&detail, "unknown"),
+                "{path}: {body}"
+            );
+        }
+        assert_eq!(played.generations().len(), 2);
     }
 }
 
@@ -287,7 +298,7 @@ async fn an_answer_the_provider_withheld_is_a_failure_of_its_own_and_nothing_it_
                             assert_eq!(withheld.reason, "refusal", "{path}");
                             assert_eq!(
                                 withheld.to_string(),
-                                worker_messages_errors_withheld(&why),
+                                worker_messages_errors_withheld("refusal", &why),
                                 "{path}"
                             );
                         }

@@ -6,9 +6,9 @@ use std::error::Error;
 
 use serde_json::{Value, json};
 use xynolog::service_texts::{
-    worker_messages_errors_anthropic_limits_refused,
-    worker_messages_errors_anthropic_limits_unanswered, worker_messages_errors_no_ceilings,
-    worker_messages_errors_no_structured_outputs,
+    worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
+    worker_messages_errors_limits_unstated, worker_messages_errors_no_structured_outputs,
+    worker_messages_said_limits_from_anthropic,
 };
 use xynolog::types::InferenceLimits;
 use xynolog_inference::client::{InferenceClient, Limits};
@@ -17,8 +17,8 @@ use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
 use crate::api::{Answer, Anthropic, Ended, model_info, refused, reply, saying, told};
 use crate::{
-    LONG, MODEL, PLAYED_KEY, WHOLE, driver, hurried, not_waited, refusal, refused_with, soon,
-    structured, text, unanswered,
+    LONG, MODEL, PLAYED_KEY, WHOLE, driver, hurried, not_waited, refused_with, soon, structured,
+    text, unanswered,
 };
 
 /// The limits of a model that reads `context` tokens and writes `output`.
@@ -32,14 +32,20 @@ fn limits(context: u64, output: u64) -> Limits {
     }
 }
 
-/// What `anthropic-limits-refused` says of a refusal of `status` that says
+/// What a failure says of limits refused with `status`, in the words
 /// `message`.
 fn limits_refusal(status: u16, message: &str) -> String {
-    worker_messages_errors_anthropic_limits_refused(
+    worker_messages_errors_limits_refused(
         MODEL,
+        &worker_messages_said_limits_from_anthropic(),
         &status.to_string(),
-        &refusal(status, message),
+        message,
     )
+}
+
+/// What a failure says of limits asked for and never answered.
+fn limits_unanswered() -> String {
+    worker_messages_errors_limits_unanswered(MODEL, &worker_messages_said_limits_from_anthropic())
 }
 
 #[tokio::test]
@@ -107,28 +113,13 @@ async fn limits_the_provider_refuses_fail_by_its_status_and_its_words_and_are_no
     assert_eq!(played.retrievals().len(), 3);
 }
 
-#[tokio::test]
-async fn a_models_api_that_refuses_for_now_is_asked_three_times_in_all() {
-    for status in [408, 409, 429, 500, 503, 529] {
-        let played = Anthropic::stood_in().await;
-        played.set_model(refused(status, "not now"));
-        let unlearned = refused_with(driver(&played).limits().await.expect_err("no limits"));
-        assert_eq!(unlearned.status, status);
-        assert_eq!(unlearned.to_string(), limits_refusal(status, "not now"));
-        assert_eq!(played.retrievals().len(), 3, "{status}");
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn limits_whose_every_asking_ends_unanswered_fail_with_what_ended_the_last_and_no_status() {
     let played = Anthropic::stood_in().await;
     played.set_model(Answer::HungUp);
     let client = driver(&played);
     let unlearned = hurried(LONG, client.limits()).await.expect_err("no limits");
-    assert_eq!(
-        unanswered(unlearned).to_string(),
-        worker_messages_errors_anthropic_limits_unanswered(MODEL)
-    );
+    assert_eq!(unanswered(unlearned).to_string(), limits_unanswered());
     assert_eq!(played.retrievals().len(), 3);
 
     // It is not kept: the next call asks again.
@@ -151,10 +142,7 @@ async fn limits_whose_answer_ends_partway_are_asked_for_again() {
     let unlearned = hurried(LONG, driver(&played).limits())
         .await
         .expect_err("no limits");
-    assert_eq!(
-        unanswered(unlearned).to_string(),
-        worker_messages_errors_anthropic_limits_unanswered(MODEL)
-    );
+    assert_eq!(unanswered(unlearned).to_string(), limits_unanswered());
     assert_eq!(played.retrievals().len(), 3);
 }
 
@@ -203,7 +191,10 @@ async fn a_model_either_of_whose_ceilings_the_models_api_does_not_state_has_no_l
         match driver(&played).limits().await {
             Err(InferenceError::LimitsUnstated(unstated)) => assert_eq!(
                 unstated.to_string(),
-                worker_messages_errors_no_ceilings(MODEL),
+                worker_messages_errors_limits_unstated(
+                    MODEL,
+                    &worker_messages_said_limits_from_anthropic()
+                ),
                 "{stated}"
             ),
             other => panic!("{stated}: {other:?}"),

@@ -15,7 +15,7 @@ from provider_chat_completions import ChatCompletions, alone, completed, listing
 from spec import JsonObject
 from xynolog import service_texts
 
-from xynolog_inference.interface import InferenceClient, InferenceLimits, ProviderStatusError
+from xynolog_inference.interface import InferenceClient, InferenceLimits, OverWindowError, ProviderStatusError
 from xynolog_inference.llamacpp import LlamaCppInferenceClient
 
 ELEMENT: JsonObject = {"type": "object", "properties": {"exact": {"type": "string"}}, "required": ["exact"], "additionalProperties": False}
@@ -176,13 +176,13 @@ def test_a_prompt_and_budget_over_the_window_are_refused_and_no_generation_is_as
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="10000", max_tokens="500", model="served", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_text("x" * 40_000, 500, 0.3)
             # One token over is over, on either kind of generation.
             over = service_texts.worker_messages_errors_over_window(
                 prompt_tokens="1549", max_tokens="500", model="served", context_tokens="2048"
             )
-            with pytest.raises(ValueError, match=f"^{re.escape(over)}$"):
+            with pytest.raises(OverWindowError, match=f"^{re.escape(over)}$"):
                 await client.generate_structured("x" * 6196, 500, 0.3, ELEMENT)
             assert played.paths == ["GET /v1/models"]
 
@@ -222,9 +222,10 @@ def test_a_prompt_the_estimate_let_through_and_the_server_counts_as_too_large_is
             played.script(llamacpp_error(400, "exceed_context_size_error", said, beside={"n_prompt_tokens": 9000, "n_ctx": 8192}))
             with pytest.raises(ProviderStatusError) as refused:
                 await driver(played).generate_text("x" * 20_000, 100, 0)
-            assert refused.value.status == 400
-            assert said in str(refused.value)
-            assert "exceed_context_size_error" in str(refused.value)
+            assert (refused.value.status, str(refused.value)) == (
+                400,
+                service_texts.worker_messages_errors_refused(called="llama.cpp", status="400", message=said),
+            )
             assert len(played.completions) == 1
 
     run(scenario())

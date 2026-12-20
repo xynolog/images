@@ -144,9 +144,10 @@ from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
 from xynolog.model import json_value
 
+from xynolog_inference import _failures
 from xynolog_inference._effort import least_effort
 from xynolog_inference._log import LOG
-from xynolog_inference._once import Once, refused_discovery
+from xynolog_inference._once import Once
 from xynolog_inference._schema import array_schema
 from xynolog_inference._telemetry import record
 from xynolog_inference._tokens import Counts, as_usage, count, read_counts
@@ -155,10 +156,8 @@ from xynolog_inference.interface import (
     ElementSchema,
     InferenceLimits,
     InferenceResponse,
-    ProviderStatusError,
     StructuredReadError,
     StructuredResponse,
-    StructuredUnsupportedError,
 )
 
 try:
@@ -178,6 +177,9 @@ __all__ = ["TogetherInferenceClient"]
 
 _OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
 _ARRAY: Final = TypeAdapter[list[JsonValue]](list[JsonValue])
+
+# What a model's limits are asked of.
+_LIMITS_FROM: Final = service_texts.worker_messages_said_limits_from_together()
 
 # How long a generation may take. Asked for whole, the provider's answer is one
 # HTTP response, and any bound on the wait for it would be a ceiling on a
@@ -297,7 +299,7 @@ class TogetherInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Text generation completed",
-            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "requestId": said.get("id")},
+            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "providerRequestId": said.get("id")},
         )
         return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -308,13 +310,7 @@ class TogetherInferenceClient:
         # refused. A generation held to nothing can come back unreadable, and an unreadable reply taken
         # for an empty one completes a job that found nothing.
         if self._holds_to_a_schema is not True:
-            said_of_it = "says it does not" if self._holds_to_a_schema is False else "does not say that it does"
-            raise StructuredUnsupportedError(
-                f"Model '{self.model_id}' is not known to hold a reply to a JSON Schema: the model catalogue it was given "
-                f"{said_of_it} (structured_output). Together's API states this of no model, so the catalogue's word is all there is. "
-                "It is refused: a generation the provider does not hold to the schema can come back unreadable. "
-                "Give the agent that does this work a model the catalogue says holds a reply to a schema."
-            )
+            raise _failures.not_held_to_a_schema(self.model_id)
 
         # The schema goes as its caller wrote it, an array of it at the root: the reply's text is the JSON.
         # A keyword this package does not know is refused here, before anything is asked.
@@ -346,7 +342,7 @@ class TogetherInferenceClient:
         self._record(started, "success", counts)
         LOG.info(
             "Structured generation completed",
-            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "requestId": said.get("id")},
+            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "providerRequestId": said.get("id")},
         )
         return StructuredResponse(items=items, stop_reason=stop_reason, usage=as_usage(counts))
 
@@ -354,7 +350,8 @@ class TogetherInferenceClient:
         """The text of the reply's one choice, and why the model stopped.
 
         One answer was asked for. A reply of more than one choice is a
-        failure, and none of them is chosen.
+        failure, which carries why the first stopped, and none of them is
+        chosen.
 
         The text is the choice's `content` alone. A model that reasons
         before it answers can spend the whole budget first, and the reply
@@ -364,12 +361,11 @@ class TogetherInferenceClient:
         """
         stated = said.get("choices")
         choices = stated if isinstance(stated, list) else []
-        if len(choices) > 1:
-            self._record(started, "error", counts)
-            LOG.error("More than one choice from Together", extra={"model": self.model_id, "choices": len(choices)})
-            raise StructuredReadError(f"the reply holds {len(choices)} choices, not one", "unknown")
         choice = choices[0] if choices else None
         stop_reason = _stop_reason(_member(choice, "finish_reason"))
+        if len(choices) > 1:
+            self._record(started, "error", counts)
+            raise _failures.several(self.provider, self.model_id, stop_reason, len(choices))
         message = _member(choice, "message")
         text = _member(message, "content")
         thinking_chars = _thinking_chars(message)
@@ -424,22 +420,21 @@ class TogetherInferenceClient:
         }
 
     async def _discover_limits(self) -> InferenceLimits:
-        learning = f"Failed to discover model limits for '{self.model_id}' from Together's model list"
         async with self._library() as library:
             try:
                 response = await library.models.with_raw_response.list(extra_headers=self._headers(library), timeout=_DISCOVERY_TIMEOUT)
                 listed = await response.parse(to=str)
             except APIStatusError as refused:
-                raise refused_discovery(learning, refused.status_code, refused.message) from refused
+                raise _failures.limits_refused(self.model_id, _LIMITS_FROM, refused.status_code, refused.response.text) from refused
             except Exception as unlearned:
-                raise RuntimeError(learning) from unlearned
+                raise _failures.limits_unanswered(self.model_id, _LIMITS_FROM) from unlearned
         try:
             models = _ARRAY.validate_python(json_value(listed))
         except ValueError as not_an_array:
-            raise RuntimeError(f"Together's model list is not a JSON array, so it states nothing of '{self.model_id}'") from not_an_array
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM) from not_an_array
         entry = next((model for model in models if isinstance(model, dict) and model.get("id") == self.model_id), None)
         if entry is None:
-            raise RuntimeError(f"Together's model list does not have '{self.model_id}'")
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM)
 
         stated = count(entry.get("context_length"))
         if stated is not None and stated > 0:
@@ -468,12 +463,17 @@ class TogetherInferenceClient:
             return await self._request(prompt, max_tokens, temperature, held_to)
         except APIStatusError as refused:
             self._record(started, "error", (None, None))
-            raise ProviderStatusError(refused.message, refused.status_code) from refused
+            raise _failures.refused(self.provider, self.model_id, refused.status_code, refused.response.text) from refused
+        except StructuredReadError:
+            self._record(started, "error", (None, None))
+            raise
+        except Exception as unanswered:
+            # A connection that ended, and a provider that could not be reached.
+            self._record(started, "error", (None, None))
+            raise _failures.unanswered(self.provider, self.model_id, unanswered) from unanswered
         except BaseException:
-            # An answer that could not be read at all, a failure of the library's with no status (a
-            # connection that ended), which is passed on as it came, and a caller that cancelled. The
-            # library has no failure of its own for a cancelled call and catches no cancellation, so
-            # that reaches the caller as it is.
+            # A caller that cancelled. The library has no failure of its own for a cancelled call
+            # and catches no cancellation, so that reaches the caller as it is.
             self._record(started, "error", (None, None))
             raise
 
@@ -506,7 +506,7 @@ class TogetherInferenceClient:
             try:
                 return _OBJECT.validate_python(json_value(await response.parse(to=str)))
             except ValueError as not_an_object:
-                raise StructuredReadError("the provider's answer is not a JSON object", "unknown") from not_an_object
+                raise _failures.not_an_object(self.provider, self.model_id) from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:
         input_tokens, output_tokens = counts
