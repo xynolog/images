@@ -1,6 +1,5 @@
 //! The failures Protocol's `worker/failure-class-cases` names of a driver,
-//! each built from what a case states, and the words each says
-//! (`test_interface.py`). And those it names of none, which a worker leaves
+//! each built from what a case states, and the words each says. And those it names of none, which a worker leaves
 //! unclassed: what each says, and what each keeps of its cause.
 //!
 //! Which class a worker reports a failure as is the worker's to hold, by the

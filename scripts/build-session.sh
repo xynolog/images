@@ -7,7 +7,6 @@ cd "$REPO_ROOT"
 # The Makefile's groups: which images there are, and each one's SDK language.
 rust_images="$(scripts/image-groups.sh RUST_IMAGES)"
 typescript_images="$(scripts/image-groups.sh TYPESCRIPT_IMAGES)"
-python_images="$(scripts/image-groups.sh PYTHON_IMAGES)"
 every_image="$(scripts/image-groups.sh IMAGE_NAMES)"
 
 usage() {
@@ -19,7 +18,6 @@ usage() {
 language_of() {
   if [[ " $rust_images " == *" $1 "* ]]; then echo rust
   elif [[ " $typescript_images " == *" $1 "* ]]; then echo typescript
-  elif [[ " $python_images " == *" $1 "* ]]; then echo python
   else usage
   fi
 }
@@ -42,16 +40,10 @@ for service in "$@"; do
   languages+=("$language")
 done
 languages_csv="$(printf '%s\n' "${languages[@]}" | sort -u | paste -sd, -)"
-if [[ ",$languages_csv," == *,python,* ]]; then
-  bash "$REPO_ROOT/scripts/build-shared-python.sh" --ensure
-fi
 IFS=, read -r -a selected_languages <<< "$languages_csv"
 bundle="$(bash "$REPO_ROOT/build-tools/prepare-sdk-artifacts.sh" "${selected_languages[@]}")"
 bundle_id="$(SDK_ARTIFACTS="$bundle" bash "$REPO_ROOT/scripts/stage-sdk-artifacts.sh" "${selected_languages[@]}")"
 bundle_dir=".local/sdk-artifacts/$bundle_id"
-if [[ ",$languages_csv," == *,python,* ]]; then
-  PYTHON_FLOOR="$(shared/python/python-floor.sh "$bundle_dir")"
-fi
 
 for service in "$@"; do
   language="$(language_of "$service")"
@@ -72,7 +64,6 @@ for service in "$@"; do
         args+=("${cache[@]}")
       fi
       ;;
-    python) args=(--build-arg "PYTHON_FLOOR=$PYTHON_FLOOR" --build-arg "SDK_ARTIFACT_BUNDLE=$bundle_id") ;;
     typescript)
       bash "$REPO_ROOT/scripts/build-browser-package.sh" "$REPO_ROOT/$bundle_dir"
       args=(--build-arg "XYNOLOG_BROWSER_VERSION=$VERSION" --build-arg "BROWSER_PACKAGE_DIR=.local/browser-package")

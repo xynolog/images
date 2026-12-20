@@ -67,7 +67,7 @@ const CONSTRUCTION = new RegExp([
   String.raw`\blet\s+(?:mut\s+)?was_attributed_to\b`,  // Rust: a local being built
 ].join('|'));
 
-/** A source directory at the head of a path: an image's `<name>/src`, a crate's inside it, `<name>/<crate>/src`, or a shared package's, `packages/rust/<crate>/src` and `shared/python/<name>/src`. */
+/** A source directory at the head of a path: an image's `<name>/src`, a crate's inside it, `<name>/<crate>/src`, or a shared crate's, `packages/rust/<crate>/src`. */
 const SOURCE_ROOT = /^(?:[^/]+\/){1,3}src(?=\/)/;
 const TEST = /(^|\/)__tests__\/|\.test\.ts$/;
 

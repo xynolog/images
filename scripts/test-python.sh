@@ -6,13 +6,11 @@
 # those named.
 #
 # They run in the container scripts/python-checks-image.sh builds
-# (scripts/python-checks.Dockerfile): the oldest Python the pinned SDK wheel
-# supports, uv from the image the Python images copy it from, and what the
-# projects' images run beside them. Each runs on a copy of the checkout, with
-# the SDK wheel and manifest from the SDK artifact bundle staged where each
-# project's [tool.uv.sources] and tests name them. Each project's environment
-# is exactly its uv.lock (`--locked`). Every check of every project runs, and
-# the run fails if any did.
+# (scripts/python-checks.Dockerfile): the oldest Python the root project
+# supports, and uv. Each runs on a copy of the checkout, with Protocol
+# checked out at `protocol/` from the SDK bundle, whose tables the tests read.
+# Each project's environment is exactly its uv.lock (`--locked`). Every check
+# of every project runs, and the run fails if any did.
 #
 # uv's cache outlives the container, under the XDG cache's
 # xynolog-images/python, so a run downloads only what changed since the last
@@ -39,14 +37,18 @@ for project in "${projects[@]}"; do
   }
 done
 
-staged="$(scripts/python-checks-image.sh)"
+# A bundle is resolved for a language, and carries the same Protocol whichever
+# it is.
+bundle="$(bash build-tools/prepare-sdk-artifacts.sh rust)"
+bash build-tools/checkout-protocol.sh "$bundle" protocol
+
+scripts/python-checks-image.sh
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/python"
 mkdir -p "$cache"
 
 "$RT" run --rm --memory 6g \
   --volume "$ROOT:/source:ro" \
-  --volume "$ROOT/$staged/python:/sdk/python:ro" \
   --volume "$cache:/uv-cache" \
   --env UV_CACHE_DIR=/uv-cache \
   --env UV_PYTHON_DOWNLOADS=never \
@@ -55,8 +57,6 @@ mkdir -p "$cache"
     mkdir /tmp/images
     tar -C /source --exclude=.git --exclude=.claude --exclude=.local --exclude=.venv --exclude=node_modules -cf - . \
       | tar -C /tmp/images -xf -
-    mkdir -p /tmp/images/.local/sdk-artifacts/current
-    cp -a /sdk/python /tmp/images/.local/sdk-artifacts/current/python
     status=0
     for project in "$@"; do
       echo "==> $project"

@@ -47,6 +47,3 @@ pub mod openai;
 pub mod requests;
 #[cfg(feature = "together")]
 pub mod together;
-
-#[cfg(all(test, feature = "ollama"))]
-mod python_census;

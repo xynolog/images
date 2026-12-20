@@ -84,10 +84,9 @@ XYNOLOG_BUS_LOG=1 <command>
 ```
 
 Where the lines go depends on what the process is written in. A Node
-process writes them with `console.debug`, to stdout. A Rust process (the
-gateway, and a client of the Rust SDK) writes them to stderr. A Python
-process (the Worker, and any client of the Python SDK) writes them to
-stdout.
+process writes them with `console.debug`, to stdout. A Rust process (every
+service, and any client of the Rust SDK) writes them to stderr. A Python
+process (a client of the Python SDK) writes them to stdout.
 
 The gateway runs in a container, so the variable has to reach the
 container — and the launcher passes a container only the variables its

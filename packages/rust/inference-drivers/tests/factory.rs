@@ -1,4 +1,4 @@
-//! The client an engine names (`test_factory.py`): each provider of
+//! The client an engine names: each provider of
 //! Protocol's vocabulary, made or refused by its name, refused in a build
 //! made without the feature of its name, and, where Protocol says it always
 //! takes a key, refused without one by what Protocol calls it. One whose API

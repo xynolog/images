@@ -21,14 +21,13 @@
 // models.dev is an open database of what each model can take, kept by its
 // maintainers from each provider's documentation (MIT, the data included).
 // A driver whose provider's own API does not state a model's facts takes
-// them from a catalogue file, which a reader in each language reads at the
-// path it is pointed to: `../src/catalogue.rs`, and the Python package's
-// `xynolog_inference.catalogue`. Neither carries a copy of the catalogue or
-// downloads anything: an image that runs such a driver carries the
+// them from a catalogue file, which its reader, `../src/catalogue.rs`, reads
+// at the path it is pointed to. The reader carries no copy of the catalogue
+// and downloads nothing: an image that runs such a driver carries the
 // repository's generated copy (worker/Dockerfile, librarian/Dockerfile).
 //
 // The repository keeps one generated copy, beside this script. It is the
-// fixture of both readers' tests and the file the images carry. It is real
+// fixture of the reader's tests and the file the images carry. It is real
 // data at the pin, so those tests read real entries, and CI's drift job
 // (`npm run generate:model-catalogue:check`) holds the copy to this script
 // and the pinned package. A bump of the pin comes with

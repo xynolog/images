@@ -35,6 +35,3 @@ pub mod telemetry;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod work;
-
-#[cfg(test)]
-mod python_census;

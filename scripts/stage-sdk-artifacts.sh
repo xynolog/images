@@ -27,28 +27,6 @@ if [[ -e "$current_link" && ! -L "$current_link" ]]; then
   exit 2
 fi
 ln -sfn "$bundle_id" "$current_link"
-if [[ " $* " == *" python "* ]]; then
-  python3 - "$bundle_dir/python" <<'PY'
-import pathlib
-import sys
-import tarfile
-
-directory = pathlib.Path(sys.argv[1])
-sdists = sorted(directory.glob("xynolog-*.tar.gz"))
-if len(sdists) != 1:
-    raise SystemExit(f"Expected one Xynolog Python source distribution in {directory}, found {len(sdists)}")
-with tarfile.open(sdists[0], "r:gz") as archive:
-    manifests = [member for member in archive.getmembers() if member.isfile() and member.name.endswith("/pyproject.toml")]
-    if len(manifests) != 1:
-        raise SystemExit(f"Expected one SDK pyproject.toml in {sdists[0]}, found {len(manifests)}")
-    source = archive.extractfile(manifests[0])
-    if source is None:
-        raise SystemExit(f"Could not read SDK manifest from {sdists[0]}")
-    destination = directory / "sdk-manifest" / "pyproject.toml"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(source.read())
-PY
-fi
 if [[ " $* " == *" rust "* ]]; then
   python3 scripts/prepare-rust-sdk-artifacts.py "$bundle_dir" "$bundle_dir/cargo-local"
 fi

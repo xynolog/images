@@ -8,10 +8,6 @@ surface, answer for its health, and stop when it is told to.
 **Not published.** It is a crate of this workspace, built into the Rust
 services that work beside the Archivist. To use Xynolog from Rust, the crate
 you want is [`xynolog`](https://github.com/xynolog/sdk/tree/main/rust/sdk).
-Its Python twin, which the Python services are built on, is
-[`shared/python/service`](../../../shared/python/service/README.md); a
-module both have answers here as it does there, and its tests are that
-module's tests.
 
 | Module | What it is |
 |---|---|
@@ -26,11 +22,6 @@ module's tests.
 | `stream` | `naming`: a stream at the gateway, as the service's agent, that names the channels it is handed. |
 | `stopping` | `told_to_stop`: a token cancelled once the process gets SIGTERM or SIGINT. |
 | `testing` | What a service's boot tests run it with, behind the `testing` feature: the service as a process, and its issuer, its gateway, its knowledge base and its stores stood in for over HTTP. No binary turns it on. |
-
-The timings it restates from its Python twin, which no table of Protocol
-owns, are held to the twin's by a census
-(`src/python_census.rs`) that reads them from the Python source. It goes
-when the Python twin does.
 
 It names no driver's crate and no vendor's (NATS's, Qdrant's, PDFium's):
 [`check-dependency-boundaries.sh`](../scripts/check-dependency-boundaries.sh)

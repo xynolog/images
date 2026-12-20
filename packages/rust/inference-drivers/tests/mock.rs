@@ -1,5 +1,5 @@
 //! The mock: a client that answers from the replies it was given, and
-//! keeps the calls made of it (`test_mock.py`), with each behaviour a
+//! keeps the calls made of it, with each behaviour a
 //! service's tests rely on.
 
 use std::future::Future;

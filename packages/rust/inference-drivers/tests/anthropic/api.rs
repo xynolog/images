@@ -1,6 +1,6 @@
 //! Anthropic's API, played: enough of it, as its version 2026-10-21 has it,
 //! to answer what the driver asks with what a test scripted, and to keep
-//! what it was sent (`provider.py`'s `Anthropic`).
+//! what it was sent.
 //!
 //! It plays the Models API, and a generation answered whole or as a stream
 //! of events, whichever was asked for. A generation that sends

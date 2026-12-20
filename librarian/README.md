@@ -192,7 +192,7 @@ docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.s
 
 [`make build`](../Makefile) and the publish workflow pass
 the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
-the Archivist's, the dispatcher's and the Weaver's too, and build all five binaries; its
+the Archivist's, the dispatcher's, the Weaver's and the Worker's too, and build all six binaries; its
 toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A built image is
 held to
 [`scripts/check-document-image.sh`](../scripts/check-document-image.sh):

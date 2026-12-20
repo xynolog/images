@@ -3,8 +3,8 @@
 //
 // Reads a Trivy SPDX-JSON SBOM and a permissive allowlist, then fails if any
 // bundled language package carries a license that the allowlist doesn't permit.
-// Scope is the packages an image installs from npm (a `pkg:npm/` purl) and from
-// PyPI (`pkg:pypi/`) — OS/apk packages (e.g. git) are out of scope here and
+// Scope is the packages an image installs from npm (a `pkg:npm/` purl) — OS/apk
+// packages (e.g. git) are out of scope here and
 // covered by the per-image NOTICE, and the crates a Rust binary links are held
 // by scripts/check-image-crates.mjs, since a binary states no license.
 //
@@ -37,7 +37,7 @@ const packages = Array.isArray(sbom.packages) ? sbom.packages : [];
 const namesOfReferences = new Map((sbom.hasExtractedLicensingInfos ?? []).map((info) => [info.licenseId, info.name]));
 
 /** The package indexes whose packages are judged, by the purl each one's package carries. */
-const ECOSYSTEMS = { 'pkg:npm/': 'npm', 'pkg:pypi/': 'PyPI' };
+const ECOSYSTEMS = { 'pkg:npm/': 'npm' };
 
 /** The index a package was installed from, when it is one of ECOSYSTEMS. */
 function ecosystemOf(pkg) {

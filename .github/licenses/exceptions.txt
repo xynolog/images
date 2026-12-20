@@ -4,9 +4,8 @@
 # here supplies what a human read where it could not. There are two cases:
 #
 #   - The package states no machine-readable license in its metadata (an npm
-#     package's `license` field in package.json, a PyPI distribution's
-#     `License-Expression`), so the scanner reports NOASSERTION, yet it ships a
-#     LICENSE file whose terms a human has verified.
+#     package's `license` field in package.json), so the scanner reports
+#     NOASSERTION, yet it ships a LICENSE file whose terms a human has verified.
 #   - The package states a license under a name SPDX does not have, so the
 #     scanner reports a `LicenseRef-*` that stands for that name.
 #
@@ -30,9 +29,3 @@
 # stable by construction — a generator that embeds a content hash in its output
 # name — never to blanket a family of third-party packages.
 
-# PyPI, required by Together's library (the worker image has every provider's).
-# Its metadata names a license file and no license. That file, in the wheel as
-# detect_agent-<version>.dist-info/licenses/LICENSE, is the Apache License 2.0
-# text; the project is Together's, github.com/togethercomputer/detect_agent.
-# Read at 0.6.0, 2026-10-10.
-detect_agent Apache-2.0

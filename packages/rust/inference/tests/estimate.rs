@@ -1,6 +1,5 @@
 //! A prompt's tokens against a model's window, before a provider has counted
-//! anything, as Python's Ollama driver estimates them (`test_ollama.py`):
-//! about four code points to a token, rounded up, and what does not fit with
+//! anything: about four code points to a token, rounded up, and what does not fit with
 //! its budget refused.
 
 use std::path::Path;

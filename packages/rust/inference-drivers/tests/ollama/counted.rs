@@ -1,6 +1,6 @@
 //! What the driver counts of its generations, against the
 //! `xynolog.inference.*` rows of Protocol's
-//! `service-telemetry/telemetry.json` (`test_telemetry.py`).
+//! `service-telemetry/telemetry.json`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

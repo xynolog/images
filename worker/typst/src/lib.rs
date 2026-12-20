@@ -420,6 +420,4 @@ pub fn read_escapes(source: &str) -> String {
 }
 
 #[cfg(test)]
-mod python_census;
-#[cfg(test)]
 mod tests;

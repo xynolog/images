@@ -1,6 +1,6 @@
 #!/bin/sh
 # image-groups.sh <variable> — the images one of the Makefile's groups names,
-# on one line: RUST_IMAGES, TYPESCRIPT_IMAGES, PYTHON_IMAGES, or IMAGE_NAMES
+# on one line: RUST_IMAGES, TYPESCRIPT_IMAGES, or IMAGE_NAMES
 # for all of them.
 #
 # The Makefile is the one place the groups are written. This reads one of

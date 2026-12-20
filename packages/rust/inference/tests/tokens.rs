@@ -1,5 +1,4 @@
-//! The tokens a provider says a generation cost, as Python's drivers answer
-//! them (`test_ollama.py`, `test_anthropic.py`): a usage where the provider
+//! The tokens a provider says a generation cost: a usage where the provider
 //! counted both, and none where it did not.
 
 use serde_json::{Value, json};
