@@ -12,10 +12,6 @@ description = "What the Worker does of a job: what it asks a model for, the piec
 # OpenTelemetry, read back from memory.
 testing = ["dep:opentelemetry_sdk", "xynolog/testing"]
 
-[[test]]
-name = "jobs"
-required-features = ["testing"]
-
 [dependencies]
 # As many entity types with a model at once as its provider has room for, and the first failure ends them all.
 futures.workspace = true

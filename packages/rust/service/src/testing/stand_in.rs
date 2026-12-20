@@ -541,7 +541,7 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
     {
         let mut seen = shared.seen();
         seen.done.push(format!("opened {}", channels.join(" ")));
-        seen.stream = Some(frames);
+        seen.stream = Some(frames.clone());
     }
     shared.open.send_modify(|open| *open += 1);
     while_held(&channels, &shared).await;
@@ -571,7 +571,8 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
     {
         let mut seen = shared.seen();
         seen.done.push("closed".to_owned());
-        seen.stream = None;
+        // It may be seen closed only once the service has opened the next, which stays the one that is open.
+        seen.stream.take_if(|open| open.same_channel(&frames));
     }
     shared.open.send_modify(|open| *open -= 1);
 }

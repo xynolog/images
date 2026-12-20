@@ -514,18 +514,25 @@ fn done_at(done: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn having_worked() -> Vec<String> {
-    let mut done = having_asked();
-    done.extend(
-        [
-            "opened the agent's stream",
-            "called itself xynolog-worker",
-            "asked job:claim",
-            "closed",
-        ]
-        .map(str::to_owned),
+/// Hold a Worker to what it does at a knowledge base it works at: it asks
+/// which that is, opens the agent's stream and says what the agent is called,
+/// and then claims. The stream and the saying are side by side, and when a
+/// stream is seen closed is its connection's, so neither is held in turn.
+fn assert_worked(done: Vec<String>) {
+    let (closed, mut done): (Vec<_>, Vec<_>) =
+        done_at(done).into_iter().partition(|did| did == "closed");
+    assert_eq!(closed.len(), 2, "{done:?}");
+    let mut asked = having_asked();
+    asked.retain(|did| did != "closed");
+    let working = done.split_off(asked.len().min(done.len()));
+    assert_eq!(done, asked);
+    let called = "called itself xynolog-worker";
+    let opened = "opened the agent's stream";
+    let claimed = "asked job:claim";
+    assert!(
+        working == [called, opened, claimed] || working == [opened, called, claimed],
+        "{working:?}"
     );
-    done
 }
 
 #[tokio::test]
@@ -551,7 +558,7 @@ async fn it_confirms_the_knowledge_base_then_answers_for_its_health_says_what_it
     there.asked_for("job:claim").await;
 
     let log = stops(running).await;
-    assert_eq!(done_at(there.done().await), having_worked());
+    assert_worked(there.done().await);
     let messages: Vec<&Value> = log.iter().map(|line| &line["message"]).collect();
     assert_eq!(messages[0], "Starting the agent");
     assert_eq!(
@@ -645,7 +652,7 @@ async fn each_knowledge_base_stands_apart_and_the_health_says_how_each_does_in_t
 
     let log = stops(running).await;
     assert_eq!(refusing.done().await, having_asked());
-    assert_eq!(done_at(works.done().await), having_worked());
+    assert_worked(works.done().await);
     assert_eq!(
         of(&log, "Knowledge base refused the worker"),
         [json!({
@@ -674,7 +681,7 @@ async fn a_knowledge_base_whose_issuer_was_down_is_signed_in_at_again_and_works(
     assert_eq!(health["knowledgeBases"], json!([working("a.example")]));
     there.asked_for("job:claim").await;
     let log = stops(running).await;
-    assert_eq!(done_at(there.done().await), having_worked());
+    assert_worked(there.done().await);
     let trouble = of(&log, "Knowledge base in trouble \u{2014} starting it again");
     assert_eq!(trouble.len(), 1, "{trouble:?}");
     assert_eq!(of(&log, "Starting the agent").len(), 2);
@@ -720,7 +727,7 @@ async fn refused_everywhere_with_one_confirmed_it_exits_1_and_says_nothing_on_st
     assert_eq!(ended.status.code(), Some(1));
     let (log, stderr) = wrote(ended);
     assert_eq!(stderr, "");
-    assert_eq!(done_at(confirmed.done().await), having_worked());
+    assert_worked(confirmed.done().await);
     assert_eq!(other.done().await, having_asked());
     let of_the_confirmed: Vec<Value> = of(&log, "Knowledge base refused the worker")
         .into_iter()
