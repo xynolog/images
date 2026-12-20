@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use xynolog::media_types::MEDIA_TYPES;
 use xynolog::protocol_data::{
     WorkerCitationCases, WorkerCitationCasesCitationsItem, WorkerCitationCasesFormat,
@@ -16,6 +16,7 @@ use xynolog::protocol_data::{
 };
 use xynolog::text_offsets::Offsets;
 use xynolog::types::{AnnotationId, GatheredContext, ResourceId, SupportedMediaType};
+use xynolog_logging::testing::{logged_by, logging};
 use xynolog_worker_jobs::citations::{
     CitableIds, DroppedCitation, GenerationCitation, ResolvedCitations, collect_citable_ids,
     resolve_citation_tokens,
@@ -222,7 +223,8 @@ fn a_name_is_written_in_no_format_that_no_rule_writes_in() {
 }
 
 #[test]
-fn each_citation_that_cites_nothing_says_why() {
+fn logging_citations_that_cite_nothing() {
+    logging();
     let citable = CitableIds {
         resource_ids: BTreeSet::from(["r1".to_owned(), "r9".to_owned()]),
         annotation_ids: BTreeSet::from(["ann-7".to_owned()]),
@@ -239,6 +241,35 @@ fn each_citation_that_cites_nothing_says_why() {
                 resource: "r1".to_owned(),
                 annotation: "ann-8".to_owned()
             },
+        ]
+    );
+}
+
+#[test]
+fn each_citation_that_cites_nothing_is_warned_of_by_why() {
+    let lines: Vec<Value> = logged_by("logging_citations_that_cite_nothing")
+        .into_iter()
+        .map(Value::Object)
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            json!({
+                "level": "warn",
+                "message": "Citation token names a source the context gave no name but its id — dropped",
+                "resourceId": "r9",
+            }),
+            json!({
+                "level": "warn",
+                "message": "Citation token references an id absent from the provided context — dropped",
+                "resourceId": "zzz",
+            }),
+            json!({
+                "level": "warn",
+                "message": "Citation token references an annotation absent from the provided context — dropped",
+                "resourceId": "r1",
+                "annotationId": "ann-8",
+            }),
         ]
     );
 }

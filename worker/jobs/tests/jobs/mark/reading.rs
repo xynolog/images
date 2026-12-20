@@ -3,6 +3,7 @@
 
 use opentelemetry::trace::SpanKind;
 use serde_json::{Value, json};
+use xynolog::errors::TransportError;
 use xynolog::service_texts::{
     worker_messages_errors_anchored_declined, worker_messages_errors_not_settled,
     worker_messages_errors_unextractable, worker_messages_job_mark,
@@ -183,6 +184,33 @@ async fn a_pdf_the_smelter_has_no_text_of_fails_the_job_asked_about_once() {
         assert_eq!(
             (ran.failure().words(), ran.failure().class()),
             (words, class)
+        );
+        assert_eq!(
+            (reads(&rig), model.asked()),
+            (vec!["anchored text"], vec![])
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pdf_whose_text_the_gateway_refuses_to_give_fails_the_job_by_the_refusal_s_status_and_words()
+ {
+    for (status, class) in [
+        (503, FailureClass::Transient),
+        (403, FailureClass::Deterministic),
+    ] {
+        let rig = Rig::of_pdf(json!({ "kind": "not-yet" }));
+        rig.answer_texts(vec![Err(TransportError::of_status(
+            "The Archivist cannot be reached",
+            status,
+            None,
+        ))]);
+
+        let (ran, model) = read(&rig).await;
+
+        assert_eq!(
+            (ran.failure().words(), ran.failure().class()),
+            ("The Archivist cannot be reached".to_owned(), Some(class))
         );
         assert_eq!(
             (reads(&rig), model.asked()),

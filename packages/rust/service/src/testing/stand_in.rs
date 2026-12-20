@@ -191,12 +191,12 @@ impl Shared {
 /// The issuer, the gateway, the knowledge base and its Archivist on one
 /// port, and each store on one of its own.
 ///
-/// A stream's close and a store's being reached travel on two connections,
-/// and the first sent can be the second seen: the store says nothing the
-/// first time it is asked until every stream opened is seen closed, or
-/// `CLOSES_WITHIN` passes. A service that closed its stream before it reached
-/// its store has had it seen closed by then; one that would close it only
-/// once its store answered closes it after.
+/// A stream's close and what a service does next travel on two connections,
+/// and the first sent can be the second seen. So a store says nothing the
+/// first time it is asked, and a stream asked for is not opened, until every
+/// stream opened is seen closed, or `CLOSES_WITHIN` passes. A service that
+/// closed its stream before it reached its store, or opened its next, has had
+/// it seen closed by then; one that would close it only after closes it after.
 pub struct StoodIn {
     port: u16,
     store_port: u16,
@@ -527,6 +527,7 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
     let channels = subscription
         .global
         .expect("a stream names the channels it carries");
+    closed(&shared).await;
     let (frames, mut sent) = mpsc::unbounded_channel();
     {
         let mut seen = shared.seen();
@@ -563,7 +564,7 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
     {
         let mut seen = shared.seen();
         seen.done.push("closed".to_owned());
-        // It may be seen closed only once the service has opened the next, which stays the one that is open.
+        // A service that opened its next before it closed this one has the next as the one that is open.
         seen.stream.take_if(|open| open.same_channel(&frames));
     }
     shared.open.send_modify(|open| *open -= 1);

@@ -256,6 +256,33 @@ fn an_extraction_says_what_it_opens_with_and_what_each_reply_carried() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn logging_a_reply_with_no_mention_of_what_was_asked_for() {
+    logging();
+    let model = Model::saying(vec![vec![
+        json!({ "exact": "marker 001" }),
+        json!({ "exact": "the river", "entityType": "River" }),
+    ]]);
+    Rig::of(&short_text()).ran(markers(), &model).await.result();
+}
+
+#[test]
+fn an_element_that_is_no_mention_is_whispered_of_and_a_mention_of_another_type_is_warned_of() {
+    let lines = logged_by("mark::counts::logging_a_reply_with_no_mention_of_what_was_asked_for");
+    let malformed = "Dropped malformed LLM entity";
+    assert_eq!(
+        saying(&lines, malformed),
+        [json!({ "level": "debug", "message": malformed, "entity": { "exact": "marker 001" } })]
+    );
+    let of_another = "Mention dropped — not of an entity type that was asked for";
+    assert_eq!(
+        saying(&lines, of_another),
+        [json!({
+            "level": "warn", "message": of_another, "text": "the river", "entityType": "River",
+        })]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn logging_counts_that_check_nothing() {
     logging();
     // The first count fails, and the second was cut off.
