@@ -35,6 +35,7 @@ that writes a store.
 | `prompts`, `replies` | The five prompts a model is sent, and what is read of its reply |
 | `resource_text` | A resource's text, and its preview |
 | `grace` | A resource read from the graph, or from the record where the graph has none |
+| `said` | The lines logged that a reader of the output relies on, each built from its row of Protocol's table |
 | `limit` | The least limit of a search |
 | `bounds` | How many things a list of a reply holds at most, read from its schema |
 
@@ -52,6 +53,8 @@ has named their principals already.
   naming table of its `specs/src/principals`, read through the SDK, and what the contract says that no row of them states:
   the gathers, the summary and the two waits among it. `librarian` is the
   Librarian on a bus in the process, from the frame that asks to the reply.
+  `messages` runs the tests that meet what each row of the messages table's
+  `logged` is said of, and holds the lines they log to those rows.
   The derive-views table judges the SDK's own reading, which this crate
   asks and has no second one of.
 - `tests/census.rs` holds the crate, and the binary, to writing no store.

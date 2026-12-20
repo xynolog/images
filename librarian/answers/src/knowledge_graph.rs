@@ -25,7 +25,6 @@ use std::fmt;
 use std::future::ready;
 use std::time::Duration;
 
-use serde_json::json;
 use xynolog::annotations::{entity_types, target_source};
 use xynolog::resources::resource_entity_types;
 use xynolog::types::{
@@ -38,6 +37,7 @@ use xynolog_service::follower::RecordUnread;
 use crate::bounds::most_items;
 use crate::grace::described_if_readable;
 use crate::reads::{Degraded, Projection, Record, Unsignalled, WeaveWaits};
+use crate::said;
 
 /// The least depth a graph is built to: one link out from its resource.
 pub const LEAST_DEPTH: u64 = 1;
@@ -401,14 +401,7 @@ async fn held(
     }
 
     degraded.note(Projection::Graph);
-    xynolog_logging::warn(
-        "Gather degraded: the graph did not come to hold a resource its view holds",
-        json!({
-            "resourceId": resource_id,
-            "lastSequence": recorded.last_sequence,
-            "waitedSeconds": LONGEST_WAIT.as_secs_f64(),
-        }),
-    );
+    said::graph_behind(resource_id, recorded.last_sequence).write();
     Err(Unbuilt::Behind(resource_id.clone()))
 }
 

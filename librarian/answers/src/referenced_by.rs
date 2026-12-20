@@ -8,7 +8,6 @@
 use std::collections::{HashMap, HashSet};
 
 use futures::future::join_all;
-use serde_json::json;
 use xynolog::annotations::{exact_text, target_selector, target_source};
 use xynolog::types::{
     Annotation, GatherReferencedByRequest, GetReferencedByResponse,
@@ -20,6 +19,7 @@ use xynolog_graph::store::GraphReader;
 use crate::gathering::Ungathered;
 use crate::grace::{Graced, resource_with_view_grace};
 use crate::reads::Record;
+use crate::said;
 
 /// Where the page of a request that states no offset begins.
 const FIRST_OFFSET: u64 = 0;
@@ -38,17 +38,11 @@ async fn citing(
     match resource_with_view_grace(graph, record, source).await {
         Graced::Graph(resource) => Some(resource),
         Graced::Record(resource) => {
-            xynolog_logging::info(
-                "A citing resource was read from its view: the graph does not hold it",
-                json!({"resourceId": source}),
-            );
+            said::citing_from_view(source).write();
             Some(resource)
         }
         Graced::Neither => {
-            xynolog_logging::warn(
-                "Referenced resource not found in graph or view",
-                json!({"resourceId": source}),
-            );
+            said::citing_undescribed(source).write();
             None
         }
     }
@@ -83,13 +77,7 @@ pub async fn answer(
     record: &impl Record,
 ) -> Result<GetReferencedByResponse, Ungathered> {
     let resource_id = &request.resource_id;
-    xynolog_logging::debug(
-        "Looking for annotations referencing resource",
-        json!({
-            "resourceId": resource_id,
-            "motivation": request.motivation.map_or("all", |motivation| motivation.as_str()),
-        }),
-    );
+    said::citations_sought(resource_id, request.motivation).write();
     // A resource nobody made is no resource nothing refers to.
     if record.described(resource_id).await?.is_none() {
         return Err(Ungathered::Absent("Resource not found".to_owned()));

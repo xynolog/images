@@ -10,6 +10,7 @@ use xynolog_librarian_answers::reference_search::{Unmatched, search};
 use xynolog_librarian_answers::replies::SCORE_ELEMENT;
 use xynolog_librarian_answers::score::{Score, Sought, rounded};
 use xynolog_librarian_answers::searching::Sources;
+use xynolog_logging::testing::logging;
 
 use crate::doubles::{
     ADA, ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, described,
@@ -19,6 +20,7 @@ use crate::table::{read, wire};
 
 const ROCK: &str = "res-rock";
 const FORT: &str = "res-fort";
+const HARBOR: &str = "res-harbor";
 
 fn now() -> Timestamp {
     "2026-03-31T00:00:00Z".parse().expect("it is a moment")
@@ -235,6 +237,25 @@ async fn a_candidate_whose_view_cannot_be_read_is_left_out_and_the_others_are_an
     let answered = world.searched(&request(json!({}), json!({}))).await;
 
     assert_eq!(answered.expect("the search answers"), [connected(FORT)]);
+}
+
+#[tokio::test]
+async fn a_neighbour_and_a_hit_the_graph_does_not_hold_are_described_from_their_views() {
+    logging();
+    let mut world = world();
+    for resource in [ROCK, HARBOR] {
+        world.graph.by_id.insert(id(resource), ById::HoldsNone);
+    }
+    let views = [ROCK, HARBOR].map(|resource| (described(resource, json!({})), 1));
+    world.record = HeldRecord::of(views);
+    world.index.answer = Some(Ok(vec![hit(FORT, 0.8, ""), hit(HARBOR, 0.4, "")]));
+
+    let answered = world.searched(&request(json!({}), json!({}))).await;
+
+    let found = answered.expect("the search answers");
+    let mut ids: Vec<&str> = found.iter().map(|(id, _, _)| id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [FORT, HARBOR, ROCK]);
 }
 
 #[tokio::test]

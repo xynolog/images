@@ -5,10 +5,11 @@
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use xynolog_core::naming;
 
 use crate::reads::Profiles;
+use crate::said;
 
 /// `reply` with its principals named. The profiles are asked for once, and
 /// not at all for a reply that mentions no one. Where they cannot be read,
@@ -27,10 +28,7 @@ pub async fn named<T: Serialize + DeserializeOwned>(
     let held = match profiles.of(&principals).await {
         Ok(held) => held,
         Err(unread) => {
-            xynolog_logging::warn(
-                "Profiles projection unreadable: this reply names no one",
-                json!({ "error": unread.to_string() }),
-            );
+            said::profiles_unread(&unread).write();
             return Ok(reply);
         }
     };
