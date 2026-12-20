@@ -1,7 +1,8 @@
 //! The OpenAI driver, against a Responses API these tests play over HTTP
 //! (`test_openai.py`): what Protocol's `inference/driver-cases` does not
 //! state of it. The table's own cases, which hold each request and what is
-//! made of each answer, are run by `tests/driver_cases`.
+//! made of each answer, are run by `tests/driver_cases`, and so is what is so of
+//! every provider a model catalogue tells of.
 //!
 //! No test reaches a provider or holds a key of one.
 
@@ -10,11 +11,7 @@
 mod answers;
 mod api;
 mod catalogue;
-mod requests;
-mod waits;
 
-#[path = "../support/clock.rs"]
-mod clock;
 #[allow(dead_code)]
 #[path = "../support/stand_in.rs"]
 mod stand_in;
@@ -47,12 +44,8 @@ fn facts() -> ModelFacts {
 
 /// The driver of `MODEL`, asking the stand-in.
 fn driver(played: &OpenAi) -> OpenAiInferenceClient {
-    keyed(played, PLAYED_KEY)
-}
-
-/// The driver of `MODEL`, asking the stand-in with the key `api_key`.
-fn keyed(played: &OpenAi, api_key: &str) -> OpenAiInferenceClient {
-    OpenAiInferenceClient::new(MODEL, &played.origin, api_key, &facts()).expect("a client is made")
+    OpenAiInferenceClient::new(MODEL, &played.origin, PLAYED_KEY, &facts())
+        .expect("a client is made")
 }
 
 async fn text(client: &OpenAiInferenceClient) -> Result<InferenceResponse, InferenceError> {

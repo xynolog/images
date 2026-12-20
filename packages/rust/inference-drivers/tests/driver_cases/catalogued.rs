@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 use xynolog::protocol_data::{
     InferenceDriverCasesAnswersItem, InferenceDriverCasesElements, InferenceDriverCasesFailure,
     InferenceDriverCasesLimitsItem, InferenceDriverCasesProvidersValue,
@@ -137,7 +138,13 @@ pub async fn is_as_stated<P: Provider>() {
     };
     let bound = Duration::from_secs(seconds.try_into().expect("a wait"));
     played.set_model(Answer::Held);
-    let ended = stepped(|| LONG, client.limits()).await;
+    let asked = Instant::now();
+    let step = || {
+        // It is asked three times: a driver with no bound would be waited for without end.
+        assert!(asked.elapsed() < bound * 4, "it waits past its bound");
+        LONG
+    };
+    let ended = stepped(step, client.limits()).await;
     assert!(
         matches!(ended, Err(InferenceError::ProviderUnanswered(_))),
         "{ended:?}"

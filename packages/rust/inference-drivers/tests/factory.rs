@@ -98,8 +98,13 @@ fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryErro
             })
         }
         InferenceProvider::Openai => Err(FactoryError::FeatureOff(provider)),
-        // Made once its driver is built.
-        InferenceProvider::Together => Err(FactoryError::NotMade(provider)),
+        InferenceProvider::Together if cfg!(feature = "together") => {
+            Err(FactoryError::CatalogueRequired {
+                provider,
+                refusal: unread(),
+            })
+        }
+        InferenceProvider::Together => Err(FactoryError::FeatureOff(provider)),
         // Dropped for now.
         InferenceProvider::Llamacpp | InferenceProvider::Vllm => {
             Err(FactoryError::NotMade(provider))
@@ -241,6 +246,8 @@ const CATALOGUED: &[InferenceProvider] = &[
     InferenceProvider::Google,
     #[cfg(feature = "openai")]
     InferenceProvider::Openai,
+    #[cfg(feature = "together")]
+    InferenceProvider::Together,
 ];
 
 #[cfg(feature = "catalogued")]

@@ -47,6 +47,8 @@ use crate::keys::keys;
 use crate::ollama::OllamaInferenceClient;
 #[cfg(feature = "openai")]
 use crate::openai::OpenAiInferenceClient;
+#[cfg(feature = "together")]
+use crate::together::TogetherInferenceClient;
 
 /// Why no client was made of an engine.
 #[derive(Debug, Clone)]
@@ -144,6 +146,8 @@ pub enum InferenceDriver {
     Ollama(OllamaInferenceClient),
     #[cfg(feature = "openai")]
     Openai(OpenAiInferenceClient),
+    #[cfg(feature = "together")]
+    Together(TogetherInferenceClient),
 }
 
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
@@ -212,7 +216,17 @@ pub fn create_inference_client(
         }
         #[cfg(not(feature = "openai"))]
         InferenceProvider::Openai => Err(FactoryError::FeatureOff(engine.provider)),
-        InferenceProvider::Llamacpp | InferenceProvider::Together | InferenceProvider::Vllm => {
+        #[cfg(feature = "together")]
+        InferenceProvider::Together => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let facts = facts(engine, catalogue, |catalogue| catalogue.together)?;
+            TogetherInferenceClient::new(&engine.model, base_url, api_key, &facts)
+                .map(InferenceDriver::Together)
+                .map_err(|cause| unready(engine.provider, &*cause))
+        }
+        #[cfg(not(feature = "together"))]
+        InferenceProvider::Together => Err(FactoryError::FeatureOff(engine.provider)),
+        InferenceProvider::Llamacpp | InferenceProvider::Vllm => {
             Err(FactoryError::NotMade(engine.provider))
         }
     }
@@ -231,6 +245,8 @@ macro_rules! of_the_client {
             InferenceDriver::Ollama(ref $client) => $asked,
             #[cfg(feature = "openai")]
             InferenceDriver::Openai(ref $client) => $asked,
+            #[cfg(feature = "together")]
+            InferenceDriver::Together(ref $client) => $asked,
         }
     };
 }
