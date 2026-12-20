@@ -24,6 +24,7 @@ that writes a store.
 | `annotation_gather`, `resource_gather` | The context gathered around an annotation, and around a resource |
 | `gathering` | What both gathers read by and have in common, and why one is not answered |
 | `summary` | An annotation's summary |
+| `referenced_by` | What refers to a resource, a page at a time |
 | `knowledge_graph` | The knowledge graph around a resource, and the wait for a graph that is behind the record |
 | `reference_search` | What a reference could refer to: four sources, scored, and scored again by a model |
 | `score` | One candidate's score, its reason, and the one rounding |
@@ -35,11 +36,10 @@ that writes a store.
 | `resource_text` | A resource's text, and its preview |
 | `grace` | A resource read from the graph, or from the record where the graph has none |
 | `limit` | The least limit of a search |
+| `bounds` | How many things a list of a reply holds at most, read from its schema |
 
 Of the traits in `reads`, the anchored texts have no implementation here:
 the gateway is the binary's to ask.
-
-What refers to a resource is not answered here yet.
 
 The replies to the two searches have their principals named. A gather's and
 a summary's do not: what is in them is as the Archivist answered it, which

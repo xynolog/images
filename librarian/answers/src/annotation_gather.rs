@@ -20,6 +20,7 @@ use xynolog_service::content::ContentReads;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::{SearchFilter, SearchOptions, StoreError, VectorReader};
 
+use crate::bounds::most_items;
 use crate::cut::first;
 use crate::gathering::{
     LIKE_ENOUGH, Sources, Ungathered, metadata_of, refuse_on_another_resource, similar_of,
@@ -263,14 +264,18 @@ pub async fn gather(
         .graph
         .get_entity_type_stats()
         .await
-        .map_err(Ungathered::EntityTypes)?;
-    let frequencies = counted
-        .into_iter()
-        .map(|counted| (counted.entity_type, counted.count))
-        .collect();
+        .map_err(Ungathered::GraphUnread)?;
     let types: Vec<String> = entity_types(&annotation)
         .into_iter()
         .map(str::to_owned)
+        .collect();
+    // The prompt names every type the annotation has, and the context as many as its schema allows.
+    let most = most_items::<GatheredContext>("metadata.entityTypes");
+    let stated: Vec<String> = types.iter().take(most).cloned().collect();
+    let frequencies = counted
+        .into_iter()
+        .filter(|counted| stated.contains(&counted.entity_type))
+        .map(|counted| (counted.entity_type, counted.count))
         .collect();
 
     let mut sentence = None;
@@ -302,7 +307,7 @@ pub async fn gather(
     }
 
     let metadata = GatheredContextMetadata {
-        entity_types: Some(types),
+        entity_types: Some(stated),
         entity_type_frequencies: Some(frequencies),
         ..metadata_of(&source)
     };

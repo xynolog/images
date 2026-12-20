@@ -135,6 +135,8 @@ pub struct Graph {
     pub read: Asked<ResourceId>,
     /// Each resource asked what it links to.
     pub asked_connections: Asked<ResourceId>,
+    /// Each resource asked what refers to it, and of which motivation.
+    pub asked_referring: Asked<(ResourceId, Option<Motivation>)>,
 }
 
 impl Graph {
@@ -196,8 +198,11 @@ impl GraphReader for Graph {
     async fn get_resource_referenced_by(
         &self,
         resource_id: &ResourceId,
-        _motivation: Option<Motivation>,
+        motivation: Option<Motivation>,
     ) -> Result<Vec<Annotation>, GraphError> {
+        self.asked_referring
+            .of((resource_id.clone(), motivation))
+            .await;
         Ok(self.around(resource_id)?.referenced_by.clone())
     }
 

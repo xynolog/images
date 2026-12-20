@@ -20,6 +20,7 @@ use crate::knowledge_graph::{LARGEST_DEPTH, LEAST_DEPTH, PAUSES, RESOURCE_CEILIN
 use crate::limit::LEAST_LIMIT;
 use crate::progress::{KEPT_FOR, SWEPT_EVERY};
 use crate::reference_search::{MOST_BY_ENTITY_TYPE, MOST_BY_NAME, MOST_HITS, WEAKEST_HIT};
+use crate::referenced_by::PAGE_LIMIT;
 
 /// What `module` of `xynolog_librarian` assigns to `name`, as it is written:
 /// the text after `name: Final = `, on the one line that begins so.
@@ -93,6 +94,12 @@ fn what_a_reference_search_asks_for_at_most_is_python_s() {
         f64::from(LEAST_LIMIT),
         number(&stated("limit", "LEAST_LIMIT"))
     );
+}
+
+#[test]
+fn how_long_a_page_of_what_refers_to_a_resource_is_where_nothing_is_stated_is_python_s() {
+    let of = number(&stated("referenced_by", "_PAGE_LIMIT"));
+    assert_eq!(f64::from(PAGE_LIMIT), of);
 }
 
 #[test]

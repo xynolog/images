@@ -21,6 +21,7 @@ mod projections;
 mod prompt_cases;
 mod record;
 mod reference_search;
+mod referenced_by;
 mod reply_cases;
 mod resource_gather;
 mod resource_text;

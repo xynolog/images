@@ -5,9 +5,9 @@ by rule, and the reads are made in the order of its rules: the resource as
 the record describes it, and the annotation on it; the resource the
 annotation links to; the text around the selection; the linked resource's
 text and a model's summary of it; the knowledge graph, one link out; how many
-resources have each entity type; a model's sentence on how the passage
-relates to what is around it; and the annotations elsewhere whose quoted text
-is like the selection.
+resources have each of the annotation's entity types; a model's sentence on
+how the passage relates to what is around it; and the annotations elsewhere
+whose quoted text is like the selection.
 
 A gather answers its context or raises, and emits nothing. `Ungathered` is a
 gather that cannot be answered, and its words are what the failure channel
@@ -40,6 +40,7 @@ from xynolog_service.content import ContentReads
 from xynolog_vectors.embedding import EmbeddingProvider
 from xynolog_vectors.store import CollectionAbsent, SearchFilter, SearchOptions, VectorReader, VectorSearchResult
 
+from xynolog_librarian.bounds import most_items
 from xynolog_librarian.grace import described_if_readable
 from xynolog_librarian.knowledge_graph import LEAST_DEPTH, build_knowledge_graph
 from xynolog_librarian.log import LOG
@@ -56,6 +57,9 @@ _WINDOW: Final = 1000
 
 _SIMILAR: Final = 10
 """The most annotations asked of the vector index."""
+
+_MOST_ENTITY_TYPES: Final = most_items(GatheredContext, "metadata.entityTypes")
+"""How many of the annotation's entity types a context states at most: the first it has."""
 
 LIKE_ENOUGH: Final = 0.5
 """The least score at which a passage is like another: what either gather asks the vector index for."""
@@ -191,8 +195,9 @@ async def gather(
 
     around = await build_knowledge_graph(resource_id, graph=graph, record=record, weave=weave, degraded=degraded, depth=LEAST_DEPTH)
     lists = derive_views(around, resource_id, annotation.id)
-    frequencies = {stat.type: stat.count for stat in await graph.get_entity_type_stats()}
     types = entity_types(annotation)
+    stated_types = types[:_MOST_ENTITY_TYPES]
+    frequencies = {stat.type: stat.count for stat in await graph.get_entity_type_stats() if stat.type in stated_types}
 
     relationship: str | None = None
     if selection is not None:
@@ -249,7 +254,7 @@ async def gather(
         GatheredContextMetadata(
             resource_type="document",
             language=language_of(source),
-            entity_types=types,
+            entity_types=stated_types,
             entity_type_frequencies=frequencies,
         )
     )
