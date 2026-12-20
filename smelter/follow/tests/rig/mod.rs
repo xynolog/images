@@ -904,6 +904,10 @@ impl VectorReader for Index {
     ) -> Result<Option<ResourceStamp>, StoreError> {
         self.memory.get_resource_stamp(resource_id).await
     }
+
+    async fn get_declined(&self, resource_id: &ResourceId) -> Result<Option<Declined>, StoreError> {
+        self.memory.get_declined(resource_id).await
+    }
 }
 
 impl VectorStore for Index {

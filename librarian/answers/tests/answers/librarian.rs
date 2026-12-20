@@ -93,6 +93,7 @@ impl<G: GraphReader + 'static> Given<G> {
                 annotations: Some(Ok(Vec::new())),
                 alike: vec![Ok(Vec::new()); 8],
                 stamp: Some(Ok(None)),
+                declined: Some(Ok(None)),
                 ..Index::default()
             },
             content: Served::default(),
