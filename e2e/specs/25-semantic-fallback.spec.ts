@@ -37,7 +37,7 @@ import { byteSourceOf } from '@xynolog/core';
  *
  * **Lexical search never reads the body** — every term must appear in a
  * resource's name, storage URI or entity types
- * (`shared/python/graph/src/xynolog_graph/_query.py`, which Neo4j expresses in Cypher).
+ * (`packages/rust/graph/src/listing.rs`, which Neo4j expresses in Cypher).
  * So a query drawn from a resource's BODY, whose tokens appear in none of
  * those, returns zero lexical hits by construction. Any result at all can only
  * have come from the fallback.

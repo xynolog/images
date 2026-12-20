@@ -13,7 +13,7 @@ STATE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/local"
 OUTPUT="$STATE_ROOT/python/packages"
 MANIFEST="$STATE_ROOT/python/source.sha256"
 STAGING="$ROOT/.local/shared-python-packages"
-PACKAGES=(graph vectors inference service)
+PACKAGES=(inference service)
 
 source_hash() {
   find "${PACKAGES[@]/#/$ROOT/shared/python/}" -type f \
@@ -69,7 +69,7 @@ printf '==> Building shared Python distributions with uv %s\n' "$uv_version"
   --workdir /workspace \
   python:3.12-slim sh -euc '
     python -m pip install --disable-pip-version-check --no-cache-dir --root-user-action=ignore "uv==$1"
-    for package in graph vectors inference service; do
+    for package in inference service; do
       echo "==> Building shared Python package: $package"
       cd "/workspace/shared/python/$package"
       uv build --out-dir /artifacts

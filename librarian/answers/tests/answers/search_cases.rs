@@ -15,11 +15,14 @@ use xynolog::protocol_data::{
 };
 use xynolog::types::{MatchResourcesRequest, ResourceId};
 use xynolog_graph::store::{ResourceListing, ResourceQuery};
+use xynolog_librarian_answers::reads::SearchSource;
 use xynolog_librarian_answers::text_search::{search_resources, with_previews};
 use xynolog_service::content::Content;
 use xynolog_vectors::store::{SearchFilter, SearchOptions};
 
-use crate::doubles::{ById, Embedding, Graph, HeldRecord, Index, IndexFailure, Served, hit, id};
+use crate::doubles::{
+    ById, Counted, Embedding, Graph, HeldRecord, Index, IndexFailure, Served, hit, id,
+};
 use crate::table::{Verdicts, count, differs, holds, protocol, read, wire};
 
 /// What a search case states, whichever way it ends. `None` for the page is
@@ -148,12 +151,15 @@ async fn searched(case: &Stated<'_>) -> Vec<String> {
         ..Index::default()
     };
 
+    let degraded = Counted::default();
+
     let page = search_resources(
         &filters,
         &graph,
         &record,
         &index,
         &embedding,
+        &degraded,
         case.semantic_floor,
     )
     .await;
@@ -178,6 +184,15 @@ async fn searched(case: &Stated<'_>) -> Vec<String> {
         (Err(_), None) => {}
         (page, stated) => wrong.push(format!("{page:?}, where the case states {stated:?}")),
     }
+
+    let unanswered = matches!(case.embedding, Some(StatedEmbedding::Fails(_)))
+        || matches!(case.index, Some(StatedIndex::Fails(_)));
+    differs(
+        &mut wrong,
+        "counted as gone without",
+        &degraded.all(),
+        &Vec::from_iter(unanswered.then_some(SearchSource::Vectors)),
+    );
 
     // What each store was asked: a store the case does not state was asked nothing.
     let listing = case.graph.map(|stated| match stated {
@@ -267,7 +282,10 @@ async fn previewed(case: &Previewed) -> Vec<String> {
         .zip(&case.previews)
         .map(|(resource, preview)| {
             let mut resource = resource.clone();
-            resource["content"] = Value::String(preview.clone());
+            // A preview that is null is a resource with no `content` at all.
+            if let Some(preview) = preview {
+                resource["content"] = Value::String(preview.clone());
+            }
             resource
         })
         .collect();

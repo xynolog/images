@@ -23,7 +23,10 @@ use xynolog::bus::{OPERATIONS, reply_channels_for};
 use xynolog::errors::{BusRequestError, TransportError, TransportErrorCode};
 use xynolog::event_bus::EventBus;
 use xynolog::protocol_data::librarian_followed;
-use xynolog::service_texts::archivist_messages_unsent_not_sent;
+use xynolog::service_tables::librarian_places;
+use xynolog::service_texts::{
+    archivist_messages_unsent_not_sent, librarian_messages_failures_busy,
+};
 use xynolog::testing::faulty_transport::FaultyTransport;
 use xynolog::testing::kit::FaultAction;
 use xynolog::timing::ClientTiming;
@@ -434,7 +437,7 @@ struct Refusing {
     refused: &'static [&'static str],
 }
 
-const REFUSED: &str = "the gateway refused the frame";
+pub const REFUSED: &str = "the gateway refused the frame";
 
 impl Transport for Refusing {
     fn base_url(&self) -> &str {
@@ -930,6 +933,71 @@ async fn a_search_and_a_summary_are_answered_while_a_gather_is_in_hand() {
 }
 
 #[tokio::test]
+async fn a_request_that_comes_when_as_many_wait_as_may_is_failed_at_once_and_another_channel_is_answered()
+ {
+    let places = librarian_places().expect("the SDK holds the table of the places");
+    let world = unanswering(listing(Vec::new())).start().await;
+    let taken = places.at_once + places.waiting;
+    for number in 0..taken {
+        let on = format!("res-{number}");
+        world.ask(
+            "gather:requested",
+            around(CROSSING, &on),
+            &format!("c-{number}"),
+        );
+    }
+    turns().await;
+    assert_eq!(world.answered_for("gather:failed"), [""; 0]);
+
+    world.ask("gather:requested", around(LANDING, FERRY), "c-one-more");
+    world.ask(
+        "match:resources-requested",
+        json!({"search": " "}),
+        "c-search",
+    );
+    turns().await;
+
+    let [refused] = world.answered("gather:failed").await;
+    let (asked, failure) = said(&refused);
+    assert_eq!(
+        (asked.as_str(), &failure["annotationId"]),
+        ("c-one-more", &json!(LANDING))
+    );
+    assert_eq!(
+        failure["message"],
+        librarian_messages_failures_busy(&places.waiting.to_string(), "gather:requested")
+    );
+    assert_eq!(world.answered_for("match:resources-result"), ["c-search"]);
+}
+
+#[tokio::test]
+async fn the_limits_of_an_actor_are_answered_while_every_place_is_taken() {
+    let places = librarian_places().expect("the SDK holds the table of the places");
+    let given = unanswering(Graph::default());
+    let world = Given {
+        gatherer: Model {
+            limits: Some(InferenceLimits::new(200_000, 64_000)),
+            ..Model::of(None)
+        },
+        ..given
+    }
+    .start()
+    .await;
+    for number in 0..places.at_once + places.waiting {
+        let wanted = format!("c-{number}");
+        world.ask(
+            "gather:summary-requested",
+            summarizing(CROSSING, QUAY),
+            &wanted,
+        );
+    }
+    world.ask("gather:limits-requested", json!({}), "c-limits");
+    turns().await;
+    assert_eq!(world.answered_for("gather:summary-failed"), [""; 0]);
+    assert_eq!(world.answered_for("gather:limits-result"), ["c-limits"]);
+}
+
+#[tokio::test]
 async fn a_request_that_fails_ends_nothing_and_the_next_of_its_lane_is_handled() {
     let mut given = quay().await;
     given.index.alike = vec![
@@ -1004,36 +1072,6 @@ async fn neither_an_answer_nor_the_failure_that_says_so_can_be_sent() {
     let [complete] = world.answered("gather:resource-complete").await;
     assert_eq!(correlation_id(&complete), "c-2");
     turns().await;
-}
-
-#[test]
-fn what_cannot_be_sent_is_logged_with_its_channel_its_correlation_id_and_why() {
-    for (test, unsaid) in [
-        (
-            "an_answer_that_cannot_be_sent_is_said_on_the_failure_channel_and_the_next_is_handled",
-            0,
-        ),
-        (
-            "a_failure_that_cannot_be_sent_is_not_answered_again_and_the_next_is_handled",
-            0,
-        ),
-        (
-            "neither_an_answer_nor_the_failure_that_says_so_can_be_sent",
-            1,
-        ),
-    ] {
-        let logged = lines(test, "A reply could not be sent");
-        let [line] = &logged[..] else {
-            panic!("{test}: one reply is not sent: {logged:?}");
-        };
-        assert_eq!(line["level"], "error", "{test}");
-        assert_eq!(line["channel"], "gather:requested", "{test}");
-        assert_eq!(line["correlationId"], "c-1", "{test}");
-        let error = line["error"].as_str().expect("it says why");
-        assert!(error.contains(REFUSED), "{test}: {error}");
-        let nor = lines(test, "Nor was the failure that says so");
-        assert_eq!(nor.len(), unsaid, "{test}");
-    }
 }
 
 // The trace a request is of.

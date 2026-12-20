@@ -13,7 +13,7 @@ jiff.workspace = true
 opentelemetry = { workspace = true, features = ["metrics"] }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 # A resource's text is decoded in whatever charset it was stored in.
 xynolog = { workspace = true, features = ["charsets"] }
 xynolog-core.workspace = true

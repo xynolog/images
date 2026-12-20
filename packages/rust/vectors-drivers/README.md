@@ -37,13 +37,6 @@ through one place that reads it.
   each kind whose feature is off. CI also runs the tests with no vendor
   feature on.
 
-The values the drivers share with the Librarian's Qdrant reader and its
-providers in [`shared/python/vectors`](../../../shared/python/vectors/README.md),
-which no table of Protocol owns (the Qdrant client's times, its page of
-vectors and its searches at once, and the providers' time to connect), are
-held to the Python's by a census (`src/python_census.rs`) that reads them
-from the Python source. It goes when the Python does.
-
 The live leg holds the Qdrant store, and a reader with the Librarian's
 token, against a real Qdrant, one run with an API key and its JWT access
 control on. It deletes every collection of that Qdrant.

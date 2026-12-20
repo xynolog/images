@@ -10,19 +10,21 @@
 //! boot: one refusal on stderr, and status 1. Once it has started, everything
 //! it writes is its log, on stdout.
 //!
-//! It starts in the order LIBRARIAN.md § Boot states: it signs in, asks the
-//! knowledge base which it is on a stream that names no request, reaches its
-//! graph database and then its vector index, takes requests, and opens its
-//! health port. Told to stop, at any point of that or after it, it gives up
+//! It starts in the order LIBRARIAN.md § Boot states: it asks whether its
+//! two models hold a reply to a schema, signs in, asks the knowledge base
+//! which it is on a stream that names no request, reaches its graph database
+//! and then its vector index, takes requests, and opens its health port. Told to stop, at any point of that or after it, it gives up
 //! what it was waiting for, closes what it opened, and exits with status 0.
 
 #![forbid(unsafe_code)]
 
 use serde_json::json;
+use std::env::{self, VarError};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 use xynolog::bus::Bus;
 use xynolog::errors::TransportError;
 use xynolog::identity::kb_did;
@@ -46,10 +48,12 @@ use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::content::HttpContentTransport;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_inference_drivers::factory::{FactoryError, InferenceDriver, create_inference_client};
+use xynolog_librarian_answers::asked::LastAsked;
 use xynolog_librarian_answers::knowledge_graph::LONGEST_WAIT;
 use xynolog_librarian_answers::librarian::{Librarian, Parts, channels};
 use xynolog_librarian_answers::progress::{SmeltProgress, WeaveProgress};
 use xynolog_librarian_answers::reads::AnchoredText;
+use xynolog_librarian_answers::schemas::both_hold_to_a_schema;
 use xynolog_observability::telemetry;
 use xynolog_service::archivist::Archivist;
 use xynolog_service::connect::connected;
@@ -107,19 +111,19 @@ fn main() {
     });
 }
 
-/// What the environment holds by `name`: nothing is not a value.
-fn set_to(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+/// What a variable is set to: nothing is not a value.
+fn set_to(read: Result<String, VarError>) -> Option<String> {
+    read.ok().filter(|value| !value.is_empty())
 }
 
 /// One half of the account the Librarian signs in as.
-fn of_account(name: &str) -> Result<String, String> {
-    set_to(name).ok_or_else(|| librarian_messages_boot_service_account_unset(name))
+fn of_account(name: &str, read: Result<String, VarError>) -> Result<String, String> {
+    set_to(read).ok_or_else(|| librarian_messages_boot_service_account_unset(name))
 }
 
 /// The secret in the variable the document's `member` names.
 fn secret(member: &str, name: &str) -> Result<String, String> {
-    set_to(name).ok_or_else(|| librarian_messages_boot_secret_unset(member))
+    set_to(env::var(name)).ok_or_else(|| librarian_messages_boot_secret_unset(member))
 }
 
 /// The client of `actor`'s engine, as its part of the document states it.
@@ -166,8 +170,7 @@ fn client_of(
 /// embedding provider's key, the vector index's token, the Matcher's key and
 /// the Gatherer's.
 fn started() -> Result<Started, String> {
-    let path =
-        config::path_from_args(std::env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
+    let path = config::path_from_args(env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
     let document: LibrarianConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     let (graph_kind, password_env) = match &document.graph {
         GraphConfig::Neo4jGraphConfig(neo4j) => (neo4j.r#type.as_str(), Some(&neo4j.password_env)),
@@ -189,8 +192,14 @@ fn started() -> Result<Started, String> {
 
     let credential = SecretCredential {
         issuer: document.identity.issuer.clone(),
-        client_id: of_account("XYNOLOG_OIDC_CLIENT_ID")?,
-        client_secret: of_account("XYNOLOG_OIDC_CLIENT_SECRET")?,
+        client_id: of_account(
+            xynolog::service_environment::XYNOLOG_OIDC_CLIENT_ID,
+            env::var(xynolog::service_environment::XYNOLOG_OIDC_CLIENT_ID),
+        )?,
+        client_secret: of_account(
+            xynolog::service_environment::XYNOLOG_OIDC_CLIENT_SECRET,
+            env::var(xynolog::service_environment::XYNOLOG_OIDC_CLIENT_SECRET),
+        )?,
     };
     let password = password_env
         .map(|name| secret("graph.passwordEnv", name))
@@ -272,6 +281,13 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
         matcher,
         gatherer,
     } = started;
+    let asking = both_hold_to_a_schema(&matcher, &gatherer);
+    let Some(held) = stopping.run_until_cancelled(asking).await else {
+        shutting_down();
+        return Ok(());
+    };
+    held?;
+
     let http = reqwest::Client::builder()
         .build()
         .map_err(|e| format!("cannot build the HTTP client: {e}"))?;
@@ -367,7 +383,8 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
         Some(opened) => {
             opened.expect("the transport is held");
             xynolog_logging::info("Taking requests", taking);
-            answering_for_health(document.port, kb).map(Some)
+            answering_for_health(document.port, kb, transport.state(), librarian.last_asked())
+                .map(Some)
         }
         None => Ok(None),
     };
@@ -395,17 +412,27 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
     health.and(let_go)
 }
 
-/// Answer at `port` that the Librarian of `kb` is up, with its two actors.
-fn answering_for_health(port: u16, kb: KbDid) -> Result<Serving, String> {
-    let actors = vec![
-        LibrarianHealthActorsItem::Matcher,
-        LibrarianHealthActorsItem::Gatherer,
-    ];
-    let health = LibrarianHealth::new(kb, actors);
-    let health = serde_json::to_value(health).expect("a health reply is written");
+/// Answer at `port` that the Librarian of `kb` is up, with its two actors,
+/// the state its stream is in, and how the last thing it asked of each of
+/// its stores and its models ended. Nothing is asked to answer it.
+fn answering_for_health(
+    port: u16,
+    kb: KbDid,
+    stream: watch::Receiver<ConnectionState>,
+    last: Arc<LastAsked>,
+) -> Result<Serving, String> {
+    let health = move || {
+        let actors = vec![
+            LibrarianHealthActorsItem::Matcher,
+            LibrarianHealthActorsItem::Gatherer,
+        ];
+        let stream = *stream.borrow();
+        let health = LibrarianHealth::new(kb.clone(), actors, stream, last.stores(), last.models());
+        serde_json::to_value(health).expect("a health reply is written")
+    };
     let cannot_listen =
         |e: io::Error| worker_messages_boot_cannot_listen(&port.to_string(), &e.to_string());
-    let serving = bind_health(port, move || health.clone())
+    let serving = bind_health(port, health)
         .and_then(|bound| bound.serve())
         .map_err(cannot_listen)?;
     xynolog_logging::info("Health endpoint ready", json!({ "port": port }));

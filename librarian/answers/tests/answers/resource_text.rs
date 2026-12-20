@@ -134,12 +134,12 @@ async fn the_text_is_that_of_the_first_representation() {
 }
 
 #[tokio::test]
-async fn a_text_that_cannot_be_read_or_decoded_is_unread_where_a_preview_of_it_is_empty() {
+async fn a_text_that_cannot_be_read_or_decoded_is_unread_and_there_is_no_preview_of_it() {
     let text = stored_as("text/plain");
     for content in [Served::default(), served(b"%PDF-1.7", "application/pdf")] {
         let read = text_of(&text, &content, &Anchored::default()).await;
         assert!(read.is_err(), "{read:?}");
-        assert_eq!(preview_of(&text, &content).await, "");
+        assert_eq!(preview_of(&text, &content).await, None);
     }
 }
 

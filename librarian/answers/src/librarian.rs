@@ -13,8 +13,7 @@
 //! profiles over the bus. It knows no address and no driver.
 
 use std::future::Future;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -29,31 +28,36 @@ use xynolog::channels::{
     MatchSearchRequested, Request, Response, SmeltSettled, WeaveApplied,
 };
 use xynolog::event_bus::EventBus;
-use xynolog::service_texts::archivist_messages_unsent_not_sent;
+use xynolog::service_tables::librarian_places;
+use xynolog::service_texts::{
+    archivist_messages_unsent_not_sent, librarian_messages_failures_busy,
+};
 use xynolog::timing::ClientTiming;
 use xynolog::trace::continuing;
 use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
     CommandError, ContextualSummaryResponse, Delivered, FrameRefusal, GatherAnnotationComplete,
     GatherAnnotationRequest, GatherReferencedByRequest, GatherReferencedByResult,
-    GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest, MatchResourcesRequest,
-    MatchResourcesResult, MatchSearchRequest, MatchSearchResult, TraceCarrier,
+    GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest, LibrarianHealthActorsItem,
+    LibrarianPlaces, MatchResourcesRequest, MatchResourcesResult, MatchSearchRequest,
+    MatchSearchResult, TraceCarrier,
 };
 use xynolog_graph::store::GraphReader;
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference::limits_report::answer_limits_requests;
 use xynolog_service::content::ContentReads;
-use xynolog_service::lanes::Lanes;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::VectorReader;
 
+use crate::asked::{AskedEmbedding, AskedGraph, AskedModel, AskedVectors, LastAsked};
 use crate::gathering::{self, Ungathered};
+use crate::places::{Full, Places};
 use crate::progress::{SmeltProgress, WeaveProgress};
 use crate::reads::AnchoredText;
 use crate::record::{AWAITED, BusProfiles, BusRecord};
 use crate::reference_search::{self, Unmatched};
 use crate::searching;
-use crate::telemetry::GatherDegraded;
+use crate::telemetry::{GatherDegraded, SearchDegraded};
 use crate::text_search::{self, Unsearched};
 use crate::{annotation_gather, referenced_by, resource_gather, said, summary};
 
@@ -130,11 +134,11 @@ fn signalled<C: Channel>(carried: Carried) -> Option<C::Payload> {
 
 /// What a Librarian's tasks work with.
 struct Working<G, V, E, M, C, A> {
-    graph: Arc<G>,
-    vectors: V,
-    embedding: E,
-    matcher: M,
-    gatherer: M,
+    graph: AskedGraph<G>,
+    vectors: AskedVectors<V>,
+    embedding: AskedEmbedding<E>,
+    matcher: AskedModel<M>,
+    gatherer: AskedModel<M>,
     content: C,
     anchored: A,
     weave: Arc<WeaveProgress>,
@@ -144,9 +148,7 @@ struct Working<G, V, E, M, C, A> {
     settle_within: Duration,
     semantic_floor: f64,
     bus: Bus,
-    lanes: Arc<Lanes>,
-    /// How many requests were handled beside everything else.
-    beside: AtomicU64,
+    places: Places,
 }
 
 impl<G, V, E, M, C, A> Working<G, V, E, M, C, A>
@@ -158,14 +160,12 @@ where
     C: ContentReads + 'static,
     A: AnchoredText + 'static,
 {
-    fn gathered_by(
-        &self,
-    ) -> gathering::Sources<'_, BusRecord, C, A, G, WeaveProgress, V, M, GatherDegraded> {
+    fn gathered_by(&self) -> GatheredBy<'_, G, V, M, C, A> {
         gathering::Sources {
             record: &self.record,
             content: &self.content,
             anchored: &self.anchored,
-            graph: &*self.graph,
+            graph: &self.graph,
             weave: &*self.weave,
             vectors: &self.vectors,
             model: &self.gatherer,
@@ -173,13 +173,24 @@ where
         }
     }
 
-    fn searched_by(&self) -> searching::Sources<'_, G, BusRecord, V, E, BusProfiles> {
+    fn searched_by(
+        &self,
+    ) -> searching::Sources<
+        '_,
+        AskedGraph<G>,
+        BusRecord,
+        AskedVectors<V>,
+        AskedEmbedding<E>,
+        BusProfiles,
+        SearchDegraded,
+    > {
         searching::Sources {
-            graph: &*self.graph,
+            graph: &self.graph,
             record: &self.record,
             vectors: &self.vectors,
             embedding: &self.embedding,
             profiles: &self.profiles,
+            degraded: &SearchDegraded,
         }
     }
 
@@ -219,11 +230,9 @@ where
                 |_| None,
                 Self::referring_found,
             ),
-            MatchSearchRequested::NAME => self.put::<MatchSearchRequested, _, _>(
-                carried,
-                |_| Some("every search"),
-                Self::references_found,
-            ),
+            MatchSearchRequested::NAME => {
+                self.put::<MatchSearchRequested, _, _>(carried, |_| None, Self::references_found)
+            }
             MatchResourcesRequested::NAME => {
                 self.put::<MatchResourcesRequested, _, _>(carried, |_| None, Self::text_found);
             }
@@ -231,10 +240,10 @@ where
         }
     }
 
-    /// Put a request of `R` in its lane, to be answered by `handle`. `turn`
-    /// says what the requests of its channel take their turns by; with
-    /// nothing said, and for a request that is not its channel's, it is
-    /// answered beside whatever else is in hand.
+    /// Give a request of `R` a place among those of its channel, to be
+    /// answered by `handle`, or say that there is none. `turn` says what the
+    /// requests of its channel take their turns by; with nothing said, and
+    /// for a request that is not its channel's, it waits for a place alone.
     fn put<R, Fut, F>(
         self: &Arc<Self>,
         carried: Carried,
@@ -252,21 +261,21 @@ where
             .expect(ANOTHERS)
             .inspect_err(|refusal| said::request_malformed(refusal).write());
         let turn = asked.as_ref().ok().and_then(|asked| turn(&asked.payload));
-        let lane = match turn {
-            Some(turn) => format!("{} {turn}", R::NAME),
-            None => format!("beside {}", self.beside.fetch_add(1, Ordering::Relaxed)),
-        };
+        let turn = turn.map(ToOwned::to_owned);
         let working = self.clone();
-        self.lanes
-            .put(&lane, working.answer::<R, _, _>(asked, handle));
+        self.places.put(R::NAME, turn.as_deref(), |place| {
+            working.answer::<R, _, _>(asked, place, handle)
+        });
     }
 
-    /// Answer one request, as `Bus::answer` answers one. Where its answer
+    /// Answer one request, as `Bus::answer` answers one: one that has no
+    /// `place` with the failure that says so. Where its answer
     /// cannot be sent, whoever asked is told so on the failure channel, and
     /// does not wait for what will not come.
     async fn answer<R, Fut, F>(
         self: Arc<Self>,
         asked: Result<Delivered<R::Payload>, FrameRefusal>,
+        place: Result<(), Full>,
         handle: impl FnOnce(Arc<Self>, R::Payload) -> Fut + Send,
     ) where
         R: Request,
@@ -281,22 +290,30 @@ where
             Err(refusal) => refusal.correlation_id.clone(),
         };
         let of_request = |error: String| json!({"channel": R::NAME, "correlationId": correlation_id, "error": error});
+        let failed = |error: String| {
+            xynolog_logging::error(
+                "A request failed, and is answered on its failure channel",
+                of_request(error),
+            );
+        };
         let mut answered = None;
         let sent = self
             .bus
             .answer::<R, _>(asked, |request| async {
+                if place == Err(Full) {
+                    let busy = busy(R::NAME);
+                    failed(busy.clone());
+                    return Err(HandlerError::Command(CommandError::new(busy)));
+                }
                 let again = request.clone();
-                match handle(self.clone(), request.payload).await {
+                match Box::pin(handle(self.clone(), request.payload)).await {
                     Ok(reply) => {
                         answered = Some(again);
                         Ok(reply)
                     }
-                    Err(failed) => {
-                        xynolog_logging::error(
-                            "A request failed, and is answered on its failure channel",
-                            of_request(xynolog_logging::chain(&failed)),
-                        );
-                        Err(HandlerError::from(failed))
+                    Err(failure) => {
+                        failed(xynolog_logging::chain(&failure));
+                        Err(HandlerError::from(failure))
                     }
                 }
             })
@@ -306,10 +323,12 @@ where
         };
         let trace: Option<TraceCarrier> = answered.as_ref().and_then(|asked| asked.trace.clone());
         continuing(trace.as_ref(), async {
-            xynolog_logging::error(
-                "A reply could not be sent",
-                of_request(xynolog_logging::chain(&unsent)),
-            );
+            said::reply_unsent(
+                R::NAME,
+                correlation_id.as_deref(),
+                &xynolog_logging::chain(&unsent),
+            )
+            .write();
             // A failure that could not be sent is not answered again.
             let Some(asked) = answered else {
                 return;
@@ -322,10 +341,12 @@ where
                 })
                 .await;
             if let Err(untold) = told {
-                xynolog_logging::error(
-                    "Nor was the failure that says so",
-                    of_request(xynolog_logging::chain(&untold)),
-                );
+                said::failure_unsent(
+                    R::NAME,
+                    correlation_id.as_deref(),
+                    &xynolog_logging::chain(&untold),
+                )
+                .write();
             }
         })
         .await;
@@ -375,7 +396,7 @@ where
         self: Arc<Self>,
         request: GatherReferencedByRequest,
     ) -> Result<GatherReferencedByResult, Ungathered> {
-        let response = referenced_by::answer(&request, &*self.graph, &self.record).await?;
+        let response = referenced_by::answer(&request, &self.graph, &self.record).await?;
         Ok(GatherReferencedByResult { response })
     }
 
@@ -396,9 +417,34 @@ where
     }
 }
 
+/// What a request is told that no place is left for.
+fn busy(channel: &str) -> String {
+    librarian_messages_failures_busy(&PLACES.waiting.to_string(), channel)
+}
+
+/// What a gather reads by.
+type GatheredBy<'a, G, V, M, C, A> = gathering::Sources<
+    'a,
+    BusRecord,
+    C,
+    A,
+    AskedGraph<G>,
+    WeaveProgress,
+    AskedVectors<V>,
+    AskedModel<M>,
+    GatherDegraded,
+>;
+
+/// How many requests of each channel are in hand at once, and how many more
+/// wait.
+static PLACES: LazyLock<LibrarianPlaces> = LazyLock::new(|| {
+    librarian_places().expect("the SDK holds the table of the Librarian's places")
+});
+
 /// A Librarian, taking frames from `start` until `close`.
 pub struct Librarian {
-    lanes: Arc<Lanes>,
+    places: Places,
+    last: Arc<LastAsked>,
     weave: Arc<WeaveProgress>,
     smelt: Arc<SmeltProgress>,
     doing: Vec<JoinHandle<()>>,
@@ -426,13 +472,22 @@ impl Librarian {
         A: AnchoredText + 'static,
     {
         let bus = Bus::new(parts.transport.clone(), parts.timing);
-        let lanes = Arc::new(Lanes::default());
+        let places = Places::new(PLACES.at_once as usize, PLACES.waiting as usize);
+        let last = Arc::new(LastAsked::default());
         let working = Arc::new(Working {
-            graph: parts.graph,
-            vectors: parts.vectors,
-            embedding: parts.embedding,
-            matcher: parts.matcher,
-            gatherer: parts.gatherer,
+            graph: AskedGraph::new(parts.graph, last.clone()),
+            vectors: AskedVectors::new(parts.vectors, last.clone()),
+            embedding: AskedEmbedding::new(parts.embedding, last.clone()),
+            matcher: AskedModel::new(
+                parts.matcher,
+                LibrarianHealthActorsItem::Matcher,
+                last.clone(),
+            ),
+            gatherer: AskedModel::new(
+                parts.gatherer,
+                LibrarianHealthActorsItem::Gatherer,
+                last.clone(),
+            ),
             content: parts.content,
             anchored: parts.anchored,
             weave: parts.weave.clone(),
@@ -442,8 +497,7 @@ impl Librarian {
             settle_within: parts.settle_within,
             semantic_floor: parts.semantic_floor,
             bus,
-            lanes: lanes.clone(),
-            beside: AtomicU64::new(0),
+            places: places.clone(),
         });
 
         // One stream of every channel it takes, in the order of delivery.
@@ -484,11 +538,17 @@ impl Librarian {
         .await;
 
         Librarian {
-            lanes,
+            places,
+            last,
             weave: parts.weave,
             smelt: parts.smelt,
             doing: vec![taken, of_matcher, of_gatherer],
         }
+    }
+
+    /// How the last thing it asked of each store and each model ended.
+    pub fn last_asked(&self) -> Arc<LastAsked> {
+        self.last.clone()
     }
 
     /// Stop: no frame is taken any more, what is in hand is given up, and
@@ -501,7 +561,7 @@ impl Librarian {
             // Given up on purpose: its end says nothing.
             let _ = doing.await;
         }
-        self.lanes.aclose().await;
+        self.places.aclose().await;
         self.weave.stop();
         self.smelt.stop();
     }

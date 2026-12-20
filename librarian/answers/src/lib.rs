@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod annotation_gather;
+pub mod asked;
 mod bounds;
 mod cut;
 pub mod gathering;
@@ -19,10 +20,9 @@ pub mod knowledge_graph;
 pub mod librarian;
 pub mod limit;
 pub mod naming;
+pub mod places;
 pub mod progress;
 pub mod prompts;
-#[cfg(test)]
-mod python_census;
 pub mod reads;
 pub mod record;
 pub mod reference_search;
@@ -31,6 +31,7 @@ pub mod replies;
 pub mod resource_gather;
 pub mod resource_text;
 mod said;
+pub mod schemas;
 pub mod score;
 pub mod searching;
 pub mod summary;

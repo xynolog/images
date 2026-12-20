@@ -20,8 +20,6 @@ pub mod memory;
 pub mod mock;
 #[cfg(feature = "ollama")]
 pub mod ollama;
-#[cfg(all(test, feature = "qdrant", feature = "ollama", feature = "voyage"))]
-mod python_census;
 #[cfg(feature = "qdrant")]
 pub mod qdrant;
 #[cfg(any(feature = "ollama", feature = "voyage"))]

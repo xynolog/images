@@ -10,9 +10,13 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
+use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::protocol_data::librarian_messages;
+use xynolog::timing::INFERENCE_SCHEMA_TIMEOUT;
+use xynolog_inference::error::StructuredReadError;
 use xynolog_logging::testing::{line_of, logged_by};
 
+use crate::librarian::REFUSED;
 use crate::table::protocol;
 
 /// A line: the row that states it, the facts its fields are filled from, and
@@ -21,7 +25,35 @@ type Said = (&'static str, &'static [(&'static str, &'static str)], Value);
 
 /// The lines of each test, by its name.
 fn said_by_each() -> Vec<(&'static str, Vec<Said>)> {
+    let away = StructuredReadError::new("the provider is away", "unknown").to_string();
+    let late = format!(
+        "its provider did not say within {} ms",
+        INFERENCE_SCHEMA_TIMEOUT.as_millis()
+    );
     vec![
+        (
+            "schemas::one_whose_provider_fails_to_say_is_started_on_and_it_is_said",
+            vec![(
+                "schema-unanswered",
+                &[("actor", "gatherer"), ("model", "g")],
+                json!({"error": away}),
+            )],
+        ),
+        (
+            "schemas::both_are_asked_at_once_and_waited_for_no_longer_than_the_bound",
+            vec![
+                (
+                    "schema-unanswered",
+                    &[("actor", "matcher"), ("model", "m")],
+                    json!({"error": late}),
+                ),
+                (
+                    "schema-unanswered",
+                    &[("actor", "gatherer"), ("model", "g")],
+                    json!({"error": late}),
+                ),
+            ],
+        ),
         (
             "librarian::a_request_that_is_not_its_channels_is_failed_where_it_states_what_its_failure_names",
             vec![
@@ -153,6 +185,50 @@ fn said_by_each() -> Vec<(&'static str, Vec<Said>)> {
             )],
         ),
         (
+            "text_search::a_resource_whose_text_cannot_be_read_has_no_preview_and_the_others_have_theirs",
+            vec![(
+                "preview-unread",
+                &[("resourceId", "res-lost")],
+                json!({"error": "the bytes could not be read"}),
+            )],
+        ),
+        (
+            "reference_search::an_embedding_that_fails_has_answered_no_hits_and_the_other_sources_are_read",
+            vec![(
+                "search-without-vectors",
+                &[],
+                json!({"error": "the provider did not answer"}),
+            )],
+        ),
+        (
+            "reference_search::an_index_that_fails_has_answered_no_hits_and_the_other_sources_are_read",
+            vec![(
+                "search-without-vectors",
+                &[],
+                json!({"error": "the index did not answer"}),
+            )],
+        ),
+        (
+            "reference_search::the_scores_are_asked_for_as_elements_and_a_reply_that_is_no_array_leaves_them_as_they_were",
+            vec![(
+                "search-without-scores",
+                &[],
+                json!({"error": StructuredReadError::new("no array", "end_turn").to_string()}),
+            )],
+        ),
+        (
+            "librarian::an_answer_that_cannot_be_sent_is_said_on_the_failure_channel_and_the_next_is_handled",
+            vec![unsent("reply-unsent")],
+        ),
+        (
+            "librarian::a_failure_that_cannot_be_sent_is_not_answered_again_and_the_next_is_handled",
+            vec![unsent("reply-unsent")],
+        ),
+        (
+            "librarian::neither_an_answer_nor_the_failure_that_says_so_can_be_sent",
+            vec![unsent("reply-unsent"), unsent("failure-unsent")],
+        ),
+        (
             "knowledge_graph_cases::a_graph_that_stays_behind_is_waited_for_875_milliseconds_and_is_not_said_to_be_missing",
             vec![(
                 "graph-behind",
@@ -189,6 +265,17 @@ fn said_by_each() -> Vec<(&'static str, Vec<Said>)> {
             ],
         ),
     ]
+}
+
+/// What is said of the first request of its test, which the gateway refuses
+/// to carry an answer to.
+fn unsent(row: &'static str) -> Said {
+    let refused = TransportError::without_response(REFUSED, TransportErrorCode::Error);
+    (
+        row,
+        &[("channel", "gather:requested")],
+        json!({"correlationId": "c-1", "error": refused.to_string()}),
+    )
 }
 
 fn sought(motivation: &'static str) -> Said {

@@ -35,19 +35,16 @@
  * an agent unnamed — the subject is an opaque identifier, and printing it was
  * how every artifact came to read "By 59523dd4-…" — and the name is filled in
  * when a reply is READ, from the profiles projection: what each principal last
- * said it is called. Two services read it, the Librarian in Python and the
- * Archivist in Rust (`packages/rust/core/src/naming.rs`), and
- * `protocol/specs/src/principals/naming-cases.json` holds both to one rule. A second
+ * said it is called. The Archivist and the Librarian each name what they
+ * answer by the one resolver (`packages/rust/core/src/naming.rs`), which
+ * `protocol/specs/src/principals/naming-cases.json` holds to the rule. A second
  * place that names a principal is a second answer to "what is this principal
- * called", and the one that wins would be whichever ran last. The Librarian's
- * resolver is Python and the rest of the tree's readers are TypeScript and
- * Python, so this rule reads the source of both.
+ * called", and the one that wins would be whichever ran last.
  *
  * The files read are the TypeScript, Python and Rust under every `src` the
  * repository holds, one to three directories deep (`repository-files.mjs`),
  * tests left out: a fixture may
- * build provenance by hand, and is no second definition of it. The second rule
- * reads the TypeScript and Python alone.
+ * build provenance by hand, and is no second definition of it.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -56,14 +53,14 @@ import { repositoryFiles } from '../../.github/scripts/checks/repository-files.m
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ALLOWED = 'archivist/record/src/agents.rs';
-/** Where a principal acquires a name in TypeScript or Python — the Librarian's read-side resolver, and only it. */
-const NAMES_A_PRINCIPAL = 'librarian/src/xynolog_librarian/naming.py';
+/** Where a principal acquires a name: the read-side resolver, and only it. */
+const NAMES_A_PRINCIPAL = 'packages/rust/core/src/naming.rs';
 /**
  * Assigning `name` onto something already known to be a principal. Matches
  * the resolver's own shape and a hand-rolled equivalent; reading a name is not
  * matched.
  */
-const PRINCIPAL_NAMING = /\[['"]name['"]\]\s*=|\bname:\s*profile\.name\b/;
+const PRINCIPAL_NAMING = /\[['"]name['"]\]\s*=(?!=)|\bname:\s*profile\.name\b|\.insert\("name"\.into\(\)/;
 const CONSTRUCTION = new RegExp([
   String.raw`\b(?:const|let|var)\s+wasAttributedTo\b`,   // a local being built
   String.raw`\bwasAttributedTo\s*[:=]\s*(?:\[|creator\b)`, // a key or assignment from a literal / from creator
@@ -81,11 +78,10 @@ const hits = [];
 const nameHits = [];
 for (const file of sources.filter((f) => /\.(?:ts|py|rs)$/.test(f) && !TEST.test(f))) {
   const lines = readFileSync(join(ROOT, file), 'utf8').split('\n');
-  const namesPrincipals = !file.endsWith('.rs');
   lines.forEach((line, i) => {
     const where = { file, line: i + 1, text: line.trim() };
     if (CONSTRUCTION.test(line)) hits.push(where);
-    if (namesPrincipals && PRINCIPAL_NAMING.test(line)) nameHits.push(where);
+    if (PRINCIPAL_NAMING.test(line)) nameHits.push(where);
   });
 }
 

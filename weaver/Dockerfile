@@ -18,8 +18,8 @@ ARG SDK_ARTIFACT_BUNDLE
 # (planner), and the supervisor (supervisor) are the same in each Rust
 # service's Dockerfile; so is the builder of each image whose builder builds
 # the same binaries (lint:rust-images). The gateway's, the Archivist's, the
-# dispatcher's and the Weaver's build their four binaries in one compile, and
-# the Smelter's builds its own.
+# dispatcher's, the Weaver's and the Librarian's build their five binaries in
+# one compile, and the Smelter's builds its own.
 # An image built after, or beside, another reuses what they share instead of
 # compiling it again.
 FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
@@ -144,10 +144,10 @@ WORKDIR /build/packages/rust
 # and leaves its manifest, which names no version, at cargo's 0.0.0, so the
 # skeleton's lockfile is never current. The build below is --locked against
 # the repository's Cargo.lock.
-RUN cargo chef cook --release -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-weaver --recipe-path /recipe.json
+RUN cargo chef cook --release -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-librarian -p xynolog-weaver --recipe-path /recipe.json
 COPY --from=planner /build /build
-RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-weaver && \
-    cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway target/release/xynolog-weaver / && \
+RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-librarian -p xynolog-weaver && \
+    cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway target/release/xynolog-librarian target/release/xynolog-weaver / && \
     rm -rf target
 
 FROM alpine:3.25

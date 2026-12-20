@@ -373,4 +373,4 @@ The modular architecture ensures maintainability and extensibility, while the pr
 
 ### System Documentation
 - [Architecture](https://github.com/xynolog/docs/blob/main/architecture/README.md) - Overall system architecture
-- [Graph Package](../../shared/python/graph/) - The graph database the Python services read (Neo4j)
+- [Graph crate](../../packages/rust/graph/README.md) - What the graph database holds, and what a reader of it answers

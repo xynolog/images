@@ -16,11 +16,11 @@ use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::{InferenceError, StructuredReadError};
+use xynolog_inference::error::{InferenceError, StructuredReadError, StructuredUnsupportedError};
 use xynolog_librarian_answers::prompts::Prompt;
 use xynolog_librarian_answers::reads::{
-    AnchoredText, Degraded, Described, Profiles, ProfilesUnread, Projection, Record, SmeltWaits,
-    Unsignalled, WeaveWaits,
+    AnchoredText, Degraded, Described, Profiles, ProfilesUnread, Projection, Record, SearchSource,
+    SearchesDegraded, SmeltWaits, Unsignalled, WeaveWaits,
 };
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::RecordUnread;
@@ -479,14 +479,16 @@ pub fn for_a_text(prompt: &Prompt) -> Call {
 }
 
 /// A model that answers elements, or fails as one whose reply is no array,
-/// and answers each call for a text in turn, or fails at it. Its limits
-/// cannot be learned where none are stated.
+/// and answers each call for a text in turn, or fails at it. One that is
+/// `unsupported` is asked for no elements. Its limits cannot be learned
+/// where none are stated.
 pub struct Model {
     pub named: &'static str,
     pub limits: Option<InferenceLimits>,
     pub elements: Option<Vec<Value>>,
     pub texts: Vec<Option<&'static str>>,
     pub stop_reason: &'static str,
+    pub unsupported: bool,
     pub asked: Asked<Call>,
 }
 
@@ -498,6 +500,7 @@ impl Model {
             elements,
             texts: Vec::new(),
             stop_reason: "end_turn",
+            unsupported: false,
             asked: Asked::default(),
         }
     }
@@ -569,6 +572,10 @@ impl InferenceClient for Model {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
+        if self.unsupported {
+            let refused = StructuredUnsupportedError::new("the model holds no schema".to_owned());
+            return Err(refused.into());
+        }
         self.asked
             .of(Call {
                 prompt: prompt.to_owned(),
@@ -688,24 +695,29 @@ impl WeaveWaits for Weave {
     }
 }
 
-/// What counts the gathers that went without something.
-#[derive(Default)]
-pub struct Counted(Mutex<Vec<Projection>>);
+/// What keeps each thing that was gone without, in order.
+pub struct Counted<T>(Asked<T>);
 
-impl Counted {
-    pub fn all(&self) -> Vec<Projection> {
-        self.0
-            .lock()
-            .expect("no holder of the lock panicked")
-            .clone()
+impl<T> Default for Counted<T> {
+    fn default() -> Self {
+        Counted(Asked::default())
     }
 }
 
-impl Degraded for Counted {
+impl<T: Clone> Counted<T> {
+    pub fn all(&self) -> Vec<T> {
+        self.0.all()
+    }
+}
+
+impl Degraded for Counted<Projection> {
     fn note(&self, projection: Projection) {
-        self.0
-            .lock()
-            .expect("no holder of the lock panicked")
-            .push(projection);
+        self.0.held().push(projection);
+    }
+}
+
+impl SearchesDegraded for Counted<SearchSource> {
+    fn note(&self, source: SearchSource) {
+        self.0.held().push(source);
     }
 }

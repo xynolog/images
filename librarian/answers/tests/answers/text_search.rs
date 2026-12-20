@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use xynolog::types::{MatchResourcesRequest, MatchResourcesResult};
 use xynolog_graph::store::{GraphDatabase, ResourceListing, ResourceQuery};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
+use xynolog_librarian_answers::reads::SearchSource;
 use xynolog_librarian_answers::searching::Sources;
 use xynolog_librarian_answers::text_search::{Unsearched, answer, search_resources, with_previews};
 use xynolog_logging::testing::logging;
@@ -14,8 +15,8 @@ use xynolog_vectors::store::{EmbeddingChunk, VectorSearchResult, VectorStore};
 use xynolog_vectors_drivers::memory::MemoryVectorStore;
 
 use crate::doubles::{
-    ADA, ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Served, described,
-    hit, id,
+    ADA, ById, Counted, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Served,
+    described, hit, id,
 };
 use crate::table::{read, wire};
 
@@ -61,6 +62,7 @@ async fn a_text_the_graph_matches_nothing_by_is_answered_from_the_stores_by_mean
         &HeldRecord::default(),
         &vectors,
         &Embedding::of(Some(vec![1.0, 0.0])),
+        &Counted::default(),
         0.5,
     )
     .await
@@ -91,6 +93,7 @@ async fn a_limit_below_1_is_refused_and_no_store_is_asked() {
         &HeldRecord::default(),
         &Index::default(),
         &Embedding::of(None),
+        &Counted::default(),
         0.5,
     )
     .await
@@ -112,6 +115,7 @@ async fn a_text_of_unicode_s_white_space_alone_finds_nothing_and_no_store_is_ask
             &HeldRecord::default(),
             &Index::default(),
             &embedding,
+            &Counted::default(),
             0.5,
         )
         .await
@@ -148,6 +152,7 @@ async fn a_character_that_is_not_unicode_s_white_space_is_searched_for() {
                 &HeldRecord::default(),
                 &Index::default(),
                 &Embedding::of(None),
+                &Counted::default(),
                 0.5,
             )
             .await
@@ -177,6 +182,7 @@ async fn an_index_with_no_such_collection_fails_the_search() {
         &HeldRecord::default(),
         &index,
         &Embedding::of(Some(vec![1.0])),
+        &Counted::default(),
         0.5,
     )
     .await;
@@ -186,7 +192,9 @@ async fn an_index_with_no_such_collection_fails_the_search() {
 
 /// A search for `a war leader`, which no resource's name answers, of an index
 /// that answers `hits`, to a floor of 0.5.
-async fn by_meaning(hits: Option<Vec<VectorSearchResult>>) -> Vec<String> {
+/// Beside what is found is what the search is counted as having gone without.
+async fn by_meaning(hits: Option<Vec<VectorSearchResult>>) -> (Vec<String>, Vec<SearchSource>) {
+    let degraded = Counted::default();
     let rock = described("res-rock", json!({}));
     let nothing = ResourceListing {
         resources: Vec::new(),
@@ -207,14 +215,17 @@ async fn by_meaning(hits: Option<Vec<VectorSearchResult>>) -> Vec<String> {
         &HeldRecord::of([(rock, 1)]),
         &index,
         &Embedding::of(Some(vec![1.0])),
+        &degraded,
         0.5,
     )
     .await
     .expect("the search is answered");
-    page.resources
+    let found = page
+        .resources
         .iter()
         .map(|resource| resource.id.to_string())
-        .collect()
+        .collect();
+    (found, degraded.all())
 }
 
 #[tokio::test]
@@ -225,14 +236,17 @@ async fn a_search_by_meaning_keeps_what_scores_the_floor_and_reads_it_from_its_v
         hit("res-rock", 0.625, "the rock again"),
         hit("res-fort", 0.25, "the fort"),
     ]));
-    assert_eq!(found.await, ["res-rock"]);
-    assert_eq!(by_meaning(Some(Vec::new())).await, Vec::<String>::new());
+    assert_eq!(found.await, (vec!["res-rock".to_owned()], Vec::new()));
+    assert_eq!(by_meaning(Some(Vec::new())).await, (Vec::new(), Vec::new()));
 }
 
 #[tokio::test]
 async fn an_index_that_fails_is_a_search_by_meaning_that_found_nothing() {
     logging();
-    assert_eq!(by_meaning(None).await, Vec::<String>::new());
+    assert_eq!(
+        by_meaning(None).await,
+        (Vec::new(), vec![SearchSource::Vectors])
+    );
 }
 
 #[tokio::test]
@@ -270,6 +284,34 @@ async fn a_preview_is_decoded_as_it_was_served_and_cut_by_code_points() {
         .map(|resource| &resource.rest["content"])
         .collect();
     assert_eq!(previews, [&json!("😀".repeat(200)), &json!("café")]);
+}
+
+#[tokio::test]
+async fn a_resource_whose_text_cannot_be_read_has_no_preview_and_the_others_have_theirs() {
+    logging();
+    let world = listing(vec!["res-lost", "res-hawk"], 2);
+
+    let reply = world
+        .answers(&request("hawk", None))
+        .await
+        .expect("the search answers");
+
+    let said = wire(&reply.response);
+    let found = said["resources"].as_array().expect("a page of resources");
+    let previews: Vec<(&Value, Option<&Value>)> = found
+        .iter()
+        .map(|resource| (&resource["@id"], resource.get("content")))
+        .collect();
+    assert_eq!(
+        previews,
+        [
+            (&json!("res-lost"), None),
+            (
+                &json!("res-hawk"),
+                Some(&json!("Black Hawk was a Sauk leader."))
+            ),
+        ]
+    );
 }
 
 /// What a whole search is handed, Ada having a profile.
@@ -326,6 +368,7 @@ impl World {
             vectors: &self.index,
             embedding: &self.embedding,
             profiles: &self.profiles,
+            degraded: &Counted::default(),
         };
         answer(request, &sources, &self.content, 0.5).await
     }

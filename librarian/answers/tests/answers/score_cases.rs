@@ -14,12 +14,13 @@ use xynolog::protocol_data::{
 };
 use xynolog::types::{MatchSearchRequest, MatchSearchResult, ResourceDescriptor, ResourceId};
 use xynolog_graph::store::{ResourceListing, ResourceQuery};
+use xynolog_librarian_answers::reads::SearchSource;
 use xynolog_librarian_answers::reference_search::{Unmatched, search};
 use xynolog_librarian_answers::searching::Sources;
 use xynolog_vectors::store::{SearchFilter, SearchOptions};
 
 use crate::doubles::{
-    ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, hit, id,
+    ById, Counted, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, hit, id,
 };
 use crate::table::{Verdicts, differs, holds, protocol, read, wire};
 
@@ -54,6 +55,7 @@ struct World {
     index: Index,
     embedding: Embedding,
     model: Model,
+    degraded: Counted<SearchSource>,
 }
 
 impl World {
@@ -109,6 +111,7 @@ impl World {
                 }
                 Some(StatedModel::Fails(_)) | None => None,
             }),
+            degraded: Counted::default(),
         }
     }
 
@@ -123,6 +126,7 @@ impl World {
                 vectors: &self.index,
                 embedding: &self.embedding,
                 profiles: &HeldProfiles::default(),
+                degraded: &self.degraded,
             },
             &self.model,
             now,
@@ -230,6 +234,19 @@ async fn a_reference_search_answers_the_candidates_the_table_states_and_asks_eac
                     "read of the record",
                     &each_once(world.record.asked.all()),
                     &named(case.views.as_ref()),
+                );
+                let mut without = Vec::new();
+                if matches!(case.vectors, Some(StatedVectors::Fails(_))) {
+                    without.push(SearchSource::Vectors);
+                }
+                if matches!(case.model, Some(StatedModel::Fails(_))) {
+                    without.push(SearchSource::Scores);
+                }
+                differs(
+                    &mut wrong,
+                    "counted as gone without",
+                    &world.degraded.all(),
+                    &without,
                 );
                 let mut embedded = Vec::new();
                 let mut searched = Vec::new();

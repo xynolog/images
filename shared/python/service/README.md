@@ -4,10 +4,8 @@
 
 What every Python service of [Xynolog][xynolog] does to be one: read its
 configuration document, answer for its health, write its log, and export its
-telemetry. What a service needs of a knowledge base is here too: which one it
-serves, a resource's bytes read from the Archivist, the order each resource's
-work is done in, and what white space is. The [Worker][worker] and the
-[Librarian][librarian] are built on it.
+telemetry. Which knowledge base a service serves, and what white space is, are
+here too. The [Worker][worker] is built on it.
 
 It is the services' own code and no library for anyone else: no index holds
 it, and each service's image builds it from this repository. A program that
@@ -22,20 +20,16 @@ It runs on asyncio and requires Python 3.12 or later. It is checked by
 
 | Module | What it does | What the service hands it |
 | --- | --- | --- |
-| `xynolog_service.archivist` | Reads a resource's bytes from the Archivist's own route, as the service's account, and says what kept them from being read | Its word for itself, the Archivist's address, and its account |
 | `xynolog_service.config` | Finds the document `--config` names, reads it as a shape of the protocol and refuses what is not one, and reads the service's account from its environment | Its word for itself, the shape, its arguments and its environment |
-| `xynolog_service.connect` | Waits for what a service connects to as it starts, one minute and no longer, and refuses the start saying what did not answer | What it connects to, in the words the refusal names it by, and the connecting it waits for |
-| `xynolog_service.content` | Says what a reader of a resource's bytes is, what it answers and how it fails, so that what a service does with the bytes knows no address | Nothing: a service is handed a reader |
 | `xynolog_service.health` | Answers `GET /health`, and nothing else, on the service's port | What the endpoint says, asked afresh for each request |
 | `xynolog_service.knowledge_base` | Asks the knowledge base which it is (`browse:kb-requested`), again while the Archivist is not there to answer, and refuses the start where it answers as another than the one the document names or with a failure, and, apart, where it does not answer (`Unanswered`), which a service of several knowledge bases takes as trouble there; names the channels of the stream it asks on: the answer's replies, and nothing the service answers | Its bus, the domain its document names, and what tells it the service is stopping |
-| `xynolog_service.lanes` | Does what is put on a lane one piece at a time, in the order it was put there, with the lanes working beside each other, and does one piece of work with no lane working | The lane of each piece of work, such as the id of the resource it is for |
 | `xynolog_service.log` | Writes the process's log to stdout, an event a line, as JSON or plainly, from the level the document names | Its word for itself, and the names of the loggers that are its own |
 | `xynolog_service.observability` | Exports spans and metrics as the environment says, under the service's name and version and the DID of the knowledge base it serves, or installs nothing; takes the readings every service takes of itself | Its word for itself, the DID of the knowledge base it serves or that it names none, and its environment |
 | `xynolog_service.until_answered` | Says how long a request over the bus is asked again while the Archivist is not there to answer, and which failure is its not being there | Nothing |
 | `xynolog_service.white_space` | Says what white space is, which is Unicode's and not Python's own, and trims a text of it | The text |
 
 A service is known by one word in lower case, as its image and its container
-are named: `worker`, `librarian`. Its refusals and its log lines say that word,
+are named: `worker`. Its refusals and its log lines say that word,
 and its distribution, and the name its telemetry is exported under, is that
 word after `xynolog-`.
 
@@ -67,6 +61,5 @@ uv run pytest
 
 [xynolog]: https://github.com/xynolog/images
 [worker]: ../../../worker/README.md
-[librarian]: ../../../librarian/README.md
 [sdk-python]: https://github.com/xynolog/sdk/tree/main/python/sdk
 [telemetry]: https://github.com/xynolog/protocol/blob/main/definitions/tables/service_telemetry/telemetry.ml

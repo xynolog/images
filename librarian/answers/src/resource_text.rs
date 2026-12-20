@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use serde_json::json;
 use xynolog::media_types::{TextSource, text_source_of};
 use xynolog::resources::{decode_representation, primary_representation};
 use xynolog::types::{AnchoredTextAnswer, ResourceDescriptor};
@@ -11,6 +10,7 @@ use xynolog_service::content::ContentReads;
 
 use crate::cut::first;
 use crate::reads::AnchoredText;
+use crate::said;
 
 /// How much of a resource's text a preview is, at most.
 const PREVIEW_LENGTH: usize = 200;
@@ -86,22 +86,22 @@ pub async fn text_of(
 /// The start of the text of a resource whose bytes are its text, which are
 /// read once.
 ///
-/// The empty string for every other resource, whose bytes are not read. It
-/// is the empty string too where the read or the decoding fails, which is
-/// logged: a preview is beside an answer, and the resource is still found.
-pub async fn preview_of(resource: &ResourceDescriptor, content: &impl ContentReads) -> String {
+/// The empty string for every other resource, whose bytes are not read.
+/// `None` where the read or the decoding fails, which is logged: a preview
+/// is beside an answer, and the resource is still found.
+pub async fn preview_of(
+    resource: &ResourceDescriptor,
+    content: &impl ContentReads,
+) -> Option<String> {
     match stored_media_type(resource).map(text_source_of) {
         Some(TextSource::Decode) => {}
-        Some(TextSource::PdfTextLayer | TextSource::None) | None => return String::new(),
+        Some(TextSource::PdfTextLayer | TextSource::None) | None => return Some(String::new()),
     }
     match decoded(resource, content).await {
-        Ok(text) => first(&text, PREVIEW_LENGTH).to_owned(),
+        Ok(text) => Some(first(&text, PREVIEW_LENGTH).to_owned()),
         Err(unread) => {
-            xynolog_logging::warn(
-                "A resource's text could not be read: it is found without a preview",
-                json!({"resourceId": resource.id, "error": unread.to_string()}),
-            );
-            String::new()
+            said::preview_unread(&resource.id, &unread).write();
+            None
         }
     }
 }

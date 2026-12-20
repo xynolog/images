@@ -122,13 +122,9 @@ JSON_READERS: Final[dict[str, tuple[int, str]]] = {
     "e2e/scripts/log-filter.py": (1, _HOST),
     "e2e/scripts/slice-container-logs.py": (2, _HOST),
     "e2e/scripts/snapshot.py": (2, _HOST),
-    "librarian/tests/spec.py": (1, _TABLE),
-    "librarian/tests/test_census.py": (1, _TABLE),
     "scripts/image-signature.py": (1, _HOST),
     "scripts/image_command.py": (1, _HOST),
     "scripts/prepare-rust-sdk-artifacts.py": (1, _HOST),
-    "shared/python/graph/tests/spec.py": (1, _TABLE),
-    "shared/python/graph/tests/test_codec_cases.py": (1, _STORED),
     "shared/python/inference/src/xynolog_inference/catalogue.py": (
         1,
         "the catalogue file the generator wrote, read strictly as JSON, where its arrays are its tuples; it holds no member a bare NaN or "
@@ -141,12 +137,6 @@ JSON_READERS: Final[dict[str, tuple[int, str]]] = {
     "shared/python/inference/tests/test_together.py": (2, _PRINTED),
     "shared/python/service/tests/test_health.py": (4, _SENT),
     "shared/python/service/tests/test_log.py": (11, _STORED),
-    "shared/python/vectors/tests/provider.py": (1, _SENT),
-    "shared/python/vectors/tests/qdrant_live.py": (
-        3,
-        "a live run's reads of the token it signed and of what Qdrant answered, beside the client under test",
-    ),
-    "shared/python/vectors/tests/spec.py": (1, _TABLE),
     "smelter/tools/fixtures/scripts/make-pdf-fixtures.py": (
         1,
         "a program that runs on the standard library alone, and reads Protocol's extraction table",
@@ -170,8 +160,8 @@ JSON_READERS: Final[dict[str, tuple[int, str]]] = {
 
 def test_every_json_text_is_read_by_the_one_reader_or_is_stated() -> None:
     walked = sources()
-    assert ROOT / "shared/python/graph/src/xynolog_graph/codec.py" in walked, (
-        "the walk found no source of the graph's codec: this gate reads nothing"
+    assert ROOT / "shared/python/inference/src/xynolog_inference/catalogue.py" in walked, (
+        "the walk found no source of the model catalogue: this gate reads nothing"
     )
     found = Counter(str(path.relative_to(ROOT)) for path in walked for _ in json_reads(path.read_text(encoding="utf-8")))
     stated = {path: count for path, (count, _) in JSON_READERS.items()}

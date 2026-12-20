@@ -11,7 +11,7 @@ use xynolog::types::{
 };
 use xynolog_graph::store::{EntityTypeCount, GraphConnection};
 use xynolog_librarian_answers::gathering::{Sources, Ungathered};
-use xynolog_librarian_answers::reads::Described;
+use xynolog_librarian_answers::reads::{Described, Projection};
 use xynolog_librarian_answers::{annotation_gather, resource_gather};
 use xynolog_service::content::Content;
 
@@ -65,7 +65,7 @@ pub struct World {
     pub embedding: Embedding,
     pub smelt: Smelt,
     pub model: Model,
-    pub degraded: Counted,
+    pub degraded: Counted<Projection>,
 }
 
 impl World {
@@ -160,7 +160,8 @@ impl World {
 
     pub fn sources(
         &self,
-    ) -> Sources<'_, HeldRecord, Served, Anchored, Graph, Weave, Index, Model, Counted> {
+    ) -> Sources<'_, HeldRecord, Served, Anchored, Graph, Weave, Index, Model, Counted<Projection>>
+    {
         Sources {
             record: &self.record,
             content: &self.content,
