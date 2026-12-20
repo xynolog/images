@@ -7,6 +7,7 @@ use xynolog_librarian_answers::knowledge_graph::RESOURCE_CEILING;
 use xynolog_librarian_answers::prompts::{ReferenceSuggestions, ResourceSummary};
 use xynolog_librarian_answers::reads::{Projection, Unsignalled};
 use xynolog_librarian_answers::replies::SUGGESTION_ELEMENT;
+use xynolog_logging::testing::logging;
 use xynolog_vectors::store::{Declined, ResourceStamp, SearchFilter, SearchOptions};
 
 use crate::doubles::{Call, IndexFailure, described, for_a_text, hit, id, reference};
@@ -379,6 +380,7 @@ async fn a_resource_the_smelter_skipped_and_a_wait_that_was_let_go_are_answered_
 
 #[tokio::test]
 async fn an_index_that_does_not_settle_within_the_bound_is_counted_and_the_gather_is_answered() {
+    logging();
     let mut world = quay(json!({}));
     world.smelt.settled = Some(Err(Unsignalled::TimedOut));
     let said = gathered(&world, json!({})).await;
