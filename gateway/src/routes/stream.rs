@@ -2,7 +2,9 @@
 //! carrying every frame on the channels and scopes it names — a correlated
 //! reply only to the client and principal whose request it answers — after a
 //! replay of each watermarked scope's persisted events and of the replies it
-//! names in `pendingReplies`; then a ping every `heartbeatSeconds`.
+//! names in `pendingReplies`; then a ping every `heartbeatSeconds`. A stream is
+//! answered once the signal plane holds its subscription, so it carries every
+//! frame published after its answer.
 //!
 //! Two bounds hold a connection (the operation's `x-xynolog-limits`): a
 //! subscriber that stops reading is disconnected once `pendingWriteBytes` are
@@ -135,7 +137,11 @@ pub async fn subscribe(
     let body = Body::from_stream(Outgoing {
         connection: connection.clone(),
     });
-    tokio::spawn(connection.run(global, scoped, pending_replies));
+    if let Err(error) = connection.open(global, &scoped).await {
+        connection.teardown("subscribe-failed");
+        return Err(ApiError::internal("subscribing a stream", error));
+    }
+    tokio::spawn(connection.run(scoped, pending_replies));
 
     let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
@@ -357,7 +363,7 @@ impl Connection {
                     json!({ "connectionId": self.id, "pendingBytes": pending, "cap": self.limits.pending_write_bytes }),
                 ),
             );
-            self.teardown("pending-write-overflow");
+            self.cut("pending-write-overflow");
         }
     }
 
@@ -463,7 +469,7 @@ impl Connection {
                 "SSE replay-buffer overflow — disconnecting stalled subscriber",
                 bus(json!({ "connectionId": self.id, "cap": self.limits.replay_buffer_events })),
             );
-            self.teardown("replay-buffer-overflow");
+            self.cut("replay-buffer-overflow");
             return;
         }
         delivery.buffer.push(frame);
@@ -549,15 +555,17 @@ impl Connection {
             bus(json!({ "connectionId": self.id, "reason": reason, "pendingBytes": pending })),
         );
         self.ended.notify_one();
+    }
+
+    /// Teardown of a stream whose client is not taking it, so its connection
+    /// is closed from this side.
+    fn cut(self: &Arc<Self>, reason: &str) {
+        self.teardown(reason);
         self.abort.abort();
     }
 
-    async fn run(
-        self: Arc<Self>,
-        global: Vec<String>,
-        scoped: Vec<Scoped>,
-        pending_replies: Vec<String>,
-    ) {
+    /// The stream announced, and its subscription held by the signal plane.
+    async fn open(self: &Arc<Self>, global: Vec<String>, scoped: &[Scoped]) -> Result<(), String> {
         xynolog_logging::info(
             "SSE subscribe",
             bus(json!({
@@ -617,7 +625,7 @@ impl Connection {
                 connection.arrive(queued);
             }
         });
-        let subscribed = self
+        let subscription = self
             .app
             .bus
             .plane
@@ -632,25 +640,17 @@ impl Connection {
                     .collect(),
                 on_frame,
             })
-            .await;
-        match subscribed {
-            Ok(subscription) => {
-                if self.torn_down() {
-                    subscription.close();
-                } else {
-                    *locked(&self.subscription) = Some(subscription);
-                }
-            }
-            Err(error) => {
-                xynolog_logging::error(
-                    "the signal plane refused a subscription",
-                    bus(json!({ "connectionId": self.id, "error": error })),
-                );
-                self.teardown("subscribe-failed");
-                return;
-            }
+            .await?;
+        if self.torn_down() {
+            subscription.close();
+        } else {
+            *locked(&self.subscription) = Some(subscription);
         }
+        Ok(())
+    }
 
+    /// What the client missed, then every frame as it comes.
+    async fn run(self: Arc<Self>, scoped: Vec<Scoped>, pending_replies: Vec<String>) {
         // Each watermarked scope replays on its own; a watermark that cannot
         // be honoured gaps only its own scope.
         for entry in &scoped {
@@ -767,5 +767,283 @@ impl Connection {
                 () = self.ended.notified() => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archivist::Archivist;
+    use crate::composition::compose;
+    use crate::limits::limits;
+    use crate::principal::Principal;
+    use crate::rates::EmitRates;
+    use crate::refusals::Refusals;
+    use crate::signal::in_process::InProcessPlane;
+    use crate::signal::{IngestReceipt, Meta, SharedTable, SignalPlane, Unavailable};
+    use crate::tokens::KeyRing;
+    use axum::Router;
+    use axum::routing::post;
+    use futures::FutureExt;
+    use futures::future::BoxFuture;
+    use std::net::SocketAddr;
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Semaphore;
+    use xynolog::channels::BeckonFocus;
+    use xynolog::identity::{kb_resource, person_did};
+    use xynolog_http_service::{IssuerVerifier, KeyTimings, serve};
+    use xynolog_http_transport::service_account::{Credential, SecretCredential};
+
+    const DOMAIN: &str = "example.org";
+    const ISSUER: &str = "http://issuer.test";
+    /// Longer than anything here takes, so a wait for what never comes ends.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// What the plane makes of a subscription.
+    #[derive(Clone, Copy)]
+    enum Subscribing {
+        /// Held at once.
+        AtOnce,
+        /// Held when the test lets it be, as by a broker that is slow to hear of it.
+        WhenReleased,
+        /// Never held.
+        Refused,
+    }
+
+    /// The in-process plane, taking subscriptions as `subscribing` says.
+    struct Plane {
+        inner: InProcessPlane,
+        subscribing: Mutex<Subscribing>,
+        asked: Semaphore,
+        released: Semaphore,
+    }
+
+    impl SignalPlane for Plane {
+        fn available(&self) -> bool {
+            self.inner.available()
+        }
+
+        fn ingest(
+            &self,
+            channel: String,
+            payload: Value,
+            scope: Option<String>,
+            meta: Option<Meta>,
+        ) -> BoxFuture<'_, Result<IngestReceipt, Unavailable>> {
+            self.inner.ingest(channel, payload, scope, meta)
+        }
+
+        fn ingest_request(
+            &self,
+            channel: String,
+            payload: Value,
+            scope: Option<String>,
+            meta: Option<Meta>,
+        ) -> BoxFuture<'_, Result<IngestReceipt, Unavailable>> {
+            self.inner.ingest_request(channel, payload, scope, meta)
+        }
+
+        fn subscribe_client(
+            &self,
+            subscription: ClientSubscription,
+        ) -> BoxFuture<'_, Result<Subscription, String>> {
+            let subscribing = *locked(&self.subscribing);
+            async move {
+                match subscribing {
+                    Subscribing::AtOnce => {}
+                    Subscribing::WhenReleased => {
+                        self.asked.add_permits(1);
+                        let _released = self.released.acquire().await.expect("never closed");
+                    }
+                    Subscribing::Refused => return Err("the broker is gone".to_owned()),
+                }
+                self.inner.subscribe_client(subscription).await
+            }
+            .boxed()
+        }
+
+        fn flush(&self) -> BoxFuture<'_, Result<(), String>> {
+            self.inner.flush()
+        }
+
+        fn table(
+            &self,
+            name: String,
+            ttl: Duration,
+        ) -> BoxFuture<'_, Result<Arc<dyn SharedTable>, String>> {
+            self.inner.table(name, ttl)
+        }
+    }
+
+    /// `POST /bus/subscribe` served over `plane`, asked by one person.
+    async fn served(plane: &Arc<Plane>) -> SocketAddr {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let http = reqwest::Client::new();
+        let app = Arc::new(App {
+            config: serde_json::from_value(json!({
+                "kb": { "name": "A knowledge base", "domain": DOMAIN },
+                "port": 4000,
+                "publicUrl": "http://localhost:4000",
+                "identity": { "issuer": ISSUER, "subjectClaim": "sub" },
+                "archivist": { "host": "archivist.test", "port": 4001 },
+                "signal": { "type": "in-process" },
+                "logLevel": "error",
+                "logFormat": "json",
+                "capacity": { "queuedBytes": 1_000_000, "connections": 10 },
+            }))
+            .expect("a GatewayConfig"),
+            keys: KeyRing::new(vec!["k".repeat(64)], DOMAIN.to_owned()).expect("a key that signs"),
+            issuer: IssuerVerifier::new(
+                ISSUER.to_owned(),
+                kb_resource(DOMAIN),
+                KeyTimings {
+                    max_age: Duration::from_secs(limits().key_set_max_age_seconds),
+                    refetch_cooldown: Duration::from_secs(limits().key_refetch_cooldown_seconds),
+                    fetch_deadline: Duration::from_secs(limits().key_fetch_deadline_seconds),
+                },
+                http.clone(),
+            ),
+            archivist: Archivist::new(
+                "archivist.test",
+                4001,
+                Credential::Secret(SecretCredential {
+                    issuer: ISSUER.to_owned(),
+                    client_id: "gateway".to_owned(),
+                    client_secret: "unused".to_owned(),
+                }),
+                http,
+            )
+            .expect("an Archivist client"),
+            bus: compose(plane.clone()).await.expect("the plane composes"),
+            emit_rates: EmitRates::default(),
+            refusals: Refusals::default(),
+            queued_bytes: AtomicUsize::new(0),
+        });
+        let asking = move |abort: Extension<ConnectionAbort>, body: Body| {
+            let app = app.clone();
+            async move {
+                let principal = Principal {
+                    did: UserId::new(person_did(DOMAIN, "alice")).expect("a DID"),
+                    email: None,
+                    name: None,
+                    image: None,
+                    domain: DOMAIN.to_owned(),
+                    roles: None,
+                };
+                subscribe(State(app), Authenticated(principal), abort, body).await
+            }
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bound");
+        let address = listener.local_addr().expect("an address");
+        tokio::spawn(serve(
+            listener,
+            Router::new().route("/bus/subscribe", post(asking)),
+            10,
+            PATIENCE,
+            PATIENCE,
+            || {},
+            std::future::pending(),
+        ));
+        address
+    }
+
+    fn taking_at_once() -> Arc<Plane> {
+        Arc::new(Plane {
+            inner: InProcessPlane::new(),
+            subscribing: Mutex::new(Subscribing::AtOnce),
+            asked: Semaphore::new(0),
+            released: Semaphore::new(0),
+        })
+    }
+
+    /// A stream on `beckon:focus`, asked for and not yet answered.
+    async fn asked(address: SocketAddr) -> TcpStream {
+        let body = json!({ "clientId": "client-1", "global": [BeckonFocus::NAME] }).to_string();
+        let mut stream = TcpStream::connect(address).await.expect("connected");
+        let request = format!(
+            "POST /bus/subscribe HTTP/1.1\r\nhost: gateway\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.expect("sent");
+        stream
+    }
+
+    /// What `stream` sends, up to and with `end`.
+    async fn read_to(stream: &mut TcpStream, end: &str) -> String {
+        let mut read = Vec::new();
+        tokio::time::timeout(PATIENCE, async {
+            while !String::from_utf8_lossy(&read).contains(end) {
+                read.push(stream.read_u8().await.expect("the connection is open"));
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {end:?} in {:?}", String::from_utf8_lossy(&read)));
+        String::from_utf8(read).expect("text")
+    }
+
+    #[tokio::test]
+    async fn a_stream_carries_what_is_published_as_soon_as_it_is_answered() {
+        let plane = taking_at_once();
+        let address = served(&plane).await;
+        *locked(&plane.subscribing) = Subscribing::WhenReleased;
+        let slow = plane.clone();
+        tokio::spawn(async move {
+            slow.asked.acquire().await.expect("never closed").forget();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            slow.released.add_permits(1);
+        });
+
+        let mut stream = asked(address).await;
+        let head = read_to(&mut stream, "\r\n\r\n").await;
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+        plane
+            .ingest(
+                BeckonFocus::NAME.to_owned(),
+                json!({ "annotationId": "published-at-once" }),
+                None,
+                None,
+            )
+            .await
+            .expect("published");
+
+        read_to(&mut stream, "published-at-once").await;
+    }
+
+    #[tokio::test]
+    async fn a_stream_the_plane_will_not_subscribe_is_refused() {
+        let plane = taking_at_once();
+        let address = served(&plane).await;
+        *locked(&plane.subscribing) = Subscribing::Refused;
+
+        let mut stream = asked(address).await;
+        let head = read_to(&mut stream, "\r\n\r\n").await;
+        assert!(head.starts_with("HTTP/1.1 500 "), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_leaves_before_its_stream_is_answered_has_left() {
+        let plane = taking_at_once();
+        let address = served(&plane).await;
+        let left = Arc::new(Semaphore::new(0));
+        let ear = left.clone();
+        let _listening = plane
+            .subscribe_client(ClientSubscription {
+                global: vec![SessionLeft::NAME.to_owned()],
+                scoped: Vec::new(),
+                on_frame: Arc::new(move |_| ear.add_permits(1)),
+            })
+            .await
+            .expect("subscribed");
+        *locked(&plane.subscribing) = Subscribing::WhenReleased;
+
+        let stream = asked(address).await;
+        plane.asked.acquire().await.expect("never closed").forget();
+        drop(stream);
+        let _left = tokio::time::timeout(PATIENCE, left.acquire())
+            .await
+            .expect("session:left is published")
+            .expect("never closed");
     }
 }

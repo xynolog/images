@@ -39,6 +39,9 @@ updates:
         patterns: ["*"]
       github-actions:
         patterns: ["*"]
+    ignore:
+      # The SDK's workflow is moved with the SDK pin, to the same commit.
+      - dependency-name: xynolog/sdk/.github/workflows/upstream.yml
     commit-message:
       prefix: ci
 
