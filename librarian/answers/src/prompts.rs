@@ -32,8 +32,9 @@ const CONTENT: usize = 2000;
 /// The most of a stub a reference-suggestions prompt has.
 const STUB: usize = 500;
 
-/// The most text on each side of a passage an annotation-summary prompt has.
-const NEAR: usize = 200;
+/// The most text on each side of a passage an annotation-summary prompt has,
+/// and what a summary states of it.
+pub(crate) const NEAR: usize = 200;
 
 /// A prompt, and the token limit and the temperature it is sent with.
 #[derive(Debug, Clone, PartialEq)]

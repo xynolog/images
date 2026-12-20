@@ -11,8 +11,8 @@ use xynolog::types::{InferenceLimits, KbDid, UnitCursor};
 use xynolog_inference::client::Limits;
 use xynolog_inference::error::{InferenceError, ProviderStatusError};
 use xynolog_worker_jobs::chunk_plan::{
-    AdaptiveChunk, ChunkCallResult, ChunkCursor, ChunkWalk, Counted, DetectionBudget,
-    assert_not_truncated, call_chunk_subdividing, derive_detection_budget,
+    AdaptiveChunk, ChunkCallResult, ChunkWalk, Counted, DetectionBudget, assert_not_truncated,
+    call_chunk_subdividing, derive_detection_budget,
 };
 use xynolog_worker_jobs::chunk_size::CallOutcome;
 use xynolog_worker_jobs::failure::{CallError, UnderReportedPiece, YieldCollapseError};
@@ -61,33 +61,6 @@ fn a_reply_that_was_not_cut_off_is_let_through() {
             "{stop_reason}"
         );
     }
-}
-
-// ── the cursor a piece leaves ───────────────────────────────────────────
-
-#[test]
-fn a_chunk_cursor_is_where_a_unit_s_cursor_stands_and_how_it_cuts_and_none_of_its_tallies() {
-    let of_the_unit = UnitCursor {
-        next: 300,
-        size: 200,
-        found: 4,
-        emitted: 3,
-        errors: 1,
-    };
-    // Every member is named, so that one the spec gives a cursor does not compile here until someone says whose it is.
-    // The last three are counted by whoever makes the annotations.
-    let UnitCursor {
-        next,
-        size,
-        found: _,
-        emitted: _,
-        errors: _,
-    } = of_the_unit;
-    let ChunkCursor {
-        next: ours,
-        size: cut_at,
-    } = ChunkCursor { next, size };
-    assert_eq!((ours, cut_at), (300, 200));
 }
 
 // ── what a descent tells its caller as it goes ──────────────────────────

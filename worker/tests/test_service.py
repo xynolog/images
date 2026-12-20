@@ -116,9 +116,7 @@ def refusal(arguments: list[str], environment: dict[str, str]) -> str:
 def faulty(path: str, member: str, reason: FrameRefusalReason) -> str:
     """The whole of what the document at `path` is refused with, where its first fault is `reason` at `member`."""
     fault = required.said(Fault(member=member, reason=reason))
-    return service_texts.service_environment_boot_refusals_refusals_invalid(
-        path=path, service="worker", schema="WorkerConfig", fault=fault
-    )
+    return service_texts.service_environment_boot_refusals_refusals_invalid(path=path, service="worker", schema="WorkerConfig", fault=fault)
 
 
 CATALOGUE: Final[dict[str, JsonValue]] = {

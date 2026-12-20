@@ -1,118 +1,173 @@
-//! The words of the lines the Weaver logs that a reader of its output relies
-//! on, held to Protocol's `specs/src/weaver/messages.json`.
+//! The lines the Weaver logs that a reader of its output relies on, against
+//! the rows of Protocol's `specs/src/weaver/messages.json`.
 //!
-//! Each row is built by the Weaver from facts made up here, and compared with
-//! the row's own form filled with those facts: its level, its message word
-//! for word, each field the row states, and each fact it carries. A row the
-//! Weaver has no line for fails, by its name. The table's other rows, the
-//! refusals to start, are the binary's to say.
+//! One test has a Weaver meet what each row is said of, and the other reads
+//! what that one wrote, run alone (`xynolog_logging::testing`). The table's
+//! other rows, the refusals to start, are the binary's to say.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+mod rig;
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use rig::{ADA, Lasting, Rig, added, added_by_nobody, annotation_id, at, created, tag};
 use serde_json::{Map, Value, json};
-use xynolog::bus::heard;
 use xynolog::channels::{Channel, WeaveRebuild};
 use xynolog::protocol_data::weaver_messages;
-use xynolog::transport::Frame;
-use xynolog::types::{BusFrame, FrameRefusal, ResourceId};
-use xynolog_logging::Line;
-use xynolog_weaver_follow::reconcile::Divergence;
-use xynolog_weaver_follow::said;
+use xynolog::types::{Annotation, Fault, FrameRefusal, FrameRefusalReason};
+use xynolog_graph::store::{GraphDatabase, ResourceChange};
+use xynolog_logging::testing::{line_of, logged_by, logging};
 
-fn protocol() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
-}
+/// A resource for each way a graph comes to differ from the record, named by
+/// the row of the line a reconcile says it in.
+const DIVERGENT: [&str; 6] = [
+    "divergent-missing-node",
+    "divergent-archived-mismatch",
+    "divergent-entity-types-mismatch",
+    "divergent-annotation-set-mismatch",
+    "divergent-annotation-creator-unrecorded",
+    "divergent-annotation-content-mismatch",
+];
 
-/// A form of the table, each `{name}` in it filled from `facts`. A name the
-/// facts do not have fails.
-fn filled(form: &str, facts: &BTreeMap<&str, String>) -> String {
-    let mut text = String::new();
-    let mut rest = form;
-    while let Some(open) = rest.find('{') {
-        text.push_str(&rest[..open]);
-        let close = rest[open..]
-            .find('}')
-            .unwrap_or_else(|| panic!("{form} opens a name it does not close"));
-        let name = &rest[open + 1..open + close];
-        let fact = facts
-            .get(name)
-            .unwrap_or_else(|| panic!("{form} names {name}, which no fact here fills"));
-        text.push_str(fact);
-        rest = &rest[open + close + 1..];
-    }
-    text.push_str(rest);
-    text
-}
-
-const RESOURCE: &str = "res-1";
+/// A channel of the record.
 const CHANNEL: &str = "mark:added";
 
-/// The refusal of a `weave:rebuild` that names its resource by a number.
-fn malformed() -> FrameRefusal {
-    let payload = Map::from_iter([("resourceId".to_owned(), json!(7))]);
-    let frame = Frame {
-        bus_frame: BusFrame::new(WeaveRebuild::NAME, payload),
-        trace: None,
-        stream_id: None,
-    };
-    heard::<WeaveRebuild>(Ok(frame))
-        .expect("a frame on its own channel is read as one")
-        .expect_err("a resource is named by a text")
+/// What a transport delivers in place of a frame of `channel` whose payload
+/// it cannot read.
+fn unread(channel: &str) -> FrameRefusal {
+    FrameRefusal {
+        channel: channel.to_owned(),
+        member: "payload".to_owned(),
+        reason: FrameRefusalReason::Malformed,
+        payload: None,
+        scope: None,
+        correlation_id: None,
+    }
+}
+
+/// The annotation a scenario makes on a resource.
+fn on(resource: &str) -> String {
+    format!("ann-{resource}")
+}
+
+/// Change what the graph holds of the resource named by `row`, behind the
+/// Weaver, so that a reconcile says that row of it.
+async fn diverge(lasting: &Lasting, row: &str) {
+    let graph = &lasting.graph;
+    let annotation = annotation_id(&on(row));
+    match row {
+        "divergent-missing-node" => graph.lost(row).await,
+        "divergent-archived-mismatch" => graph.changed(row, ResourceChange::Archived(true)).await,
+        "divergent-entity-types-mismatch" => {
+            let unrecorded = vec!["Nothing the record says".to_owned()];
+            graph
+                .changed(row, ResourceChange::EntityTypes(unrecorded))
+                .await;
+        }
+        "divergent-annotation-set-mismatch" => {
+            let removed = graph.memory.delete_annotation(&annotation).await;
+            removed.expect("the graph in memory is written");
+        }
+        "divergent-annotation-creator-unrecorded" => {
+            // The graph is given one the record states no creator of, with a creator made up for it.
+            let nobodys = added_by_nobody(row, 3, "ann-nobodys");
+            lasting.world.recorded(std::slice::from_ref(&nobodys)).await;
+            let mut made_up = nobodys["payload"]["annotation"].clone();
+            made_up["creator"] = json!({"@type": "Person", "@id": ADA});
+            let made_up: Annotation = xynolog::read_as(made_up).expect("an annotation");
+            let stored = graph.memory.create_annotation(&made_up).await;
+            stored.expect("the graph in memory is written");
+        }
+        "divergent-annotation-content-mismatch" => {
+            let updates = Map::from_iter([("body".to_owned(), json!([tag("Place")]))]);
+            let updated = graph.memory.update_annotation(&annotation, &updates).await;
+            updated.expect("the graph holds the annotation");
+        }
+        other => unreachable!("{other} is no divergence here"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_weaver_meets_what_each_row_is_said_of() {
+    logging();
+    let first = Rig::start().await;
+    for (day, resource) in (10..).zip(DIVERGENT.iter().rev()) {
+        // The catalog lists the newest first.
+        let made = at(
+            created(resource, &[]),
+            &format!("2020-03-{day}T05:06:07.000Z"),
+        );
+        first
+            .happened(&[made, added(resource, 2, &on(resource), &[])])
+            .await;
+    }
+    let lasting = first.stop().await;
+    for row in DIVERGENT {
+        diverge(&lasting, row).await;
+    }
+
+    let rig = Rig::start_on(lasting).await;
+    assert_eq!(rig.reconciled().divergent, DIVERGENT.len() as u64);
+    rig.carry(CHANNEL, json!({"not": "an event"}), None);
+    rig.transport.deliver_refusal(unread(CHANNEL));
+    rig.settled().await;
+    rig.carry(WeaveRebuild::NAME, json!({"resourceId": 7}), Some("c-1"));
+    rig.transport.deliver_refusal(unread(WeaveRebuild::NAME));
+    rig.settled().await;
+    rig.stop().await;
 }
 
 #[test]
-fn each_line_the_table_states_is_logged_at_its_level_in_its_words_with_its_facts() {
-    let table = weaver_messages(&protocol()).expect("the Weaver's messages are read as their type");
+fn each_line_the_table_states_is_written_where_its_row_says() {
+    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol");
+    let rows = weaver_messages(&protocol)
+        .expect("the Weaver's messages are read as their type")
+        .logged;
     assert!(
-        !table.logged.is_empty(),
+        !rows.is_empty(),
         "the table states no line: a gate that runs nothing passes on silence"
     );
-    let resource = ResourceId::new(RESOURCE).expect("a resource's id");
-    let divergent = |divergence| said::divergent(&resource, divergence);
-    let refusal = malformed();
-    // A refusal names its fault by the way from the frame, and the line by the way from the payload.
-    assert_eq!(refusal.member, "payload.resourceId");
-    let fault = xynolog::types::Fault {
-        member: "resourceId".to_owned(),
-        reason: refusal.reason,
-    };
-    let facts = BTreeMap::from([
-        ("resourceId", RESOURCE.to_owned()),
-        ("channel", CHANNEL.to_owned()),
-        ("fault", fault.to_string()),
-    ]);
-    for row in &table.logged {
-        let name = &row.name;
-        let line: Line = match name.as_str() {
-            "frame-unrecorded" => said::frame_unrecorded(CHANNEL, "it has no `metadata`"),
-            "divergent-missing-node" => divergent(Divergence::MissingNode),
-            "divergent-archived-mismatch" => divergent(Divergence::ArchivedMismatch),
-            "divergent-entity-types-mismatch" => divergent(Divergence::EntityTypesMismatch),
-            "divergent-annotation-set-mismatch" => divergent(Divergence::AnnotationSetMismatch),
-            "divergent-annotation-creator-unrecorded" => {
-                divergent(Divergence::AnnotationCreatorUnrecorded)
-            }
-            "divergent-annotation-content-mismatch" => {
-                divergent(Divergence::AnnotationContentMismatch)
-            }
-            "rebuild-malformed" => said::rebuild_malformed(&refusal),
-            other => panic!("the Weaver logs no line for the table's {other}"),
+    let mut said = BTreeSet::new();
+    let mut line = |name: &str, facts: &[(&str, &str)], carried: Value| {
+        let row = rows.iter().find(|row| row.name == name);
+        let row = row.unwrap_or_else(|| panic!("the table has no {name} row"));
+        said.insert(name.to_owned());
+        let Value::Object(carried) = carried else {
+            panic!("what a line carries is an object")
         };
-        assert_eq!(line.level, row.level, "{name}: the level");
-        assert_eq!(line.message, row.message, "{name}: the message");
-        for (field, form) in &row.fields {
-            assert_eq!(
-                line.fields.get(field),
-                Some(&Value::String(filled(form, &facts))),
-                "{name}: the field {field}"
-            );
-        }
-        for carried in &row.carries {
-            assert!(
-                line.fields.contains_key(carried),
-                "{name}: the line does not carry {carried}"
-            );
-        }
+        line_of(row, facts, carried)
+    };
+    let fault = |member: &str| {
+        let member = member.to_owned();
+        let reason = FrameRefusalReason::Malformed;
+        Fault { member, reason }.to_string()
+    };
+
+    let mut to_write: Vec<_> = DIVERGENT
+        .iter()
+        .map(|row| line(row, &[("resourceId", row)], json!({})))
+        .collect();
+    let no_event =
+        xynolog::read_as::<xynolog::types::StoredEventResponse>(json!({"not": "an event"}))
+            .expect_err("no recorded event");
+    for error in [no_event, unread(CHANNEL).to_string()] {
+        let channel = [("channel", CHANNEL)];
+        to_write.push(line("frame-unrecorded", &channel, json!({"error": error})));
     }
+    for fault in [fault("resourceId"), fault("")] {
+        to_write.push(line("rebuild-malformed", &[("fault", &fault)], json!({})));
+    }
+
+    // What else a Weaver logs is in words of its own, which no row states.
+    let stated: BTreeSet<&str> = rows.iter().map(|row| row.message.as_str()).collect();
+    let mut written = logged_by("a_weaver_meets_what_each_row_is_said_of");
+    written.retain(|line| {
+        let message = line["message"].as_str().expect("a line has a message");
+        stated.contains(message)
+    });
+    assert_eq!(written, to_write);
+
+    // A row the table gains fails here until a Weaver is seen to write it.
+    let every: BTreeSet<String> = rows.iter().map(|row| row.name.clone()).collect();
+    assert_eq!(said, every);
 }

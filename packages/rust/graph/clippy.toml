@@ -1,0 +1,8 @@
+# The graph's concepts read no clock: every date in the graph is one an event
+# carried, and a store that stamped its own would date everything again at
+# every rebuild. weaver/follow's clippy.toml holds the Weaver's fold to the
+# same.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "a date in the graph is one its event carried" },
+  { path = "jiff::Timestamp::now", reason = "a date in the graph is one its event carried" },
+]

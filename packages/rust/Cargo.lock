@@ -3517,15 +3517,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-librarian"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-inference-drivers",
+ "xynolog-librarian-answers",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-vectors-drivers",
+]
+
+[[package]]
 name = "xynolog-librarian-answers"
 version = "0.0.0"
 dependencies = [
  "futures",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "serde",
  "serde_json",
  "tokio",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-inference",
@@ -3755,6 +3781,7 @@ dependencies = [
 name = "xynolog-worker-jobs"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "opentelemetry",
  "opentelemetry_sdk",
  "serde_json",
@@ -3763,7 +3790,9 @@ dependencies = [
  "xynolog-inference",
  "xynolog-inference-drivers",
  "xynolog-logging",
+ "xynolog-telemetry",
  "xynolog-text",
+ "xynolog-worker-typst",
 ]
 
 [[package]]

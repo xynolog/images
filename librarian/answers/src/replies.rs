@@ -1,5 +1,5 @@
-//! What a Librarian reads from a model's structured reply: the scores and
-//! the suggestions two of its prompts ask for.
+//! What a Librarian reads from a model's reply: a text as it is, and from a
+//! structured one the scores and the suggestions two of its prompts ask for.
 //!
 //! A provider holds a reply to the shape of a schema, and to nothing a
 //! schema of this kind cannot say: that a number is whole, or from 0 to 1,
@@ -73,6 +73,17 @@ impl std::error::Error for Unanswered {
             Unanswered::CutOff { .. } => None,
         }
     }
+}
+
+/// The text a model answers a prompt with.
+pub async fn ask_for_text(
+    model: &impl InferenceClient,
+    prompt: &Prompt,
+) -> Result<String, InferenceError> {
+    let reply = model
+        .generate_text(&prompt.text, prompt.max_tokens, prompt.temperature)
+        .await?;
+    Ok(reply.text)
 }
 
 /// The elements a model answers a prompt with, each held by its provider to

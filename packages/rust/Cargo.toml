@@ -25,6 +25,7 @@ members = [
     "../../dispatcher/handlers",
     "../../dispatcher/jetstream",
     "../../gateway",
+    "../../librarian",
     "../../librarian/answers",
     "../../smelter",
     "../../smelter/extraction",
@@ -53,6 +54,7 @@ xynolog-http-service = { path = "http-service" }
 xynolog-http-transport = "=0.8.4-dev.20261219151423.g4831a57"
 xynolog-inference = { path = "inference" }
 xynolog-inference-drivers = { path = "inference-drivers", default-features = false }
+xynolog-librarian-answers = { path = "../../librarian/answers" }
 xynolog-logging = { path = "logging" }
 xynolog-observability = { path = "observability" }
 xynolog-service = { path = "service" }
@@ -65,6 +67,7 @@ xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
 xynolog-weaver-follow = { path = "../../weaver/follow" }
+xynolog-worker-typst = { path = "../../worker/typst" }
 async-nats = { version = "0.50.0", default-features = false }
 axum = { version = "0.8.9", default-features = false }
 base64 = "0.23.1"

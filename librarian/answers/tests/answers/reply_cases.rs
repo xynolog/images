@@ -74,7 +74,7 @@ async fn elements_are_asked_for_with_the_prompt_s_own_limit_and_temperature_and_
         prompt: "Which?".to_owned(),
         max_tokens: 40,
         temperature: 0.7,
-        element: SCORE_ELEMENT.clone(),
+        element: Some(SCORE_ELEMENT.clone()),
     };
     assert_eq!(model.asked.all(), [asked]);
 }

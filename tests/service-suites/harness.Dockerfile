@@ -2,8 +2,8 @@
 # suites' test images (Dockerfile, beside this one), each of which is its
 # service's image: on the Alpine release that image carries, whose C library
 # is musl. The OCaml toolchain's image is Debian's, whose binaries link glibc.
-# scripts/test-service-suites.sh reads the release from each built service
-# image, builds this from the repository root once for each release, and
+# scripts/build-service-suites-harness.sh reads the release from the image each
+# service's is built FROM, builds this from the repository root once for each release, and
 # exports the last stage, the harness alone, to
 # .local/service-suites/harness-<release>.
 #

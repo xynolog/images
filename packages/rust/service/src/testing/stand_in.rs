@@ -1,8 +1,8 @@
 //! What a service that starts reaches before it follows anything, stood in
 //! for over real HTTP/1.1: the issuer it signs in at, the gateway that names
 //! its agent and holds its streams, the knowledge base that answers there
-//! which it is, and the store it reaches after: its graph database, or its
-//! vector index.
+//! which it is, and the stores it reaches after: its graph database, its
+//! vector index, or both.
 //!
 //! The gateway answers as `protocol/contract/TRANSPORT-HTTP.md` states it:
 //! the agent's own account, and the two wire primitives, the stream written
@@ -20,7 +20,7 @@
 //!
 //! `done` is what the service did there, in order: its sign-in, each stream
 //! it opened by the channels it named, each request it asked, each stream it
-//! closed, and its store reached.
+//! closed, and each store reached.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -58,6 +58,9 @@ const REALM: &str = "/realms/xynolog";
 
 /// The token the issuer grants: opaque, so nothing schedules its renewal.
 const ISSUED: &str = "issued";
+
+/// How long the stream that is held is waited for.
+const ASKED_FOR_WITHIN: Duration = Duration::from_secs(20);
 
 /// How long a stream's close is waited for: see `StoodIn`.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
@@ -116,7 +119,7 @@ pub struct Store {
 impl Store {
     /// One that refuses whoever reaches it: what a service does after it
     /// has reached its store is then not the test's.
-    pub fn refusing(named: &'static str) -> Store {
+    pub const fn refusing(named: &'static str) -> Store {
         Store {
             named,
             status: 503,
@@ -138,12 +141,20 @@ struct Shared {
     /// The service, by its one word.
     service: &'static str,
     knowledge_base: KnowledgeBase,
-    store: Store,
-    /// Whether the store was asked anything yet.
-    reached: AtomicBool,
     seen: Mutex<Seen>,
     /// How many streams are open.
     open: watch::Sender<usize>,
+    /// The stream that is held: see `StoodIn::hold_the_stream_naming`.
+    held: watch::Sender<Option<Held>>,
+}
+
+/// A stream that is asked for and not opened.
+#[derive(Clone, Copy)]
+struct Held {
+    /// A channel the stream names, by which it is known.
+    naming: &'static str,
+    /// Whether it was asked for.
+    asked_for: bool,
 }
 
 impl Shared {
@@ -157,9 +168,9 @@ impl Shared {
 }
 
 /// The issuer, the gateway, the knowledge base and its Archivist on one
-/// port, and the store on another.
+/// port, and each store on one of its own.
 ///
-/// A stream's close and the store's being reached travel on two connections,
+/// A stream's close and a store's being reached travel on two connections,
 /// and the first sent can be the second seen: the store says nothing the
 /// first time it is asked until every stream opened is seen closed, or
 /// `CLOSES_WITHIN` passes. A service that closed its stream before it reached
@@ -169,7 +180,7 @@ pub struct StoodIn {
     port: u16,
     store_port: u16,
     shared: Arc<Shared>,
-    serving: [JoinHandle<()>; 2],
+    serving: Vec<JoinHandle<()>>,
 }
 
 impl StoodIn {
@@ -182,23 +193,56 @@ impl StoodIn {
         let shared = Arc::new(Shared {
             service,
             knowledge_base,
-            store,
-            reached: AtomicBool::new(false),
             seen: Mutex::new(Seen {
                 done: Vec::new(),
                 stream: None,
                 process: None,
             }),
             open: watch::Sender::new(0),
+            held: watch::Sender::new(None),
         });
-        let (port, gateway) = listening(&shared, answer).await;
-        let (store_port, store) = listening(&shared, answer_as_the_store).await;
+        let (port, gateway) = listening({
+            let shared = shared.clone();
+            move |connection| answer(connection, shared.clone())
+        })
+        .await;
+        let (store_port, store) = standing_in_for(store, &shared).await;
         StoodIn {
             port,
             store_port,
             shared,
-            serving: [gateway, store],
+            serving: vec![gateway, store],
         }
+    }
+
+    /// Stand in for `store` too, and answer the port it is at.
+    pub async fn beside(&mut self, store: Store) -> u16 {
+        let (port, store) = standing_in_for(store, &self.shared).await;
+        self.serving.push(store);
+        port
+    }
+
+    /// Have the stream that names `channel` asked for and not opened, until
+    /// `open_the_held_stream`.
+    pub fn hold_the_stream_naming(&self, channel: &'static str) {
+        self.shared.held.send_replace(Some(Held {
+            naming: channel,
+            asked_for: false,
+        }));
+    }
+
+    /// Return once the stream that is held is asked for.
+    pub async fn held_stream_asked_for(&self) {
+        let mut held = self.shared.held.subscribe();
+        let asked_for = held.wait_for(|held| held.is_some_and(|held| held.asked_for));
+        tokio::time::timeout(ASKED_FOR_WITHIN, asked_for)
+            .await
+            .expect("it is asked for within the time given")
+            .expect("the stand-in holds the sender");
+    }
+
+    pub fn open_the_held_stream(&self) {
+        self.shared.held.send_replace(None);
     }
 
     pub fn gateway(&self) -> String {
@@ -252,11 +296,18 @@ async fn closed(shared: &Shared) {
     let _ = tokio::time::timeout(CLOSES_WITHIN, open.wait_for(|open| *open == 0)).await;
 }
 
+/// `store`, stood in for at a port of its own.
+async fn standing_in_for(store: Store, shared: &Arc<Shared>) -> (u16, JoinHandle<()>) {
+    let store = Arc::new(Standing {
+        store,
+        reached: AtomicBool::new(false),
+        shared: shared.clone(),
+    });
+    listening(move |connection| answer_as_the_store(connection, store.clone())).await
+}
+
 /// A port of 127.0.0.1, each connection to it answered by `answering`.
-async fn listening<F>(
-    shared: &Arc<Shared>,
-    answering: fn(TcpStream, Arc<Shared>) -> F,
-) -> (u16, JoinHandle<()>)
+async fn listening<F>(answering: impl Fn(TcpStream) -> F + Send + 'static) -> (u16, JoinHandle<()>)
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -264,13 +315,10 @@ where
         .await
         .expect("a port is taken");
     let port = listener.local_addr().expect("the port taken").port();
-    let serving = tokio::spawn({
-        let shared = shared.clone();
-        async move {
-            loop {
-                let (connection, _) = listener.accept().await.expect("a connection");
-                tokio::spawn(answering(connection, shared.clone()));
-            }
+    let serving = tokio::spawn(async move {
+        loop {
+            let (connection, _) = listener.accept().await.expect("a connection");
+            tokio::spawn(answering(connection));
         }
     });
     (port, serving)
@@ -419,6 +467,21 @@ async fn answer(mut connection: TcpStream, shared: Arc<Shared>) {
     }
 }
 
+/// Wait while the stream of `channels` is the one that is held.
+async fn while_held(channels: &[String], shared: &Shared) {
+    let names = |held: &Option<Held>| {
+        held.is_some_and(|held| channels.iter().any(|channel| channel == held.naming))
+    };
+    shared.held.send_if_modified(|held| {
+        let held = held.as_mut().filter(|held| names(&Some(**held)));
+        held.map(|held| held.asked_for = true).is_some()
+    });
+    let mut held = shared.held.subscribe();
+    held.wait_for(|held| !names(held))
+        .await
+        .expect("the stand-in holds the sender");
+}
+
 /// A stream, held open until the service closes it: each frame sent on it
 /// is written as § Wire framing states.
 async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
@@ -434,6 +497,7 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
         seen.stream = Some(frames);
     }
     shared.open.send_modify(|open| *open += 1);
+    while_held(&channels, &shared).await;
     let media = SUBSCRIBE_TO_BUS.answers.expect("a stream's media");
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
@@ -542,13 +606,25 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     }
 }
 
-/// The store: the first time it is asked, it is reached once every stream is
+/// A store that is stood in for.
+struct Standing {
+    store: Store,
+    /// Whether it was asked anything yet.
+    reached: AtomicBool,
+    shared: Arc<Shared>,
+}
+
+/// A store: the first time it is asked, it is reached once every stream is
 /// seen closed.
-async fn answer_as_the_store(mut connection: TcpStream, shared: Arc<Shared>) {
+async fn answer_as_the_store(mut connection: TcpStream, standing: Arc<Standing>) {
     asked(&mut connection).await;
-    let store = &shared.store;
-    if !shared.reached.swap(true, Ordering::SeqCst) {
-        closed(&shared).await;
+    let Standing {
+        store,
+        reached,
+        shared,
+    } = &*standing;
+    if !reached.swap(true, Ordering::SeqCst) {
+        closed(shared).await;
         shared.did(format!("reached the {}", store.named));
     }
     answered(connection, store.status, store.media, store.body.as_bytes()).await;

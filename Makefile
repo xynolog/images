@@ -66,7 +66,7 @@ test-browser:
 check-e2e:
 	@./scripts/check-e2e.sh
 
-## test-service-suites: Protocol's conformance suites for the smelter, gateway, dispatcher, archivist and weaver images, each in a test image built FROM its service's, beside the broker and the stores it needs (Docker)
+## test-service-suites: Protocol's conformance suites for the smelter, gateway, dispatcher, archivist, weaver and worker images, each in a test image built FROM its service's, beside the broker and the stores it needs (Docker)
 test-service-suites:
 	@./scripts/test-service-suites.sh
 
