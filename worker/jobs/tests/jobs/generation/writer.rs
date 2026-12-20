@@ -122,6 +122,10 @@ impl InferenceClient for Writer {
         self.limits.clone()
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        panic!("a yield job asks its model for no array")
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,

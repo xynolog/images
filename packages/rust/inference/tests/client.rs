@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::InferenceError;
+use xynolog_inference::error::{InferenceError, StructuredUnsupportedError};
 
 /// A client that answers with what it was asked.
 struct Echo;
@@ -35,6 +35,10 @@ impl InferenceClient for Echo {
             },
             output_tokens_per_hour: Some(5),
         })
+    }
+
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Err(StructuredUnsupportedError::new("an echo holds nothing".to_owned()).into())
     }
 
     async fn generate_text(
@@ -74,6 +78,7 @@ async fn heard(client: impl InferenceClient) -> String {
         client.max_concurrency(),
         client.verify_detection_yield(),
         client.limits().await.expect("its limits"),
+        client.holds_to_a_schema().await.expect_err("no schema"),
         client
             .generate_text("asked", 100, 0.5)
             .await

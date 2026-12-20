@@ -522,6 +522,10 @@ impl InferenceClient for Model {
         }
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,
