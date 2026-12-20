@@ -10,8 +10,8 @@ description = "The implementations of xynolog-inference's client: a mock, the re
 # feature is off is refused, by the provider's name.
 [features]
 default = ["ollama", "anthropic"]
-ollama = ["dep:jiff", "dep:reqwest", "dep:rustls", "tokio/time"]
-anthropic = ["dep:jiff", "dep:percent-encoding", "dep:reqwest", "dep:rustls", "tokio/time"]
+ollama = ["dep:jiff", "dep:reqwest", "dep:rustls", "dep:xynolog-logging", "tokio/time"]
+anthropic = ["dep:jiff", "dep:percent-encoding", "dep:reqwest", "dep:rustls", "dep:xynolog-logging", "tokio/time"]
 
 [dependencies]
 # A refusal's `retry-after` stated as a date, read against the wall clock.
@@ -25,18 +25,22 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 xynolog.workspace = true
 xynolog-inference.workspace = true
+# The lines a driver logs.
+xynolog-logging = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The stand-in a request is sent to.
 axum = { workspace = true, features = ["http1", "tokio"] }
 # An answer that comes in pieces.
 futures.workspace = true
+# The schema each element a real Ollama answers must meet (examples/ollama_live.rs).
+jsonschema.workspace = true
 # The counts read back, from a reader in memory, and the trace no request carries.
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics", "testing", "trace"] }
 # What a binary that links these drivers installs, so that reqwest has a TLS provider.
 rustls = { workspace = true, features = ["ring", "std"] }
 # A clock moved by hand, under the waits between askings.
-tokio = { workspace = true, features = ["macros", "net", "rt", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 # The lines a test logs, read back.
 xynolog-logging = { workspace = true, features = ["testing"] }

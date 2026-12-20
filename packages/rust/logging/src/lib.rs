@@ -1,7 +1,9 @@
 //! Log lines on stdout, at the level and in the format the configuration
 //! document names (`logLevel`, `logFormat`): `json`, one object per line
 //! carrying the active trace's `trace_id` and `span_id`; `simple`,
-//! `<timestamp> [<LEVEL>] <message>` followed by any fields as JSON.
+//! `<timestamp> [<LEVEL>] <message>` followed by any fields as JSON. Either
+//! is one line: a line end inside a message is written as the two characters
+//! `\n` or `\r`.
 
 #![forbid(unsafe_code)]
 
@@ -99,7 +101,7 @@ impl Logger {
                 let line = service_telemetry_log_lines_logger_simple(
                     &now.strftime("%Y-%m-%d %H:%M:%S").to_string(),
                     &level.as_str().to_uppercase(),
-                    message,
+                    &message.replace('\r', r"\r").replace('\n', r"\n"),
                 );
                 format!("{line}{fields}")
             }

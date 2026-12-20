@@ -18,7 +18,7 @@ wrapper, and each null that stands for a property left out taken out of its
 element, so that an element reads the same whichever provider wrote it.
 
 Which schemas are taken does not depend on the dialect, but for the cases the
-table of `tests/schema-cases.json` states: an optional property that takes
+table `tests/test_schema.py` runs states: an optional property that takes
 null of its own, where a null stands for a property left out, and a `const`
 or an `enum` of more than text and numbers, where the provider holds a reply
 to neither. A keyword this module does not know how to rewrite is refused by

@@ -9,6 +9,7 @@ import pytest
 from aio import run
 from provider import Anthropic, Ollama
 from refusals.a_provider_the_vocabulary_lacks import an_unknown_provider
+from spec import MODEL_CATALOGUE
 from xynolog import service_texts
 from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.types import InferenceProvider
@@ -23,10 +24,7 @@ from xynolog_inference.openai import OpenAIInferenceClient
 from xynolog_inference.together import TogetherInferenceClient
 from xynolog_inference.vllm import VllmInferenceClient
 
-CATALOGUE: Final = Path(__file__).parent / "catalogue" / "model-catalogue.json"
-"""The catalogue file the repository keeps for these tests: real entries, at the version it pins."""
-
-_HELD: Final = read_catalogue(CATALOGUE)
+_HELD: Final = read_catalogue(MODEL_CATALOGUE)
 
 LISTED: Final = {
     "google": next(iter(_HELD.providers.google.models)),
@@ -74,7 +72,7 @@ def test_a_provider_that_always_takes_a_key_is_refused_without_one_by_what_it_is
 ) -> None:
     model = LISTED.get(provider, "claude-haiku-4-5-20251001")
     with pytest.raises(KeyRequired) as keyless:
-        create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key=api_key, catalogue=CATALOGUE)
+        create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key=api_key, catalogue=MODEL_CATALOGUE)
     called = INFERENCE_PROVIDER_KEYS.providers[provider].called
     assert str(keyless.value) == service_texts.worker_messages_factory_key_required(called=called)
 
@@ -91,7 +89,7 @@ def test_a_provider_that_does_not_always_take_a_key_is_made_without_one(provider
 )
 def test_a_provider_whose_api_is_silent_is_made_with_what_the_catalogue_says_of_its_model(provider: InferenceProvider, made: type) -> None:
     model = LISTED[provider]
-    client = create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key="k", catalogue=CATALOGUE)
+    client = create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key="k", catalogue=MODEL_CATALOGUE)
     assert isinstance(client, made)
     assert (client.provider, client.model_id) == (provider, model)
 
@@ -103,7 +101,9 @@ def test_a_provider_whose_api_is_silent_is_refused_with_no_catalogue_with_one_th
     with pytest.raises(CatalogueRequired, match=f"^a model catalogue is required for the provider {provider}, "):
         create_inference_client(provider=provider, model=LISTED[provider], base_url="http://127.0.0.1:1", api_key="k", catalogue=None)
     with pytest.raises(CatalogueRequired) as lacking:
-        create_inference_client(provider=provider, model="no-such-model", base_url="http://127.0.0.1:1", api_key="k", catalogue=CATALOGUE)
+        create_inference_client(
+            provider=provider, model="no-such-model", base_url="http://127.0.0.1:1", api_key="k", catalogue=MODEL_CATALOGUE
+        )
     assert str(lacking.value) == service_texts.worker_messages_factory_catalogue_lacks_model(
         generated_at=_HELD.generated_at, model="no-such-model", provider=provider
     )
@@ -146,7 +146,9 @@ def test_every_provider_the_protocol_names_makes_a_client_that_says_it_is_that_p
     assert sorted(named) == ["anthropic", "google", "llamacpp", "ollama", "openai", "together", "vllm"]
     for provider in named:
         model = LISTED.get(provider, "m")
-        made = create_inference_client(provider=provider, model=model, base_url="http://127.0.0.1:1", api_key="k", catalogue=CATALOGUE)
+        made = create_inference_client(
+            provider=provider, model=model, base_url="http://127.0.0.1:1", api_key="k", catalogue=MODEL_CATALOGUE
+        )
         assert made.provider == provider
 
 

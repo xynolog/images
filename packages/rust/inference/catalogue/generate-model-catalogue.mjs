@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Generate a model catalogue file: the part of the models.dev catalogue a
-// Python inference driver reads, from the npm package @opencode-ai/models at
-// the one version this package's package.json pins.
+// Generate a model catalogue file: the part of the models.dev catalogue an
+// inference driver reads, from the npm package @opencode-ai/models at the one
+// version this package's package.json pins.
 //
-//   node scripts/generate-model-catalogue.mjs --out <directory>
-//   node scripts/generate-model-catalogue.mjs --check <directory>
+//   node generate-model-catalogue.mjs --out <directory>
+//   node generate-model-catalogue.mjs --check <directory>
 //
-// run in shared/python/inference, after `npm ci` there installs the pin.
+// run in packages/rust/inference/catalogue, after `npm ci` there installs the
+// pin.
 //
 // `--out` writes two files in <directory>, and `--check` compares them
 // without writing:
@@ -20,18 +21,17 @@
 // models.dev is an open database of what each model can take, kept by its
 // maintainers from each provider's documentation (MIT, the data included).
 // A driver whose provider's own API does not state a model's facts takes
-// them from a catalogue file, which `xynolog_inference.catalogue` reads at
-// the path it is pointed to. The Python package carries no copy of the
-// catalogue and downloads nothing: an image that runs such a driver carries
-// the repository's generated copy (worker/Dockerfile,
-// librarian/Dockerfile).
+// them from a catalogue file, which a reader in each language reads at the
+// path it is pointed to: `../src/catalogue.rs`, and the Python package's
+// `xynolog_inference.catalogue`. Neither carries a copy of the catalogue or
+// downloads anything: an image that runs such a driver carries the
+// repository's generated copy (worker/Dockerfile, librarian/Dockerfile).
 //
-// The repository keeps one generated copy: shared/python/inference/tests/catalogue.
-// It is the fixture of the Python package's tests and the file the images
-// carry. It is real
+// The repository keeps one generated copy, beside this script. It is the
+// fixture of both readers' tests and the file the images carry. It is real
 // data at the pin, so those tests read real entries, and CI's drift job
-// (`npm run generate:model-catalogue:check`) holds this script, the reader
-// and the pinned package to each other. A bump of the pin comes with
+// (`npm run generate:model-catalogue:check`) holds the copy to this script
+// and the pinned package. A bump of the pin comes with
 // `npm run generate:model-catalogue` run again.
 //
 // What a catalogue file holds, under the catalogue's own names:
@@ -48,9 +48,9 @@
 // state is null, and so is a `limit.input` of zero: no value is put in its
 // place. A reasoning option has the members of its kind, each null where the
 // catalogue leaves it out; a kind this script does not know is refused. What
-// the words of a fact may be (a status, a reasoning effort) is the reader's
-// to say: `xynolog_inference.catalogue` refuses a word it does not know, and
-// the package's tests read every entry of the fixture through it.
+// the words of a fact may be (a status, a reasoning effort) is a reader's to
+// say: each refuses a word it does not know of a fact its drivers use, and its
+// tests read every entry of the fixture.
 //
 // The notice is the npm package's own LICENSE, which MIT asks to go with a
 // copy.
@@ -59,7 +59,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE = '@opencode-ai/models';
 const FILE = 'model-catalogue.json';
 
@@ -84,7 +84,7 @@ function refuse(message) {
 
 const pinned = JSON.parse(readFileSync(resolve(HERE, 'package.json'), 'utf8')).devDependencies?.[PACKAGE];
 if (typeof pinned !== 'string' || !/^\d+\.\d+\.\d+$/.test(pinned)) {
-  refuse(`shared/python/inference/package.json pins it as ${JSON.stringify(pinned)}, which is not one version`);
+  refuse(`packages/rust/inference/catalogue/package.json pins it as ${JSON.stringify(pinned)}, which is not one version`);
 }
 
 /** Where the installed package's snapshot is: the copy of the database it carries. */
@@ -92,7 +92,7 @@ function snapshotOfTheInstalledPackage() {
   try {
     return import.meta.resolve(`${PACKAGE}/snapshot`);
   } catch {
-    return refuse(`it is not installed. Run npm ci in shared/python/inference, which installs ${pinned}`);
+    return refuse(`it is not installed. Run npm ci in packages/rust/inference/catalogue, which installs ${pinned}`);
   }
 }
 
@@ -108,7 +108,7 @@ function directoryOfTheInstalledPackage(snapshot) {
 const snapshot = snapshotOfTheInstalledPackage();
 const installed = directoryOfTheInstalledPackage(snapshot);
 const manifest = JSON.parse(readFileSync(resolve(installed, 'package.json'), 'utf8'));
-if (manifest.version !== pinned) refuse(`${manifest.version} is installed and package.json pins ${pinned}. Run npm ci in shared/python/inference`);
+if (manifest.version !== pinned) refuse(`${manifest.version} is installed and package.json pins ${pinned}. Run npm ci in packages/rust/inference/catalogue`);
 if (typeof manifest.license !== 'string') refuse('its package.json states no licence');
 
 const { providers, generatedAt } = await import(snapshot);
@@ -195,7 +195,7 @@ function writeOrCheck(path, content) {
   } else if (existsSync(path) && readFileSync(path, 'utf8') === content) {
     console.log(`✓ ${shown} matches`);
   } else {
-    console.error(`✗ ${shown} differs from what ${PACKAGE} ${pinned} makes. Run npm run generate:model-catalogue in shared/python/inference`);
+    console.error(`✗ ${shown} differs from what ${PACKAGE} ${pinned} makes. Run npm run generate:model-catalogue in packages/rust/inference/catalogue`);
     process.exitCode = 1;
   }
 }

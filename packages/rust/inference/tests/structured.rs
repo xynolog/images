@@ -64,6 +64,14 @@ fn text_that_is_no_json_could_not_be_read() {
         "[-Infinity]",
         "[\"a\u{1}b\"]",
         "[1e400]",
+        // Half of a surrogate pair alone, whichever half and wherever it is: no text of Unicode holds one.
+        r#"["\ud800"]"#,
+        r#"["\udc00"]"#,
+        r#"["\ud800 and on"]"#,
+        r#"["\udc00\ud800"]"#,
+        r#"[{"\ud800":1}]"#,
+        // An array, and something said after it.
+        "[] Those are all.",
         "",
     ] {
         let unread = read_array(text, "end_turn").expect_err(text);
@@ -78,6 +86,51 @@ fn text_that_is_no_json_could_not_be_read() {
                 .and_then(|cause| cause.downcast_ref::<serde_json::Error>())
                 .is_some(),
             "{text}: the parser's failure is kept as the source"
+        );
+    }
+}
+
+#[test]
+fn what_the_sdks_reader_reads_is_read() {
+    for (text, read) in [
+        // Both halves of a surrogate pair are the one character they are of.
+        (r#"["\ud83d\ude00"]"#, json!(["\u{1f600}"])),
+        // Escaped, a control character is a string's; a raw delete and a raw line separator are no control characters.
+        (r#"["a\u0001b"]"#, json!(["a\u{1}b"])),
+        ("[\"a\u{7f}b\u{2028}c\"]", json!(["a\u{7f}b\u{2028}c"])),
+        // Of members of one name, the last.
+        (r#"[{"exact":"a","exact":"b"}]"#, json!([{"exact": "b"}])),
+        // The greatest double, and a number too small for any but zero.
+        ("[1.7976931348623157e308, 1e-400]", json!([f64::MAX, 0.0])),
+        ("\r\n\t [] \n", json!([])),
+    ] {
+        let items = read_array(text, "end_turn").expect(text);
+        assert_eq!(serde_json::Value::Array(items), read, "{text}");
+    }
+}
+
+#[test]
+fn a_reply_is_read_127_arrays_and_objects_deep_and_no_deeper() {
+    // Where the Rust SDK's reader stops too. No element a service asks for is nearly as deep.
+    let nested = |depth: usize| {
+        [
+            format!("{}{}", "[".repeat(depth), "]".repeat(depth)),
+            format!(
+                "[{}1{}]",
+                r#"{"a":"#.repeat(depth - 1),
+                "}".repeat(depth - 1)
+            ),
+        ]
+    };
+    for text in nested(127) {
+        assert_eq!(read_array(&text, "end_turn").expect(&text).len(), 1);
+    }
+    for text in nested(128) {
+        let unread = read_array(&text, "end_turn").expect_err(&text);
+        assert_eq!(
+            unread.to_string(),
+            worker_messages_errors_unreadable(&worker_messages_details_not_json(), "end_turn"),
+            "{text}"
         );
     }
 }
