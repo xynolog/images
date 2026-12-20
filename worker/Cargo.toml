@@ -25,7 +25,7 @@ xynolog-core.workspace = true
 xynolog-http-transport.workspace = true
 xynolog-inference.workspace = true
 # Every provider's driver: an image serves whichever its document names.
-xynolog-inference-drivers = { workspace = true, features = ["anthropic", "google", "ollama", "openai"] }
+xynolog-inference-drivers = { workspace = true, features = ["anthropic", "google", "ollama", "openai", "together"] }
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
