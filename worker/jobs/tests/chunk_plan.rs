@@ -1,15 +1,17 @@
 //! What no case table reaches of the plan of a text's pieces: the check that
 //! a reply was not cut off, the cursor a piece leaves, what a descent tells
-//! its caller as it goes, and a walk whose job is cancelled. What a descent
-//! records of its calls is `telemetry.rs`'s.
+//! its caller as it goes and what it logs, and a walk whose job is cancelled.
+//! What a descent records of its calls is `telemetry.rs`'s.
 
 use std::future::ready;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::watch;
 use xynolog::types::{InferenceLimits, KbDid, UnitCursor};
 use xynolog_inference::client::Limits;
 use xynolog_inference::error::{InferenceError, ProviderStatusError};
+use xynolog_logging::testing::{logged_by, logging};
+use xynolog_text::estimate_tokens;
 use xynolog_worker_jobs::chunk_plan::{
     AdaptiveChunk, ChunkCallResult, ChunkWalk, Counted, DetectionBudget, assert_not_truncated,
     call_chunk_subdividing, derive_detection_budget,
@@ -131,6 +133,108 @@ async fn a_piece_kept_though_under_reported_is_told_with_its_verdict_and_its_cou
     assert_eq!(
         (under_reported, counted),
         (vec![verdict], vec![Counted::Mentions(4)])
+    );
+}
+
+// ── what a descent logs ─────────────────────────────────────────────────
+
+/// Ask about `piece`, where the first call ends as `failing` says and each
+/// after it finds nothing.
+async fn asked_after(piece: &str, failing: CallError) -> Result<(), CallError> {
+    let mut failing = Some(failing);
+    call_chunk_subdividing(
+        &kb(),
+        DetectionLabel::Highlight,
+        piece,
+        OVERLAP,
+        |_| {
+            ready(match failing.take() {
+                Some(failure) => Err(failure),
+                None => Ok(ChunkCallResult {
+                    items: vec![],
+                    usage: None,
+                    counted: None,
+                }),
+            })
+        },
+        |_| {},
+        |_| {},
+    )
+    .await
+    .map(|_| ())
+}
+
+fn cut_off() -> CallError {
+    assert_not_truncated("max_tokens", "highlight detection", 0, 400, 100)
+        .expect_err("the reply was cut off")
+        .into()
+}
+
+/// The lines `test` logged.
+fn lines_of(test: &str) -> Vec<Value> {
+    logged_by(test).into_iter().map(Value::Object).collect()
+}
+
+#[tokio::test]
+async fn logging_a_piece_that_descends() {
+    logging();
+    asked_after(&chunk(), cut_off())
+        .await
+        .expect("its smaller pieces are answered");
+}
+
+#[test]
+fn a_piece_that_descends_is_warned_of_with_its_length_its_level_and_the_size_it_is_cut_at_next() {
+    let piece = chunk();
+    assert_eq!(
+        lines_of("logging_a_piece_that_descends"),
+        [json!({
+            "level": "warn",
+            "message": "Chunk call failed at a size-shaped bound — subdividing and retrying smaller",
+            "depth": "1",
+            "pieceChars": piece.chars().count().to_string(),
+            "nextChunkSizeTokens": (estimate_tokens(&piece) / 2).to_string(),
+            "error": cut_off().to_string(),
+        })]
+    );
+}
+
+#[tokio::test]
+async fn logging_a_piece_too_small_to_cut() {
+    logging();
+    asked_after(&"a".repeat(400), cut_off())
+        .await
+        .expect("it is answered when it is asked about again");
+}
+
+#[test]
+fn a_piece_too_small_to_cut_is_warned_of_before_it_is_asked_about_once_more() {
+    assert_eq!(
+        lines_of("logging_a_piece_too_small_to_cut"),
+        [json!({
+            "level": "warn",
+            "message": "Floor-size piece truncated — re-rolling once before giving up",
+            "pieceChars": "400",
+            "pieceTokens": "100",
+            "error": cut_off().to_string(),
+        })]
+    );
+}
+
+#[tokio::test]
+async fn logging_a_failure_no_smaller_piece_can_mend() {
+    logging();
+    let refused = ProviderStatusError::new("the provider went away".to_owned(), 503);
+    asked_after(&chunk(), InferenceError::from(refused).into())
+        .await
+        .expect_err("it fails as the provider did");
+}
+
+#[test]
+fn a_failure_no_smaller_piece_can_mend_is_not_logged_where_it_is_raised() {
+    assert_eq!(
+        lines_of("logging_a_failure_no_smaller_piece_can_mend"),
+        [] as [Value; 0]
     );
 }
 

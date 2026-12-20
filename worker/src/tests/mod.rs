@@ -7,11 +7,13 @@ mod config;
 mod engine;
 mod held_job;
 mod knowledge_base;
+mod life;
 mod telemetry;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::process::Command;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -164,6 +166,28 @@ impl InferenceClient for Model {
             usage: None,
         })
     }
+}
+
+/// The crypto provider a client's requests are made with, which the binary
+/// installs as it starts.
+pub(super) fn able_to_ask() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        rustls::crypto::ring::default_provider()
+            .install_default()
+            .expect("none is installed");
+    });
+}
+
+/// A key of `algorithm`, made for one test.
+pub(super) fn made(algorithm: &[&str]) -> String {
+    let made = Command::new("openssl")
+        .args(["genpkey", "-quiet", "-algorithm"])
+        .args(algorithm)
+        .output()
+        .expect("openssl runs");
+    assert!(made.status.success(), "{made:?}");
+    String::from_utf8(made.stdout).expect("a PEM is ASCII")
 }
 
 /// `expected`, which is over before long.
