@@ -96,9 +96,9 @@ fn fails_as(
         InferenceError::StructuredUnsupported(_) => {
             (Some("StructuredUnsupportedError"), None, None)
         }
-        InferenceError::LimitsUnstated(_) | InferenceError::ProviderUnanswered(_) => {
-            (None, None, None)
-        }
+        InferenceError::LimitsUnstated(_)
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::ProviderUnanswered(_) => (None, None, None),
         other => panic!("{name}: the table states no failure of this kind: {other:?}"),
     };
     assert_eq!(

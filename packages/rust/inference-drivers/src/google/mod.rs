@@ -28,26 +28,15 @@ use xynolog_inference::error::{InferenceError, StructuredUnsupportedError};
 use xynolog_inference::once::Once;
 use xynolog_inference::schema::{Dialect, array_schema};
 
-use crate::hosted::{Answered, Hosted, segment};
+use crate::hosted::{Answered, Hosted, REACH, WHOLE, segment};
 use crate::requests::{self, Connections, Timeouts};
 
 const PROVIDER: InferenceProvider = InferenceProvider::Google;
-
-/// How long the provider is given to take a connection.
-const REACH: Duration = Duration::from_secs(10);
 
 /// What the request for a model's limits is bounded by.
 const LIMITS: Timeouts = Timeouts {
     reach: REACH,
     read: Some(Duration::from_secs(60)),
-};
-
-/// What a generation is bounded by. It is answered whole, once it is all
-/// written, so a bound on its answer would be one on its length that no
-/// caller chose.
-const GENERATION: Timeouts = Timeouts {
-    reach: REACH,
-    read: None,
 };
 
 /// A model of Google's, asked with a key.
@@ -92,7 +81,7 @@ impl GoogleInferenceClient {
                     wait_in: reply::wait_in,
                 },
                 discovery: client(LIMITS)?,
-                generation: client(GENERATION)?,
+                generation: client(WHOLE)?,
                 address: format!(
                     "{}/v1beta/models/{}",
                     base_url.trim_end_matches('/'),
@@ -267,14 +256,14 @@ impl Api {
 
     /// What the generation `request` is answered with.
     async fn generated(&self, request: &Value) -> Result<Answered, InferenceError> {
-        let said = self
+        let (said, _) = self
             .hosted
             .whole(|| {
                 self.request(&self.generation, Method::POST, ":generateContent")
                     .json(request)
             })
             .await?;
-        Ok(reply::answered(&self.hosted.model, &said))
+        Ok(reply::answered(&self.hosted, &said))
     }
 }
 

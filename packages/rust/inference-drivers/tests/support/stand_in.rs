@@ -6,14 +6,15 @@
 //! A request no test scripted an answer for fails the test as the stand-in
 //! is dropped.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use futures::{StreamExt, stream};
@@ -30,8 +31,9 @@ pub trait Api: Sized + Send + Sync + 'static {
     /// the API has nothing there.
     fn asks(what: &str) -> Option<Asks>;
 
-    /// What the API states of any model, until a test says otherwise.
-    fn model() -> Value;
+    /// What the API states of any model, until a test says otherwise, and
+    /// `None` where it states nothing of one.
+    fn model() -> Option<Value>;
 
     /// The body of a refusal of `status`, in the words `message`.
     fn refusal(status: u16, message: &str) -> Value;
@@ -58,6 +60,8 @@ pub struct Asked {
     pub headers: HeaderMap,
     pub body: Bytes,
     pub at: Instant,
+    /// The address it came from: a connection's own, which no other has.
+    pub from: SocketAddr,
 }
 
 impl Asked {
@@ -151,7 +155,7 @@ impl<P: Api> From<Answer> for Scripted<P> {
 }
 
 struct Played<P: Api> {
-    model: Mutex<Answer>,
+    model: Mutex<Option<Answer>>,
     models: Mutex<VecDeque<Answer>>,
     scripted: Mutex<VecDeque<Scripted<P>>>,
     asked: Mutex<Vec<Asked>>,
@@ -174,7 +178,7 @@ impl<P: Api> StandIn<P> {
         // What a binary that links the driver installs at its start.
         let _ = rustls::crypto::ring::default_provider().install_default();
         let played = Arc::new(Played {
-            model: Mutex::new(saying(200, &P::model())),
+            model: Mutex::new(P::model().map(|stated| saying(200, &stated))),
             models: Mutex::default(),
             scripted: Mutex::default(),
             asked: Mutex::default(),
@@ -189,7 +193,8 @@ impl<P: Api> StandIn<P> {
         let origin = format!("http://{}", listener.local_addr().expect("its address"));
         let app = Router::new()
             .fallback(answered::<P>)
-            .with_state(Arc::clone(&played));
+            .with_state(Arc::clone(&played))
+            .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, app).await });
         StandIn { origin, played }
     }
@@ -217,7 +222,7 @@ impl<P: Api> StandIn<P> {
 
     /// What the API answers of a model from now on.
     pub fn set_model(&self, answer: Answer) {
-        *self.played.model.lock().expect("the model") = answer;
+        *self.played.model.lock().expect("the model") = Some(answer);
     }
 
     /// What the next requests for a model are answered with, in order,
@@ -261,6 +266,12 @@ impl<P: Api> StandIn<P> {
     pub fn generations(&self) -> Vec<Value> {
         let asked = self.asked_for(Asks::Generation);
         asked.iter().map(Asked::json).collect()
+    }
+
+    /// How many connections the requests came on.
+    pub fn connections(&self) -> usize {
+        let from: BTreeSet<SocketAddr> = self.asked().iter().map(|asked| asked.from).collect();
+        from.len()
     }
 
     /// Waits until `count` requests have arrived.
@@ -318,7 +329,11 @@ impl Drop for Leaving<'_> {
     }
 }
 
-async fn answered<P: Api>(State(played): State<Arc<Played<P>>>, request: Request) -> Response {
+async fn answered<P: Api>(
+    State(played): State<Arc<Played<P>>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX)
         .await
@@ -328,6 +343,7 @@ async fn answered<P: Api>(State(played): State<Arc<Played<P>>>, request: Request
         headers: parts.headers,
         body,
         at: Instant::now(),
+        from,
     };
     let asks = P::asks(&asked.what);
     let nth = {
@@ -340,7 +356,8 @@ async fn answered<P: Api>(State(played): State<Arc<Played<P>>>, request: Request
     let mut answer = match asks {
         Some(Asks::Model) => {
             let next = played.models.lock().expect("the script").pop_front();
-            next.unwrap_or_else(|| played.model.lock().expect("the model").clone())
+            next.or_else(|| played.model.lock().expect("the model").clone())
+                .unwrap_or_else(|| unscripted(&played, asked.what))
         }
         Some(Asks::Generation) => {
             let next = played.scripted.lock().expect("the script").pop_front();

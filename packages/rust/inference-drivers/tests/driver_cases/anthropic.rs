@@ -18,10 +18,6 @@ impl Provider for AnthropicApi {
     const PROVIDER: InferenceProvider = InferenceProvider::Anthropic;
     const MODEL: &'static str = "claude-x";
 
-    fn states_limits() -> String {
-        worker_messages_said_limits_from_anthropic()
-    }
-
     fn reply(text: &str) -> Reply {
         reply(text)
     }
@@ -42,15 +38,16 @@ impl Provider for AnthropicApi {
 
 #[tokio::test(start_paused = true)]
 async fn a_generation_answered_whole_is_asked_again_as_each_case_states() {
-    each_asked_again::<AnthropicApi>(Asking::Generation(100)).await;
+    each_asked_again::<AnthropicApi>(&Asking::Generation(100)).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_generation_answered_as_a_stream_is_asked_again_as_each_case_states() {
-    each_asked_again::<AnthropicApi>(Asking::Generation(64_000)).await;
+    each_asked_again::<AnthropicApi>(&Asking::Generation(64_000)).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_models_limits_are_asked_for_again_as_each_case_states() {
-    each_asked_again::<AnthropicApi>(Asking::Limits).await;
+    let source = worker_messages_said_limits_from_anthropic();
+    each_asked_again::<AnthropicApi>(&Asking::Limits(source)).await;
 }

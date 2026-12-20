@@ -13,30 +13,33 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use reqwest::header::HeaderMap;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use xynolog::service_texts::{
-    worker_messages_details_not_an_object, worker_messages_errors_generation_unanswered,
+    worker_messages_details_not_an_object, worker_messages_details_several,
+    worker_messages_errors_generation_failed, worker_messages_errors_generation_unanswered,
     worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
     worker_messages_errors_limits_unstated, worker_messages_errors_refused,
-    worker_messages_errors_wait_stated, worker_messages_waits_delay,
+    worker_messages_errors_wait_stated, worker_messages_errors_withheld,
+    worker_messages_stop_details_explanation, worker_messages_waits_delay,
     worker_messages_waits_milliseconds, worker_messages_waits_seconds,
 };
 use xynolog::types::InferenceProvider;
 use xynolog_inference::client::{InferenceResponse, StructuredResponse};
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, ProviderStatusError, ProviderUnansweredError,
-    StructuredReadError,
+    InferenceError, LimitsUnstatedError, ProviderFailedError, ProviderStatusError,
+    ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
 };
 use xynolog_inference::said::{
-    answered, answered_structured, asked, asked_structured, generation_refused,
-    generation_unanswered, not_an_object, unreadable,
+    answered, answered_structured, asked, asked_structured, generation_failed, generation_refused,
+    generation_unanswered, not_an_object, several, unreadable, withheld,
 };
 use xynolog_inference::telemetry::{Generation, Outcome};
 use xynolog_inference::tokens::Counts;
 
 use crate::keys::keys;
-use crate::requests::{self, Again, Failed, GaveUp, Stated, StatedWait};
+use crate::requests::{self, Again, Failed, GaveUp, Stated, StatedWait, Timeouts};
 
 /// Why the model stopped, and why a generation failed, where the provider
 /// does not say.
@@ -50,6 +53,18 @@ const AGAIN: Again = Again {
     longest_stated: Duration::from_secs(120),
 };
 
+/// How long a provider a model catalogue tells of is given to take a
+/// connection.
+pub(crate) const REACH: Duration = Duration::from_secs(10);
+
+/// What a generation answered whole is bounded by. Nothing of it is sent
+/// until it is all written, so a bound on its answer would be one on its
+/// length that no caller chose.
+pub(crate) const WHOLE: Timeouts = Timeouts {
+    reach: REACH,
+    read: None,
+};
+
 /// What a model's name keeps as it is in a path: the characters an address
 /// reserves for nothing.
 const IN_A_PATH: &AsciiSet = &NON_ALPHANUMERIC
@@ -61,6 +76,23 @@ const IN_A_PATH: &AsciiSet = &NON_ALPHANUMERIC
 /// `name` as one segment of a path, whatever it holds.
 pub(crate) fn segment(name: &str) -> impl fmt::Display {
     utf8_percent_encode(name, IN_A_PATH)
+}
+
+/// The text `value` is, where it is one and says anything.
+pub(crate) fn stated(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.is_empty())
+}
+
+/// What a failure's words end with where the provider explained it, in the
+/// words `explanation`, and nothing where it did not.
+pub(crate) fn explained(explanation: Option<&str>) -> String {
+    explanation.map_or_else(String::new, worker_messages_stop_details_explanation)
+}
+
+/// The provider's own name for a request, in the header `named` of its
+/// answer.
+pub(crate) fn request_id(headers: &HeaderMap, named: &str) -> Option<String> {
+    Some(headers.get(named)?.to_str().ok()?.to_owned())
 }
 
 /// One asking of a request: what it was answered, or how it failed.
@@ -196,17 +228,20 @@ impl Hosted {
     }
 
     /// The JSON object the generation `request` asks for is answered with,
-    /// whole.
-    #[cfg(feature = "catalogued")]
+    /// whole, and the headers of that answer.
     pub(crate) async fn whole(
         &self,
         request: impl Fn() -> RequestBuilder,
-    ) -> Result<Value, InferenceError> {
-        self.generation(request, |response| async {
-            object(response).await.map_err(unanswered)
-        })
-        .await?
-        .map_err(|unread| self.no_object(unread))
+    ) -> Result<(Value, HeaderMap), InferenceError> {
+        let (said, headers) = self
+            .generation(request, |mut response| async move {
+                let headers = std::mem::take(response.headers_mut());
+                let said = object(response).await.map_err(unanswered)?;
+                Ok((said, headers))
+            })
+            .await?;
+        let said = said.map_err(|unread| self.no_object(unread))?;
+        Ok((said, headers))
     }
 
     /// What the provider states of the model in its answer to `request`,
@@ -238,6 +273,41 @@ impl Hosted {
         not_an_object(self.provider, &self.model).write();
         let detail = worker_messages_details_not_an_object();
         StructuredReadError::caused_by(&detail, UNKNOWN, unread).into()
+    }
+
+    /// The failure of an answer the provider withheld for `reason`, of the
+    /// `category` it states, where it states one. `why` is what more it says
+    /// of it, in the words of Protocol's `stopDetails` rows.
+    pub(crate) fn withheld(
+        &self,
+        reason: &str,
+        category: Option<&str>,
+        why: &str,
+    ) -> InferenceError {
+        withheld(&self.model, reason, category).write();
+        let refusal = worker_messages_errors_withheld(reason, why);
+        ProviderWithheldError::new(refusal, reason.to_owned()).into()
+    }
+
+    /// The failure of a generation the provider answered as failed, with
+    /// the `code` and the `explanation` it states, where it states either.
+    pub(crate) fn failed(&self, code: Option<&str>, explanation: Option<&str>) -> InferenceError {
+        let code = code.unwrap_or(UNKNOWN);
+        generation_failed(self.provider, &self.model, code).write();
+        ProviderFailedError::new(worker_messages_errors_generation_failed(
+            &keys(self.provider).called,
+            code,
+            &explained(explanation),
+        ))
+        .into()
+    }
+
+    /// The failure of a reply that holds this many `answers` where one was
+    /// asked for, and stopped for `stop_reason`: none of them is chosen.
+    pub(crate) fn several(&self, stop_reason: &str, answers: usize) -> InferenceError {
+        several(self.provider, &self.model, stop_reason, answers).write();
+        let detail = worker_messages_details_several(&answers.to_string());
+        StructuredReadError::new(&detail, stop_reason).into()
     }
 
     /// The provider's answer to `request`, where its status refuses nothing.

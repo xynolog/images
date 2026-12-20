@@ -64,3 +64,9 @@ pub async fn soon<T>(asked: impl Future<Output = T>) -> T {
         .await
         .expect("an end within a minute")
 }
+
+/// Long enough, in real time, for what is on a socket of this machine to be
+/// read.
+pub async fn settle() {
+    tokio::time::sleep(Duration::from_millis(30)).await;
+}
