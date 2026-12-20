@@ -8,7 +8,7 @@
 //! of its own, and closes that stream before it reaches its index.
 //!
 //! How a document that is not the schema's is refused is `xynolog-core`'s
-//! `read_held`, held by its own tests.
+//! `config::read`, held by its own tests.
 
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
@@ -21,8 +21,9 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_invalid,
     service_environment_boot_refusals_refusals_no_service_account,
     service_environment_boot_refusals_refusals_unnamed,
-    service_environment_boot_refusals_refusals_unset, worker_messages_reasons_missing,
+    service_environment_boot_refusals_refusals_unset,
 };
+use xynolog::types::{Fault, FrameRefusalReason};
 use xynolog_service::knowledge_base::confirming_channels;
 use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
 use xynolog_service::testing::stand_in::{KnowledgeBase, StoodIn, Store};
@@ -139,11 +140,15 @@ async fn the_document_is_named_by_a_flag_and_never_guessed() {
 async fn a_document_that_is_not_the_schemas_is_refused_before_its_environment_is_read() {
     let path = written("without-vectors", &without("vectors"));
     let path = path.to_str().expect("a path");
+    let lacks_vectors = Fault {
+        member: "vectors".to_owned(),
+        reason: FrameRefusalReason::Lacks,
+    };
     let invalid = service_environment_boot_refusals_refusals_invalid(
         path,
         "smelter",
         "SmelterConfig",
-        &worker_messages_reasons_missing("vectors"),
+        &lacks_vectors.to_string(),
     );
     assert_eq!(refused(&["--config", path], &[]).await, said(&invalid));
 }

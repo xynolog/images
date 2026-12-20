@@ -27,11 +27,10 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable,
     service_environment_boot_refusals_refusals_unset, worker_messages_boot_cannot_listen,
-    worker_messages_reasons_missing,
 };
 use xynolog::types::{
-    FollowerFollowing, FollowerFollowingSweep, WeaverHealth, WeaverHealthReconcile,
-    WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
+    Fault, FollowerFollowing, FollowerFollowingSweep, FrameRefusalReason, WeaverHealth,
+    WeaverHealthReconcile, WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
 use xynolog_service::knowledge_base::confirming_channels;
 use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
@@ -146,11 +145,15 @@ async fn refused(nowhere: &Silent, arguments: &[&str], environment: &[(&str, &st
 /// What is said of the document at `path` whose first fault is that it
 /// lacks `member`.
 fn lacking(path: &str, member: &str) -> String {
+    let fault = Fault {
+        member: member.to_owned(),
+        reason: FrameRefusalReason::Lacks,
+    };
     said(&service_environment_boot_refusals_refusals_invalid(
         path,
         "weaver",
         "WeaverConfig",
-        &worker_messages_reasons_missing(member),
+        &fault.to_string(),
     ))
 }
 
@@ -246,7 +249,7 @@ async fn a_kind_of_graph_database_the_schema_does_not_name_is_refused_without_sa
     // No kind's tag is the one it states, so it is read as the first kind, which has members it lacks.
     assert_eq!(
         refused(&nowhere, &["--config", path], &EVERYTHING).await,
-        lacking(path, "uri")
+        lacking(path, "graph.uri")
     );
 }
 

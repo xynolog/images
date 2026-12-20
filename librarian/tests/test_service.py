@@ -20,7 +20,7 @@ from typing import Final, Self, final, get_args
 
 import pytest
 from pydantic import JsonValue
-from test_config import DOCUMENT, ENGINE, GRAPH_WAIT_MS, JANUSGRAPH, VOYAGE, written
+from test_config import DOCUMENT, ENGINE, GRAPH_WAIT_MS, JANUSGRAPH, VOYAGE, faulty, written
 from xynolog import service_texts
 from xynolog.http import SecretCredential, ServiceToken
 from xynolog.identifiers import KbDid, UserId
@@ -162,10 +162,7 @@ def test_a_document_that_cannot_be_read_or_is_no_json_is_refused_by_its_path(tmp
 )
 def test_nothing_the_document_leaves_out_is_supplied_and_each_is_refused_by_name(tmp_path: Path, missing: str) -> None:
     path = written(tmp_path, without(missing))
-    said = refusal(["--config", path], STARTED)
-    assert said == service_texts.service_environment_boot_refusals_refusals_invalid(
-        path=path, service="librarian", schema="LibrarianConfig", members=service_texts.worker_messages_reasons_missing(member=missing)
-    )
+    assert refusal(["--config", path], STARTED) == faulty(path, missing, "lacks")
 
 
 def test_a_store_held_in_the_librarians_own_memory_and_a_settle_bound_past_the_stall_are_refused_before_the_account(
@@ -182,9 +179,8 @@ def test_a_store_held_in_the_librarians_own_memory_and_a_settle_bound_past_the_s
 
 
 def test_the_document_is_settled_before_the_account_and_the_account_before_each_secret_the_document_names(tmp_path: Path) -> None:
-    assert refusal(["--config", written(tmp_path, without("vectors"))], {}).endswith(
-        service_texts.worker_messages_reasons_missing(member="vectors")
-    )
+    lacking = written(tmp_path, without("vectors"))
+    assert refusal(["--config", lacking], {}) == faulty(lacking, "vectors", "lacks")
     keyed = written(tmp_path, KEYED)
     assert refusal(["--config", keyed], {}) == service_texts.librarian_messages_boot_service_account_unset(
         variable="XYNOLOG_OIDC_CLIENT_ID"

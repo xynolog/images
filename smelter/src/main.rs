@@ -110,7 +110,7 @@ fn main() {
 fn started() -> Result<Started, String> {
     let path =
         config::path_from_args(std::env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
-    let document: SmelterConfig = config::read_held(&path, &DOCUMENT).map_err(|e| e.to_string())?;
+    let document: SmelterConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     let VectorsConfig::QdrantVectorsConfig(qdrant) = &document.vectors else {
         return Err("vectors.type is memory: an index held in the smelter's own memory could not be searched by anything else".to_owned());
     };

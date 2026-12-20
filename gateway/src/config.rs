@@ -1,10 +1,9 @@
 //! The gateway's configuration document: `GatewayConfig` in the spec, its type
 //! the SDK's (`xynolog::types`), read at boot from the path `--config`
 //! names (the image passes `/etc/xynolog/gateway.json`, where the launcher
-//! mounts it) and validated against its schema before anything in it is used.
+//! mounts it) and held to its schema before anything in it is used.
 
-use xynolog::service_texts::service_environment_boot_refusals_members_missing;
-use xynolog::types::{GatewayConfig, GatewayConfigSignalType};
+use xynolog::types::{Fault, FrameRefusalReason, GatewayConfig, GatewayConfigSignalType};
 use xynolog_core::config::{self, ConfigError, Document};
 
 pub const DOCUMENT: Document = Document {
@@ -40,9 +39,10 @@ pub fn read_gateway_config(
             return Err(config::refused(
                 &path,
                 &DOCUMENT,
-                &[service_environment_boot_refusals_members_missing(
-                    "/signal", "servers",
-                )],
+                &Fault {
+                    member: "signal.servers".to_owned(),
+                    reason: FrameRefusalReason::Lacks,
+                },
             ));
         }
     };
