@@ -887,8 +887,8 @@ wheels = [
 
 [[package]]
 name = "xynolog"
-version = "0.8.4.dev20261219193040+g6e03754"
-source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219193040+g6e03754-py3-none-any.whl" }
+version = "0.8.4.dev20261220005002+gd473b5b"
+source = { path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220005002+gd473b5b-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "httpx" },
@@ -896,7 +896,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { filename = "xynolog-0.8.4.dev20261219193040+g6e03754-py3-none-any.whl", hash = "sha256:1c9ccce9e4c8c77adfa6bca5e667179a8450c648e934c6fac79cd118cc873d5f" },
+    { filename = "xynolog-0.8.4.dev20261220005002+gd473b5b-py3-none-any.whl", hash = "sha256:4229391c3917a63fe78ede395d99175da58018718faf71f09ed42a340bb83a8c" },
 ]
 
 [package.metadata]
@@ -936,7 +936,7 @@ dev = [
 requires-dist = [
     { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=6.4,<7" },
     { name = "pydantic" },
-    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261219193040+g6e03754-py3-none-any.whl" },
+    { name = "xynolog", path = "../../../.local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220005002+gd473b5b-py3-none-any.whl" },
 ]
 provides-extras = ["neo4j"]
 
