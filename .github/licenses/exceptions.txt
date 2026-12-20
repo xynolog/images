@@ -4,8 +4,9 @@
 # here supplies what a human read where it could not. There are two cases:
 #
 #   - The package states no machine-readable license in its metadata (an npm
-#     package's `license` field in package.json), so the scanner reports
-#     NOASSERTION, yet it ships a LICENSE file whose terms a human has verified.
+#     package's `license` field in package.json, a PyPI distribution's
+#     `License-Expression`), so the scanner reports NOASSERTION, yet it ships a
+#     LICENSE file whose terms a human has verified.
 #   - The package states a license under a name SPDX does not have, so the
 #     scanner reports a `LicenseRef-*` that stands for that name.
 #
@@ -28,4 +29,3 @@
 # entry of the first kind alone. Use it only where the package name is not
 # stable by construction — a generator that embeds a content hash in its output
 # name — never to blanket a family of third-party packages.
-

@@ -6,9 +6,8 @@ run-name: "Service Images @ ${{ github.ref_name }}${{ inputs.dry_run && ' (dry-r
 # (gateway · worker · smelter · weaver · archivist · librarian · dispatcher).
 # All seven are compiled from this checkout, each from the directory of its
 # name, and report version.json's version.
-# Each is scanned, pushed for both platforms, and attested with its SBOM. The
-# licence of every crate a binary links is held to the policy by CI's crates job
-# (scripts/check-image-crates.mjs).
+# Each is scanned, pushed for both platforms, and attested with its SBOM, and
+# passes a license-policy gate.
 # Config is runtime (bind-mount); the images ship config-free.
 #
 # Each compiles Rust, and the gateway's arm64 half takes over an hour under
@@ -194,6 +193,12 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: echo "id=$(bash scripts/stage-sdk-artifacts.sh rust)" >> "$GITHUB_OUTPUT"
 
+      # The license gate runs node; an arm64 runner's image need not carry it.
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
       # Every service compiles with the toolchain rust-toolchain.toml pins. It
       # is read before anything is written, so a file that names none fails
       # this step.
@@ -265,6 +270,13 @@ jobs:
           image-ref: xynolog-${{ matrix.service }}:scan
           format: spdx-json
           output: sbom.spdx.json
+
+      # License-policy gate: the license of every package the image installs
+      # from npm or PyPI must be on the permissive allowlist, else the publish
+      # fails for a human review. A Rust image installs none; the crates its
+      # binaries link are held to the same policy by CI's crates job.
+      - name: License policy gate
+        run: node .github/scripts/check-licenses.mjs sbom.spdx.json .github/licenses/allowlist.txt .github/licenses/exceptions.txt
 
       # Boot smoke: run the image built above for the scan and require that it
       # gets as far as CONFIG RESOLUTION. Every defect this catches dies in

@@ -1,8 +1,8 @@
 # Permissive SPDX license allowlist for the published service images.
 #
 # The license-policy gates check the SPDX license of every package an image
-# installs from npm (.github/scripts/check-licenses.mjs, over an image's SBOM)
-# and of every crate
+# installs from npm or from PyPI (.github/scripts/check-licenses.mjs, over an
+# image's SBOM) and of every crate
 # a Rust service binary links (scripts/check-image-crates.mjs) against this
 # list, and fail if anything is unlisted. Approved (permissive) licenses pass silently;
 # copyleft / unknown / unusual licenses trip CI and get a human review — at

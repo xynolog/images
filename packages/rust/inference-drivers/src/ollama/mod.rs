@@ -39,7 +39,7 @@ use crate::requests::{self, Connections, Timeouts};
 
 /// The request for a model's limits. An Ollama answers it from what it holds
 /// of the model, without running it.
-pub(crate) const DISCOVERY: Timeouts = Timeouts {
+const DISCOVERY: Timeouts = Timeouts {
     reach: Duration::from_secs(10),
     read: Some(Duration::from_secs(300)),
 };
@@ -48,7 +48,7 @@ pub(crate) const DISCOVERY: Timeouts = Timeouts {
 /// answer is made, so any bound on reading it would be a ceiling on a
 /// generation's length that no caller chose, reported as a failure of the
 /// network. Its one bound is its caller, which ends it by dropping it.
-pub(crate) const GENERATION: Timeouts = Timeouts {
+const GENERATION: Timeouts = Timeouts {
     reach: Duration::from_secs(10),
     read: None,
 };
@@ -58,8 +58,8 @@ pub(crate) const GENERATION: Timeouts = Timeouts {
 /// the prompt, and an allowance for the model's chat template. A window too
 /// small clips what was sent and says nothing, and one too large only costs
 /// memory.
-pub(crate) const ESTIMATED_TO_A_SLACK_TOKEN: u64 = 5;
-pub(crate) const TEMPLATE_ALLOWANCE: u64 = 64;
+const ESTIMATED_TO_A_SLACK_TOKEN: u64 = 5;
+const TEMPLATE_ALLOWANCE: u64 = 64;
 
 const PROVIDER: InferenceProvider = InferenceProvider::Ollama;
 

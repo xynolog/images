@@ -14,7 +14,7 @@ use crate::said;
 use crate::work::AtWork;
 
 /// The temperature a document is asked for at, where the job states none.
-pub(crate) const DEFAULT_TEMPERATURE: f64 = 0.7;
+const DEFAULT_TEMPERATURE: f64 = 0.7;
 
 /// What a model wrote.
 pub(super) struct Written {

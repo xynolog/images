@@ -15,7 +15,7 @@ use crate::failure::{GenerationFailed, WorkError};
 use crate::said;
 
 /// How many times a source that does not compile is handed back to its model.
-pub(crate) const MAX_COMPILE_REPAIRS: usize = 2;
+const MAX_COMPILE_REPAIRS: usize = 2;
 
 impl<Model: InferenceClient> Generating<'_, Model> {
     /// The PDF the job uploads, or none where a cancellation stopped it.

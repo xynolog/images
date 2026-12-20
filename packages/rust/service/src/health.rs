@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 type Health = Arc<dyn Fn() -> Value + Send + Sync>;
 
 /// How long a connection is given to send the head of its request.
-pub(crate) const HEAD_WITHIN: Duration = Duration::from_secs(10);
+const HEAD_WITHIN: Duration = Duration::from_secs(10);
 
 /// How much of a request is read for the end of its head: past it the
 /// request is owed no answer.

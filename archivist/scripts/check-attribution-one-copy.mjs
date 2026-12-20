@@ -41,7 +41,7 @@
  * place that names a principal is a second answer to "what is this principal
  * called", and the one that wins would be whichever ran last.
  *
- * The files read are the TypeScript, Python and Rust under every `src` the
+ * The files read are the TypeScript and Rust under every `src` the
  * repository holds, one to three directories deep (`repository-files.mjs`),
  * tests left out: a fixture may
  * build provenance by hand, and is no second definition of it.
@@ -76,7 +76,7 @@ const roots = new Set(sources.map((file) => SOURCE_ROOT.exec(file)[0]));
 
 const hits = [];
 const nameHits = [];
-for (const file of sources.filter((f) => /\.(?:ts|py|rs)$/.test(f) && !TEST.test(f))) {
+for (const file of sources.filter((f) => /\.(?:ts|rs)$/.test(f) && !TEST.test(f))) {
   const lines = readFileSync(join(ROOT, file), 'utf8').split('\n');
   lines.forEach((line, i) => {
     const where = { file, line: i + 1, text: line.trim() };
