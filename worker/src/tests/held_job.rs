@@ -18,7 +18,7 @@ use crate::agent::channels;
 use crate::held_job::hold;
 use crate::tests::{
     Model, TEXT, a_little_passes, before_long, generating, jobs_of, knowledge_base, marking, marks,
-    no_compiler, said, sequence,
+    no_compiler, said, saying, sequence,
 };
 
 const PASSAGE: &str = "the first program";
@@ -134,19 +134,16 @@ async fn a_completion_the_gateway_does_not_take_is_not_followed_by_a_failure() {
 fn a_completion_the_gateway_does_not_take_is_said_in_the_log() {
     let test = "held_job::a_completion_the_gateway_does_not_take_is_not_followed_by_a_failure";
     assert_eq!(
-        said(test, "Processing job"),
+        saying(test, "Processing job"),
         [json!({ "level": "info", "jobId": JOB, "type": "mark", "resourceId": SOURCE })]
     );
     assert_eq!(
-        said(test, "Job failed"),
+        said(test, "job-failed"),
         [json!({
             "level": "error", "jobId": JOB, "error": "/bus/emit 400: refused", "failureClass": "deterministic",
         })]
     );
-    assert_eq!(
-        said(test, "Job failure could not be reported"),
-        [] as [Value; 0]
-    );
+    assert_eq!(said(test, "failure-unsent"), [] as [Value; 0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -170,7 +167,7 @@ async fn a_failure_the_gateway_does_not_take_ends_nothing() {
 fn a_failure_the_gateway_does_not_take_is_said_in_the_log_after_the_job_s() {
     let test = "held_job::a_failure_the_gateway_does_not_take_ends_nothing";
     assert_eq!(
-        said(test, "Job failed"),
+        said(test, "job-failed"),
         [json!({
             "level": "error",
             "jobId": JOB,
@@ -179,7 +176,7 @@ fn a_failure_the_gateway_does_not_take_is_said_in_the_log_after_the_job_s() {
         })]
     );
     assert_eq!(
-        said(test, "Job failure could not be reported"),
+        said(test, "failure-unsent"),
         [json!({ "level": "error", "jobId": JOB, "error": "/bus/emit got no answer" })]
     );
 }
@@ -214,7 +211,7 @@ async fn a_failure_is_said_with_its_class() {
 
 #[test]
 fn a_failure_s_class_is_in_the_log() {
-    let lines = said("held_job::a_failure_is_said_with_its_class", "Job failed");
+    let lines = said("held_job::a_failure_is_said_with_its_class", "job-failed");
     let [failed] = &lines[..] else {
         panic!("it is said once: {lines:?}")
     };
@@ -373,7 +370,7 @@ fn a_cancellation_of_the_held_job_is_said_in_the_log_and_one_of_another_is_not()
     assert_eq!(
         said(
             "held_job::a_cancelled_job_goes_on_to_its_next_stopping_place_and_is_settled_as_cancelled",
-            "Cancel requested for active job \u{2014} stopping at its next stopping place"
+            "cancel-requested"
         ),
         [json!({ "level": "info", "jobId": JOB })]
     );

@@ -31,6 +31,7 @@ use crate::replies::{
     SUGGESTION_ELEMENT, Unanswered, ask_for_elements, ask_for_text, read_suggestions,
 };
 use crate::resource_text::text_of;
+use crate::said;
 
 /// The related resources: the first `most` of a graph's resource nodes but
 /// for the resource itself, nearest first, that the record holds and can be
@@ -150,31 +151,19 @@ async fn alike_if_answered(
     degraded: &impl Degraded,
     settle_within: Duration,
 ) -> Result<Vec<VectorSearchResult>, Ungathered> {
-    let (message, error) = match alike(resource, asking, vectors, smelt, settle_within).await {
+    match alike(resource, asking, vectors, smelt, settle_within).await {
         Ok(found) => return Ok(found),
         Err(Unfound::Index(absent @ StoreError::CollectionAbsent(_))) => {
             return Err(Ungathered::Index(absent));
         }
         Err(Unfound::Wait(Unsignalled::Failed(said))) => return Err(Ungathered::Wait(said)),
-        Err(Unfound::Index(failed)) => (
+        Err(Unfound::Index(failed)) => xynolog_logging::warn(
             "Gather degraded: no similar passages, the vector index failed",
-            failed.to_string(),
+            json!({"resourceId": resource.id, "error": failed.to_string()}),
         ),
-        Err(Unfound::Wait(ran_out @ Unsignalled::TimedOut)) => (
-            "Gather degraded: no similar passages, the vector index did not settle within the bound",
-            ran_out.to_string(),
-        ),
-    };
+        Err(Unfound::Wait(Unsignalled::TimedOut)) => said::index_unsettled(&resource.id).write(),
+    }
     degraded.note(Projection::Vectors);
-    xynolog_logging::warn(
-        message,
-        json!({
-            "resourceId": resource.id,
-            "contentChecksum": indexed_checksum(resource),
-            "settleSeconds": settle_within.as_secs_f64(),
-            "error": error,
-        }),
-    );
     Ok(Vec::new())
 }
 

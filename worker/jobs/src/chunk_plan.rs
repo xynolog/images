@@ -16,6 +16,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 use xynolog::service_texts::worker_messages_errors_window_too_small;
 use xynolog::text_offsets::Offsets;
+use xynolog::timing::INFERENCE_TIMEOUT;
 use xynolog::types::{KbDid, UnitCursor};
 use xynolog_inference::client::{Limits, TokenUsage};
 use xynolog_inference::error::InferenceError;
@@ -23,7 +24,6 @@ use xynolog_text::{Chunking, chunk_text, cut_chunk, estimate_tokens};
 
 use crate::chunk_size::{CallOutcome, Recovered, SizingBounds, next_chunk_size, resumed_size};
 use crate::failure::{CallError, DeterministicJobError, UnderReportedPiece};
-use crate::inference_call::INFERENCE_TIMEOUT_SECONDS;
 use crate::said;
 use crate::telemetry::{DetectionCall, DetectionLabel, DetectionOutcome};
 
@@ -156,8 +156,8 @@ pub fn derive_detection_budget(
         Some(stated) => stated,
         None => ASSUMED_OUTPUT_TOKENS_PER_HOUR,
     };
-    let duration_safe_output =
-        i128::from(rate) * i128::from(INFERENCE_TIMEOUT_SECONDS / 2) / i128::from(SECONDS_PER_HOUR);
+    let duration_safe_output = i128::from(rate) * i128::from(INFERENCE_TIMEOUT.as_secs() / 2)
+        / i128::from(SECONDS_PER_HOUR);
     if output_budget > duration_safe_output {
         let kept = duration_safe_output as f64 / output_budget as f64;
         input_budget = (input_budget as f64 * kept).floor() as i128;
@@ -418,7 +418,7 @@ where
         size_failed = true;
 
         if descends {
-            said::subdividing(&part.piece, part.depth + 1, half, &failure);
+            said::subdividing(&part.piece, part.depth + 1, half, &failure).write();
             let halves =
                 Chunking::new(half, overlap).expect("a piece descends where its half is over 0");
             left.extend(
@@ -436,7 +436,7 @@ where
         match failure {
             // Kept, and said: one piece does not discard its unit's work, and asking again gives the same collapse.
             CallError::YieldCollapse(collapse) => {
-                said::collapse_kept(&part.piece, &collapse);
+                said::collapse_kept(&part.piece, &collapse).write();
                 on_under_report(collapse.verdict);
                 (calls.on_counted)(Counted::Mentions(collapse.verdict.counted));
                 items.extend(collapse.salvage);
@@ -444,7 +444,7 @@ where
             // At the size floor an honest reply fits, so a cut-off one is a model repeating itself: once more, and no
             // more.
             failure if cut_off(&failure) => {
-                said::asked_once_more(&part.piece, &failure);
+                said::asked_once_more(&part.piece, &failure).write();
                 items.extend(calls.ask(&part, true).await?);
             }
             failure => return Err(failure),

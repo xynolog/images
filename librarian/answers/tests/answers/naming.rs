@@ -118,21 +118,6 @@ async fn profiles_that_cannot_be_read_leave_the_reply_as_it_was_and_are_logged()
     assert_eq!(asked(&profiles), [[ADA]]);
 }
 
-#[test]
-fn a_reply_that_names_no_one_for_want_of_the_profiles_is_one_warning() {
-    let logged =
-        logged_by("naming::profiles_that_cannot_be_read_leave_the_reply_as_it_was_and_are_logged");
-    let warning = json!({
-        "level": "warn",
-        "message": "Profiles projection unreadable: this reply names no one",
-        "error": "the Archivist did not answer",
-    });
-    assert_eq!(
-        logged.into_iter().map(Value::Object).collect::<Vec<_>>(),
-        [warning]
-    );
-}
-
 #[tokio::test]
 async fn a_principal_with_no_profile_is_named_by_no_one_and_nothing_is_logged() {
     logging();

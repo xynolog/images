@@ -200,7 +200,7 @@ async fn a_repair_is_said_with_the_first_five_hundred_characters_of_what_the_com
     assert_eq!(
         lines,
         [json!({
-            "level": "warn", "message": REPAIRING, "attempt": 1,
+            "level": "warn", "message": REPAIRING, "attempt": "1",
             "error": said.chars().take(500).collect::<String>(),
         })]
     );
@@ -359,7 +359,7 @@ async fn a_marked_source_the_compiler_refuses_keeps_the_pdf_and_drops_its_citati
     assert_eq!(
         lines,
         [json!({
-            "level": "warn", "message": DROPPED, "citations": 1,
+            "level": "warn", "message": DROPPED, "citations": "1",
             "error": refused.chars().take(500).collect::<String>(),
         })]
     );

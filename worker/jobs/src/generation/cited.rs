@@ -50,7 +50,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 Ok(text) => self.cited_in_pdf(&text, citations, new),
                 Err(reason) => {
                     let job_id = &self.job.record().job_id;
-                    said::no_text_to_cite_in(job_id, new, citations.len(), &reason);
+                    said::no_text_to_cite_in(job_id, new, citations.len(), &reason).write();
                     Ok(Vec::new())
                 }
             },
@@ -89,7 +89,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         let mut cited = Vec::new();
         for citation in citations {
             let Some(place) = find_landed_claim(text, &citation.exact, &citation.landed) else {
-                said::claim_not_found(&self.job.record().job_id, new, citation);
+                said::claim_not_found(&self.job.record().job_id, new, citation).write();
                 continue;
             };
             // The quote is the text under the span as the PDF has it, and not the claim as the source wrote it: a word

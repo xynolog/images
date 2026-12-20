@@ -236,10 +236,10 @@ fn an_extraction_says_what_it_opens_with_and_what_each_reply_carried() {
         [json!({
             "level": "debug", "message": "Sending entity extraction request",
             "entityTypes": "Marker",
-            "chars": text.len(),
-            "openingChunkSizeTokens": budget.size,
-            "ceilingChunkSizeTokens": budget.bounds.ceiling,
-            "outputBudget": budget.bounds.output_budget,
+            "chars": text.len().to_string(),
+            "openingChunkSizeTokens": budget.size.to_string(),
+            "ceilingChunkSizeTokens": budget.bounds.ceiling.to_string(),
+            "outputBudget": budget.bounds.output_budget.to_string(),
         })]
     );
     let carried: Vec<_> = cuts_of(&text, &budget, 0, budget.size)
@@ -247,8 +247,8 @@ fn an_extraction_says_what_it_opens_with_and_what_each_reply_carried() {
         .map(|(at, cut)| {
             json!({
                 "level": "debug", "message": "Got entity extraction response",
-                "at": at, "totalChars": text.len(), "chunkSizeTokens": budget.size,
-                "pieceChars": cut.piece.len(), "items": 2,
+                "at": at.to_string(), "totalChars": text.len().to_string(), "chunkSizeTokens": budget.size.to_string(),
+                "pieceChars": cut.piece.len().to_string(), "items": "2",
             })
         })
         .collect();
@@ -283,7 +283,7 @@ async fn logging_counts_that_check_nothing() {
 
 #[test]
 fn a_count_that_fails_or_answers_no_count_is_warned_of_and_checks_nothing() {
-    let length = short_text().trim().chars().count();
+    let length = short_text().trim().chars().count().to_string();
     let lines = logged_by("mark::counts::logging_counts_that_check_nothing");
     let failed = "Count-verifier call failed — yield check skipped for this chunk";
     let no_count = "Count-verifier answer carried no count — yield check skipped for this chunk";
@@ -298,7 +298,7 @@ fn a_count_that_fails_or_answers_no_count_is_warned_of_and_checks_nothing() {
         saying(&lines, no_count),
         [json!({
             "level": "warn", "message": no_count, "pieceChars": length, "stopReason": "max_tokens",
-            "elements": 1,
+            "elements": "1",
         })]
     );
 }

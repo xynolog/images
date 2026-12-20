@@ -2,16 +2,20 @@
 //! (worker/src/xynolog_worker/generation), held equal to Python's while both
 //! stand.
 //!
-//! No table of Protocol owns them, so the Python module that states each is
-//! its source. Each is read there as text, and Python is never imported. A
-//! value the source no longer states as it is read here fails, so a name
-//! Python changes breaks this census and does not pass it.
+//! No table of Protocol owns them, but for how long a compile may take and
+//! what is said of one that took longer: this crate takes those from the SDK,
+//! and Python's are held to them. Of the others the Python module that states
+//! each is the source. Each is read there as text, and Python is never
+//! imported. A value the source no longer states as it is read here fails, so
+//! a name Python changes breaks this census and does not pass it.
 //!
 //! This census is deleted with the Python Worker: from then on the values
 //! here are the only ones.
 
-use super::{CLOSED_PROXY, COMPILE_TIMEOUT, LABEL, PINNED_CREATION_TIMESTAMP, TIMED_OUT};
+use super::{CLOSED_PROXY, LABEL, PINNED_CREATION_TIMESTAMP};
 use std::path::Path;
+use xynolog::service_texts::worker_messages_said_compile_timed_out;
+use xynolog::timing::PDF_COMPILE_TIMEOUT;
 
 /// What `typst.py` assigns to `name`, as it is written: the text after
 /// `name: Final = `, on the one line that begins so.
@@ -43,8 +47,14 @@ fn each_value_restated_from_python_is_the_value_python_states() {
     assert_eq!(stated("_LABEL"), format!("\"{LABEL}\""));
     assert_eq!(
         stated("COMPILE_TIMEOUT_SECONDS"),
-        COMPILE_TIMEOUT.as_secs().to_string()
+        PDF_COMPILE_TIMEOUT.as_secs().to_string()
     );
-    assert_eq!(stated("_TIMED_OUT"), format!("\"{TIMED_OUT}\""));
+    assert_eq!(
+        stated("_TIMED_OUT"),
+        format!(
+            "\"{}\"",
+            worker_messages_said_compile_timed_out("{seconds}")
+        )
+    );
     assert_eq!(stated("_CLOSED_PROXY"), format!("\"{CLOSED_PROXY}\""));
 }

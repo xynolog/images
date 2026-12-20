@@ -257,7 +257,7 @@ fn a_claim_the_text_does_not_have_is_dropped_saying_so() {
         saying("logging_a_claim_the_text_does_not_have", NOT_THERE),
         [json!({
             "level": "warn", "message": NOT_THERE, "jobId": JOB, "resourceId": NEW,
-            "citedResourceId": "ctx-9", "exactPreview": "é".repeat(80), "landedPage": 1,
+            "citedResourceId": "ctx-9", "exactPreview": "é".repeat(80), "landedPage": "1",
         })]
     );
 }
@@ -284,7 +284,7 @@ fn a_claim_the_text_has_where_the_compiler_does_not_say_it_ended_is_dropped_sayi
     };
     assert_eq!(
         (&dropped["citedResourceId"], &dropped["landedPage"]),
-        (&json!("ctx-9"), &json!(1))
+        (&json!("ctx-9"), &json!("1"))
     );
 }
 
@@ -406,7 +406,7 @@ fn a_pdf_whose_text_is_not_to_be_had_has_its_citations_dropped_saying_why() {
             saying(test, NO_TEXT),
             [json!({
                 "level": "warn", "message": NO_TEXT, "jobId": JOB, "resourceId": NEW,
-                "citations": citations, "reason": reason,
+                "citations": citations.to_string(), "reason": reason,
             })],
             "{test}"
         );

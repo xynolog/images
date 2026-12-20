@@ -34,11 +34,10 @@ use xynolog::timing::ClientTiming;
 use xynolog::trace::continuing;
 use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
-    CommandError, ContextualSummaryResponse, Delivered, Fault, FrameRefusal,
-    GatherAnnotationComplete, GatherAnnotationRequest, GatherReferencedByRequest,
-    GatherReferencedByResult, GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest,
-    MatchResourcesRequest, MatchResourcesResult, MatchSearchRequest, MatchSearchResult,
-    TraceCarrier,
+    CommandError, ContextualSummaryResponse, Delivered, FrameRefusal, GatherAnnotationComplete,
+    GatherAnnotationRequest, GatherReferencedByRequest, GatherReferencedByResult,
+    GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest, MatchResourcesRequest,
+    MatchResourcesResult, MatchSearchRequest, MatchSearchResult, TraceCarrier,
 };
 use xynolog_graph::store::GraphReader;
 use xynolog_inference::client::InferenceClient;
@@ -56,7 +55,7 @@ use crate::reference_search::{self, Unmatched};
 use crate::searching;
 use crate::telemetry::GatherDegraded;
 use crate::text_search::{self, Unsearched};
-use crate::{annotation_gather, referenced_by, resource_gather, summary};
+use crate::{annotation_gather, referenced_by, resource_gather, said, summary};
 
 /// What a Librarian is handed. The graph and the index are connected, and
 /// the transport's stream names what a Librarian reads (`channels`), before
@@ -119,25 +118,12 @@ fn channel_of(carried: &Carried) -> &str {
 /// Each frame is read as its own channel's, so this is never said.
 const ANOTHERS: &str = "a frame is read as its own channel's";
 
-fn log_fault(message: &str, refusal: &FrameRefusal) {
-    let fault = Fault {
-        member: refusal.member.clone(),
-        reason: refusal.reason,
-    };
-    xynolog_logging::error(
-        message,
-        json!({"channel": refusal.channel, "fault": fault.to_string()}),
-    );
-}
-
 /// A signal's payload. One that is not its channel's is logged and passed
 /// by.
 fn signalled<C: Channel>(carried: Carried) -> Option<C::Payload> {
     heard::<C>(carried)
         .expect(ANOTHERS)
-        .inspect_err(|refusal| {
-            log_fault("A signal that is not its channel's was passed by", refusal);
-        })
+        .inspect_err(|refusal| said::signal_malformed(refusal).write())
         .ok()
         .map(|signal| signal.payload)
 }
@@ -262,12 +248,9 @@ where
         Fut: Future<Output = Result<<R::Result as Channel>::Payload, F>> + Send + 'static,
         F: std::error::Error + Send + Sync + 'static,
     {
-        let asked = heard::<R>(carried).expect(ANOTHERS).inspect_err(|refusal| {
-            log_fault(
-                "A request that is not its channel's was not handled",
-                refusal,
-            );
-        });
+        let asked = heard::<R>(carried)
+            .expect(ANOTHERS)
+            .inspect_err(|refusal| said::request_malformed(refusal).write());
         let turn = asked.as_ref().ok().and_then(|asked| turn(&asked.payload));
         let lane = match turn {
             Some(turn) => format!("{} {turn}", R::NAME),

@@ -64,11 +64,11 @@ pub fn read_mentions(elements: &[Value], entity_types: &[&str]) -> MentionsRead 
     for element in elements {
         let entity_type = element.get("entityType").and_then(Value::as_str);
         let (Some(quoted), Some(entity_type)) = (quoted_of(element), entity_type) else {
-            said::no_mention(element);
+            said::no_mention(element).write();
             continue;
         };
         if !entity_types.contains(&entity_type) {
-            said::mention_of_another_type(&quoted.exact, entity_type);
+            said::mention_of_another_type(&quoted.exact, entity_type).write();
             dropped += 1;
             continue;
         }
@@ -114,12 +114,12 @@ pub fn held_to_count(
     let response = match asked {
         Ok(response) => response,
         Err(failure) => {
-            said::count_failed(piece_chars, &failure);
+            said::count_failed(piece_chars, &failure).write();
             return Ok(Counted::Nothing);
         }
     };
     let Some(counted) = count_of(&response) else {
-        said::no_count(piece_chars, &response);
+        said::no_count(piece_chars, &response).write();
         return Ok(Counted::Nothing);
     };
     let found = items.len() as u64;

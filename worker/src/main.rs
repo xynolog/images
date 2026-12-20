@@ -24,6 +24,7 @@ mod config;
 mod engine;
 mod held_job;
 mod knowledge_base;
+mod said;
 mod telemetry;
 #[cfg(test)]
 mod tests;

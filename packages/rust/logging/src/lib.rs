@@ -114,6 +114,7 @@ impl Logger {
 /// service whose reader relies on a line builds it as one, so that a test
 /// holds it to the words Protocol states.
 #[derive(Debug, Clone, PartialEq)]
+#[must_use = "a line is logged by `write`"]
 pub struct Line {
     pub level: LogLevel,
     pub message: String,

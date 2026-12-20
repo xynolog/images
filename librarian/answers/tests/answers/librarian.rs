@@ -14,10 +14,11 @@
 //! delivers.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::task::yield_now;
+use tokio::time::Instant;
 use xynolog::bus::{OPERATIONS, reply_channels_for};
 use xynolog::errors::{BusRequestError, TransportError, TransportErrorCode};
 use xynolog::event_bus::EventBus;
@@ -62,7 +63,8 @@ const REFERENCE: &str = "ann-ref";
 /// A bound no test waits out.
 const LONG: Duration = Duration::from_secs(1000);
 
-/// How long a test waits for what is to come before it fails.
+/// How long a test waits for what is to come before it fails, by its
+/// stopped clock.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What a Librarian is handed, where a test states it. The Archivist answers
@@ -102,7 +104,10 @@ impl<G: GraphReader + 'static> Given<G> {
         }
     }
 
+    /// Start a Librarian of it, with the clock stopped: it moves only where
+    /// nothing is left to do but wait.
     async fn start(self) -> World<G> {
+        tokio::time::pause();
         let Given {
             held,
             annotations,
@@ -788,35 +793,6 @@ async fn a_request_that_is_not_its_channels_is_failed_where_it_states_what_its_f
     );
 }
 
-#[test]
-fn each_request_that_is_not_its_channels_is_logged_with_its_channel_and_its_fault() {
-    let logged = lines(
-        "a_request_that_is_not_its_channels_is_failed_where_it_states_what_its_failure_names",
-        "A request that is not its channel's was not handled",
-    );
-    let mut channels: Vec<&str> = logged
-        .iter()
-        .filter_map(|line| line["channel"].as_str())
-        .collect();
-    channels.sort_unstable();
-    assert_eq!(
-        channels,
-        [
-            "gather:requested",
-            "gather:requested",
-            "gather:summary-requested",
-            "match:resources-requested",
-            "match:search-requested",
-        ]
-    );
-    let of_text = logged
-        .iter()
-        .find(|line| line["channel"] == "match:resources-requested")
-        .expect("it is logged");
-    assert_eq!(of_text["level"], "error");
-    assert_eq!(of_text["fault"], "it has no `payload.search`");
-}
-
 #[tokio::test]
 async fn a_signal_that_is_not_its_channels_is_passed_by_and_the_next_is_noted() {
     logging();
@@ -837,22 +813,6 @@ async fn a_signal_that_is_not_its_channels_is_passed_by_and_the_next_is_noted() 
         world.smelt.when_settled(&quay, "sum", PATIENCE).await,
         Ok(Some(SmeltSettledOutcome::Indexed))
     );
-}
-
-#[test]
-fn each_signal_that_is_not_its_channels_is_logged_with_its_channel_and_its_fault() {
-    let logged = lines(
-        "a_signal_that_is_not_its_channels_is_passed_by_and_the_next_is_noted",
-        "A signal that is not its channel's was passed by",
-    );
-    let [applied, settled] = &logged[..] else {
-        panic!("two signals were passed by: {logged:?}");
-    };
-    assert_eq!(applied["level"], "error");
-    assert_eq!(applied["channel"], "weave:applied");
-    assert_eq!(applied["fault"], "it has no `payload.sequenceNumber`");
-    assert_eq!(settled["level"], "error");
-    assert_eq!(settled["channel"], "smelt:settled");
 }
 
 // Signals, beside what is in hand.

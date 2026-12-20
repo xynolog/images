@@ -8,7 +8,7 @@
 use std::fmt;
 
 use futures::future::join_all;
-use serde_json::{Value, json};
+use serde_json::Value;
 use xynolog::types::{
     MatchResourcesRequest, MatchResourcesResponse, MatchResourcesResponseMatchKind,
     MatchResourcesResult, ResourceDescriptor,
@@ -26,6 +26,7 @@ use crate::limit::{LimitRefused, refuse_limit_below_least};
 use crate::naming::named;
 use crate::reads::{Profiles, Record};
 use crate::resource_text::preview_of;
+use crate::said::{self, TextScores};
 use crate::searching::Sources;
 
 /// Where a search that states no offset begins.
@@ -164,10 +165,7 @@ pub async fn search_resources(
         Ok(hits) => hits,
         Err(Unlike::Absent(absent)) => return Err(Unsearched::Index(absent)),
         Err(Unlike::Failed(reason)) => {
-            xynolog_logging::warn(
-                "A text search could not be answered by meaning, and is answered as finding nothing",
-                json!({ "reason": reason }),
-            );
+            said::text_unanswered_by_meaning(&reason).write();
             return Ok(Page::nothing());
         }
     };
@@ -231,18 +229,15 @@ async fn page_of(
         .filter(|hit| hit.score >= semantic_floor)
         .collect();
     let total = kept.len();
-    xynolog_logging::debug(
-        "Semantic score distribution of a text search",
-        json!({
-            "chunkHits": chunks,
-            "resources": found,
-            "aboveFloor": total,
-            "belowFloor": found - total,
-            "topScore": top,
-            "bottomScore": bottom,
-            "floor": semantic_floor,
-        }),
-    );
+    let scores = TextScores {
+        chunks,
+        resources: found,
+        kept: total,
+        top,
+        bottom,
+        floor: semantic_floor,
+    };
+    scores.line().write();
     let mut resources = Vec::new();
     let mut lagged = 0;
     for hit in kept.into_iter().take(limit) {
@@ -257,10 +252,7 @@ async fn page_of(
         resources.push(with_content(resource, hit.text));
     }
     if lagged > 0 {
-        xynolog_logging::info(
-            "[graph lag] text search hits hydrated from view",
-            json!({ "count": lagged }),
-        );
+        said::text_hits_from_views(lagged).write();
     }
     Page {
         resources,

@@ -27,6 +27,7 @@ use xynolog::types::{
 };
 use xynolog_graph::store::{GraphError, GraphReader, ResourceQuery};
 use xynolog_inference::client::InferenceClient;
+use xynolog_logging::Line;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::{
     SearchFilter, SearchOptions, StoreError, VectorReader, VectorSearchResult,
@@ -38,6 +39,7 @@ use crate::naming::named;
 use crate::prompts::{self, CANDIDATES, passage};
 use crate::reads::{Profiles, Record};
 use crate::replies::{SCORE_ELEMENT, Unanswered, ask_for_elements, read_scores};
+use crate::said;
 use crate::score::{Score, Sought};
 use crate::searching::Sources;
 
@@ -232,7 +234,12 @@ fn best_scores(hits: &[VectorSearchResult]) -> Vec<(&ResourceId, f64)> {
 
 /// Count each resource that was read back as found by `source`, and log how
 /// many the record described in the graph's place.
-fn hydrated(found: &mut Found<'_>, source: Source, read: Vec<Graced>, lag: &str) {
+fn hydrated(
+    found: &mut Found<'_>,
+    source: Source,
+    read: Vec<Graced>,
+    from_views: fn(usize) -> Line,
+) {
     let mut lagged = 0;
     for graced in read {
         match graced {
@@ -245,7 +252,7 @@ fn hydrated(found: &mut Found<'_>, source: Source, read: Vec<Graced>, lag: &str)
         }
     }
     if lagged > 0 {
-        xynolog_logging::info(lag, json!({ "count": lagged }));
+        from_views(lagged).write();
     }
 }
 
@@ -478,13 +485,13 @@ pub async fn search(
         &mut found,
         Source::Neighborhood,
         neighbours,
-        "[graph lag] neighborhood candidates hydrated from view",
+        said::neighbours_from_views,
     );
     hydrated(
         &mut found,
         Source::Semantic,
         alike,
-        "[graph lag] semantic candidates hydrated from view",
+        said::vector_hits_from_views,
     );
 
     let unstated = BTreeMap::new();
