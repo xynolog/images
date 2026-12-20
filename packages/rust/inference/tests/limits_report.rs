@@ -210,6 +210,10 @@ impl InferenceClient for Client {
         }
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        unreachable!("a limits report asks nothing of a schema")
+    }
+
     async fn generate_text(
         &self,
         _prompt: &str,

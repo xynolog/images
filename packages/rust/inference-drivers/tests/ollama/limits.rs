@@ -49,6 +49,14 @@ async fn it_learns_the_models_window_from_api_show_once_and_keeps_it() {
 }
 
 #[tokio::test]
+async fn it_holds_a_reply_to_a_schema_whatever_the_model_and_asks_nothing_to_say_so() {
+    let ollama = Ollama::showing(refused(404, "model 'llama3' not found")).await;
+    let client = llama3(&ollama);
+    client.holds_to_a_schema().await.expect("it holds one");
+    assert!(ollama.asked().is_empty());
+}
+
+#[tokio::test]
 async fn it_takes_any_context_length_when_the_model_names_no_architecture() {
     let model_info = json!({"qwen2.context_length": 32768});
     assert_eq!(learned(model_info).await, shared(32768));
