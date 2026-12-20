@@ -20,7 +20,8 @@ use xynolog::service_texts::{
     worker_messages_logged_withheld_fields_model,
     worker_messages_logged_withheld_fields_stop_reason,
 };
-use xynolog_inference::said::Line;
+use xynolog_inference::said::line;
+use xynolog_logging::Line;
 
 use super::reply::Reply;
 
@@ -31,7 +32,7 @@ fn length(text: &str) -> String {
 
 /// Text asked of `model`. `temperature` is the caller's, and is not sent.
 pub(super) fn asked(model: &str, prompt: &str, max_tokens: u64, temperature: f64) -> Line {
-    Line::of(
+    line(
         "anthropic-asked",
         [
             (
@@ -63,7 +64,7 @@ pub(super) fn asked_structured(
     max_tokens: u64,
     temperature: f64,
 ) -> Line {
-    Line::of(
+    line(
         "anthropic-asked-structured",
         [
             (
@@ -93,7 +94,7 @@ pub(super) fn asked_structured(
 
 /// `text` answered by `model` in `reply`.
 pub(super) fn answered(model: &str, text: &str, reply: &Reply) -> Line {
-    Line::of(
+    line(
         "anthropic-answered",
         [
             (
@@ -121,7 +122,7 @@ pub(super) fn answered(model: &str, text: &str, reply: &Reply) -> Line {
 
 /// An array of `items` elements answered by `model` in `reply`.
 pub(super) fn answered_structured(model: &str, items: usize, reply: &Reply) -> Line {
-    Line::of(
+    line(
         "anthropic-answered-structured",
         [
             (
@@ -151,7 +152,7 @@ pub(super) fn answered_structured(model: &str, items: usize, reply: &Reply) -> L
 
 /// `reply`, of `model`, with nothing in it.
 pub(super) fn empty(model: &str, reply: &Reply) -> Line {
-    Line::of(
+    line(
         "anthropic-empty",
         [
             (
@@ -171,7 +172,7 @@ pub(super) fn empty(model: &str, reply: &Reply) -> Line {
 
 /// An answer of `model`'s that the provider withheld, as one of `category`.
 pub(super) fn withheld(model: &str, category: Option<&str>) -> Line {
-    Line::of(
+    line(
         "withheld",
         [
             (

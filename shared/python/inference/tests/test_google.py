@@ -33,7 +33,7 @@ from google.genai import errors, types
 from provider import HANG_UP, HOLD, Answer, saying
 from provider_google import Generated, Google, blocked, candidate, counted, gemini_model, generated, google_error, said, text_part
 from pydantic import JsonValue, TypeAdapter
-from spec import PACKAGE, SPEC, JsonObject, objects, read, strings, text, thing
+from spec import MODEL_CATALOGUE, PACKAGE, SPEC, JsonObject, objects, read, strings, text, thing
 from xynolog import service_texts
 
 from xynolog_inference.catalogue import (
@@ -63,7 +63,6 @@ from xynolog_inference.interface import (
 KEY = "played-key"
 MODEL = "gemini-x"
 GENERATION = Google.generation(MODEL)
-CATALOGUE = PACKAGE / "tests/catalogue/model-catalogue.json"
 COUNTED = TokenUsage(input_tokens=10, output_tokens=5)
 
 _JSON = TypeAdapter[JsonValue](JsonValue)
@@ -528,8 +527,8 @@ def test_a_temperature_is_sent_only_where_the_facts_say_the_model_takes_one(temp
 def test_every_google_entry_of_a_real_catalogue_is_asked_as_the_entry_says() -> None:
     # The facts as a worker gets them: read from a catalogue file, and handed to the driver. What each entry
     # says is read a second time here, from the file as JSON, and by this test's own statement of the rule.
-    catalogue = read_catalogue(CATALOGUE)
-    entries = thing(thing(thing(read(CATALOGUE)["providers"], "the providers")["google"], "google")["models"], "the models")
+    catalogue = read_catalogue(MODEL_CATALOGUE)
+    entries = thing(thing(thing(read(MODEL_CATALOGUE)["providers"], "the providers")["google"], "google")["models"], "the models")
     assert len(entries) > 20, "the catalogue has few of Google's models: this test reads little"
     asked_for: set[str | int | None] = set()
 
@@ -607,7 +606,7 @@ def test_an_element_schema_googles_api_would_not_hold_a_reply_to_is_refused_befo
     element: JsonObject, said_of_it: str
 ) -> None:
     # Google's API ignores a keyword it does not support, and says nothing: a reply would not be held to what the schema
-    # states. Which schemas those are is tests/schema-cases.json's to say, of the dialect this driver sends.
+    # states. Which schemas those are is schema-cases.json's to say (tests/test_schema.py), of the dialect this driver sends.
     async def scenario() -> None:
         async with Google() as played:
             with pytest.raises(ValueError, match=re.escape(f"The element schema cannot be rewritten: {said_of_it}")):

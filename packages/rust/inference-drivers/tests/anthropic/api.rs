@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
@@ -62,6 +63,12 @@ pub enum Answer {
         status: u16,
         pieces: Vec<Bytes>,
         ended: Ended,
+    },
+    /// Answers it with a stream of events in these pieces, and says nothing
+    /// for `silence` before each.
+    Slow {
+        pieces: Vec<Bytes>,
+        silence: Duration,
     },
     /// Says nothing until `release`, or until the client leaves.
     Held,
@@ -240,6 +247,14 @@ pub fn streaming(events: &[Value]) -> Answer {
         status: 200,
         pieces: events.iter().map(event).collect(),
         ended: Ended::Whole,
+    }
+}
+
+/// A stream of `events`, with `silence` before each.
+pub fn slowly(events: &[Value], silence: Duration) -> Answer {
+    Answer::Slow {
+        pieces: events.iter().map(event).collect(),
+        silence,
     }
 }
 
@@ -486,6 +501,16 @@ fn unscripted(played: &Played, what: String) -> Answer {
     told(400, "the stand-in has no answer scripted", &[])
 }
 
+/// An answer that says it is a stream of events, with `body`.
+fn events(body: Body) -> Response {
+    let mut response = Response::new(body);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response
+}
+
 fn sent(answer: Answer) -> Response {
     match answer {
         Answer::Said {
@@ -514,14 +539,16 @@ fn sent(answer: Answer) -> Response {
                 Err(io::Error::other("the connection is dropped here"))
             });
             let pieces = stream::iter(pieces.into_iter().map(Ok)).chain(dropped);
-            let mut response = Response::new(Body::from_stream(pieces));
+            let mut response = events(Body::from_stream(pieces));
             *response.status_mut() = StatusCode::from_u16(status).expect("a status");
-            response.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/event-stream"),
-            );
             response
         }
+        Answer::Slow { pieces, silence } => events(Body::from_stream(stream::iter(pieces).then(
+            move |piece| async move {
+                tokio::time::sleep(silence).await;
+                Ok::<_, io::Error>(piece)
+            },
+        ))),
         // The task that serves the connection ends with it, and prints nothing.
         Answer::HungUp => std::panic::resume_unwind(Box::new("hung up")),
         Answer::Held => unreachable!("a held request is answered with what it is released with"),

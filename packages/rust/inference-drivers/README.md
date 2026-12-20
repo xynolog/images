@@ -31,6 +31,19 @@ writes to its process's log, against `worker/messages`. `tests/ollama` runs
 the driver against an Ollama it plays over HTTP: each request
 `worker/prompt-cases` states of an Ollama, the lines it logs against
 `worker/messages`, and what it counts against `service-telemetry/telemetry`.
-`tests/unready.rs` asks for a client where none can be made.
+`tests/unready.rs` asks for a client where none can be made, and
+`tests/unreached.rs` asks a provider that takes no connection.
 `src/python_census.rs` holds the numbers the Ollama driver restates from
 Python's `xynolog_inference` equal to Python's, while both stand.
+
+The live leg, `examples/ollama_live.rs`, holds the Ollama driver against a real
+Ollama, to what only one shows: its `/api/show`, its hold on an answer's
+schema, its token counts and stop reasons, and its refusal of a model it does
+not hold. It judges no word the model says, pulls no model and changes none.
+`make test-ollama-live` runs it against an Ollama of the run's own, the image
+and the model the launcher runs, and CI's `ollama-live` job runs that. Against
+an Ollama of your own that holds the model:
+
+```sh
+cargo run --example ollama_live -- http://127.0.0.1:11434 gemma3:270m
+```

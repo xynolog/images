@@ -15,21 +15,34 @@ use crate::error::StructuredReadError;
 /// different results. A reply cut off by its budget arrives here as JSON
 /// that does not parse, and its stop reason says so.
 pub fn read_array(text: &str, stop_reason: &str) -> Result<Vec<Value>, StructuredReadError> {
+    match read_json(text, stop_reason)? {
+        Value::Array(items) => Ok(items),
+        other => Err(StructuredReadError::new(
+            &worker_messages_details_not_array(kind(&other)),
+            stop_reason,
+        )),
+    }
+}
+
+/// `text` as the JSON it is. Fails, carrying `stop_reason`, for text that is
+/// not JSON, with the parser's failure as its source.
+pub(crate) fn read_json(text: &str, stop_reason: &str) -> Result<Value, StructuredReadError> {
     // serde_json refuses what the Python SDK's `json_value` refuses: a bare NaN or infinity, a raw control
-    // character in a string, and a number past the greatest double.
-    let read: Value = serde_json::from_str(text).map_err(|unparsed| {
+    // character or half a surrogate pair in a string, and a number past the greatest double. It reads what that
+    // reads, down to its own bound on depth, which is the Rust SDK's.
+    serde_json::from_str(text).map_err(|unparsed| {
         StructuredReadError::caused_by(&worker_messages_details_not_json(), stop_reason, unparsed)
-    })?;
-    let kind = match read {
-        Value::Array(items) => return Ok(items),
+    })
+}
+
+/// What kind of JSON `value` is, in JSON's word for it.
+pub(crate) fn kind(value: &Value) -> &'static str {
+    match value {
+        Value::Array(_) => "array",
         Value::Object(_) => "object",
         Value::String(_) => "string",
         Value::Number(_) => "number",
         Value::Bool(_) => "boolean",
         Value::Null => "null",
-    };
-    Err(StructuredReadError::new(
-        &worker_messages_details_not_array(kind),
-        stop_reason,
-    ))
+    }
 }

@@ -7,11 +7,11 @@
 //! in the form the SDK's text of it gives, and the facts the row carries
 //! beside them. Here are the lines of a limits report, and the one every
 //! driver says alike; a line that is one provider's is its driver's, through
-//! `Line::of`.
+//! `line`.
 
 use std::sync::LazyLock;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use xynolog::errors::TransportError;
 use xynolog::service_tables;
 use xynolog::service_texts::{
@@ -22,44 +22,30 @@ use xynolog::service_texts::{
     worker_messages_logged_unreadable_fields_stop_reason,
     worker_messages_logged_unreadable_fields_text_length,
 };
-use xynolog::types::{Engine, LogLevel, WorkerMessages};
+use xynolog::types::{Engine, WorkerMessages};
+use xynolog_logging::Line;
 
 use crate::error::{InferenceError, StructuredReadError};
 use crate::limits_report::BUDGET;
 
-/// A line of the log: its level, its message and its facts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line {
-    level: LogLevel,
-    message: &'static str,
-    fields: Map<String, Value>,
-}
-
-impl Line {
-    /// The line of the row named `name`, with `fields`.
-    pub fn of<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
-        static MESSAGES: LazyLock<WorkerMessages> = LazyLock::new(|| {
-            service_tables::worker_messages()
-                .expect("the SDK embeds Protocol's worker messages, which read as their type")
-        });
-        let row = MESSAGES
-            .logged
-            .iter()
-            .find(|row| row.name == name)
-            .unwrap_or_else(|| panic!("Protocol's worker messages state no line {name}"));
-        Line {
-            level: row.level,
-            message: &row.message,
-            fields: fields
-                .into_iter()
-                .map(|(field, fact)| (field.to_owned(), fact))
-                .collect(),
-        }
-    }
-
-    /// Write the line to the process's log.
-    pub fn write(self) {
-        xynolog_logging::log(self.level, self.message, Value::Object(self.fields));
+/// The line of the row named `name`, with `fields`.
+pub fn line<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
+    static MESSAGES: LazyLock<WorkerMessages> = LazyLock::new(|| {
+        service_tables::worker_messages()
+            .expect("the SDK embeds Protocol's worker messages, which read as their type")
+    });
+    let row = MESSAGES
+        .logged
+        .iter()
+        .find(|row| row.name == name)
+        .unwrap_or_else(|| panic!("Protocol's worker messages state no line {name}"));
+    Line {
+        level: row.level,
+        message: row.message.clone(),
+        fields: fields
+            .into_iter()
+            .map(|(field, fact)| (field.to_owned(), fact))
+            .collect(),
     }
 }
 
@@ -67,7 +53,7 @@ impl Line {
 /// read as one, for `failure`.
 pub fn unreadable(model: &str, text: &str, failure: &StructuredReadError) -> Line {
     let length = text.chars().count().to_string();
-    Line::of(
+    line(
         "unreadable",
         [
             (
@@ -94,7 +80,7 @@ pub fn unreadable(model: &str, text: &str, failure: &StructuredReadError) -> Lin
 /// `engine`, left out of a limits report because its limits could not be
 /// learned, for `failure`.
 pub(crate) fn limits_unlearned(engine: &Engine, failure: &InferenceError) -> Line {
-    Line::of(
+    line(
         "limits-unlearned",
         [
             (
@@ -112,7 +98,7 @@ pub(crate) fn limits_unlearned(engine: &Engine, failure: &InferenceError) -> Lin
 /// `engine`, left out of a limits report because its limits were not
 /// learned in time.
 pub(crate) fn limits_late(engine: &Engine) -> Line {
-    Line::of(
+    line(
         "limits-late",
         [
             (
@@ -131,7 +117,7 @@ pub(crate) fn limits_late(engine: &Engine) -> Line {
 /// The answer to a request on the channel `operation` that the bus did not
 /// take, for `failure`.
 pub(crate) fn limits_unsent(operation: &str, failure: &TransportError) -> Line {
-    Line::of(
+    line(
         "limits-unsent",
         [
             (
