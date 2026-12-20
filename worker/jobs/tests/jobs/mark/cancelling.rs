@@ -144,6 +144,24 @@ async fn a_linking_job_cancelled_while_a_piece_s_extraction_is_with_the_model_co
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_tagging_job_stopped_partway_through_a_category_names_none_and_never_begins_the_next() {
+    let text = long_text();
+    let (next, size) = first_stop(&TAG);
+    let rig = Rig::of(&text);
+    let mut params = (TAG.params)();
+    params["categories"] = json!(["Claim", "Evidence"]);
+    let model = with_room(&TAG, cancelling_as_asked(&rig, &TAG, &["marker 001"]));
+
+    let ran = rig.ran(params, &model).await;
+
+    assert_eq!((model.asked().len(), model.unanswered()), (1, 0));
+    assert_eq!(words_of(&rig.batches()), [["marker 001"]]);
+    let stood = json!({ "Claim": cursor(next, size, 1, 1, 0) });
+    assert_eq!(rig.checkpoints(), [(json!([]), stood)]);
+    assert_eq!(ran.cancelled(), Vec::<String>::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn types_that_are_with_the_model_together_are_each_finished_with_their_piece_and_no_other_is_begun()
  {
     let rig = Rig::of(SHORT);

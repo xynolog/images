@@ -22,7 +22,8 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_invalid,
     service_environment_boot_refusals_refusals_not_json,
     service_environment_boot_refusals_refusals_unnamed,
-    service_environment_boot_refusals_refusals_unreadable, worker_messages_boot_api_key_unset,
+    service_environment_boot_refusals_refusals_unreadable,
+    service_telemetry_log_lines_logger_simple, worker_messages_boot_api_key_unset,
     worker_messages_boot_cannot_listen, worker_messages_boot_catalogue_refused,
     worker_messages_boot_domain_twice, worker_messages_boot_key_not_rsa,
     worker_messages_boot_key_unreadable, worker_messages_boot_key_unset,
@@ -739,6 +740,39 @@ async fn refused_everywhere_with_none_confirmed_it_refuses_to_start_after_each_r
     refusals.sort();
     assert_eq!(refusals, ["a.example", "b.example"]);
     assert_eq!(of(&log, "Health endpoint ready"), [] as [Value; 0]);
+}
+
+#[tokio::test]
+async fn its_log_is_written_from_the_level_and_in_the_format_its_document_names() {
+    let there = stood_in(KnowledgeBase::as_domain("elsewhere.example")).await;
+    let mut document = document(&[served_at("a.example", &there)], free_port());
+    document["logLevel"] = json!("warn");
+    document["logFormat"] = json!("simple");
+
+    let ended = there.ended(started_on("plain", &document)).await;
+
+    // It signed in there and was refused: that it started the agent is said at `info`, and is not written.
+    assert_eq!(there.done().await, having_asked());
+    let log = String::from_utf8(ended.stdout).expect("UTF-8");
+    let [line] = &log.lines().collect::<Vec<_>>()[..] else {
+        panic!("its one line is the refusal: {log}")
+    };
+    let when = &line[.."2026-01-01 00:00:00".len()];
+    let fields = json!({
+        "domain": "a.example",
+        "reason": "The knowledge base at the gateway is did:web:elsewhere.example, and the document names did:web:a.example",
+    });
+    assert_eq!(
+        *line,
+        format!(
+            "{} {fields}",
+            service_telemetry_log_lines_logger_simple(
+                when,
+                "ERROR",
+                "Knowledge base refused the worker"
+            )
+        )
+    );
 }
 
 /// Its grant is gone where it was confirmed: it has started, so what it says

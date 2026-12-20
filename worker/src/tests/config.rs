@@ -1,8 +1,7 @@
 //! What of the document and the environment is the Worker's own to settle. The
 //! whole of each refusal, and their order, is `tests/boot.rs`'s.
 
-use std::process::Command;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use xynolog::service_tables::inference_provider_keys;
@@ -18,6 +17,7 @@ use xynolog_http_transport::service_account::Credential;
 use xynolog_inference::client::InferenceClient;
 
 use crate::config::{SigningKey, each_served_once, models};
+use crate::tests::{able_to_ask, made};
 
 const SECRET: &str = "sk-a-secret";
 
@@ -79,17 +79,6 @@ fn two_knowledge_bases_that_name_one_domain_are_refused_by_their_places() {
             Err(worker_messages_boot_domain_twice(later, earlier))
         );
     }
-}
-
-/// The crypto provider a client's requests are made with, which the binary
-/// installs as it starts.
-fn able_to_ask() {
-    static INSTALLED: Once = Once::new();
-    INSTALLED.call_once(|| {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .expect("none is installed");
-    });
 }
 
 #[test]
@@ -206,17 +195,6 @@ fn a_provider_no_client_is_made_of_is_refused_by_its_name() {
             ))
         );
     }
-}
-
-/// A key of `algorithm`, made for one test.
-fn made(algorithm: &[&str]) -> String {
-    let made = Command::new("openssl")
-        .args(["genpkey", "-quiet", "-algorithm"])
-        .args(algorithm)
-        .output()
-        .expect("openssl runs");
-    assert!(made.status.success(), "{made:?}");
-    String::from_utf8(made.stdout).expect("a PEM is ASCII")
 }
 
 #[test]
