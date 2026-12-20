@@ -1635,6 +1635,11 @@ async fn a_skipped_resource_has_no_points(reason: &str) {
     let (data, content_type, setup) = declined_for(reason);
     let checksum = checksum_of(&data);
     let rig = Rig::start(setup).await;
+    let index = rig.index.clone();
+    let at_the_signal = before_each_signal(&rig, move || {
+        let index = index.clone();
+        async move { held_by(&index.memory).await }
+    });
     // Bytes that give text first: the points made from them are taken out when the resource's bytes give none.
     rig.happened(&[rig.world.put("res-1", TEXT, MARKDOWN)])
         .await;
@@ -1658,6 +1663,11 @@ async fn a_skipped_resource_has_no_points(reason: &str) {
         by_name(vec![("res-1", kept)])
     };
     assert_eq!(rig.indexed().await.declined, remembered);
+    // The index says all of it before the skip is signalled.
+    let seen = at_the_signal.lock().expect("seen").clone();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[1].stamps.is_empty());
+    assert_eq!(seen[1].declined, remembered);
     assert_eq!(
         rig.signals(),
         vec![

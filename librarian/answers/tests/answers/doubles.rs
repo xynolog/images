@@ -26,7 +26,7 @@ use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::RecordUnread;
 use xynolog_vectors::embedding::{EmbeddingError, EmbeddingProvider};
 use xynolog_vectors::store::{
-    ResourceStamp, SearchOptions, StoreError, VectorReader, VectorSearchResult,
+    Declined, ResourceStamp, SearchOptions, StoreError, VectorReader, VectorSearchResult,
 };
 
 use crate::table::read;
@@ -340,6 +340,9 @@ pub struct Index {
     pub asked_alike: Asked<(ResourceId, SearchOptions)>,
     pub stamp: Option<Result<Option<ResourceStamp>, IndexFailure>>,
     pub asked_stamps: Asked<ResourceId>,
+    /// What is remembered of the resource's skip.
+    pub declined: Option<Result<Option<Declined>, IndexFailure>>,
+    pub asked_declined: Asked<ResourceId>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -399,6 +402,11 @@ impl VectorReader for Index {
     ) -> Result<Option<ResourceStamp>, StoreError> {
         self.asked_stamps.of(resource_id.clone()).await;
         answered(self.stamp.as_ref())
+    }
+
+    async fn get_declined(&self, resource_id: &ResourceId) -> Result<Option<Declined>, StoreError> {
+        self.asked_declined.of(resource_id.clone()).await;
+        answered(self.declined.as_ref())
     }
 }
 
