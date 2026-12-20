@@ -5,7 +5,6 @@
 //!
 //! Each provider's client is the factory's, as a service's is.
 
-use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Timestamp};
@@ -28,7 +27,7 @@ use xynolog_inference_drivers::factory::{InferenceDriver, create_inference_clien
 
 use crate::clock::{LONG, stepped};
 use crate::stand_in::{Answer, Api, Asks, StandIn, element, page, saying};
-use crate::{cases, counted_model, named, protocol};
+use crate::{cases, catalogue::catalogue, counted_model, named, protocol};
 
 /// No key of any provider's.
 pub const KEY: &str = "played";
@@ -64,13 +63,8 @@ pub fn client<P: Provider>(model: &str, origin: &str) -> InferenceDriver {
         provider: P::PROVIDER,
         model: model.to_owned(),
     };
-    create_inference_client(
-        &engine,
-        origin,
-        Some(KEY),
-        Path::new("/no/such/catalogue.json"),
-    )
-    .unwrap_or_else(|refusal| panic!("no client of {model}: {refusal}"))
+    create_inference_client(&engine, origin, Some(KEY), catalogue())
+        .unwrap_or_else(|refusal| panic!("no client of {model}: {refusal}"))
 }
 
 /// How the generation of `case` ended.
