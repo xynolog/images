@@ -200,7 +200,7 @@ uv run pytest
 The [librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) holds a
 Librarian to [LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md), as a process behind a real
 gateway and a real Archivist, reading a Neo4j a real Weaver writes and a Qdrant a real Smelter
-writes.
+writes. CI runs it against the Librarian's image (`make test-service-suites`).
 
 ## Building it
 
