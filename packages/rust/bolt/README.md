@@ -126,7 +126,7 @@ configuration: a caller hands it plain values.
     already. They are kept so that a store can pass them along.
 - **The pool** is the crate's, not the store's: a Bolt connection carries one
   exchange at a time, and every reader of a Neo4j (the Weaver's lanes, and
-  the Librarian's port after it) needs the same lending. A connection is
+  the Librarian's answers) needs the same lending. A connection is
   opened when a task needs one, none is idle, and fewer than the pool's size
   are lent, and goes back only if it is ready; one left mid-exchange (a task
   cancelled), with a transaction open, or broken, is closed instead. An idle

@@ -5,8 +5,7 @@ graph, the vector index, the record, a resource's bytes and a model.
 
 **Not published.** It is a crate of this workspace. The binary
 `xynolog-librarian` ([`librarian`](../src/main.rs)) hands it the stores and
-the models its configuration names. The Librarian the image runs is the
-Python service beside them ([`librarian`](../README.md)).
+the models its configuration names.
 
 It reaches its stores and its models through traits alone, and it writes
 nothing:
@@ -58,6 +57,3 @@ has named their principals already.
   The derive-views table judges the SDK's own reading, which this crate
   asks and has no second one of.
 - `tests/census.rs` holds the crate, and the binary, to writing no store.
-- `src/python_census.rs` holds the values no case would catch (the waits for
-  the graph, how long a signal is kept, a search's limits, a gather's
-  defaults) to the Python Librarian's source. It goes when the Python does.

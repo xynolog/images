@@ -1,84 +1,157 @@
-# The librarian image: the Librarian service (librarian, Python) and the
-# five packages of this repository it runs on, built here from the
-# repository, in an environment of exactly what librarian/uv.lock pins.
-# Nothing is built, installed or fetched when the container starts: the
-# entrypoint runs the service.
+# The librarian image: the Librarian's binary, built here from the repository, and
+# nothing of its source: no .rs, no Cargo files, no target/, no toolchain, no
+# protocol/specs/ (the spec is compiled into the binary), and no Node. Nothing
+# is built, installed or fetched when the container starts: the entrypoint
+# execs the binary.
 #
-# Built from the repository root, on the oldest Python the repository's Python
-# packages support, which the pinned SDK wheel's metadata states:
+# Built from the repository root, with the toolchain
+# rust-toolchain.toml names — the one place it is written:
 #
-#   --build-arg PYTHON_FLOOR=$(shared/python/python-floor.sh .local/sdk-artifacts/current)
+#   --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh)
 #
-# There is no default: without it a FROM names no image and the build stops,
-# rather than building on a Python nothing pinned.
-ARG PYTHON_FLOOR
-
-# uv makes the environment, in the builder stage alone.
-FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
-
-FROM python:${PYTHON_FLOOR}-alpine AS builder
+# There is no default: without it the first FROM names no image and the build
+# stops, rather than building with a toolchain nothing pinned.
+ARG RUST_TOOLCHAIN
 ARG SDK_ARTIFACT_BUNDLE
-COPY --from=uv /uv /usr/local/bin/uv
-WORKDIR /build
-# Each package below takes its version from version.json when it is built.
-COPY version.json ./
-# The SDK wheel is built and pinned by the SDK repository. The graph reader,
-# vector stores, inference drivers and shared service packages are owned here.
-COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/python/*.whl /build/.local/sdk-artifacts/current/python/
-COPY .local/shared-python-packages/*.whl /build/.local/shared-python-packages/
-COPY shared/python/graph/pyproject.toml shared/python/graph/README.md shared/python/graph/
-COPY shared/python/graph/src shared/python/graph/src
-COPY shared/python/vectors/pyproject.toml shared/python/vectors/README.md shared/python/vectors/
-COPY shared/python/vectors/src shared/python/vectors/src
-COPY shared/python/inference/pyproject.toml shared/python/inference/README.md shared/python/inference/
-COPY shared/python/inference/src shared/python/inference/src
-COPY shared/python/service/pyproject.toml shared/python/service/
-COPY shared/python/service/src shared/python/service/src
-COPY librarian/pyproject.toml librarian/uv.lock librarian/
-COPY librarian/src librarian/src
-# The environment is made on this stage's Python and no other, with its
-# bytecode written here: the image's user cannot write it. uv keeps no cache,
-# and the stage mounts none: from a cache that outlives a build, uv installs
-# the wheel it built of a package's earlier sources when only its sources have
-# changed since.
-ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
-    UV_PYTHON_DOWNLOADS=never \
-    UV_NO_CACHE=1 \
-    UV_COMPILE_BYTECODE=1
-# What the lockfile pins and nothing else: --locked refuses a lockfile that no
-# longer agrees with the manifests, --no-dev leaves the checkers and the tests'
-# tools out, and --no-editable installs the six packages above as built
-# wheels, so the environment is whole without this stage's tree.
-#
-# --all-extras is Neo4j's client and every provider's library: each extra of
-# xynolog-librarian brings the extra of the same name of the graph package or
-# of the inference drivers, and with it the client a Neo4j is asked through or
-# the library that provider is asked through. An image for one provider names
-# Neo4j's extra and that provider's in its place (`--extra neo4j --extra
-# anthropic`), and one whose models are Ollama's names Neo4j's alone: Ollama
-# is asked with what every install has. The
-# vector index and the embedding providers are asked over HTTP, with what
-# every install has too.
-RUN uv sync --project librarian --locked --no-dev --no-editable --all-extras \
-      --no-install-package xynolog \
-      --no-install-package xynolog-graph \
-      --no-install-package xynolog-inference \
-      --no-install-package xynolog-service \
-      --no-install-package xynolog-vectors && \
-    uv pip install --python /opt/venv/bin/python --no-deps \
-      .local/sdk-artifacts/current/python/xynolog-0.8.4.dev20261220041022+gc9f4b41-py3-none-any.whl \
-      .local/shared-python-packages/xynolog_graph-*.whl \
-      .local/shared-python-packages/xynolog_inference-*.whl \
-      .local/shared-python-packages/xynolog_service-*.whl \
-      .local/shared-python-packages/xynolog_vectors-*.whl
 
-FROM python:${PYTHON_FLOOR}-alpine
+# The toolchain (chef), the workspace's source with cargo-chef's recipe of it
+# (planner), and the supervisor (supervisor) are the same in each Rust
+# service's Dockerfile; so is the builder of each image whose builder builds
+# the same binaries (lint:rust-images). The gateway's, the Archivist's, the
+# dispatcher's, the Weaver's and the Librarian's build their five binaries in
+# one compile, and the Smelter's builds its own.
+# An image built after, or beside, another reuses what they share instead of
+# compiling it again.
+FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
+# make builds jemalloc, the allocator tikv-jemalloc-sys compiles into the binary.
+RUN apk add --no-cache make
+# cargo-auditable writes the crates the binary links into the binary itself,
+# which is how the image scan (Trivy) sees them in an image with no Cargo.lock.
+RUN cargo install cargo-auditable --locked --version 0.7.6
+# cargo-chef compiles the workspace's dependencies without its source, in a
+# layer whose only inputs are the manifests, the lockfile and the SDK's crates.
+RUN cargo install cargo-chef --locked --version 0.1.78
+WORKDIR /build
+
+# The workspace's source, and the recipe cargo-chef reads from it: its members'
+# manifests and the lockfile. A change to the source alone leaves the recipe as
+# it was.
+FROM chef AS planner
+COPY version.json ./
+# The workspace (packages/rust/Cargo.toml): cargo loads every member
+# to build any one of them, so each member's crate is copied.
+COPY packages/rust/Cargo.toml packages/rust/Cargo.lock packages/rust/
+COPY archivist/Cargo.toml archivist/
+COPY archivist/src archivist/src
+COPY archivist/record/Cargo.toml archivist/record/
+COPY archivist/record/src archivist/record/src
+COPY archivist/staging/Cargo.toml archivist/staging/
+COPY archivist/staging/src archivist/staging/src
+COPY gateway/Cargo.toml gateway/
+COPY gateway/src gateway/src
+COPY dispatcher/Cargo.toml dispatcher/
+COPY dispatcher/src dispatcher/src
+COPY dispatcher/handlers/Cargo.toml dispatcher/handlers/
+COPY dispatcher/handlers/src dispatcher/handlers/src
+COPY dispatcher/jetstream/Cargo.toml dispatcher/jetstream/
+COPY dispatcher/jetstream/src dispatcher/jetstream/src
+COPY smelter/Cargo.toml smelter/
+COPY smelter/src smelter/src
+COPY smelter/extraction/Cargo.toml smelter/extraction/
+COPY smelter/extraction/src smelter/extraction/src
+COPY smelter/follow/Cargo.toml smelter/follow/
+COPY smelter/follow/src smelter/follow/src
+COPY smelter/pdfium/Cargo.toml smelter/pdfium/
+COPY smelter/pdfium/src smelter/pdfium/src
+COPY smelter/tesseract/Cargo.toml smelter/tesseract/
+COPY smelter/tesseract/src smelter/tesseract/src
+COPY librarian/Cargo.toml librarian/
+COPY librarian/src librarian/src
+COPY librarian/answers/Cargo.toml librarian/answers/
+COPY librarian/answers/src librarian/answers/src
+COPY weaver/Cargo.toml weaver/
+COPY weaver/src weaver/src
+COPY weaver/follow/Cargo.toml weaver/follow/
+COPY weaver/follow/src weaver/follow/src
+COPY worker/Cargo.toml worker/
+COPY worker/src worker/src
+COPY worker/jobs/Cargo.toml worker/jobs/
+COPY worker/jobs/src worker/jobs/src
+COPY worker/typst/Cargo.toml worker/typst/
+COPY worker/typst/src worker/typst/src
+COPY packages/rust/bolt/Cargo.toml packages/rust/bolt/
+COPY packages/rust/bolt/src packages/rust/bolt/src
+COPY packages/rust/core/Cargo.toml packages/rust/core/
+COPY packages/rust/core/src packages/rust/core/src
+COPY packages/rust/graph/Cargo.toml packages/rust/graph/
+COPY packages/rust/graph/src packages/rust/graph/src
+COPY packages/rust/graph-drivers/Cargo.toml packages/rust/graph-drivers/
+COPY packages/rust/graph-drivers/src packages/rust/graph-drivers/src
+COPY packages/rust/http-service/Cargo.toml packages/rust/http-service/
+COPY packages/rust/http-service/src packages/rust/http-service/src
+COPY packages/rust/inference/Cargo.toml packages/rust/inference/
+COPY packages/rust/inference/src packages/rust/inference/src
+COPY packages/rust/inference-drivers/Cargo.toml packages/rust/inference-drivers/
+COPY packages/rust/inference-drivers/src packages/rust/inference-drivers/src
+COPY packages/rust/logging/Cargo.toml packages/rust/logging/
+COPY packages/rust/logging/src packages/rust/logging/src
+COPY packages/rust/observability/Cargo.toml packages/rust/observability/
+COPY packages/rust/observability/src packages/rust/observability/src
+COPY packages/rust/service/Cargo.toml packages/rust/service/
+COPY packages/rust/service/src packages/rust/service/src
+COPY packages/rust/supervisor/Cargo.toml packages/rust/supervisor/
+COPY packages/rust/supervisor/src packages/rust/supervisor/src
+COPY packages/rust/text/Cargo.toml packages/rust/text/
+COPY packages/rust/text/src packages/rust/text/src
+COPY packages/rust/vectors/Cargo.toml packages/rust/vectors/
+COPY packages/rust/vectors/src packages/rust/vectors/src
+COPY packages/rust/vectors-drivers/Cargo.toml packages/rust/vectors-drivers/
+COPY packages/rust/vectors-drivers/src packages/rust/vectors-drivers/src
+WORKDIR /build/packages/rust
+RUN cargo chef prepare --recipe-path /recipe.json
+
+# The supervisor (packages/rust/supervisor), which boot.sh runs the service
+# under when the launcher sets XYNOLOG_SUPERVISE: built here alone, static, so
+# every Rust image carries the same program, whatever its own builder links.
+# Its dependencies compile first, from the recipe, and the binary after, from
+# the source. No --locked on the cook, for the reason the builder gives; the
+# build is --locked against the repository's Cargo.lock.
+FROM chef AS supervisor
+ARG SDK_ARTIFACT_BUNDLE
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local /sdk/cargo-local
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local/config.toml /usr/local/cargo/config.toml
+COPY --from=planner /recipe.json /recipe.json
+WORKDIR /build/packages/rust
+RUN cargo chef cook --release -p xynolog-supervisor --recipe-path /recipe.json
+COPY --from=planner /build /build
+RUN cargo auditable build --release --locked -p xynolog-supervisor && \
+    cp target/release/xynolog-supervisor / && \
+    rm -rf target
+
+# The dependencies compile first, from the recipe, and the binaries after,
+# from the source. The registry and target/ stay in the layers, which is what
+# a build cache keeps; the last step removes target/ once the binaries are out
+# of it.
+FROM chef AS builder
+ARG SDK_ARTIFACT_BUNDLE
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local /sdk/cargo-local
+COPY .local/sdk-artifacts/${SDK_ARTIFACT_BUNDLE}/cargo-local/config.toml /usr/local/cargo/config.toml
+COPY --from=planner /recipe.json /recipe.json
+WORKDIR /build/packages/rust
+# No --locked: cargo-chef 0.1.78 writes each member's lockfile entry as 0.0.1
+# and leaves its manifest, which names no version, at cargo's 0.0.0, so the
+# skeleton's lockfile is never current. The build below is --locked against
+# the repository's Cargo.lock.
+RUN cargo chef cook --release -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-librarian -p xynolog-weaver --recipe-path /recipe.json
+COPY --from=planner /build /build
+RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dispatcher -p xynolog-gateway -p xynolog-librarian -p xynolog-weaver && \
+    cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway target/release/xynolog-librarian target/release/xynolog-weaver / && \
+    rm -rf target
+
+FROM alpine:3.25
 # Patch base-image OS packages so Alpine's security fixes apply even when the
 # base's snapshot has not been rebuilt against them yet.
 RUN apk upgrade --no-cache && apk add --no-cache tini
-# Nothing is installed in the image once it is built, so it carries no
-# installer.
-RUN pip uninstall --yes --root-user-action=ignore pip
 
 # The uid every service image runs as. The Librarian mounts nothing: what it
 # reads of the record and of its principals' profiles it asks the Archivist
@@ -86,8 +159,7 @@ RUN pip uninstall --yes --root-user-action=ignore pip
 RUN addgroup --system --gid 1001 xynolog && \
     adduser --system --uid 1001 --ingroup xynolog --home /home/xynolog xynolog
 
-COPY --from=builder /opt/venv /opt/venv
-
+COPY --from=builder /xynolog-librarian /usr/local/bin/xynolog-librarian
 COPY LICENSE librarian/NOTICE /home/xynolog/
 
 # The model catalogue: what models.dev says each model of Google, OpenAI and
@@ -100,16 +172,11 @@ COPY LICENSE librarian/NOTICE /home/xynolog/
 # it.
 COPY packages/rust/inference/catalogue/model-catalogue.json /usr/share/xynolog/model-catalogue.json
 COPY packages/rust/inference/catalogue/model-catalogue.LICENSE /usr/share/xynolog/model-catalogue.LICENSE
-COPY shared/supervise.sh /usr/local/bin/supervise
+COPY --from=supervisor /xynolog-supervisor /usr/local/bin/supervise
 COPY shared/boot.sh /usr/local/bin/boot.sh
-
-WORKDIR /kb
-RUN chown xynolog:xynolog /kb
 
 USER xynolog
 
-# `python` is the environment's.
-ENV PATH=/opt/venv/bin:$PATH
 EXPOSE 24104
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
@@ -120,6 +187,4 @@ ENV SUPERVISE_NAME=librarian \
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/boot.sh"]
 # --config names where the launcher mounts the Librarian's document; the
 # launcher's census (TestConfigDocumentsAreWhereTheImagesLook) reads it here.
-# `-P` keeps the working directory off the import path: a file in /kb is never
-# a module the service imports.
-CMD ["python", "-P", "-m", "xynolog_librarian", "--config", "/etc/xynolog/librarian.json"]
+CMD ["/usr/local/bin/xynolog-librarian", "--config", "/etc/xynolog/librarian.json"]

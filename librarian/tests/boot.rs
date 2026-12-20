@@ -32,7 +32,9 @@ use xynolog::service_texts::{
     worker_messages_factory_catalogue_lacks_model, worker_messages_factory_key_required,
     worker_messages_factory_not_made,
 };
-use xynolog::types::{ConnectionState, Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem};
+use xynolog::types::{
+    ConnectionState, Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem,
+};
 use xynolog_librarian_answers::asked::LastAsked;
 use xynolog_librarian_answers::librarian::channels;
 use xynolog_service::knowledge_base::confirming_channels;

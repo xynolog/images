@@ -106,12 +106,9 @@ updates:
     labels: ["dependencies"]
     directories:
       - /
-      - /shared/python/graph
       - /shared/python/inference
       - /shared/python/service
-      - /shared/python/vectors
       - /worker
-      - /librarian
     schedule:
       interval: cron
       cronjob: "0 6 1,15 * *"

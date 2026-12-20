@@ -285,7 +285,8 @@ impl<M: InferenceClient> AskedModel<M> {
             Err(
                 InferenceError::OverWindow(_)
                 | InferenceError::StructuredUnsupported(_)
-                | InferenceError::LimitsUnstated(_),
+                | InferenceError::LimitsUnstated(_)
+                | InferenceError::ElementSchema(_),
             ) => return,
             Err(
                 InferenceError::StructuredRead(_)

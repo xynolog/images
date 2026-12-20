@@ -149,7 +149,7 @@ installs or fetches nothing at start.
 address's scheme says, and JanusGraph's, over HTTP
 ([`xynolog-graph-drivers`](../packages/rust/graph-drivers/README.md)). The image is not rebuilt
 to be pointed at another database. The launcher writes its document for Neo4j alone, the one
-graph database it runs, and the Librarian reads no other: it refuses to start on a JanusGraph.
+graph database it runs. The Librarian reads either.
 
 ## Working on it
 
@@ -186,8 +186,8 @@ docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.s
 
 [`make build`](../Makefile) and the publish workflow pass
 the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
-the Archivist's and the dispatcher's too, and build all four binaries; its toolchain and recipe
-stages are the Smelter's as well (`lint:rust-images`). A built image is
+the Archivist's, the dispatcher's and the Librarian's too, and build all
+five binaries; its toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A built image is
 held to
 [`scripts/check-document-image.sh`](../scripts/check-document-image.sh):
 no source and no Node in it, and, with no configuration document mounted, a prompt refusal

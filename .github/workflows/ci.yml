@@ -344,10 +344,9 @@ jobs:
   # test-neo4j-live`, scripts/test-neo4j-live.sh): graph-drivers'
   # examples/neo4j_live.rs, built in the toolchain's container against the
   # SDK's crates from the bundle, with the store and its readers over Bolt
-  # and over the Query API; then the Python reader, by shared/python/graph's
-  # tests/neo4j_live.py, against the SDK's wheel from the bundle. Each against a Neo4j of its
-  # own, the image the cli submodule's neo4j-image.sh prints, in the memory
-  # the launcher gives it, with a password made for the run.
+  # and over the Query API, against a Neo4j of the run's own, the image the cli
+  # submodule's neo4j-image.sh prints, in the memory the launcher gives it, with
+  # a password made for the run.
   neo4j-live:
     name: The graph's Neo4j stores hold against the launcher's Neo4j
     needs: sdk
@@ -364,7 +363,7 @@ jobs:
           name: sdk-artifacts
           path: ${{ runner.temp }}/sdk-artifacts
 
-      - name: Run the Neo4j stores' live legs against the launcher's Neo4j
+      - name: Run the Neo4j stores' live leg against the launcher's Neo4j
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-neo4j-live

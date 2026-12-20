@@ -23,8 +23,6 @@ pub mod naming;
 pub mod places;
 pub mod progress;
 pub mod prompts;
-#[cfg(test)]
-mod python_census;
 pub mod reads;
 pub mod record;
 pub mod reference_search;

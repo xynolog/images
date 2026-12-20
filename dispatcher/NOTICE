@@ -27,10 +27,12 @@ components:
     cfg-if - MIT OR Apache-2.0
     chacha20 - MIT OR Apache-2.0
     chrono - MIT OR Apache-2.0
+    core_detect - MIT OR Apache-2.0
     cpufeatures - MIT OR Apache-2.0
     data-encoding - MIT
     deranged - MIT OR Apache-2.0
     email_address - MIT
+    encoding_rs - (Apache-2.0 OR MIT) AND BSD-3-Clause
     equivalent - Apache-2.0 OR MIT
     errno - MIT OR Apache-2.0
     fancy-regex - MIT
@@ -130,6 +132,7 @@ components:
     serde_json - MIT OR Apache-2.0
     serde_nanos - MIT OR Apache-2.0
     signal-hook-registry - MIT OR Apache-2.0
+    simdutf8 - MIT OR Apache-2.0
     slab - MIT
     smallvec - MIT OR Apache-2.0
     socket2 - MIT OR Apache-2.0

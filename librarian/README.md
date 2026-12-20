@@ -2,7 +2,7 @@
 
 [![codecov](https://codecov.io/gh/xynolog/images/graph/badge.svg?component=image-librarian)](https://app.codecov.io/gh/xynolog/images/components)
 
-**The Librarian is a Xynolog knowledge base's reference desk**: a Python service that answers the
+**The Librarian is a Xynolog knowledge base's reference desk**: a Rust service that answers the
 questions that need the graph the Weaver writes, the vector index the Smelter writes, or a
 model — what a reference could refer to, which resources a text finds, what surrounds an
 annotation or a resource, and what refers to a resource. It records nothing. Every question
@@ -14,8 +14,8 @@ launcher starts it with `xynolog start`.
 | --- | --- |
 | Image | `ghcr.io/xynolog/xynolog-librarian` |
 | Port | 24104 (`/health`, and nothing else: everything it answers is on the bus) |
-| Command | `python -P -m xynolog_librarian --config /etc/xynolog/librarian.json` |
-| Code | Python, in this directory: [`src/xynolog_librarian`](src/xynolog_librarian) |
+| Command | `/usr/local/bin/xynolog-librarian --config /etc/xynolog/librarian.json` |
+| Code | Rust, in this directory: [src](src), and its crate [answers](answers) |
 | Specification | [protocol/contract/LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md) |
 | Judged by | [protocol/conformance/ocaml/librarian](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) |
 | Published | to no package index: the image only |
@@ -101,7 +101,7 @@ image's command looks: `/etc/xynolog/librarian.json`. The Librarian defaults not
 | `gatewayUrl` | the gateway: its route to the bus |
 | `identity.issuer` | where its service account signs in |
 | `archivist` | the Archivist's host and port |
-| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/graph/graph_config.ml)): its kind, which is `neo4j`, where it is reached, and the name of the variable that holds its password |
+| `graph` | the graph database ([`GraphConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/graph/graph_config.ml)): its kind, where it is reached, and, for a Neo4j, the name of the variable that holds its password |
 | `vectors` | the vector index ([`VectorsConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/vectors/vectors_config.ml)): its kind, where it is, and, for a Qdrant, the name of the variable that holds the token the Librarian presents to it |
 | `embedding` | the embedding provider ([`EmbeddingConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/embedding/embedding_config.ml)): its kind, its model, and where it is reached |
 | `matcher`, `gatherer` | each actor's engine ([`LibrarianEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/librarian/librarian_engine_config.ml)): a provider and a model, the provider's address, and the name of the variable that holds its key, where it takes one |
@@ -126,102 +126,82 @@ is handed it in the variable the stack's `KnowledgeIndex` names
 (`spec.vectors.external.librarianToken`).
 
 **Its telemetry goes where `OTEL_EXPORTER_OTLP_ENDPOINT` says**, as `xynolog-librarian`, naming
-the knowledge base it serves by its DID (`xynolog.kb`): what every Python service says of its
+the knowledge base it serves by its DID (`xynolog.kb`): what every service says of its
 own process, a span for each frame it sends and receives on the bus, what a driver records of
-each request of a model, and the count of gathers that went without something
-(`xynolog.gather.degraded`). Without the endpoint the Librarian
+each request of a model, the count of gathers that went without something
+(`xynolog.gather.degraded`), and the count of searches that did (`xynolog.search.degraded`). Without the endpoint the Librarian
 exports nothing, unless `OTEL_CONSOLE_EXPORTER=true` asks for its spans and metrics on stdout. Its log lines carry the trace and the span they were written in.
 
 **It refuses to start** without its document, without its account or without a variable its
 document names: one line on stderr that begins `[fatal] `, and a status other than 0. It
 refuses a graph or a vector index of the kind `memory` too: neither could be shared with the
-service that writes it. **It refuses a graph of the kind `janusgraph`:** the Weaver can keep one,
-and the Librarian has no reader of it. It refuses a settle bound that, with the longest wait
+service that writes it. It refuses a settle bound that, with the longest wait
 for the graph, is not less than the time after which a held job is called stalled. And it
 refuses an actor whose provider takes a key when the actor's `apiKeyEnv` is not stated, a `modelCatalogue`
 that does not serve an actor's model, and a port it cannot listen on.
 
 ## What the image carries
 
-The service, and the five Python packages of this repository it runs on:
+The binary, at `/usr/local/bin/xynolog-librarian`, on Alpine, with `tini` and the shared
+`boot.sh` and supervisor. It runs as the user `xynolog`, carries no source, and builds,
+installs or fetches nothing at start. The image also carries the model catalogue, at
+`/usr/share/xynolog/model-catalogue.json`, the path the launcher writes into `modelCatalogue`.
 
-- the SDK ([the Xynolog SDK](https://github.com/xynolog/sdk)), its client of the gateway;
-- the graph reader ([`shared/python/graph`](../shared/python/graph/)), which asks a
-  Neo4j;
-- the vector stores and embedding providers ([`shared/python/vectors`](../shared/python/vectors/)),
-  which ask a Qdrant and a provider over HTTP;
-- the inference drivers ([`shared/python/inference`](../shared/python/inference/)),
-  which ask a model provider;
-- what every Python service is built on ([`shared/python/service`](../shared/python/service/)),
-  which reads its configuration, answers for its health, writes its log, exports its telemetry
-  and reads a resource's bytes from the Archivist.
+**Every store's reader and every provider's driver is in the binary**, so the image is not
+rebuilt to be pointed at another:
 
-All six are built into the image from the commit it is published from, and carry
-[`version.json`](../version.json)'s version. Everything else in its environment is what
-[`uv.lock`](uv.lock) pins. Nothing is built, installed or fetched when the container starts.
-The image also carries the model catalogue, at `/usr/share/xynolog/model-catalogue.json`, the
-path the launcher writes into `modelCatalogue`.
-
-**Neo4j's client and every provider's library is in it.** The graph reader asks a Neo4j
-through Neo4j's own client, and the drivers ask each provider through that
-provider's own library. Each is an extra of its package, named for the database or the provider
-(what an install has: [the graph's](../shared/python/graph/README.md#what-an-install-has),
-[the drivers'](../shared/python/inference/README.md#what-an-install-has)). The image is
-built with every extra, so it is not rebuilt to be pointed at another provider. The vector
-stores and the embedding providers have no extra: each is asked with what every install has.
-
-It runs on the oldest Python the repository's Python packages support, on Alpine, as the
-user `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
-
-### A slimmer image
-
-The one line that decides which clients and which libraries an image has is the builder
-stage's `uv sync` in the [Dockerfile](Dockerfile). `--all-extras` asks for every extra of
-`xynolog-librarian`, each of which brings the graph's or the drivers' extra of the same name.
-An image for one provider names Neo4j's and that provider's in its place:
-
-```dockerfile
-RUN uv sync --project librarian --locked --no-dev --no-editable --extra neo4j --extra anthropic
-```
-
-An image whose models are Ollama's names Neo4j's extra alone: Ollama is asked with
-what every install has. A service whose document names a provider its image has no library for
-refuses to start, and names the extra that brings it.
+- the graph, in a Neo4j, over Bolt or the Query API as its address's scheme says, or in a
+  JanusGraph, over HTTP ([`xynolog-graph-drivers`](../packages/rust/graph-drivers/README.md));
+- the vector index, in a Qdrant, and the embedding providers
+  ([`xynolog-vectors-drivers`](../packages/rust/vectors-drivers/README.md));
+- the model providers ([`xynolog-inference-drivers`](../packages/rust/inference-drivers/README.md)).
 
 ## Working on it
 
-In this directory:
+Its two crates are members of the Rust workspace in
+[packages/rust](../packages/rust/README.md):
 
-```sh
-uv sync --locked
-uv run pytest
-```
+| Crate | What it is |
+| --- | --- |
+| `xynolog-librarian`, [src](src) | The process: what it is started with, what it refuses to start on, the drivers it makes, its health |
+| `xynolog-librarian-answers`, [answers](answers) | What it answers, worked out from the graph, the vector index, the record and a model, each behind a trait |
 
-The [librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) holds a
+[`make test-rust`](../Makefile) runs every crate's tests. They start no store and ask no model:
+the answers crate's run over stores in the process, and the binary's run the process against an
+issuer, a gateway, a knowledge base and stores stood in for over HTTP. The readers are held
+against real servers by `make test-neo4j-live`, `make test-janusgraph-live` and
+`make test-qdrant-live`. The
+[librarian conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/librarian/README.md) holds a built
 Librarian to [LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md), as a process behind a real
 gateway and a real Archivist, reading a Neo4j a real Weaver writes and a Qdrant a real Smelter
-writes. CI runs it against the Librarian's image (`make test-service-suites`).
+writes (`make test-service-suites`).
 
 ## Building it
 
-After staging the pinned SDK artifacts, run the Python floor helper:
+From the repository root, with the toolchain
+[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
 
 ```bash
-docker build --build-arg PYTHON_FLOOR=$(shared/python/python-floor.sh .local/sdk-artifacts/current) \
+docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
   --file librarian/Dockerfile --tag ghcr.io/xynolog/xynolog-librarian:local .
 ```
 
-[`make build`](../Makefile) builds it so with the other
-images, and [`scripts/check-python-image.sh`](../scripts/check-python-image.sh)
-checks what a built one promises.
+[`make build`](../Makefile) and the publish workflow pass
+the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
+the Archivist's, the dispatcher's and the Weaver's too, and build all five binaries; its
+toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A built image is
+held to
+[`scripts/check-document-image.sh`](../scripts/check-document-image.sh):
+no source and no Node in it, and, with no configuration document mounted, a prompt refusal
+that names the document it cannot read.
 
 ## Related
 
 - [LIBRARIAN.md](https://github.com/xynolog/protocol/blob/main/contract/LIBRARIAN.md) — what a Librarian does, rule by rule
 - [Gather flow](https://github.com/xynolog/protocol/blob/main/contract/flows/GATHER.md) · [Match flow](https://github.com/xynolog/protocol/blob/main/contract/flows/MATCH.md) — the client's side of what it answers
-- [`xynolog-graph`](../shared/python/graph/), [`xynolog-vectors`](../shared/python/vectors/)
-  and [`xynolog-inference`](../shared/python/inference/) — the stores, the embedding
-  providers and the drivers it reads and asks through
+- [`xynolog-graph`](../packages/rust/graph/README.md), [`xynolog-vectors`](../packages/rust/vectors/README.md)
+  and [`xynolog-inference`](../packages/rust/inference/README.md) — the traits it reads the
+  stores and asks the models through
 - [Gateway](../gateway) — the bus it rides
 - [Archivist](../archivist) — the other half of the pair: it holds the record and answers
   *"what is there?"*; the Librarian searches it and answers *"what is relevant?"*

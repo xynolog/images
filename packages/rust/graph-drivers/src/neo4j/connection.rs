@@ -44,8 +44,7 @@ pub(crate) struct Statement {
 /// deadlock.
 const DEADLOCK: &str = "Neo.TransientError.Transaction.DeadlockDetected";
 
-/// How many Bolt connections a store holds at once, as the Python store's
-/// driver did.
+/// How many Bolt connections a store holds at once.
 const BOLT_CONNECTIONS: NonZeroUsize = NonZeroUsize::new(50).expect("fifty is not zero");
 
 pub(crate) enum Connection {

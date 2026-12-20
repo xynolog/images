@@ -1,8 +1,8 @@
 #!/bin/sh
 # check-document-image.sh <service> <image> [runtime] — what the image of a
 # Rust service that only reads a configuration document promises (the
-# dispatcher's, the Archivist's, the Smelter's, the Weaver's), checked against
-# a built image:
+# dispatcher's, the Archivist's, the Smelter's, the Weaver's, the Librarian's),
+# checked against a built image:
 #
 #   1. No source: nothing that is Rust or TypeScript source, a Cargo file, a
 #      build tree, node_modules or the spec (the spec is inside the binary).

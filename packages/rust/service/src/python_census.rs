@@ -7,9 +7,8 @@
 //! Python changes breaks this census and does not pass it.
 //!
 //! This census is deleted with Python's `xynolog_service`, after the
-//! Librarian's port: from then on the values here are the only ones.
+//! Worker's port: from then on the values here are the only ones.
 
-use crate::connect::CONNECT_WITHIN;
 use crate::health::HEAD_WITHIN;
 use crate::until_answered::UNTIL_THE_ARCHIVIST_ANSWERS;
 use std::collections::BTreeMap;
@@ -101,12 +100,6 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         "until_answered::UNTIL_THE_ARCHIVIST_ANSWERS",
         format!("{UNTIL_THE_ARCHIVIST_ANSWERS:?}"),
         format!("{:?}", budget(module, name, &stated(module, name))),
-    );
-    let (module, name) = ("connect", "_CONNECT_SECONDS");
-    compare(
-        "connect::CONNECT_WITHIN",
-        format!("{CONNECT_WITHIN:?}"),
-        format!("{:?}", seconds(module, name, &stated(module, name))),
     );
     let (module, name) = ("health", "_HEAD_SECONDS");
     compare(

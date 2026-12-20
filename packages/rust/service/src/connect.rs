@@ -13,7 +13,7 @@ use std::time::Duration;
 
 /// How long what a service connects to is given to answer when the service
 /// starts. Past it the service exits, to be started again.
-pub(crate) const CONNECT_WITHIN: Duration = Duration::from_secs(60);
+const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 
 /// What a service connects to did not answer within the minute a start
 /// waits. Its words are what the service says before it exits.

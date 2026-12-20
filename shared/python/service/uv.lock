@@ -1174,7 +1174,6 @@ provides-extras = ["axioms"]
 name = "xynolog-service"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -1193,7 +1192,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30,<2" },
