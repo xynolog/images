@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::kinds::{ASSESSMENT, COMMENT, HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
 use super::model::{Model, budget_of, count_of, cuts_of, room_beside};
-use super::ran::{cursor, words_of};
-use crate::rig::{Rig, quoted, report};
+use super::ran::{DoesMarkJobs, cursor, words_of};
+use xynolog_worker_jobs::testing::{Rig, quoted, report};
 
 const ONE_UNIT: [Kind; 3] = [HIGHLIGHT, COMMENT, ASSESSMENT];
 

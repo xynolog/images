@@ -17,7 +17,7 @@ use xynolog_text::{Chunking, Cut, cut_chunk, estimate_tokens};
 use xynolog_worker_jobs::answer_formats::AnswerFormat;
 use xynolog_worker_jobs::chunk_plan::{DetectionBudget, derive_detection_budget};
 
-use crate::rig::{A_MOMENT, window};
+use xynolog_worker_jobs::testing::{A_MOMENT, window};
 
 // ── the model ───────────────────────────────────────────────────────────
 

@@ -80,7 +80,8 @@
 #     feature, which their default features name, so with those they do:
 #     proof the check sees what xynolog-inference must not link. With no
 #     feature they reach no HTTP crate. Of the workspace, xynolog-librarian
-#     alone links them: every other crate that does is refused, by its name.
+#     and xynolog-worker alone link them: every other crate that does is
+#     refused, by its name.
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
 #     workspace, xynolog-librarian and xynolog-weaver alone link it. Its Neo4j
@@ -172,7 +173,7 @@ refuse xynolog-smelter-follow 'xynolog-[a-z-]+-drivers|xynolog-smelter-pdfium|xy
 linkers_are xynolog-smelter-pdfium 'xynolog-smelter'
 linkers_are xynolog-smelter-tesseract 'xynolog-smelter'
 linkers_are xynolog-vectors-drivers 'xynolog-librarian xynolog-smelter'
-linkers_are xynolog-inference-drivers 'xynolog-librarian'
+linkers_are xynolog-inference-drivers 'xynolog-librarian xynolog-worker'
 linkers_are xynolog-graph-drivers 'xynolog-librarian xynolog-weaver'
 linkers_are xynolog-bolt 'xynolog-graph-drivers'
 linkers_are xynolog-supervisor ''

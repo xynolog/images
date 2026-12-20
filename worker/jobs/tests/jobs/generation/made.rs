@@ -13,7 +13,7 @@ use xynolog_worker_jobs::work::{AtWork, Ended};
 
 use super::compiler::Compiler;
 use super::writer::Writer;
-use crate::rig::{Rig, SOURCE, generator, report, sent_between_threads};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, report, sent_between_threads};
 
 /// The id the gateway's double gives the first resource uploaded to it.
 pub const NEW: &str = "test-content-1";
@@ -134,33 +134,54 @@ impl Made {
     }
 }
 
-impl Rig {
+/// A `yield` job done on a rig, and what it left there.
+pub trait DoesYieldJobs {
     /// The job, handed over by a real claim, and the claiming it is held by.
-    pub async fn yielding(&self, params: Value) -> (Claims, HeldYieldJob) {
+    async fn yielding(&self, params: Value) -> (Claims, HeldYieldJob);
+
+    /// Do a job for a text: one the compiler has no part in.
+    async fn written(&self, params: Value, writer: &Writer) -> Made;
+
+    /// Do a job, for a PDF that `compiler` makes.
+    async fn compiled(&self, params: Value, writer: &Writer, compiler: &Compiler) -> Made;
+
+    /// Do the job `held` is.
+    async fn generated(&self, held: &HeldYieldJob, writer: &Writer, compiler: &Compiler) -> Made;
+
+    /// Each upload, with the bytes it sent.
+    fn uploads(&self) -> Vec<(PutBinaryRequest, Vec<u8>)>;
+
+    /// The one upload.
+    fn uploaded(&self) -> (PutBinaryRequest, Vec<u8>);
+
+    /// The text of the one upload.
+    fn document(&self) -> String;
+
+    /// The annotations committed on the new resource: its citations.
+    fn citations(&self) -> Vec<Value>;
+
+    /// How often a PDF's text was asked for, each time the new resource's.
+    fn text_asks(&self) -> usize;
+}
+
+impl DoesYieldJobs for Rig {
+    async fn yielding(&self, params: Value) -> (Claims, HeldYieldJob) {
         match self.handed_over("yield", params, json!({})).await {
             (claims, HeldJob::Yield(job)) => (claims, job),
             (_, HeldJob::Mark(_)) => panic!("a mark job was handed over"),
         }
     }
 
-    /// Do a job for a text: one the compiler has no part in.
-    pub async fn written(&self, params: Value, writer: &Writer) -> Made {
+    async fn written(&self, params: Value, writer: &Writer) -> Made {
         self.compiled(params, writer, &Compiler::recording()).await
     }
 
-    /// Do a job, for a PDF that `compiler` makes.
-    pub async fn compiled(&self, params: Value, writer: &Writer, compiler: &Compiler) -> Made {
+    async fn compiled(&self, params: Value, writer: &Writer, compiler: &Compiler) -> Made {
         let (_claims, held) = self.yielding(params).await;
         self.generated(&held, writer, compiler).await
     }
 
-    /// Do the job `held` is.
-    pub async fn generated(
-        &self,
-        held: &HeldYieldJob,
-        writer: &Writer,
-        compiler: &Compiler,
-    ) -> Made {
+    async fn generated(&self, held: &HeldYieldJob, writer: &Writer, compiler: &Compiler) -> Made {
         let generator = generator();
         let at = AtWork {
             client: &self.client,
@@ -171,8 +192,7 @@ impl Rig {
         Made(sent_between_threads(generate(&at, held, &compiler.program)).await)
     }
 
-    /// Each upload, with the bytes it sent.
-    pub fn uploads(&self) -> Vec<(PutBinaryRequest, Vec<u8>)> {
+    fn uploads(&self) -> Vec<(PutBinaryRequest, Vec<u8>)> {
         self.content
             .calls()
             .into_iter()
@@ -183,21 +203,18 @@ impl Rig {
             .collect()
     }
 
-    /// The one upload.
-    pub fn uploaded(&self) -> (PutBinaryRequest, Vec<u8>) {
+    fn uploaded(&self) -> (PutBinaryRequest, Vec<u8>) {
         let [upload] = &self.uploads()[..] else {
             panic!("the job uploads once")
         };
         upload.clone()
     }
 
-    /// The text of the one upload.
-    pub fn document(&self) -> String {
+    fn document(&self) -> String {
         String::from_utf8(self.uploaded().1).expect("a text is UTF-8")
     }
 
-    /// The annotations committed on the new resource: its citations.
-    pub fn citations(&self) -> Vec<Value> {
+    fn citations(&self) -> Vec<Value> {
         self.commits()
             .into_iter()
             .filter(|(resource, _)| resource == NEW)
@@ -205,8 +222,7 @@ impl Rig {
             .collect()
     }
 
-    /// How often a PDF's text was asked for, each time the new resource's.
-    pub fn text_asks(&self) -> usize {
+    fn text_asks(&self) -> usize {
         let asked: Vec<ResourceId> = self
             .content
             .calls()
@@ -227,7 +243,7 @@ pub fn cited(citations: &[Value]) -> Vec<(&str, &str)> {
         .iter()
         .map(|citation| {
             let cited = citation["body"]["source"].as_str().expect("a source");
-            (cited, crate::rig::quoted(citation))
+            (cited, xynolog_worker_jobs::testing::quoted(citation))
         })
         .collect()
 }
