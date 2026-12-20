@@ -112,7 +112,7 @@ pub enum Asking {
     Generation(u64),
     /// What a model's limits are, of what states them, as Protocol calls it.
     #[cfg_attr(
-        not(any(feature = "anthropic", feature = "google")),
+        not(any(feature = "anthropic", feature = "google", feature = "together")),
         expect(dead_code, reason = "only these providers are asked for limits")
     )]
     Limits(String),

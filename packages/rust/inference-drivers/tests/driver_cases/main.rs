@@ -4,11 +4,14 @@
 //! F10, F11), and the outcome each generation is counted with (T3). Of a
 //! provider a model catalogue tells of, also what is so of its every
 //! request, the model no client is made for, how a model's limits are
-//! learned, the request a generation posts, and what is made of an answer.
+//! learned, the request a generation posts, and what is made of an answer;
+//! and what is so of each such provider that the table does not state.
 //!
 //! Whether a provider has a driver is asked of the factory, so one that
 //! gains a driver fails here until its cases are run.
 
+#[cfg(feature = "catalogued")]
+mod alike;
 #[cfg(feature = "catalogued")]
 mod answers;
 #[cfg(feature = "anthropic")]
@@ -21,10 +24,14 @@ mod catalogued;
 mod google;
 #[cfg(feature = "hosted")]
 mod hosted;
+#[cfg(feature = "catalogued")]
+mod limits;
 #[cfg(feature = "ollama")]
 mod ollama;
 #[cfg(feature = "openai")]
 mod openai;
+#[cfg(feature = "together")]
+mod together;
 
 #[cfg(feature = "requests")]
 #[allow(dead_code)]
@@ -117,6 +124,11 @@ macro_rules! played_on {
                 type $P = $crate::openai::OpenAiApi;
                 $run
             }
+            #[cfg(feature = "together")]
+            InferenceProvider::Together => {
+                type $P = $crate::together::TogetherApi;
+                $run
+            }
             unplayed => $crate::is_undriven(unplayed, $case),
         }
     };
@@ -182,13 +194,6 @@ async fn each_client_and_each_request_is_as_the_table_says_of_its_provider() {
 fn no_client_is_made_of_a_model_that_cannot_be_asked_as_each_case_says() {
     for case in cases().unmade {
         played_on!(provider_of(&case.model), &case.name, P => catalogued::is_not_made::<P>(&case));
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_models_limits_are_learned_as_each_case_says() {
-    for case in cases().limits {
-        played_on!(provider_of(&case.model), &case.name, P => catalogued::learns::<P>(&case).await);
     }
 }
 
@@ -287,6 +292,8 @@ async fn ended(
         InferenceProvider::Ollama => Some(ollama::counted(case).await),
         #[cfg(feature = "openai")]
         InferenceProvider::Openai => Some(hosted::counted::<openai::OpenAiApi>(case).await),
+        #[cfg(feature = "together")]
+        InferenceProvider::Together => Some(hosted::counted::<together::TogetherApi>(case).await),
         unplayed => {
             is_undriven(unplayed, &case.name);
             None

@@ -23,7 +23,7 @@ xynolog-graph.workspace = true
 # Every vendor's driver: an image serves whichever its configuration names.
 xynolog-graph-drivers = { workspace = true, features = ["janusgraph", "neo4j"] }
 xynolog-http-transport.workspace = true
-xynolog-inference-drivers = { workspace = true, features = ["anthropic", "google", "ollama", "openai"] }
+xynolog-inference-drivers = { workspace = true, features = ["anthropic", "google", "ollama", "openai", "together"] }
 xynolog-librarian-answers.workspace = true
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true

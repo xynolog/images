@@ -1,7 +1,8 @@
 //! The Google driver, against a Gemini API these tests play over HTTP
 //! (`test_google.py`): what Protocol's `inference/driver-cases` does not
 //! state of it. The table's own cases, which hold each request and what is
-//! made of each answer, are run by `tests/driver_cases`.
+//! made of each answer, are run by `tests/driver_cases`, and so is what is so of
+//! every provider a model catalogue tells of.
 //!
 //! No test reaches a provider or holds a key of one.
 
@@ -12,10 +13,7 @@ mod api;
 mod catalogue;
 mod limits;
 mod requests;
-mod waits;
 
-#[path = "../support/clock.rs"]
-mod clock;
 #[allow(dead_code)]
 #[path = "../support/stand_in.rs"]
 mod stand_in;
