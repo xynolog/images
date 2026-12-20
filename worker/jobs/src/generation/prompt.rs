@@ -153,7 +153,7 @@ fn lead(task: Option<&str>, topic: &str) -> String {
         ),
         Some("summary") => format!("Write a concise summary of \"{topic}\"."),
         Some(task) => {
-            said::task_of_its_own(task);
+            said::task_of_its_own(task).write();
             format!("{task}\nTopic: \"{topic}\"")
         }
     }
@@ -190,7 +190,7 @@ fn structured(structure: &str, written_as: SupportedMediaType) -> String {
                    speaker-labeled turns (no section headings)"
             .to_owned(),
         _ => {
-            said::structure_of_its_own(structure);
+            said::structure_of_its_own(structure).write();
             format!("\n- Organize the output as: {structure}")
         }
     }

@@ -9,10 +9,10 @@
 
 use std::fmt;
 use std::pin::pin;
-use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tokio::time::{Instant, interval_at, sleep_until};
+use xynolog::timing::{INFERENCE_HEARTBEAT, INFERENCE_TIMEOUT};
 use xynolog::types::KbDid;
 use xynolog_inference::client::{InferenceClient, InferenceResponse, StructuredResponse};
 use xynolog_inference::error::InferenceError;
@@ -20,17 +20,6 @@ use xynolog_inference::error::InferenceError;
 use crate::failure::CallError;
 use crate::said;
 use crate::telemetry::{Generation, generating};
-
-/// How long one call to a model is given. A slow local model on a large
-/// prompt runs for minutes, and not for tens of them.
-pub(crate) const INFERENCE_TIMEOUT_SECONDS: u64 = 10 * 60;
-
-/// How often a call that is still awaited says so.
-///
-/// A text that is one piece crosses no boundary between pieces, so a job on
-/// it would say nothing from its first call to its last, and whoever follows
-/// the job would take minutes of silence for a job that died.
-pub(crate) const INFERENCE_HEARTBEAT_SECONDS: u64 = 15;
 
 /// The bound ran out before the model answered. It says nothing about the
 /// request.
@@ -54,12 +43,14 @@ impl fmt::Display for InferenceTimeoutError {
 impl std::error::Error for InferenceTimeoutError {}
 
 /// `model`'s `generate_text`, bounded: its answer, the failure it ended
-/// with, or an [`InferenceTimeoutError`] after ten minutes.
+/// with, or an [`InferenceTimeoutError`] after [`INFERENCE_TIMEOUT`].
 ///
-/// While the call is awaited `on_heartbeat` is called every fifteen seconds.
-/// It says the job is alive, and nothing of how far the call has got: nobody
-/// knows that. The call is a span of `kb`'s, `inference:text`, from the
-/// request to its answer or its bound.
+/// While the call is awaited `on_heartbeat` is called every
+/// [`INFERENCE_HEARTBEAT`]. It says the job is alive, and nothing of how far
+/// the call has got: nobody knows that. Unsaid, a text that is one piece
+/// would be silent from the job's first call to its last, and whoever follows
+/// the job would take that for a job that died. The call is a span of `kb`'s,
+/// `inference:text`, from the request to its answer or its bound.
 ///
 /// A caller that stops waiting ends the call, and nothing reports of it
 /// afterwards.
@@ -120,12 +111,9 @@ async fn bounded<Answer>(
     let held = async {
         let mut asking = pin!(asking);
         let began = Instant::now();
-        let mut bound = pin!(sleep_until(
-            began + Duration::from_secs(INFERENCE_TIMEOUT_SECONDS)
-        ));
+        let mut bound = pin!(sleep_until(began + INFERENCE_TIMEOUT));
         // By the clock, and not by how long the last report took.
-        let interval = Duration::from_secs(INFERENCE_HEARTBEAT_SECONDS);
-        let mut beat = interval_at(began + interval, interval);
+        let mut beat = interval_at(began + INFERENCE_HEARTBEAT, INFERENCE_HEARTBEAT);
         loop {
             tokio::select! {
                 biased;
@@ -136,10 +124,10 @@ async fn bounded<Answer>(
         }
         let (provider, named) = (model.provider().as_str(), model.model_id());
         // What was ended is said in the log: a request given up without a word is a cost nobody can find.
-        let label = said::ended_at_the_bound(provider, named, INFERENCE_TIMEOUT_SECONDS * 1000);
+        said::ended_at_the_bound(provider, named).write();
         Err(InferenceTimeoutError::new(format!(
-            "Inference call timed out after {} minutes ({label}) — failing the job to keep the claim loop live",
-            INFERENCE_TIMEOUT_SECONDS / 60
+            "Inference call timed out after {} minutes ({provider}:{named}) — failing the job to keep the claim loop live",
+            INFERENCE_TIMEOUT.as_secs() / 60
         ))
         .into())
     };

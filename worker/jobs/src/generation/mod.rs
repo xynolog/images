@@ -13,7 +13,7 @@
 
 mod cited;
 pub(crate) mod document;
-mod pdf;
+pub(crate) mod pdf;
 pub mod prompt;
 
 use xynolog::annotations::annotation_of_resource;
@@ -32,7 +32,6 @@ use xynolog_inference::client::InferenceClient;
 use xynolog_worker_typst::TypstCompiler;
 
 pub(crate) use cited::PdfCitation;
-pub(crate) use pdf::MAX_COMPILE_REPAIRS;
 
 use crate::citations::{
     CitableIds, GenerationCitation, collect_citable_ids, resolve_citation_tokens,
@@ -236,7 +235,8 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 &params.storage_uri,
                 self.format.media_type,
                 extension,
-            );
+            )
+            .write();
         }
         let created = self
             .at

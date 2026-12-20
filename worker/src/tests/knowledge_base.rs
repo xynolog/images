@@ -107,7 +107,7 @@ fn a_refusal_is_said_once_in_the_log() {
     assert_eq!(
         said(
             "knowledge_base::one_that_refuses_the_worker_is_not_started_again",
-            "Knowledge base refused the worker"
+            "refused"
         ),
         [json!({ "level": "error", "domain": "test.local", "reason": "its grant is gone" })]
     );
@@ -168,7 +168,7 @@ async fn each_further_start_waits_twice_the_one_before_up_to_the_sdk_s_ceiling()
 fn each_trouble_is_said_in_the_log_with_the_wait_after_it() {
     let waits: Vec<Value> = said(
         "knowledge_base::each_further_start_waits_twice_the_one_before_up_to_the_sdk_s_ceiling",
-        "Knowledge base in trouble \u{2014} starting it again",
+        "trouble",
     );
     let expected: Vec<Value> = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]
         .iter()

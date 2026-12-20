@@ -12,18 +12,15 @@ use std::mem::replace;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use serde_json::json;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
-use xynolog::service_texts::{
-    worker_messages_logged_refused_fields_domain, worker_messages_logged_trouble_fields_domain,
-};
 use xynolog::timing::MAX_RECONNECT;
 use xynolog::types::{UserId, WorkerKnowledgeBaseHealth, WorkerKnowledgeBaseHealthState};
 use xynolog_inference::client::InferenceClient;
 use xynolog_service::knowledge_base::log_confirmed;
 
 use crate::engine::EngineAtWork;
+use crate::said;
 use crate::unserved::Unserved;
 
 enum Stands<Model> {
@@ -95,27 +92,14 @@ impl<Model: InferenceClient> KnowledgeBase<Model> {
                 Ok(()) => return,
                 Err(Unserved::Refused(reason)) => {
                     self.now(Stands::Refused);
-                    xynolog_logging::error(
-                        "Knowledge base refused the worker",
-                        json!({
-                            "domain": worker_messages_logged_refused_fields_domain(&self.domain),
-                            "reason": reason,
-                        }),
-                    );
+                    said::refused(&self.domain, &reason).write();
                     return;
                 }
                 Err(Unserved::Trouble(trouble)) => {
                     if let Stands::Working { .. } = self.now(Stands::Starting) {
                         wait = reconnect;
                     }
-                    xynolog_logging::warn(
-                        "Knowledge base in trouble \u{2014} starting it again",
-                        json!({
-                            "domain": worker_messages_logged_trouble_fields_domain(&self.domain),
-                            "error": trouble,
-                            "waitMs": wait.as_millis(),
-                        }),
-                    );
+                    said::trouble(&self.domain, &trouble, wait).write();
                 }
             }
             let waited = stopping.run_until_cancelled(tokio::time::sleep(wait));

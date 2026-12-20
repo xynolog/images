@@ -353,7 +353,7 @@ pub fn resolve_citation_tokens(
     let mut citations = Vec::new();
     let mut dropped = Vec::new();
     let mut drop_it = |citation: DroppedCitation| {
-        said::citation_dropped(&citation);
+        said::citation_dropped(&citation).write();
         dropped.push(citation);
     };
 
