@@ -291,6 +291,7 @@ impl<M: InferenceClient> AskedModel<M> {
                 InferenceError::StructuredRead(_)
                 | InferenceError::ProviderStatus(_)
                 | InferenceError::ProviderWithheld(_)
+                | InferenceError::ProviderFailed(_)
                 | InferenceError::ProviderUnanswered(_),
             ) => false,
         };

@@ -160,19 +160,7 @@ where
     C: ContentReads + 'static,
     A: AnchoredText + 'static,
 {
-    fn gathered_by(
-        &self,
-    ) -> gathering::Sources<
-        '_,
-        BusRecord,
-        C,
-        A,
-        AskedGraph<G>,
-        WeaveProgress,
-        AskedVectors<V>,
-        AskedModel<M>,
-        GatherDegraded,
-    > {
+    fn gathered_by(&self) -> GatheredBy<'_, G, V, M, C, A> {
         gathering::Sources {
             record: &self.record,
             content: &self.content,
@@ -438,6 +426,19 @@ where
 fn busy(channel: &str) -> String {
     librarian_messages_failures_busy(&PLACES.waiting.to_string(), channel)
 }
+
+/// What a gather reads by.
+type GatheredBy<'a, G, V, M, C, A> = gathering::Sources<
+    'a,
+    BusRecord,
+    C,
+    A,
+    AskedGraph<G>,
+    WeaveProgress,
+    AskedVectors<V>,
+    AskedModel<M>,
+    GatherDegraded,
+>;
 
 /// How many requests of each channel are in hand at once, and how many more
 /// wait.

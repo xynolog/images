@@ -30,7 +30,8 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_unreadable, worker_messages_boot_cannot_listen,
     worker_messages_factory_key_required, worker_messages_factory_not_made,
 };
-use xynolog::types::{Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem};
+use xynolog::types::{ConnectionState, Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem};
+use xynolog_librarian_answers::asked::LastAsked;
 use xynolog_librarian_answers::librarian::channels;
 use xynolog_service::knowledge_base::confirming_channels;
 use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
@@ -727,6 +728,9 @@ async fn it_takes_requests_then_answers_for_its_health_and_told_to_stop_closes_i
                 LibrarianHealthActorsItem::Matcher,
                 LibrarianHealthActorsItem::Gatherer
             ],
+            ConnectionState::Open,
+            LastAsked::default().stores(),
+            LastAsked::default().models(),
         )
     );
 
