@@ -10,11 +10,13 @@ use xynolog_inference_drivers::factory::{InferenceDriver, create_inference_clien
 use crate::api::Anthropic;
 
 /// The client made of an engine of Anthropic's `model`, at `origin`.
-fn made(model: &str, origin: &str, catalogue: Option<&Path>) -> InferenceDriver {
+fn made(model: &str, origin: &str) -> InferenceDriver {
     let engine = Engine {
         provider: InferenceProvider::Anthropic,
         model: model.to_owned(),
     };
+    // Anthropic states its own facts: a catalogue that is not there is never read.
+    let catalogue = Path::new("/no/such/catalogue.json");
     create_inference_client(&engine, origin, Some("played-for-the-factory"), catalogue)
         .unwrap_or_else(|refused| panic!("no client was made: {refused}"))
 }
@@ -22,7 +24,7 @@ fn made(model: &str, origin: &str, catalogue: Option<&Path>) -> InferenceDriver 
 #[tokio::test]
 async fn an_anthropic_client_is_made_for_the_model_at_the_address_with_the_key() {
     let played = Anthropic::stood_in().await;
-    let client = made("claude-haiku-4-5-20251001", &played.origin, None);
+    let client = made("claude-haiku-4-5-20251001", &played.origin);
     assert!(matches!(client, InferenceDriver::Anthropic(_)));
     assert_eq!(client.provider(), InferenceProvider::Anthropic);
     assert_eq!(client.model_id(), "claude-haiku-4-5-20251001");
@@ -34,19 +36,10 @@ async fn an_anthropic_client_is_made_for_the_model_at_the_address_with_the_key()
 }
 
 #[tokio::test]
-async fn a_provider_that_states_its_own_facts_never_has_the_catalogue_read() {
-    // A file that is not there would fail a read.
-    let played = Anthropic::stood_in().await;
-    let missing = Path::new("/no/such/catalogue.json");
-    let client = made("m", &played.origin, Some(missing));
-    client.limits().await.expect("the model's limits");
-}
-
-#[tokio::test]
 async fn a_model_is_taken_as_it_is_named() {
     let played = Anthropic::stood_in().await;
     let named = "  claude-haiku-4-5-20251001  ";
-    assert_eq!(made(named, &played.origin, None).model_id(), named);
+    assert_eq!(made(named, &played.origin).model_id(), named);
 }
 
 #[tokio::test]

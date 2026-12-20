@@ -110,7 +110,7 @@ fn asked(
         &engine,
         "http://127.0.0.1:1",
         api_key,
-        Some(Path::new("/no/such/catalogue.json")),
+        Path::new("/no/such/catalogue.json"),
     )
     .map(|client| client.provider())
 }

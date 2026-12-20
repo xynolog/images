@@ -74,7 +74,7 @@ impl Error for FactoryError {}
 
 /// The refusal of a client of `provider` that could not be made, for
 /// `cause`.
-#[cfg(any(feature = "ollama", feature = "anthropic"))]
+#[cfg(feature = "requests")]
 fn unready(provider: InferenceProvider, cause: &(dyn Error + 'static)) -> FactoryError {
     FactoryError::Unready {
         provider,
@@ -95,13 +95,13 @@ pub enum InferenceDriver {
 ///
 /// `api_key` is the value of the variable the engine's `apiKeyEnv` names,
 /// and `None` where it names none: one that is empty or only white space is
-/// no key either. `catalogue` is the path of the model catalogue the
-/// document names, and `None` where it names none.
+/// no key either. `catalogue` is the path of the model catalogue, which
+/// every document states.
 pub fn create_inference_client(
     engine: &Engine,
     base_url: &str,
     api_key: Option<&str>,
-    catalogue: Option<&Path>,
+    catalogue: &Path,
 ) -> Result<InferenceDriver, FactoryError> {
     // A build with no feature on makes no client, and reads no address. No provider that reads the catalogue is made yet.
     let _ = (base_url, catalogue);
@@ -135,55 +135,40 @@ pub fn create_inference_client(
     }
 }
 
+/// What `$asked` is of the client a driver holds, whichever provider's it
+/// is.
+macro_rules! of_the_client {
+    ($driver:expr, $client:ident => $asked:expr) => {
+        match *$driver {
+            #[cfg(feature = "anthropic")]
+            InferenceDriver::Anthropic(ref $client) => $asked,
+            #[cfg(feature = "ollama")]
+            InferenceDriver::Ollama(ref $client) => $asked,
+        }
+    };
+}
+
 // A build that makes no provider's client has none to hand a generation to.
-#[cfg_attr(
-    not(any(feature = "ollama", feature = "anthropic")),
-    allow(unused_variables)
-)]
+#[cfg_attr(not(feature = "requests"), allow(unused_variables))]
 impl InferenceClient for InferenceDriver {
     fn provider(&self) -> InferenceProvider {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => client.provider(),
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => client.provider(),
-        }
+        of_the_client!(self, client => client.provider())
     }
 
     fn model_id(&self) -> &str {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => client.model_id(),
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => client.model_id(),
-        }
+        of_the_client!(self, client => client.model_id())
     }
 
     fn max_concurrency(&self) -> usize {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => client.max_concurrency(),
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => client.max_concurrency(),
-        }
+        of_the_client!(self, client => client.max_concurrency())
     }
 
     fn verify_detection_yield(&self) -> bool {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => client.verify_detection_yield(),
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => client.verify_detection_yield(),
-        }
+        of_the_client!(self, client => client.verify_detection_yield())
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => client.limits().await,
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => client.limits().await,
-        }
+        of_the_client!(self, client => client.limits().await)
     }
 
     async fn generate_text(
@@ -192,16 +177,7 @@ impl InferenceClient for InferenceDriver {
         max_tokens: u64,
         temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => {
-                client.generate_text(prompt, max_tokens, temperature).await
-            }
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => {
-                client.generate_text(prompt, max_tokens, temperature).await
-            }
-        }
+        of_the_client!(self, client => client.generate_text(prompt, max_tokens, temperature).await)
     }
 
     async fn generate_structured(
@@ -211,19 +187,10 @@ impl InferenceClient for InferenceDriver {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        match *self {
-            #[cfg(feature = "anthropic")]
-            InferenceDriver::Anthropic(ref client) => {
-                client
-                    .generate_structured(prompt, max_tokens, temperature, element_schema)
-                    .await
-            }
-            #[cfg(feature = "ollama")]
-            InferenceDriver::Ollama(ref client) => {
-                client
-                    .generate_structured(prompt, max_tokens, temperature, element_schema)
-                    .await
-            }
-        }
+        of_the_client!(self, client => {
+            client
+                .generate_structured(prompt, max_tokens, temperature, element_schema)
+                .await
+        })
     }
 }

@@ -2,7 +2,7 @@
 //! and asking again, as a policy says, for a request the provider refused or
 //! left unanswered. Each asking here is scripted, on a clock moved by hand.
 
-#![cfg(any(feature = "ollama", feature = "anthropic"))]
+#![cfg(feature = "requests")]
 
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -18,13 +18,13 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::time::Instant;
 use xynolog_inference_drivers::requests::{
-    Again, Connections, Failed, GaveUp, StatedWait, Timeouts, answered, client,
+    Again, Connections, Failed, GaveUp, Stated, StatedWait, Timeouts, answered, client,
 };
 
 type Outcome = Result<&'static str, Failed<&'static str>>;
 
 /// The headers of a refusal, by name and value.
-type Stated = &'static [(&'static str, &'static str)];
+type Headers = &'static [(&'static str, &'static str)];
 
 /// The outcome of each asking, in order, and when each was asked.
 struct Script {
@@ -62,17 +62,28 @@ impl Script {
     }
 }
 
-fn refused(status: u16, stated: Stated, failure: &'static str) -> Outcome {
-    let mut headers = HeaderMap::new();
-    for (name, value) in stated {
-        headers.insert(
-            HeaderName::from_static(name),
-            HeaderValue::from_str(value).expect("a header's value"),
-        );
-    }
+fn refused(status: u16, headers: Headers, failure: &'static str) -> Outcome {
+    refused_with(status, headers, None, failure)
+}
+
+/// A refusal that states the wait `in_body` in its body, beside `headers`.
+fn refused_with(
+    status: u16,
+    headers: Headers,
+    in_body: Option<&str>,
+    failure: &'static str,
+) -> Outcome {
+    let headers: HeaderMap = headers
+        .iter()
+        .map(|(name, value)| {
+            let value = HeaderValue::from_bytes(value.as_bytes()).expect("a header's value");
+            (HeaderName::from_static(name), value)
+        })
+        .collect();
+    let in_body = in_body.map(|delay| StatedWait::RetryDelay(delay.to_owned()));
     Err(Failed::Refused {
         status: StatusCode::from_u16(status).expect("a status"),
-        headers,
+        stated: Stated::by(&headers, in_body),
         failure,
     })
 }
@@ -182,7 +193,7 @@ async fn a_failure_no_asking_mends_is_asked_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_wait_a_refusal_states_is_waited_in_place_of_the_least_up_to_the_longest() {
-    let stated: [(Stated, u64); 4] = [
+    let stated: [(Headers, u64); 4] = [
         (&[("retry-after-ms", "2500")], 2_500),
         (&[("retry-after", "3")], 3_000),
         // A date gone by is a wait of none.
@@ -202,7 +213,7 @@ async fn a_wait_a_refusal_states_is_waited_in_place_of_the_least_up_to_the_longe
 
 #[tokio::test(start_paused = true)]
 async fn retry_after_ms_is_read_before_retry_after_and_what_states_no_wait_is_passed_over() {
-    let stated: [(Stated, u64); 4] = [
+    let stated: [(Headers, u64); 4] = [
         (&[("retry-after-ms", "1000"), ("retry-after", "5")], 1_000),
         (&[("retry-after-ms", "soon"), ("retry-after", "4")], 4_000),
         (&[("retry-after-ms", "-5"), ("retry-after", "later")], 375),
@@ -220,8 +231,58 @@ async fn retry_after_ms_is_read_before_retry_after_and_what_states_no_wait_is_pa
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_wait_the_body_states_is_heard_only_where_neither_header_is_there() {
+    let stated: [(Headers, &str, u64); 7] = [
+        (&[], "2s", 2_000),
+        (&[], "1.5s", 1_500),
+        (&[], "120s", 120_000),
+        (&[("retry-after", "3")], "9s", 3_000),
+        // A header that states no wait is there all the same.
+        (&[("retry-after-ms", "soon")], "9s", 375),
+        (&[("retry-after", "später")], "9s", 375),
+        // Neither states a wait.
+        (&[], "soon", 375),
+    ];
+    for (headers, delay, waited) in stated {
+        let script = Script::new([
+            refused_with(429, headers, Some(delay), "busy"),
+            Ok("answer"),
+        ]);
+        assert_eq!(
+            answered(&AGAIN, || script.ask()).await,
+            Ok("answer"),
+            "{headers:?} {delay}"
+        );
+        assert_eq!(script.asked(), millis(&[0, waited]), "{headers:?} {delay}");
+    }
+    let script = Script::new([refused_with(429, &[], Some("120.5s"), "busy")]);
+    assert_eq!(
+        answered(&AGAIN, || script.ask()).await,
+        Err(GaveUp {
+            failure: "busy",
+            unwaited: Some(StatedWait::RetryDelay("120.5s".to_owned())),
+        })
+    );
+}
+
+#[test]
+fn a_delay_of_the_body_is_seconds_with_an_s_after_them() {
+    // `google.protobuf.Duration`, as JSON holds one.
+    for delay in ["5", "-5s", "5 s", "5sec", "s", ""] {
+        assert_eq!(
+            Stated::by(
+                &HeaderMap::new(),
+                Some(StatedWait::RetryDelay(delay.to_owned()))
+            ),
+            None,
+            "{delay:?}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_wait_stated_longer_than_the_longest_is_not_waited_and_is_given_back_as_it_was_sent() {
-    let stated: [(u16, Stated, StatedWait); 4] = [
+    let stated: [(u16, Headers, StatedWait); 4] = [
         (
             429,
             &[("retry-after-ms", "120001")],

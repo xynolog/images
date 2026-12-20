@@ -99,11 +99,11 @@ pub struct Again {
 /// How one asking of a request failed, as the driver that sent it read it.
 #[derive(Debug)]
 pub enum Failed<E> {
-    /// The provider refused it with `status`. `headers` are the refusal's:
-    /// they may state how long to wait before asking again.
+    /// The provider refused it with `status`, and said how long to wait
+    /// before asking again where `stated` is a wait.
     Refused {
         status: StatusCode,
-        headers: HeaderMap,
+        stated: Option<Stated>,
         failure: E,
     },
     /// No answer came: no connection was made, or the one made ended
@@ -113,13 +113,57 @@ pub enum Failed<E> {
     Final(E),
 }
 
-/// A wait a refusal stated, by the header that stated it, as it was sent.
+/// A wait a refusal stated, by what stated it, as it was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatedWait {
-    /// `retry-after-ms`: in milliseconds.
+    /// The header `retry-after-ms`: in milliseconds.
     RetryAfterMs(String),
-    /// `retry-after`: in seconds, or as a date.
+    /// The header `retry-after`: in seconds, or as a date.
     RetryAfter(String),
+    /// The `retryDelay` of a `google.rpc.RetryInfo` in the refusal's body: in
+    /// seconds, with an `s` after them.
+    RetryDelay(String),
+}
+
+impl StatedWait {
+    /// How long it is, or `None` where what was sent is no wait. A date gone
+    /// by is a wait of none.
+    fn wait(&self) -> Option<Duration> {
+        match self {
+            StatedWait::RetryAfterMs(said) => number(said).map(|wait| seconds(wait / 1000.0)),
+            StatedWait::RetryAfter(said) => number(said).map(seconds).or_else(|| until(said)),
+            StatedWait::RetryDelay(said) => said.strip_suffix('s').and_then(number).map(seconds),
+        }
+    }
+}
+
+/// A wait a refusal stated, and how long it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stated {
+    said: StatedWait,
+    wait: Duration,
+}
+
+impl Stated {
+    /// The wait a refusal states by its `headers`: `retry-after-ms` first,
+    /// where that is a wait, and then `retry-after`. Where it has neither
+    /// header it is `in_body`, the wait its body states (WORKER-SERVICE.md
+    /// F11).
+    pub fn by(headers: &HeaderMap, in_body: Option<StatedWait>) -> Option<Stated> {
+        let said = |name: &str| Some(headers.get(name)?.to_str().ok()?.to_owned());
+        let in_a_header = ["retry-after-ms", "retry-after"]
+            .iter()
+            .any(|name| headers.contains_key(*name));
+        let stated = [
+            said("retry-after-ms").map(StatedWait::RetryAfterMs),
+            said("retry-after").map(StatedWait::RetryAfter),
+            in_body.filter(|_| !in_a_header),
+        ];
+        stated.into_iter().flatten().find_map(|said| {
+            let wait = said.wait()?;
+            Some(Stated { said, wait })
+        })
+    }
 }
 
 /// Why a request was given up: the failure of its last asking, and the
@@ -144,22 +188,21 @@ where
             Ok(answer) => return Ok(answer),
             Err(Failed::Refused {
                 status,
-                headers,
+                stated,
                 failure,
-            }) => (failure, (again.refused)(status), stated_wait(&headers)),
+            }) => (failure, (again.refused)(status), stated),
             Err(Failed::Unanswered(failure)) => (failure, again.unanswered, None),
             Err(Failed::Final(failure)) => (failure, false, None),
         };
         let stated = match stated {
             // A wait stated longer than the longest is not waited, whatever else is so of the refusal.
-            Some((said, wait)) if wait > again.longest_stated => {
+            Some(Stated { said, wait }) if wait > again.longest_stated => {
                 return Err(GaveUp {
                     failure,
                     unwaited: Some(said),
                 });
             }
-            Some((_, wait)) => Some(wait),
-            None => None,
+            stated => stated.map(|stated| stated.wait),
         };
         let least = match waits.next() {
             Some(least) if asked_again => *least,
@@ -172,25 +215,6 @@ where
         };
         tokio::time::sleep(stated.unwrap_or(least)).await;
     }
-}
-
-/// The wait `headers` state, as they state it, and how long it is:
-/// `retry-after-ms` first, where it is a number of milliseconds, and then
-/// `retry-after`, as a number of seconds or as a date. A date gone by is a
-/// wait of none.
-fn stated_wait(headers: &HeaderMap) -> Option<(StatedWait, Duration)> {
-    let stated = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    if let Some(said) = stated("retry-after-ms")
-        && let Some(milliseconds) = number(said)
-    {
-        return Some((
-            StatedWait::RetryAfterMs(said.to_owned()),
-            seconds(milliseconds / 1000.0),
-        ));
-    }
-    let said = stated("retry-after")?;
-    let wait = number(said).map(seconds).or_else(|| until(said))?;
-    Some((StatedWait::RetryAfter(said.to_owned()), wait))
 }
 
 /// `text` as a number no less than none, or `None`.

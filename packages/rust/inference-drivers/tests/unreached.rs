@@ -8,7 +8,7 @@
 //! the machine is. One refused would be no wait, and one made would be as
 //! long a wait as the driver gives an answer.
 
-#![cfg(any(feature = "ollama", feature = "anthropic"))]
+#![cfg(feature = "requests")]
 
 use std::future::Future;
 use std::time::Duration;

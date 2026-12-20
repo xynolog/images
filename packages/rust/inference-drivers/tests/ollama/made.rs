@@ -18,7 +18,7 @@ fn made(model: &str, base_url: &str, api_key: Option<&str>) -> InferenceDriver {
         model: model.to_owned(),
     };
     // An Ollama states its own facts: a catalogue that is not there is never read.
-    let catalogue = Some(Path::new("/no/such/catalogue.json"));
+    let catalogue = Path::new("/no/such/catalogue.json");
     create_inference_client(&engine, base_url, api_key, catalogue)
         .unwrap_or_else(|refusal| panic!("no client was made: {refusal}"))
 }

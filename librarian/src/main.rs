@@ -138,7 +138,7 @@ fn client_of(
         &stated.engine,
         &stated.base_url,
         api_key.as_deref(),
-        Some(catalogue),
+        catalogue,
     )
     .map_err(|refused| {
         let provider = stated.engine.provider.as_str();

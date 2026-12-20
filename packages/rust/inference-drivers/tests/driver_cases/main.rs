@@ -13,7 +13,7 @@ mod anthropic;
 #[cfg(feature = "ollama")]
 mod ollama;
 
-#[cfg(any(feature = "ollama", feature = "anthropic"))]
+#[cfg(feature = "requests")]
 #[allow(dead_code)]
 #[path = "../support/clock.rs"]
 mod clock;
@@ -59,7 +59,12 @@ fn driven(provider: InferenceProvider) -> bool {
         provider,
         model: "m".to_owned(),
     };
-    match create_inference_client(&engine, "http://127.0.0.1:1", Some("k"), None) {
+    match create_inference_client(
+        &engine,
+        "http://127.0.0.1:1",
+        Some("k"),
+        Path::new("/no/such/catalogue.json"),
+    ) {
         Ok(_) => true,
         Err(FactoryError::NotMade(_) | FactoryError::FeatureOff(_)) => false,
         Err(refusal) => panic!("{provider:?} has a driver, and no client of it: {refusal}"),

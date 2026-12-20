@@ -6,7 +6,7 @@
 //! here: no test of this program installs a crypto provider, but for the one
 //! that runs alone.
 
-#![cfg(any(feature = "ollama", feature = "anthropic"))]
+#![cfg(feature = "requests")]
 
 use std::error::Error;
 use std::path::Path;
@@ -31,9 +31,14 @@ fn refused(provider: InferenceProvider) -> String {
         provider,
         model: "m".to_owned(),
     };
-    let refusal = create_inference_client(&engine, "http://127.0.0.1:1", Some("k"), None)
-        .err()
-        .expect("no client is made");
+    let refusal = create_inference_client(
+        &engine,
+        "http://127.0.0.1:1",
+        Some("k"),
+        Path::new("/no/such/catalogue.json"),
+    )
+    .err()
+    .expect("no client is made");
     // A log line that follows the causes says each once: why is in the words, and nothing is beneath them.
     assert!(refusal.source().is_none(), "{refusal:?}");
     let said = refusal.to_string();
