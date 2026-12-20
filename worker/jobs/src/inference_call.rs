@@ -8,7 +8,7 @@
 //! will use is paid for.
 
 use std::fmt;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 
 use serde_json::{Map, Value};
 use tokio::time::{Instant, interval_at, sleep_until};
@@ -67,7 +67,7 @@ pub async fn bounded_generate_text(
         kb,
         model,
         max_tokens,
-        model.generate_text(prompt, max_tokens, temperature),
+        Box::pin(model.generate_text(prompt, max_tokens, temperature)),
         on_heartbeat,
     )
     .await
@@ -89,7 +89,7 @@ pub async fn bounded_generate_structured(
         kb,
         model,
         max_tokens,
-        model.generate_structured(prompt, max_tokens, temperature, element),
+        Box::pin(model.generate_structured(prompt, max_tokens, temperature, element)),
         on_heartbeat,
     )
     .await
@@ -100,16 +100,19 @@ pub async fn bounded_generate_structured(
 ///
 /// The span is around the whole call, so that a failure, the bound's among
 /// them, is recorded on it.
+///
+/// The call is held by its address. Each async function a future goes
+/// through keeps it again, and a provider's, kept in full all the way up to
+/// the job, is more than a thread's stack holds in a debug build.
 async fn bounded<Answer>(
     generation: Generation,
     kb: &KbDid,
     model: &impl InferenceClient,
     max_tokens: u64,
-    asking: impl Future<Output = Result<Answer, InferenceError>>,
+    mut asking: Pin<Box<impl Future<Output = Result<Answer, InferenceError>>>>,
     mut on_heartbeat: impl FnMut(),
 ) -> Result<Answer, CallError> {
     let held = async {
-        let mut asking = pin!(asking);
         let began = Instant::now();
         let mut bound = pin!(sleep_until(began + INFERENCE_TIMEOUT));
         // By the clock, and not by how long the last report took.

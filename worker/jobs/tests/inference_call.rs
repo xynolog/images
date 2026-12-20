@@ -312,6 +312,81 @@ async fn a_caller_that_stops_waiting_ends_the_call_and_nothing_reports_of_it_aft
     }
 }
 
+// ── what a call takes of the stack ──────────────────────────────────────
+
+/// What a generation of [`Weighty`]'s keeps while it waits.
+const WEIGHT: usize = 64 * 1024;
+
+/// A client whose every generation is big, as a provider's grows with what
+/// its driver does.
+struct Weighty;
+
+impl Weighty {
+    async fn held<Answer>(&self) -> Result<Answer, InferenceError> {
+        let kept = [0_u8; WEIGHT];
+        std::future::pending::<()>().await;
+        std::hint::black_box(kept);
+        unreachable!("it waits forever")
+    }
+}
+
+impl InferenceClient for Weighty {
+    fn provider(&self) -> InferenceProvider {
+        InferenceProvider::Ollama
+    }
+
+    fn model_id(&self) -> &str {
+        "weighty-model"
+    }
+
+    fn max_concurrency(&self) -> usize {
+        1
+    }
+
+    fn verify_detection_yield(&self) -> bool {
+        false
+    }
+
+    async fn limits(&self) -> Result<Limits, InferenceError> {
+        panic!("the bound asks for no limits")
+    }
+
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        panic!("the bound asks nothing of a schema")
+    }
+
+    async fn generate_text(
+        &self,
+        _prompt: &str,
+        _max_tokens: u64,
+        _temperature: f64,
+    ) -> Result<InferenceResponse, InferenceError> {
+        self.held().await
+    }
+
+    async fn generate_structured(
+        &self,
+        _prompt: &str,
+        _max_tokens: u64,
+        _temperature: f64,
+        _element_schema: &Map<String, Value>,
+    ) -> Result<StructuredResponse, InferenceError> {
+        self.held().await
+    }
+}
+
+#[test]
+fn a_call_is_no_bigger_for_what_the_model_s_client_keeps_while_it_waits() {
+    let (kb, element) = (kb("weighed"), element());
+    assert!(size_of_val(&Weighty.generate_text("p", 100, 0.1)) >= WEIGHT);
+    assert!(size_of_val(&Weighty.generate_structured("p", 100, 0.0, &element)) >= WEIGHT);
+
+    let text = bounded_generate_text(&kb, &Weighty, "p", 100, 0.1, || {});
+    let structured = bounded_generate_structured(&kb, &Weighty, "p", 100, 0.0, &element, || {});
+    let sizes = [size_of_val(&text), size_of_val(&structured)];
+    assert!(sizes.iter().all(|size| *size < WEIGHT), "{sizes:?}");
+}
+
 // ── the report while a call is awaited ──────────────────────────────────
 
 #[tokio::test(start_paused = true)]
