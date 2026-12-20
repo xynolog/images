@@ -23,7 +23,7 @@ use xynolog::protocol_data::{
 };
 use xynolog::retry::{JOB, RetryFacts};
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, OverWindowError, ProviderStatusError,
+    InferenceError, LimitsUnstatedError, OverWindowError, ProviderFailedError, ProviderStatusError,
     ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
     StructuredUnsupportedError,
 };
@@ -128,6 +128,14 @@ async fn failure_of(described: Option<&WorkerFailureClassCasesFailure>) -> Optio
             (Some("StructuredUnsupportedError"), None, false, None) => {
                 inference(StructuredUnsupportedError::new(said))
             }
+            (Some("OverWindowError"), None, false, None) => inference(OverWindowError::new(
+                "m",
+                OverWindow {
+                    prompt_tokens: 100,
+                    max_tokens: 30,
+                    context_tokens: 128,
+                },
+            )),
             (Some("StructuredReadError"), Some(stop_reason), false, None) => {
                 inference(StructuredReadError::new(SAID, stop_reason))
             }
@@ -209,21 +217,6 @@ fn every_status_is_classed_by_the_job_rule_and_by_no_second_list() {
     }
 }
 
-/// The table has no such failure: WORKER-SERVICE.md says its class (Y2).
-#[test]
-fn a_generation_over_its_model_s_window_is_not_asked_for_again() {
-    let over = OverWindow {
-        prompt_tokens: 100,
-        max_tokens: 30,
-        context_tokens: 128,
-    };
-    let class = inference(OverWindowError::new("m", over)).class();
-    assert_eq!(
-        class.as_ref().map(|class| class.as_str()),
-        Some("deterministic")
-    );
-}
-
 #[test]
 fn a_failure_no_part_of_the_rule_names_is_not_classed() {
     for failure in [
@@ -231,6 +224,7 @@ fn a_failure_no_part_of_the_rule_names_is_not_classed() {
             SAID.to_owned(),
             io::Error::from(io::ErrorKind::ConnectionReset),
         )),
+        inference(ProviderFailedError::new(SAID.to_owned())),
         inference(LimitsUnstatedError::new(SAID.to_owned())),
         WorkError::Gateway(XynologError::Bus(BusRequestError::new(
             BusRequestErrorCode::Timeout,

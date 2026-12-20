@@ -9,6 +9,7 @@ from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
 from xynolog.model import json_value
 
+from xynolog_inference import _failures
 from xynolog_inference._estimate import estimate_that_fits
 from xynolog_inference._log import LOG
 from xynolog_inference._once import Once
@@ -19,7 +20,6 @@ from xynolog_inference.interface import (
     ElementSchema,
     InferenceLimits,
     InferenceResponse,
-    ProviderStatusError,
     StructuredReadError,
     StructuredResponse,
 )
@@ -27,6 +27,9 @@ from xynolog_inference.interface import (
 __all__ = ["OllamaInferenceClient"]
 
 _OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
+
+# What a model's limits are asked of.
+_LIMITS_FROM: Final = service_texts.worker_messages_said_limits_from_ollama()
 
 # How long the request for a model's limits may take. Ollama answers `/api/show`
 # from what it holds of the model, without running it. The bounds are ten
@@ -56,8 +59,9 @@ def _context_length(body: bytes) -> int | None:
     """The context length an answer of `/api/show` states, or None where it states none.
 
     It is the member of `model_info` named `<architecture>.context_length`,
-    where `general.architecture` names the architecture. A model whose
-    metadata names no architecture has it under some `*.context_length`.
+    where `general.architecture` names the architecture. Where that states
+    none, it is the first `*.context_length` that does. A length of nothing
+    is none.
     """
     try:
         model_info = _OBJECT.validate_python(json_value(body)).get("model_info")
@@ -73,7 +77,8 @@ def _context_length(body: bytes) -> int | None:
     for name, value in model_info.items():
         if name.endswith(".context_length"):
             stated = count(value)
-            return stated if stated is not None and stated > 0 else None
+            if stated is not None and stated > 0:
+                return stated
     return None
 
 
@@ -109,38 +114,29 @@ class OllamaInferenceClient:
         return await self._limits.get()
 
     async def generate_text(self, prompt: str, max_tokens: int, temperature: float) -> InferenceResponse:
-        return await self._generate(prompt, max_tokens, temperature, None)
+        answered, _ = await self._generate(prompt, max_tokens, temperature, None)
+        return answered
 
     async def generate_structured(
         self, prompt: str, max_tokens: int, temperature: float, element_schema: ElementSchema
     ) -> StructuredResponse:
         # The schema goes to Ollama's `format`, which holds the generation itself to it, the
         # types of an element included. The text that comes back is then read here.
-        response = await self._generate(prompt, max_tokens, temperature, element_schema)
-        try:
-            items = read_array(response.text, response.stop_reason)
-        except StructuredReadError as unread:
-            LOG.error(
-                "Structured response could not be read",
-                extra={"model": self.model_id, "textLength": len(response.text), "stopReason": response.stop_reason, "reason": str(unread)},
-            )
-            raise
+        response, items = await self._generate(prompt, max_tokens, temperature, element_schema)
         return StructuredResponse(items=items, stop_reason=response.stop_reason, usage=response.usage)
 
     async def _discover_limits(self) -> InferenceLimits:
         # The address a config names is the address asked: no proxy of the environment stands between.
-        async with httpx.AsyncClient(timeout=_DISCOVERY_TIMEOUT, trust_env=False) as http:
-            response = await http.post(f"{self._base_url}/api/show", json={"model": self.model_id})
+        try:
+            async with httpx.AsyncClient(timeout=_DISCOVERY_TIMEOUT, trust_env=False) as http:
+                response = await http.post(f"{self._base_url}/api/show", json={"model": self.model_id})
+        except Exception as unlearned:
+            raise _failures.limits_unanswered(self.model_id, _LIMITS_FROM) from unlearned
         if not response.is_success:
-            raise ProviderStatusError(
-                service_texts.worker_messages_errors_ollama_limits_refused(
-                    model=self.model_id, status=str(response.status_code), said=response.text
-                ),
-                response.status_code,
-            )
+            raise _failures.limits_refused(self.model_id, _LIMITS_FROM, response.status_code, response.text)
         context_tokens = _context_length(response.content)
         if context_tokens is None:
-            raise RuntimeError(service_texts.worker_messages_errors_no_context_length(model=self.model_id))
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM)
         # One window: what goes in and what comes out draw on the same context, and there is no
         # separate ceiling on what comes out. So the window is stated as both. Ollama takes a
         # temperature for every model it serves.
@@ -148,7 +144,10 @@ class OllamaInferenceClient:
             context_tokens=context_tokens, max_output_tokens=context_tokens, output_tokens_per_hour=None, accepts_temperature=True
         )
 
-    async def _generate(self, prompt: str, max_tokens: int, temperature: float, element_schema: ElementSchema | None) -> InferenceResponse:
+    async def _generate(
+        self, prompt: str, max_tokens: int, temperature: float, element_schema: ElementSchema | None
+    ) -> tuple[InferenceResponse, list[JsonValue]]:
+        """The model's answer, and the elements of the array it holds, where an array of `element_schema` was asked for."""
         LOG.debug(
             "Generating text with Ollama",
             extra={
@@ -191,26 +190,25 @@ class OllamaInferenceClient:
         try:
             async with httpx.AsyncClient(timeout=_GENERATION_TIMEOUT, trust_env=False) as http:
                 response = await http.post(f"{self._base_url}/api/generate", json=body)
+        except Exception as unanswered:
+            # A failure of the network. A generation was asked for and did not end well.
+            self._record(started, "error", None, None)
+            raise _failures.unanswered(self.provider, self.model_id, unanswered) from unanswered
         except BaseException:
-            # However the request ended, a generation was asked for and did not end well: a
-            # failure of the network, and a caller that cancelled, which closes the connection
-            # so that nothing goes on being generated for it.
+            # A caller that cancelled, which closes the connection so that nothing goes on being
+            # generated for it.
             self._record(started, "error", None, None)
             raise
 
         if not response.is_success:
             self._record(started, "error", None, None)
-            LOG.error("Ollama API error", extra={"model": self.model_id, "status": response.status_code, "body": response.text})
-            raise ProviderStatusError(
-                service_texts.worker_messages_errors_ollama_refused(status=str(response.status_code), body=response.text),
-                response.status_code,
-            )
+            raise _failures.refused(self.provider, self.model_id, response.status_code, response.text)
 
         try:
             said = _OBJECT.validate_python(json_value(response.content))
         except ValueError as not_an_object:
             self._record(started, "error", None, None)
-            raise StructuredReadError(service_texts.worker_messages_details_not_an_object(), "unknown") from not_an_object
+            raise _failures.not_an_object(self.provider, self.model_id) from not_an_object
 
         stop_reason = _stop_reason(said.get("done_reason"))
         text, thinking = said.get("response"), said.get("thinking")
@@ -234,9 +232,18 @@ class OllamaInferenceClient:
             # failure, so that `max_tokens` is read as a budget too small and not as a mystery.
             raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
 
-        self._record(started, "success", *counts)
         LOG.info("Text generation completed", extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason})
-        return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
+        try:
+            items = [] if element_schema is None else read_array(text, stop_reason)
+        except StructuredReadError as unread:
+            self._record(started, "error", *counts)
+            LOG.error(
+                "Structured response could not be read",
+                extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "reason": str(unread)},
+            )
+            raise
+        self._record(started, "success", *counts)
+        return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts)), items
 
     def _record(self, started: float, outcome: Literal["success", "error"], input_tokens: int | None, output_tokens: int | None) -> None:
         record(

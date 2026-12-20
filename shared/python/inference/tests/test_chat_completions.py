@@ -98,6 +98,8 @@ class Server:
 
     provider: str
     """The provider's name, as its driver states it."""
+    called: str
+    """What the provider is called, as Protocol says it."""
     client: Callable[[str, str, str | None], InferenceClient]
     """Its driver, for a model, an address and a key."""
     entry: Callable[[str, int], JsonObject]
@@ -112,6 +114,7 @@ class Server:
 
 VLLM = Server(
     provider="vllm",
+    called="vLLM",
     client=a_vllm,
     entry=vllm_entry,
     refused=refused_by_vllm,
@@ -120,6 +123,7 @@ VLLM = Server(
 )
 LLAMACPP = Server(
     provider="llamacpp",
+    called="llama.cpp",
     client=a_llamacpp,
     entry=llamacpp_entry,
     refused=refused_by_llamacpp,
@@ -503,19 +507,16 @@ def test_a_model_list_the_server_refuses_is_a_status_error_that_says_what_was_as
 ) -> None:
     async def scenario() -> None:
         async with play(server) as played:
-            refusal = server.refused(status, "what the server said")
-            played.models = refusal
+            played.models = server.refused(status, "what the server said")
             client = driver(server, played)
             with pytest.raises(ProviderStatusError) as refused:
                 await client.limits()
-            # A refused discovery is classed as a refused generation is, by its status, and says what the server said:
-            # the whole of its answer, as it wrote it.
+            # A refused discovery is classed as a refused generation is, by its status, and says what the server said.
             cause = refused.value.__cause__
             assert isinstance(cause, openai.APIStatusError)
             assert cause.status_code == status
-            assert str(refused.value) == (
-                f"Failed to discover model limits for '{MODEL}' from the server's model list: refused with status {status}: "
-                f"Error code: {status} - {refusal.body.decode()}"
+            assert str(refused.value) == service_texts.worker_messages_errors_limits_refused(
+                model=MODEL, source="the server's model list", status=str(status), message="what the server said"
             )
             assert refused.value.status == status
             # The library asks again for the statuses it asks again for, as it does for a generation.
@@ -561,11 +562,12 @@ def test_an_answer_that_is_not_a_model_list_is_a_plain_error_and_is_not_kept(ser
         async with play(server) as played:
             played.models = said
             client = driver(server, played)
-            with pytest.raises(
-                RuntimeError, match=re.escape(f"Failed to discover model limits for '{MODEL}': the server's answer is not a model list")
-            ) as unread:
+            with pytest.raises(RuntimeError) as unread:
                 await client.limits()
-            assert type(unread.value) is RuntimeError
+            assert (type(unread.value), str(unread.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_limits_unstated(model=MODEL, source="the server's model list"),
+            )
             played.models = listing(server.entry(MODEL, 4096))
             assert await client.limits() == shared(4096)
 
@@ -800,8 +802,10 @@ def test_a_reply_of_more_than_one_choice_is_a_failure_and_none_of_them_is_chosen
             with pytest.raises(StructuredReadError) as unread:
                 await generation(driver(server, played), structured)
             assert (unread.value.stop_reason, str(unread.value)) == (
-                "unknown",
-                service_texts.worker_messages_errors_unreadable(detail="the reply holds 2 choices, not one", stop_reason="unknown"),
+                "end_turn",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_several(count="2"), stop_reason="end_turn"
+                ),
             )
 
     run(scenario())
@@ -821,7 +825,9 @@ def test_an_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
                 await driver(server, played).generate_text("p", 100, 0)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "unknown",
-                service_texts.worker_messages_errors_unreadable(detail="the provider's answer is not a JSON object", stop_reason="unknown"),
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_not_an_object(), stop_reason="unknown"
+                ),
             )
 
     run(scenario())
@@ -941,17 +947,17 @@ def test_a_call_logs_what_the_other_drivers_do_at_the_same_levels(server: Server
         "temperature": 0.2,
     }
     # The id the server gave its reply, for telling one generation from another in its log and in ours.
-    assert {key: vars(finished)[key] for key in ("model", "textLength", "stopReason", "requestId")} == {
+    assert {key: vars(finished)[key] for key in ("model", "textLength", "stopReason", "providerRequestId")} == {
         "model": MODEL,
         "textLength": 5,
         "stopReason": "end_turn",
-        "requestId": "chatcmpl-played-1",
+        "providerRequestId": "chatcmpl-played-1",
     }
-    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "requestId")} == {
+    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "providerRequestId")} == {
         "model": MODEL,
         "items": 1,
         "stopReason": "end_turn",
-        "requestId": "chatcmpl-played-2",
+        "providerRequestId": "chatcmpl-played-2",
     }
     assert {key: vars(unread)[key] for key in ("model", "textLength", "stopReason")} == {
         "model": MODEL,
@@ -973,16 +979,15 @@ def test_a_refused_generation_is_a_provider_status_error_with_the_librarys_failu
 ) -> None:
     async def scenario() -> None:
         async with play(server) as played:
-            refusal = server.refused(status, "what the server said")
-            played.script(*[refusal] * asked)
+            played.script(*[server.refused(status, "what the server said")] * asked)
             with pytest.raises(ProviderStatusError) as failed:
                 await driver(server, played).generate_text("p", 100, 0)
             cause = failed.value.__cause__
             assert isinstance(cause, openai.APIStatusError)
-            # The status, and the server's own words: the whole of its answer, as it wrote it, of which the library's
-            # own message keeps only the `message`.
-            assert failed.value.status == status
-            assert str(failed.value) == f"Error code: {status} - {refusal.body.decode()}"
+            assert (failed.value.status, str(failed.value)) == (
+                status,
+                service_texts.worker_messages_errors_refused(called=server.called, status=str(status), message="what the server said"),
+            )
             # The retries are these drivers' choice of two: a refusal the library asks again for is asked three
             # times in all, the same request each time, and any other once.
             assert [alike(server, body) for body in played.generations] == [said_to("p", 100, 0)] * asked
@@ -1002,14 +1007,21 @@ def test_a_refusal_followed_by_an_answer_is_an_answer(server: Server) -> None:
 
 
 @each_server
-def test_a_connection_that_ends_unanswered_is_asked_three_times_and_then_passed_on_as_the_library_reports_it(server: Server) -> None:
+def test_a_connection_that_ends_unanswered_is_asked_three_times_and_is_then_a_plain_failure_with_the_librarys_as_its_cause(
+    server: Server,
+) -> None:
     async def scenario() -> None:
         async with play(server) as played:
             played.script(HANG_UP, HANG_UP, HANG_UP)
-            with pytest.raises(openai.APIConnectionError) as ended:
+            with pytest.raises(RuntimeError) as ended:
                 await hurried(driver(server, played).generate_text("p", 100, 0))
-            # It carries no status: it is the library's failure, and none of those the interface declares.
+            # It carries no status: nothing refused the generation, and it is none of the failures the interface declares.
+            assert (type(ended.value), str(ended.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_generation_unanswered(model=MODEL, called=server.called),
+            )
             assert not hasattr(ended.value, "status")
+            assert isinstance(ended.value.__cause__, openai.APIConnectionError)
             assert len(played.generations) == 3
 
     run(scenario())

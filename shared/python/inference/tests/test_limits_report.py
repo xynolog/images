@@ -20,7 +20,7 @@ from aio import pass_time, run, soon
 from provider import HOLD, Anthropic, Ollama, saying, window
 from pydantic import JsonValue
 from spec import SPEC, JsonObject, read, thing
-from xynolog import telemetry
+from xynolog import service_texts, telemetry
 from xynolog.bus import Bus
 from xynolog.channel import Operation
 from xynolog.errors import TransportError
@@ -148,7 +148,9 @@ def test_an_engine_that_cannot_be_learned_is_left_out_and_asked_about_again_at_t
     (left_out,) = [record for record in caplog.records if record.getMessage().startswith("Limits report")]
     assert (left_out.levelname, left_out.getMessage()) == ("DEBUG", "Limits report: consult failed — engine left out")
     assert vars(left_out)["engine"] == "ollama llama3"
-    assert "Ollama's /api/show: refused with status 500" in vars(left_out)["reason"]
+    assert vars(left_out)["reason"] == service_texts.worker_messages_errors_limits_refused(
+        model="llama3", source=service_texts.worker_messages_said_limits_from_ollama(), status="500", message='{"error":"down"}'
+    )
 
 
 def test_a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and_its_answer_is_kept_when_it_comes(
@@ -182,7 +184,7 @@ def test_a_provider_that_has_not_answered_in_a_second_and_a_half_is_left_out_and
     left_out = [record for record in caplog.records if record.getMessage().startswith("Limits report")]
     assert left_out, "nothing was said of the engine left out"
     assert (left_out[0].levelname, left_out[0].getMessage()) == ("DEBUG", "Limits report: consult exceeded budget — engine left out")
-    assert (vars(left_out[0])["engine"], vars(left_out[0])["budgetMs"]) == ("ollama llama3", 1500)
+    assert (vars(left_out[0])["engine"], vars(left_out[0])["budgetMs"]) == ("ollama llama3", "1500")
 
 
 def test_a_report_that_is_cancelled_ends_cancelled() -> None:

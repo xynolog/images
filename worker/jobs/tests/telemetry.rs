@@ -618,12 +618,13 @@ async fn what_is_recorded_is_what_the_table_lists() {
             other => panic!("{name} is listed as a {other:?}, which nothing here records"),
         };
         assert_eq!(metric.instrument, instrument, "{name}");
-        // The table states no unit and no description of a metric: one set here would restate nothing it states.
         assert_eq!(
-            (metric.unit.as_str(), metric.description.as_str()),
-            ("", ""),
+            metric.unit,
+            row.unit.as_ref().map_or("", |unit| unit.as_str()),
             "{name}"
         );
+        // The table states no description of a metric: one set here would restate nothing it states.
+        assert_eq!(metric.description, "", "{name}");
         let keys: BTreeSet<&str> = row
             .attributes
             .iter()

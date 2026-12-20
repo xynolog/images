@@ -1,8 +1,7 @@
-//! The four failures every driver gives alike: the ones Protocol's
-//! `worker/failure-class-cases` names of a driver, each built from what a
-//! case states, and the words each says (`test_interface.py`). And the three
-//! with no status, which the table names of no driver: what each says, and
-//! what each keeps of its cause.
+//! The failures Protocol's `worker/failure-class-cases` names of a driver,
+//! each built from what a case states, and the words each says
+//! (`test_interface.py`). And those it names of none, which a worker leaves
+//! unclassed: what each says, and what each keeps of its cause.
 //!
 //! Which class a worker reports a failure as is the worker's to hold, by the
 //! same table, in its own tests: here are only the names and the members.
@@ -16,13 +15,13 @@ use xynolog::protocol_data::{
     WorkerFailureClassCasesFailure, WorkerFailureClassCasesStatus, worker_failure_class_cases,
 };
 use xynolog::service_texts::{
-    worker_messages_details_not_json, worker_messages_errors_no_context_length,
-    worker_messages_errors_no_structured_outputs, worker_messages_errors_ollama_refused,
-    worker_messages_errors_over_window, worker_messages_errors_unreadable,
-    worker_messages_errors_withheld,
+    worker_messages_details_not_json, worker_messages_errors_generation_failed,
+    worker_messages_errors_limits_unstated, worker_messages_errors_no_structured_outputs,
+    worker_messages_errors_over_window, worker_messages_errors_refused,
+    worker_messages_errors_unreadable, worker_messages_errors_withheld,
 };
 use xynolog_inference::error::{
-    InferenceError, LimitsUnstatedError, OverWindowError, ProviderStatusError,
+    InferenceError, LimitsUnstatedError, OverWindowError, ProviderFailedError, ProviderStatusError,
     ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
     StructuredUnsupportedError,
 };
@@ -49,9 +48,10 @@ fn named(failure: &InferenceError) -> Option<&'static str> {
         }
         InferenceError::ProviderStatus(_) => std::any::type_name::<ProviderStatusError>(),
         InferenceError::ProviderWithheld(_) => std::any::type_name::<ProviderWithheldError>(),
+        InferenceError::OverWindow(_) => std::any::type_name::<OverWindowError>(),
         InferenceError::ProviderUnanswered(_)
-        | InferenceError::LimitsUnstated(_)
-        | InferenceError::OverWindow(_) => return None,
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::LimitsUnstated(_) => return None,
     };
     named.rsplit("::").next()
 }
@@ -111,6 +111,15 @@ fn the_failures_the_failure_class_table_names_of_a_driver_are_the_ones_declared_
                 StructuredUnsupportedError::new(worker_messages_errors_no_structured_outputs("m"))
                     .into()
             }
+            Some("OverWindowError") => OverWindowError::new(
+                "m",
+                OverWindow {
+                    prompt_tokens: 1549,
+                    max_tokens: 500,
+                    context_tokens: 2048,
+                },
+            )
+            .into(),
             Some(name) if OF_THE_WORKER.contains(&name) => continue,
             Some(name) => panic!("the table names {name}, which is declared nowhere here"),
             None => continue,
@@ -149,7 +158,7 @@ fn a_structured_generation_a_model_is_not_known_to_hold_to_a_schema_is_refused_i
 
 #[test]
 fn a_refusal_carries_the_status_as_a_number() {
-    let refusal = worker_messages_errors_ollama_refused("503", "loading");
+    let refusal = worker_messages_errors_refused("Ollama", "503", "loading");
     let refused = ProviderStatusError::new(refusal.clone(), 503);
     assert_eq!(refused.to_string(), refusal);
     assert_eq!(refused.status, 503);
@@ -158,8 +167,10 @@ fn a_refusal_carries_the_status_as_a_number() {
 
 #[test]
 fn an_answer_withheld_carries_the_providers_word_for_what_it_did() {
-    let withheld =
-        worker_messages_errors_withheld(" (cyber): This request could enable cyber harm.");
+    let withheld = worker_messages_errors_withheld(
+        "refusal",
+        " (cyber): This request could enable cyber harm.",
+    );
     let error = ProviderWithheldError::new(withheld.clone(), "refusal".to_owned());
     assert_eq!(error.to_string(), withheld);
     assert_eq!(error.reason, "refusal");
@@ -186,8 +197,16 @@ fn a_request_that_went_unanswered_says_what_was_asked_and_keeps_what_ended_it_as
 }
 
 #[test]
+fn a_generation_its_provider_says_failed_says_so_in_its_drivers_words_with_no_cause() {
+    let failed = worker_messages_errors_generation_failed("Anthropic", "overloaded_error", "");
+    let failure = InferenceError::from(ProviderFailedError::new(failed.clone()));
+    assert_eq!(failure.to_string(), failed);
+    assert!(failure.source().is_none(), "{:?}", failure.source());
+}
+
+#[test]
 fn limits_a_provider_did_not_state_fail_in_its_drivers_words_with_no_cause() {
-    let unstated = worker_messages_errors_no_context_length("m");
+    let unstated = worker_messages_errors_limits_unstated("m", "Ollama's /api/show");
     let error = LimitsUnstatedError::new(unstated.clone());
     assert_eq!(error.to_string(), unstated);
     assert_eq!(size_of::<LimitsUnstatedError>(), size_of::<String>());

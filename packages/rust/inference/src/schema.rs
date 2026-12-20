@@ -24,9 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::{Map, Value, json};
+use xynolog::service_texts::worker_messages_details_no_elements;
 
 use crate::error::StructuredReadError;
-use crate::structured::{kind, read_array, read_json};
+use crate::structured::{read_array, read_json};
 
 /// The one property of the object that holds the array, where a provider
 /// takes only an object at the root.
@@ -116,8 +117,9 @@ impl ArraySchema {
     /// Whether an element satisfies the schema is the caller's to check.
     pub fn read(&self, text: &str, stop_reason: &str) -> Result<Vec<Value>, StructuredReadError> {
         let elements = if self.wrapped {
-            unwrapped(read_json(text, stop_reason)?)
-                .map_err(|detail| StructuredReadError::new(&detail, stop_reason))?
+            unwrapped(read_json(text, stop_reason)?).ok_or_else(|| {
+                StructuredReadError::new(&worker_messages_details_no_elements(), stop_reason)
+            })?
         } else {
             read_array(text, stop_reason)?
         };
@@ -128,22 +130,15 @@ impl ArraySchema {
     }
 }
 
-/// The array in the object that was asked for, or why `answer` is not that
-/// object.
-fn unwrapped(answer: Value) -> Result<Vec<Value>, String> {
+/// The array in the object that was asked for, or `None` where `answer` is no
+/// object that holds one.
+fn unwrapped(answer: Value) -> Option<Vec<Value>> {
     let Value::Object(mut object) = answer else {
-        return Err(format!(
-            "parsed to {}, not the object asked for",
-            kind(&answer)
-        ));
+        return None;
     };
     match object.remove(WRAPPER) {
-        Some(Value::Array(elements)) => Ok(elements),
-        Some(other) => Err(format!(
-            "`{WRAPPER}` parsed to {}, not an array",
-            kind(&other)
-        )),
-        None => Err(format!("the object has no `{WRAPPER}`")),
+        Some(Value::Array(elements)) => Some(elements),
+        _ => None,
     }
 }
 

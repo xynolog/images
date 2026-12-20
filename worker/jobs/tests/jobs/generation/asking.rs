@@ -8,7 +8,8 @@ use opentelemetry::trace::SpanKind;
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout};
 use xynolog::service_texts::{
-    worker_messages_errors_anthropic_limits_refused, worker_messages_errors_over_window,
+    worker_messages_errors_limits_refused, worker_messages_errors_over_window,
+    worker_messages_said_limits_from_anthropic,
 };
 use xynolog::timing::GENERATION_STALL_ASSUMED_TOKENS_COUNT;
 use xynolog::types::{FailureClass, InferenceLimits, SupportedMediaType};
@@ -202,8 +203,12 @@ async fn a_job_over_the_window_of_a_model_with_a_ceiling_of_its_own_is_left_to_t
 #[tokio::test(start_paused = true)]
 async fn a_model_whose_limits_cannot_be_learned_is_not_asked_and_the_failure_is_the_provider_s_own()
 {
-    let refused =
-        worker_messages_errors_anthropic_limits_refused("stand-in", "401", "invalid x-api-key");
+    let refused = worker_messages_errors_limits_refused(
+        "stand-in",
+        &worker_messages_said_limits_from_anthropic(),
+        "401",
+        "invalid x-api-key",
+    );
     let failure = InferenceError::ProviderStatus(ProviderStatusError::new(refused.clone(), 401));
     let writer = Writer::writing(&["Body."]).with(|writer| writer.limits = Err(failure));
     let made = Rig::for_a_job().written(job(json!({})), &writer).await;

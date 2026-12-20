@@ -59,7 +59,6 @@ from xynolog_inference.interface import (
     ProviderWithheldError,
     StructuredReadError,
     StructuredResponse,
-    StructuredUnsupportedError,
     TokenUsage,
 )
 from xynolog_inference.openai import OpenAIInferenceClient
@@ -178,6 +177,18 @@ async def generation(client: OpenAIInferenceClient, structured: bool) -> Inferen
 
 def ours(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [record for record in caplog.records if record.name == "xynolog_inference"]
+
+
+def withheld_for(reason: str, why: str | None) -> str:
+    """What an answer withheld for `reason` fails with, where the provider said `why` or said nothing."""
+    explained = "" if why is None else service_texts.worker_messages_stop_details_explanation(explanation=why)
+    return service_texts.worker_messages_errors_withheld(reason=reason, why=explained)
+
+
+def failed_with(code: str, why: str | None) -> str:
+    """What a generation the provider reported as failed, with `code`, fails with, where it said `why` or said nothing."""
+    explained = "" if why is None else service_texts.worker_messages_stop_details_explanation(explanation=why)
+    return service_texts.worker_messages_errors_generation_failed(called="OpenAI", code=code, why=explained)
 
 
 def errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -580,34 +591,6 @@ def test_a_redirect_is_not_followed_so_a_prompt_goes_nowhere_the_config_did_not_
     run(scenario())
 
 
-# ── the gate ────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    ("structured_output", "said"),
-    [(False, "says it does not"), (None, "does not say that it does")],
-    ids=["the catalogue says it does not", "the catalogue says nothing"],
-)
-def test_a_model_not_known_to_hold_a_reply_to_a_schema_is_refused_before_any_request(structured_output: bool | None, said: str) -> None:
-    # A generation the provider does not hold to the schema is what turns found entities into an empty result.
-    async def scenario() -> None:
-        async with OpenAI() as played:
-            played.script(responded("It was never built."))
-            client = driver(played, dataclasses.replace(PLAIN, structured_output=structured_output), "gpt-legacy")
-            # The interface's own failure, so a caller classes it without reading its words.
-            with pytest.raises(
-                StructuredUnsupportedError, match=re.escape("Model 'gpt-legacy' is not known to hold a reply to a JSON Schema")
-            ) as refused:
-                await client.generate_structured("p", 1000, 0.3, PERSON)
-            # Whose word it is: the catalogue's, and not the provider's, which states this of no model.
-            assert f"the model catalogue it was given {said}" in str(refused.value)
-            assert played.asked == []
-            # Plain text wants no schema, and is asked for all the same.
-            assert (await client.generate_text("p", 300, 0.2)).text == "It was never built."
-
-    run(scenario())
-
-
 # ── what comes back ─────────────────────────────────────────────────────
 
 
@@ -654,7 +637,9 @@ def test_a_reply_with_more_than_one_final_text_is_a_failure_and_none_of_them_is_
                 await generation(driver(played), structured)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "end_turn",
-                service_texts.worker_messages_errors_unreadable(detail="the reply holds 2 final texts, not one", stop_reason="end_turn"),
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_several(count="2"), stop_reason="end_turn"
+                ),
             )
 
     run(scenario())
@@ -742,15 +727,15 @@ def test_a_reply_with_no_final_text_is_a_failure_that_carries_the_stop_reason(
 
 @pytest.mark.parametrize("structured", [False, True], ids=["text", "structured"])
 @pytest.mark.parametrize(
-    ("said", "reason", "detail"),
+    ("said", "reason", "why"),
     [
-        (Responded(output=[message(refusal_part(REFUSAL))], usage=counted(9, 3)), "refusal", f"refusal: {REFUSAL}"),
+        (Responded(output=[message(refusal_part(REFUSAL))], usage=counted(9, 3)), "refusal", REFUSAL),
         (
             Responded(output=[message(output_text(wrapped({"exact": "Paris"})), refusal_part(REFUSAL))], usage=counted(9, 3)),
             "refusal",
-            f"refusal: {REFUSAL}",
+            REFUSAL,
         ),
-        (Responded(output=[message(refusal_part(""))], usage=counted(9, 3)), "refusal", "refusal"),
+        (Responded(output=[message(refusal_part(""))], usage=counted(9, 3)), "refusal", None),
         (
             Responded(
                 output=[message(output_text(wrapped({"exact": "Paris"})))],
@@ -759,12 +744,12 @@ def test_a_reply_with_no_final_text_is_a_failure_that_carries_the_stop_reason(
                 incomplete="content_filter",
             ),
             "content_filter",
-            "content_filter",
+            None,
         ),
         (
             Responded(output=[], usage=None, status="failed", error={"code": "invalid_prompt", "message": "Your prompt was flagged."}),
             "invalid_prompt",
-            "invalid_prompt: Your prompt was flagged.",
+            "Your prompt was flagged.",
         ),
     ],
     ids=[
@@ -776,7 +761,7 @@ def test_a_reply_with_no_final_text_is_a_failure_that_carries_the_stop_reason(
     ],
 )
 def test_an_answer_the_provider_withheld_is_a_failure_of_its_own_in_each_of_its_shapes_and_nothing_it_carried_is_returned(
-    structured: bool, said: Responded, reason: str, detail: str, caplog: pytest.LogCaptureFixture
+    structured: bool, said: Responded, reason: str, why: str | None, caplog: pytest.LogCaptureFixture
 ) -> None:
     # A refusal comes back `completed`, with a part that says so where the text would be. Read by the text alone
     # it is an empty reply, or, beside text, an answer. What a withheld reply carries is no answer, however much of one it looks like.
@@ -785,14 +770,18 @@ def test_an_answer_the_provider_withheld_is_a_failure_of_its_own_in_each_of_its_
             played.script(said)
             with pytest.raises(ProviderWithheldError) as withheld:
                 await generation(driver(played), structured)
-            assert (withheld.value.reason, str(withheld.value)) == (reason, f"The provider withheld its answer: {detail}")
+            assert (withheld.value.reason, str(withheld.value)) == (reason, withheld_for(reason, why))
             assert len(played.responses) == 1
 
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
     (error,) = errors(caplog)
     assert error.getMessage() == "The provider withheld its answer"
-    assert {key: vars(error)[key] for key in ("model", "status", "reason")} == {"model": "gpt-x", "status": said.status, "reason": reason}
+    assert {key: vars(error)[key] for key in ("model", "stopReason", "category")} == {
+        "model": "gpt-x",
+        "stopReason": reason,
+        "category": None,
+    }
 
 
 # The codes a failed reply states, as the library lists them, by what this driver makes of each: a request the
@@ -835,7 +824,7 @@ def test_a_failed_reply_that_states_a_block_is_an_answer_withheld_for_the_reason
                 await driver(played).generate_structured("p", 100, 0, ELEMENT)
             assert (withheld.value.reason, str(withheld.value)) == (
                 code,
-                f"The provider withheld its answer: {code}: The provider said why.",
+                withheld_for(code, "The provider said why."),
             )
 
     run(scenario())
@@ -848,17 +837,17 @@ def test_a_failed_reply_that_states_a_block_is_an_answer_withheld_for_the_reason
         *(
             (
                 {"code": code, "message": "The provider said why."},
-                f"OpenAI reported that the generation failed: {code}: The provider said why.",
+                failed_with(code, "The provider said why."),
             )
             for code in sorted(BROKE)
         ),
         # A code no release of the library lists is not known to be a block, and only what is known to be withheld is called so.
         (
             {"code": "a_code_of_tomorrow", "message": "The provider said why."},
-            "OpenAI reported that the generation failed: a_code_of_tomorrow: The provider said why.",
+            failed_with("a_code_of_tomorrow", "The provider said why."),
         ),
-        ({"code": "server_error"}, "OpenAI reported that the generation failed: server_error"),
-        (None, "OpenAI reported that the generation failed, and stated no code"),
+        ({"code": "server_error"}, failed_with("server_error", None)),
+        (None, failed_with("unknown", None)),
     ],
     ids=[*sorted(BROKE), "a code the library does not list", "a code and no message", "nothing stated"],
 )
@@ -880,8 +869,12 @@ def test_a_failed_reply_that_states_no_block_is_a_plain_failure_with_no_status_a
     caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
     (logged,) = errors(caplog)
-    assert logged.getMessage() == "OpenAI reported that the generation failed"
-    assert {key: vars(logged)[key] for key in ("model", "code")} == {"model": "gpt-x", "code": error.get("code") if error else None}
+    assert logged.getMessage() == "The provider reported that a generation failed"
+    assert {key: vars(logged)[key] for key in ("provider", "model", "code")} == {
+        "provider": "openai",
+        "model": "gpt-x",
+        "code": error["code"] if error else "unknown",
+    }
 
 
 @pytest.mark.parametrize(
@@ -897,7 +890,9 @@ def test_an_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
                 await driver(played).generate_text("p", 100, 0)
             assert (unread.value.stop_reason, str(unread.value)) == (
                 "unknown",
-                service_texts.worker_messages_errors_unreadable(detail="the provider's answer is not a JSON object", stop_reason="unknown"),
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_not_an_object(), stop_reason="unknown"
+                ),
             )
 
     run(scenario())
@@ -914,9 +909,9 @@ def test_an_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
             service_texts.worker_messages_details_not_json(),
             "max_tokens",
         ),
-        (responded('[{"exact":"Paris"}]'), "parsed to array, not the object asked for", "end_turn"),
-        (responded('{"entities":[]}'), "the object has no `elements`", "end_turn"),
-        (responded('{"elements":{}}'), "`elements` parsed to object, not an array", "end_turn"),
+        (responded('[{"exact":"Paris"}]'), service_texts.worker_messages_details_no_elements(), "end_turn"),
+        (responded('{"entities":[]}'), service_texts.worker_messages_details_no_elements(), "end_turn"),
+        (responded('{"elements":{}}'), service_texts.worker_messages_details_no_elements(), "end_turn"),
     ],
     ids=["an invalid escape", "cut off", "an array with no wrapper", "another wrapper", "a wrapper that holds no array"],
 )
@@ -1007,17 +1002,17 @@ def test_a_call_logs_what_the_other_drivers_do_at_the_same_levels(caplog: pytest
         "temperature": 0.2,
     }
     # The provider's id of the request, for telling one attempt from another in its logs and in ours.
-    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "requestId")} == {
+    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "providerRequestId")} == {
         "model": "gpt-x",
         "textLength": 5,
         "stopReason": "end_turn",
-        "requestId": "req_played_1",
+        "providerRequestId": "req_played_1",
     }
-    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "requestId")} == {
+    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "providerRequestId")} == {
         "model": "gpt-x",
         "items": 1,
         "stopReason": "end_turn",
-        "requestId": "req_played_2",
+        "providerRequestId": "req_played_2",
     }
     assert {key: vars(unread)[key] for key in ("model", "textLength", "stopReason")} == {
         "model": "gpt-x",
@@ -1054,13 +1049,10 @@ def test_a_refused_generation_is_a_provider_status_error_with_the_librarys_failu
                 await driver(played).generate_text("p", 100, 0)
             cause = failed.value.__cause__
             assert isinstance(cause, openai.APIStatusError)
-            # The status, and the provider's own words: the whole of its answer, of which the library's own message
-            # keeps only the `message`.
-            assert failed.value.status == status
-            assert str(status) in str(failed.value)
-            assert "what the provider said" in str(failed.value)
-            assert kind in str(failed.value)
-            assert code is None or code in str(failed.value)
+            assert (failed.value.status, str(failed.value)) == (
+                status,
+                service_texts.worker_messages_errors_refused(called="OpenAI", status=str(status), message="what the provider said"),
+            )
             # The retries are this driver's choice of two: a refusal the library asks again for is asked three times
             # in all, and any other once.
             assert played.generations == [said_to("gpt-x", "p", 100, temperature=0)] * asked
@@ -1117,14 +1109,19 @@ def test_the_library_waits_as_long_as_the_provider_says_before_it_asks_again_and
     run(scenario())
 
 
-def test_a_connection_that_ends_unanswered_is_asked_three_times_and_then_passed_on_as_the_library_reports_it() -> None:
+def test_a_connection_that_ends_unanswered_is_asked_three_times_and_is_then_a_plain_failure_with_the_librarys_as_its_cause() -> None:
     async def scenario() -> None:
         async with OpenAI() as played:
             played.script(HANG_UP, HANG_UP, HANG_UP)
-            with pytest.raises(openai.APIConnectionError) as ended:
+            with pytest.raises(RuntimeError) as ended:
                 await hurried(driver(played).generate_text("p", 100, 0))
-            # It carries no status: it is the library's failure, and none of those the interface declares.
+            # It carries no status: nothing refused the generation, and it is none of the failures the interface declares.
+            assert (type(ended.value), str(ended.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_generation_unanswered(model="gpt-x", called="OpenAI"),
+            )
             assert not hasattr(ended.value, "status")
+            assert isinstance(ended.value.__cause__, openai.APIConnectionError)
             assert len(played.generations) == 3
 
     run(scenario())

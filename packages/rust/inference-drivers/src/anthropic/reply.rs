@@ -7,6 +7,23 @@ use reqwest::Response;
 use serde_json::Value;
 use xynolog_inference::tokens::Counts;
 
+/// Why the model stopped, and why a generation failed, where the provider
+/// does not say.
+pub(super) const UNKNOWN: &str = "unknown";
+
+/// What the provider answers a generation with.
+pub(super) enum Answer {
+    Reply(Reply),
+    /// A whole answer whose body is no JSON object.
+    NoObject(serde_json::Error),
+    /// The provider reported in its stream that the generation failed, with
+    /// `code`, and in the words `message` where it states any.
+    Failed {
+        code: String,
+        message: Option<String>,
+    },
+}
+
 /// The message a generation is answered with.
 #[derive(Default)]
 pub(super) struct Reply {
@@ -19,7 +36,7 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    /// The reply `message` is. One that is no message has nothing in it.
+    /// The reply `message` is. One that states no content has nothing in it.
     fn of(message: &Value) -> Reply {
         let mut reply = Reply::default();
         if let Some(content) = message["content"].as_array() {
@@ -51,7 +68,7 @@ impl Reply {
 
     /// Takes one event of the stream that tells the message. An event this
     /// reads nothing of is passed over: the provider may add to them.
-    fn told(&mut self, event: &Value) -> Result<Told, Ended> {
+    fn told(&mut self, event: &Value) -> Told {
         match event["type"].as_str() {
             Some("message_start") => {
                 let begun = Reply::of(&event["message"]);
@@ -76,16 +93,25 @@ impl Reply {
                 self.ends(&event["delta"]);
                 self.costs(&event["usage"]);
             }
-            Some("message_stop") => return Ok(Told::Whole),
-            Some("error") => return Err(Ended::Reported(event["error"].to_string())),
+            Some("message_stop") => return Told::Whole,
+            Some("error") => {
+                let stated = |member: &str| {
+                    let stated = event["error"][member].as_str();
+                    stated.filter(|said| !said.is_empty()).map(str::to_owned)
+                };
+                return Told::Failed {
+                    code: stated("type").unwrap_or_else(|| UNKNOWN.to_owned()),
+                    message: stated("message"),
+                };
+            }
             _ => {}
         }
-        Ok(Told::Partway)
+        Told::Partway
     }
 
     /// Why the model stopped, in the provider's word for it.
     pub(super) fn stop_reason(&self) -> &str {
-        self.stop_reason.as_deref().unwrap_or("unknown")
+        self.stop_reason.as_deref().unwrap_or(UNKNOWN)
     }
 
     /// What the provider says of why the model stopped, as `member` of its
@@ -115,11 +141,14 @@ impl Reply {
     }
 }
 
-/// How much of its message a stream has told.
-#[derive(PartialEq)]
+/// How much of its message a stream has told, or that there is to be none.
 enum Told {
     Partway,
     Whole,
+    Failed {
+        code: String,
+        message: Option<String>,
+    },
 }
 
 /// What ended a request that no status refused.
@@ -129,8 +158,6 @@ pub(super) enum Ended {
     Connection(reqwest::Error),
     /// Its stream ended before the message it told did.
     Partway,
-    /// The provider reported this error in its stream.
-    Reported(String),
     /// Its stream held an event that is not JSON.
     Unreadable(serde_json::Error),
 }
@@ -140,9 +167,6 @@ impl fmt::Display for Ended {
         match self {
             Ended::Connection(failure) => failure.fmt(f),
             Ended::Partway => f.write_str("the stream ended before its message did"),
-            Ended::Reported(error) => {
-                write!(f, "the provider reported an error in the stream: {error}")
-            }
             Ended::Unreadable(_) => f.write_str("the stream held an event that is not JSON"),
         }
     }
@@ -152,7 +176,7 @@ impl std::error::Error for Ended {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Ended::Connection(failure) => failure.source(),
-            Ended::Partway | Ended::Reported(_) => None,
+            Ended::Partway => None,
             Ended::Unreadable(failure) => Some(failure),
         }
     }
@@ -164,20 +188,21 @@ fn request_id(response: &Response) -> Option<String> {
     Some(id.to_str().ok()?.to_owned())
 }
 
-/// The reply `response` is, whole.
-pub(super) async fn whole(response: Response) -> Result<Reply, reqwest::Error> {
+/// What `response` answers, whole.
+pub(super) async fn whole(response: Response) -> Result<Answer, reqwest::Error> {
     let request_id = request_id(&response);
     let body = response.bytes().await?;
-    // A body that is not JSON is no message, and has nothing in it.
-    let message = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    Ok(Reply {
-        request_id,
-        ..Reply::of(&message)
+    Ok(match serde_json::from_slice(&body).map(Value::Object) {
+        Ok(message) => Answer::Reply(Reply {
+            request_id,
+            ..Reply::of(&message)
+        }),
+        Err(unread) => Answer::NoObject(unread),
     })
 }
 
-/// The reply the events of `response` tell.
-pub(super) async fn streamed(mut response: Response) -> Result<Reply, Ended> {
+/// What the events of `response` tell.
+pub(super) async fn streamed(mut response: Response) -> Result<Answer, Ended> {
     let mut reply = Reply {
         request_id: request_id(&response),
         ..Reply::default()
@@ -186,8 +211,10 @@ pub(super) async fn streamed(mut response: Response) -> Result<Reply, Ended> {
     while let Some(sent) = response.chunk().await.map_err(Ended::Connection)? {
         for data in events.more(&sent) {
             let event = serde_json::from_slice(&data).map_err(Ended::Unreadable)?;
-            if reply.told(&event)? == Told::Whole {
-                return Ok(reply);
+            match reply.told(&event) {
+                Told::Partway => {}
+                Told::Whole => return Ok(Answer::Reply(reply)),
+                Told::Failed { code, message } => return Ok(Answer::Failed { code, message }),
             }
         }
     }
