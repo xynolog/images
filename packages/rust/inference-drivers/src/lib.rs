@@ -24,6 +24,8 @@ pub mod factory;
 #[cfg(feature = "google")]
 pub mod google;
 #[cfg(feature = "hosted")]
+// A build without one of these drivers may leave unused what only the others use.
+#[cfg_attr(not(all(feature = "anthropic", feature = "google")), allow(dead_code))]
 mod hosted;
 mod keys;
 pub mod mock;

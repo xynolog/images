@@ -7,7 +7,7 @@ use reqwest::Response;
 use serde_json::Value;
 use xynolog_inference::tokens::Counts;
 
-use crate::hosted::{UNKNOWN, object};
+use crate::hosted::{UNKNOWN, object, request_id, stated};
 
 /// What the provider answers a generation with.
 pub(super) enum Answer {
@@ -15,9 +15,9 @@ pub(super) enum Answer {
     /// A whole answer whose body is no JSON object.
     NoObject(serde_json::Error),
     /// The provider reported in its stream that the generation failed, with
-    /// `code`, and in the words `message` where it states any.
+    /// `code` and in the words `message`, where it states either.
     Failed {
-        code: String,
+        code: Option<String>,
         message: Option<String>,
     },
 }
@@ -93,13 +93,10 @@ impl Reply {
             }
             Some("message_stop") => return Told::Whole,
             Some("error") => {
-                let stated = |member: &str| {
-                    let stated = event["error"][member].as_str();
-                    stated.filter(|said| !said.is_empty()).map(str::to_owned)
-                };
+                let error = &event["error"];
                 return Told::Failed {
-                    code: stated("type").unwrap_or_else(|| UNKNOWN.to_owned()),
-                    message: stated("message"),
+                    code: stated(&error["type"]).map(str::to_owned),
+                    message: stated(&error["message"]).map(str::to_owned),
                 };
             }
             _ => {}
@@ -115,9 +112,7 @@ impl Reply {
     /// What the provider says of why the model stopped, as `member` of its
     /// `stop_details`, where that is a text with something in it.
     pub(super) fn stop_detail(&self, member: &str) -> Option<&str> {
-        self.stop_details[member]
-            .as_str()
-            .filter(|said| !said.is_empty())
+        stated(&self.stop_details[member])
     }
 
     /// The text of the first block that is one, where it has something in
@@ -126,8 +121,7 @@ impl Reply {
         self.content
             .iter()
             .find(|block| block["type"] == "text")
-            .and_then(|block| block["text"].as_str())
-            .filter(|text| !text.is_empty())
+            .and_then(|block| stated(&block["text"]))
     }
 
     /// The type of each block, in order.
@@ -144,7 +138,7 @@ enum Told {
     Partway,
     Whole,
     Failed {
-        code: String,
+        code: Option<String>,
         message: Option<String>,
     },
 }
@@ -180,15 +174,12 @@ impl std::error::Error for Ended {
     }
 }
 
-/// The provider's name for the request `response` answers.
-fn request_id(response: &Response) -> Option<String> {
-    let id = response.headers().get("request-id")?;
-    Some(id.to_str().ok()?.to_owned())
-}
+/// The header of an answer that holds the provider's name for its request.
+const REQUEST_ID: &str = "request-id";
 
 /// What `response` answers, whole.
 pub(super) async fn whole(response: Response) -> Result<Answer, reqwest::Error> {
-    let request_id = request_id(&response);
+    let request_id = request_id(response.headers(), REQUEST_ID);
     Ok(match object(response).await? {
         Ok(message) => Answer::Reply(Reply {
             request_id,
@@ -201,7 +192,7 @@ pub(super) async fn whole(response: Response) -> Result<Answer, reqwest::Error> 
 /// What the events of `response` tell.
 pub(super) async fn streamed(mut response: Response) -> Result<Answer, Ended> {
     let mut reply = Reply {
-        request_id: request_id(&response),
+        request_id: request_id(response.headers(), REQUEST_ID),
         ..Reply::default()
     };
     let mut events = Events::default();
