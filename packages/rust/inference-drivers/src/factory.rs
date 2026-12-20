@@ -22,10 +22,11 @@ use std::fmt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+#[cfg(feature = "google")]
+use xynolog::service_texts::worker_messages_factory_effort_unsendable;
 #[cfg(feature = "catalogued")]
 use xynolog::service_texts::{
     worker_messages_factory_catalogue_lacks_model, worker_messages_factory_catalogue_unreadable,
-    worker_messages_factory_effort_unsendable,
 };
 use xynolog::service_texts::{
     worker_messages_factory_key_required, worker_messages_factory_not_made,
