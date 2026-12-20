@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use xynolog::bus::reply_channels_for;
 use xynolog::channels::{BrowseResourceRequested, Channel, JobLimitsRequested, PrincipalProfile};
 use xynolog::claims::{JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS};
-use xynolog::retry::{REFRESH, RetryFacts};
+use xynolog::retry::REFRESH;
 use xynolog::types::{Envelope, PrincipalProfileCommand};
 use xynolog_http_transport::agent::AgentSignInError;
 use xynolog_inference::client::InferenceClient;
@@ -108,21 +108,8 @@ async fn every_engine<Model: InferenceClient + 'static>(
 /// same account gets again. No answer, and one the rule tries again, is
 /// trouble.
 pub(crate) fn unsigned(failure: &AgentSignInError) -> Unserved {
-    let status = match failure {
-        AgentSignInError::SignIn(refused) => refused.retry_facts().status,
-        AgentSignInError::Unreachable(_) => None,
-        AgentSignInError::Refused { status } | AgentSignInError::CredentialRefused { status } => {
-            Some(*status)
-        }
-        // An answer, and not one that names an agent.
-        AgentSignInError::Malformed(_) => Some(200),
-    };
     let said = xynolog_logging::chain(failure);
-    let facts = RetryFacts {
-        status,
-        ..RetryFacts::default()
-    };
-    if REFRESH.retryable(&facts) {
+    if REFRESH.retryable(&failure.retry_facts()) {
         Unserved::Trouble(said)
     } else {
         Unserved::Refused(said)
