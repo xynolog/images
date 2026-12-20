@@ -60,23 +60,14 @@ echo "Neo4j: $neo4j_image, in $neo4j_memory"
 password="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 docker network create "$network" >/dev/null
 
-# start_neo4j <name>: a Neo4j as the launcher runs one, its NEO4J_AUTH handed
-# from this process's environment, not written on the command line.
-start_neo4j() {
-  NEO4J_AUTH="neo4j/$password" docker run --detach --name "$1" --network "$network" \
-    --memory "$neo4j_memory" \
-    --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes --env NEO4J_AUTH \
-    "$neo4j_image" >/dev/null
-}
+# As the launcher runs one, its NEO4J_AUTH handed from this process's
+# environment, not written on the command line.
+NEO4J_AUTH="neo4j/$password" docker run --detach --name "$neo4j" --network "$network" \
+  --memory "$neo4j_memory" \
+  --env NEO4J_ACCEPT_LICENSE_AGREEMENT=yes --env NEO4J_AUTH \
+  "$neo4j_image" >/dev/null
 
-# failed <name>: the log of the Neo4j a leg failed against.
-failed() {
-  echo "The Neo4j's log:" >&2
-  docker logs --tail 200 "$1" >&2 2>&1 || true
-}
-
-# Within three minutes of starting, as the launcher waits for one, or the
-# leg fails.
+# Within three minutes of starting, as the launcher waits for one.
 wait_for_neo4j='
   tries=0
   until curl -fs -o /dev/null "http://$NEO4J_HOST:7474/"; do
@@ -88,10 +79,6 @@ wait_for_neo4j='
     sleep 1
   done'
 
-status=0
-
-echo "==> The Rust store and reader"
-start_neo4j "$neo4j"
 NEO4J_PASSWORD="$password" docker run --rm --name "$cargo" --network "$network" --memory 6g \
   --volume "$ROOT:/source:ro" \
   --volume "$cargo_local:/sdk/cargo-local:ro" \
@@ -112,7 +99,8 @@ NEO4J_PASSWORD="$password" docker run --rm --name "$cargo" --network "$network" 
     printf "%s\n" "$NEO4J_PASSWORD" \
       | cargo run -p xynolog-graph-drivers --example neo4j_live --locked -- \
           "bolt://$NEO4J_HOST:7687" "http://$NEO4J_HOST:7474"' \
-  || { status=1; failed "$neo4j"; }
-docker rm --force "$neo4j" >/dev/null
-
-exit "$status"
+  || {
+    echo "The Neo4j's log:" >&2
+    docker logs --tail 200 "$neo4j" >&2
+    exit 1
+  }
