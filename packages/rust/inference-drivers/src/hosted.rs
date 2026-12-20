@@ -18,6 +18,7 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use xynolog::service_texts::{
     worker_messages_details_not_an_object, worker_messages_details_several,
+    worker_messages_errors_catalogue_no_structured_outputs,
     worker_messages_errors_generation_failed, worker_messages_errors_generation_unanswered,
     worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
     worker_messages_errors_limits_unstated, worker_messages_errors_refused,
@@ -30,6 +31,7 @@ use xynolog_inference::client::{InferenceResponse, StructuredResponse};
 use xynolog_inference::error::{
     InferenceError, LimitsUnstatedError, ProviderFailedError, ProviderStatusError,
     ProviderUnansweredError, ProviderWithheldError, StructuredReadError,
+    StructuredUnsupportedError,
 };
 use xynolog_inference::said::{
     answered, answered_structured, asked, asked_structured, generation_failed, generation_refused,
@@ -146,6 +148,17 @@ pub(crate) struct Hosted {
 }
 
 impl Hosted {
+    /// Nothing where the model catalogue says the model holds a reply to a
+    /// schema, given what it says of it, `stated`. It fails as no array can
+    /// be asked for where the catalogue says otherwise, or does not say.
+    pub(crate) fn catalogued_to_hold(&self, stated: Option<bool>) -> Result<(), InferenceError> {
+        if stated == Some(true) {
+            return Ok(());
+        }
+        let refusal = worker_messages_errors_catalogue_no_structured_outputs(&self.model);
+        Err(StructuredUnsupportedError::new(refusal).into())
+    }
+
     /// A text the model is asked for, by `asking`.
     pub(crate) async fn text(
         &self,

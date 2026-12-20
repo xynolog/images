@@ -14,11 +14,10 @@ use std::error::Error;
 
 use reqwest::Client;
 use serde_json::{Map, Value, json};
-use xynolog::service_texts::worker_messages_errors_catalogue_no_structured_outputs;
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::catalogue::{Effort, ModelFacts};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::{InferenceError, StructuredUnsupportedError};
+use xynolog_inference::error::InferenceError;
 use xynolog_inference::schema::{Dialect, array_schema};
 
 use crate::hosted::{Answered, Hosted, WHOLE, request_id};
@@ -34,7 +33,9 @@ pub struct OpenAiInferenceClient {
     address: String,
     api_key: String,
     limits: Limits,
-    holds_to_a_schema: bool,
+    /// What the model catalogue says of whether the model holds a reply to
+    /// a schema.
+    structured_output: Option<bool>,
     /// The least effort the model's reasoning can be set to, where it is set
     /// by one. The API has no other way to set it.
     effort: Option<Effort>,
@@ -73,7 +74,7 @@ impl OpenAiInferenceClient {
                 },
                 output_tokens_per_hour: None,
             },
-            holds_to_a_schema: facts.structured_output == Some(true),
+            structured_output: facts.structured_output,
             effort,
         })
     }
@@ -137,7 +138,7 @@ impl InferenceClient for OpenAiInferenceClient {
     }
 
     async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
-        Ok(())
+        self.hosted.catalogued_to_hold(self.structured_output)
     }
 
     async fn generate_text(
@@ -160,10 +161,7 @@ impl InferenceClient for OpenAiInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        if !self.holds_to_a_schema {
-            let refusal = worker_messages_errors_catalogue_no_structured_outputs(self.model_id());
-            return Err(StructuredUnsupportedError::new(refusal).into());
-        }
+        self.holds_to_a_schema().await?;
         let array = array_schema(element_schema, Dialect::ObjectRootAllRequired)?;
         let mut request = self.request(prompt, max_tokens, temperature);
         request["text"] = json!({

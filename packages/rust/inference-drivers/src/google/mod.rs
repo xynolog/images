@@ -18,13 +18,11 @@ use std::time::Duration;
 use reqwest::header::{HeaderValue, InvalidHeaderValue};
 use reqwest::{Client, Method, RequestBuilder};
 use serde_json::{Map, Value, json};
-use xynolog::service_texts::{
-    worker_messages_errors_catalogue_no_structured_outputs, worker_messages_said_limits_from_google,
-};
+use xynolog::service_texts::worker_messages_said_limits_from_google;
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::catalogue::{Effort, ModelFacts};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::{InferenceError, StructuredUnsupportedError};
+use xynolog_inference::error::InferenceError;
 use xynolog_inference::once::Once;
 use xynolog_inference::schema::{Dialect, array_schema};
 
@@ -43,7 +41,9 @@ const LIMITS: Timeouts = Timeouts {
 pub struct GoogleInferenceClient {
     api: Arc<Api>,
     limits: Once<Limits>,
-    holds_to_a_schema: bool,
+    /// What the model catalogue says of whether the model holds a reply to
+    /// a schema.
+    structured_output: Option<bool>,
     /// The `thinkingConfig` each request carries, where the model's thinking
     /// is set at all.
     thinking: Option<Value>,
@@ -91,7 +91,7 @@ impl GoogleInferenceClient {
                 accepts_temperature: facts.accepts_temperature,
             }),
             limits: Once::default(),
-            holds_to_a_schema: facts.structured_output == Some(true),
+            structured_output: facts.structured_output,
             thinking,
         })
     }
@@ -144,7 +144,7 @@ impl InferenceClient for GoogleInferenceClient {
     }
 
     async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
-        Ok(())
+        self.api.hosted.catalogued_to_hold(self.structured_output)
     }
 
     async fn generate_text(
@@ -168,10 +168,7 @@ impl InferenceClient for GoogleInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        if !self.holds_to_a_schema {
-            let refusal = worker_messages_errors_catalogue_no_structured_outputs(self.model_id());
-            return Err(StructuredUnsupportedError::new(refusal).into());
-        }
+        self.holds_to_a_schema().await?;
         // The API ignores a `const`, and an `enum` of more than text and numbers, and says nothing of it.
         let array = array_schema(element_schema, Dialect::AsWrittenPlainEnums)?;
         let mut request = self.request(prompt, max_tokens, temperature);
