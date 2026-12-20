@@ -1,0 +1,10 @@
+[package]
+name = "xynolog-service-account"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "A Xynolog service's own account at its knowledge base's issuer, read from the environment by a service that proves it with a secret."
+
+[dependencies]
+xynolog.workspace = true
+xynolog-core.workspace = true

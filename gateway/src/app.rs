@@ -28,6 +28,7 @@ use xynolog_core::config;
 use xynolog_http_service::{IssuerVerifier, KeyTimings};
 use xynolog_http_transport::service_account::{Credential, SecretCredential};
 use xynolog_observability::telemetry;
+use xynolog_service_account::service_account;
 
 /// What the routes share.
 pub struct App {
@@ -78,7 +79,7 @@ fn boot() -> Result<i32, String> {
         read_gateway_config(std::env::args().skip(1)).map_err(|e| e.to_string())?;
     let keys = KeyRing::new(require_jwt_secret()?, config.kb.domain.clone())?;
     let (client_id, client_secret) =
-        config::service_account(&crate::config::DOCUMENT).map_err(|e| e.to_string())?;
+        service_account(&crate::config::DOCUMENT).map_err(|e| e.to_string())?;
     xynolog_logging::initialize(config.log_level, config.log_format);
     let kb = identity::kb_did(&config.kb.domain).map_err(|e| e.to_string())?;
     telemetry::initialize(

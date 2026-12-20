@@ -3282,6 +3282,7 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3357,6 +3358,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3421,6 +3423,7 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3606,6 +3609,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-service-account"
+version = "0.0.0"
+dependencies = [
+ "xynolog",
+ "xynolog-core",
+]
+
+[[package]]
 name = "xynolog-smelter"
 version = "0.0.0"
 dependencies = [
@@ -3620,6 +3631,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-smelter-extraction",
  "xynolog-smelter-follow",
  "xynolog-smelter-pdfium",
@@ -3759,6 +3771,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-weaver-follow",
 ]
 
