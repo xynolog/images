@@ -8,6 +8,6 @@
     "generate:model-catalogue:check": "node generate-model-catalogue.mjs --check ."
   },
   "devDependencies": {
-    "@opencode-ai/models": "0.0.163"
+    "@opencode-ai/models": "0.0.164"
   }
 }
