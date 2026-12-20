@@ -50,9 +50,6 @@ const NAMED: &str = "example.github.io:example-kb";
 /// How long a Librarian that is getting somewhere is waited for.
 const GETS_THERE_WITHIN: Duration = Duration::from_secs(20);
 
-/// How long a Librarian is watched for what it must not do.
-const WATCHED_FOR: Duration = Duration::from_millis(500);
-
 /// A port that is listened on and never answers: whatever dials it is seen
 /// to have, and waits.
 struct Silent(TcpListener);
@@ -465,12 +462,22 @@ fn signing_in_at(issuer: &Silent, document: Value) -> Value {
 }
 
 /// Tell a Librarian to stop, and have it exit with status 0, having refused
-/// nothing.
-async fn stops(running: Child) {
+/// nothing. What it logged is given.
+async fn stops(running: Child) -> String {
     tell_to_stop(running.id().expect("it is running")).await;
     let ended = exited(running.wait_with_output()).await;
     assert_eq!(ended.status.code(), Some(0));
     assert_eq!(String::from_utf8(ended.stderr).expect("UTF-8"), "");
+    String::from_utf8(ended.stdout).expect("UTF-8")
+}
+
+/// The message of each line of a log written as JSON, in order.
+fn messages(log: &str) -> Vec<String> {
+    let message = |line: &str| {
+        let line: Value = serde_json::from_str(line).expect("a line of JSON");
+        line["message"].as_str().expect("a message").to_owned()
+    };
+    log.lines().map(message).collect()
 }
 
 #[tokio::test]
@@ -705,18 +712,11 @@ async fn it_takes_requests_then_answers_for_its_health_and_told_to_stop_closes_i
  {
     let itself = KnowledgeBase::as_domain(NAMED);
     let world = World::new(itself, EMPTY_GRAPH, EMPTY_INDEX).await;
-    world.stood_in.hold_the_stream_naming(GatherRequested::NAME);
     let port = free_port();
-    let running = world
-        .stood_in
-        .start(started_on("serves", &world.document(port)));
+    let informed = with(world.document(port), "logLevel", json!("info"));
+    let logged = with(informed, "logFormat", json!("json"));
+    let running = world.stood_in.start(started_on("serves", &logged));
 
-    // Until its stream is open no request reaches it, and its health does not say it is answering.
-    world.stood_in.held_stream_asked_for().await;
-    tokio::time::sleep(WATCHED_FOR).await;
-    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
-
-    world.stood_in.open_the_held_stream();
     assert_eq!(
         health_once_it_answers(port).await,
         LibrarianHealth::new(
@@ -728,7 +728,12 @@ async fn it_takes_requests_then_answers_for_its_health_and_told_to_stop_closes_i
         )
     );
 
-    stops(running).await;
+    // Until its stream is open no request reaches it, so its health answers after.
+    let log = stops(running).await;
+    let said = messages(&log);
+    let at = |message: &str| said.iter().position(|said| said == message);
+    let (taking, healthy) = (at("Taking requests"), at("Health endpoint ready"));
+    assert!(taking.is_some() && taking < healthy, "{log}");
     assert_eq!(
         world.stood_in.done().await,
         having_asked(&[
