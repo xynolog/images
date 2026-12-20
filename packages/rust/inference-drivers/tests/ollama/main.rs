@@ -31,7 +31,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use xynolog_inference_drivers::ollama::OllamaInferenceClient;
 
-use clock::soon;
+use clock::{settle, soon};
 use played::Ollama;
 
 fn protocol() -> PathBuf {
@@ -52,12 +52,6 @@ fn element() -> Map<String, Value> {
         "additionalProperties": false,
     });
     element.as_object().expect("an object's schema").clone()
-}
-
-/// Long enough, in real time, for what is on a socket of this machine to be
-/// read.
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(30)).await;
 }
 
 /// Move the clock ahead, `steps` times by `step`, with a moment of real time

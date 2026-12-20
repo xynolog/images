@@ -111,6 +111,10 @@ pub enum Asking {
     /// A generation of so many tokens, which some answer as a stream.
     Generation(u64),
     /// What a model's limits are, of what states them, as Protocol calls it.
+    #[cfg_attr(
+        not(any(feature = "anthropic", feature = "google")),
+        expect(dead_code, reason = "only these providers are asked for limits")
+    )]
     Limits(String),
 }
 

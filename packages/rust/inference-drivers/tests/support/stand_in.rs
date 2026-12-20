@@ -6,14 +6,15 @@
 //! A request no test scripted an answer for fails the test as the stand-in
 //! is dropped.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use futures::{StreamExt, stream};
@@ -59,6 +60,8 @@ pub struct Asked {
     pub headers: HeaderMap,
     pub body: Bytes,
     pub at: Instant,
+    /// The address it came from: a connection's own, which no other has.
+    pub from: SocketAddr,
 }
 
 impl Asked {
@@ -190,7 +193,8 @@ impl<P: Api> StandIn<P> {
         let origin = format!("http://{}", listener.local_addr().expect("its address"));
         let app = Router::new()
             .fallback(answered::<P>)
-            .with_state(Arc::clone(&played));
+            .with_state(Arc::clone(&played))
+            .into_make_service_with_connect_info::<SocketAddr>();
         tokio::spawn(async move { axum::serve(listener, app).await });
         StandIn { origin, played }
     }
@@ -264,6 +268,12 @@ impl<P: Api> StandIn<P> {
         asked.iter().map(Asked::json).collect()
     }
 
+    /// How many connections the requests came on.
+    pub fn connections(&self) -> usize {
+        let from: BTreeSet<SocketAddr> = self.asked().iter().map(|asked| asked.from).collect();
+        from.len()
+    }
+
     /// Waits until `count` requests have arrived.
     pub async fn arrived(&self, count: usize) {
         loop {
@@ -319,7 +329,11 @@ impl Drop for Leaving<'_> {
     }
 }
 
-async fn answered<P: Api>(State(played): State<Arc<Played<P>>>, request: Request) -> Response {
+async fn answered<P: Api>(
+    State(played): State<Arc<Played<P>>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX)
         .await
@@ -329,6 +343,7 @@ async fn answered<P: Api>(State(played): State<Arc<Played<P>>>, request: Request
         headers: parts.headers,
         body,
         at: Instant::now(),
+        from,
     };
     let asks = P::asks(&asked.what);
     let nth = {

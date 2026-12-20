@@ -5,7 +5,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 
 use crate::api::{OpenAi, reply};
-use crate::clock::{LONG, hurried, soon};
+use crate::clock::{LONG, hurried, settle, soon};
 use crate::stand_in::{Answer, Ended};
 use crate::{driver, structured, text};
 
@@ -58,4 +58,18 @@ async fn an_answer_whose_connection_ends_partway_is_asked_for_again() {
     let answer = hurried(LONG, text(&driver(&played))).await.expect("text");
     assert_eq!(answer.text, "ok");
     assert_eq!(played.generations().len(), 2);
+}
+
+#[tokio::test]
+async fn two_generations_in_turn_arrive_on_two_connections() {
+    // Nothing bounds the wait for one, so one sent on a connection that had died unseen would never end.
+    let played = OpenAi::stood_in().await;
+    played.script([reply("one"), reply("two")]);
+    let client = driver(&played);
+    for said in ["one", "two"] {
+        assert_eq!(text(&client).await.expect("a text").text, said);
+        // A connection that is kept is free again by the next generation.
+        settle().await;
+    }
+    assert_eq!(played.connections(), 2);
 }

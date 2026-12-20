@@ -21,6 +21,7 @@ mod refused;
 mod requests;
 mod waits;
 
+#[allow(dead_code)]
 #[path = "../support/clock.rs"]
 mod clock;
 #[allow(dead_code)]
