@@ -2,6 +2,7 @@
 //! what it answers.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use xynolog::types::{self, InferenceProvider};
@@ -154,4 +155,46 @@ pub trait InferenceClient: Send + Sync {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> impl Future<Output = Result<StructuredResponse, InferenceError>> + Send;
+}
+
+/// A client several holders share: what the one behind it says and does.
+impl<Client: InferenceClient> InferenceClient for Arc<Client> {
+    fn provider(&self) -> InferenceProvider {
+        (**self).provider()
+    }
+
+    fn model_id(&self) -> &str {
+        (**self).model_id()
+    }
+
+    fn max_concurrency(&self) -> usize {
+        (**self).max_concurrency()
+    }
+
+    fn verify_detection_yield(&self) -> bool {
+        (**self).verify_detection_yield()
+    }
+
+    fn limits(&self) -> impl Future<Output = Result<Limits, InferenceError>> + Send {
+        (**self).limits()
+    }
+
+    fn generate_text(
+        &self,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
+    ) -> impl Future<Output = Result<InferenceResponse, InferenceError>> + Send {
+        (**self).generate_text(prompt, max_tokens, temperature)
+    }
+
+    fn generate_structured(
+        &self,
+        prompt: &str,
+        max_tokens: u64,
+        temperature: f64,
+        element_schema: &Map<String, Value>,
+    ) -> impl Future<Output = Result<StructuredResponse, InferenceError>> + Send {
+        (**self).generate_structured(prompt, max_tokens, temperature, element_schema)
+    }
 }

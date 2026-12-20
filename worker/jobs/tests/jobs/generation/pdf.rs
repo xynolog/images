@@ -50,7 +50,7 @@ fn with_no_text(rig: &Rig) {
 
 #[tokio::test]
 async fn a_pdf_is_what_the_compiler_makes_of_the_typst_the_model_wrote() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
 
     let made = rig
@@ -73,7 +73,7 @@ async fn a_pdf_is_what_the_compiler_makes_of_the_typst_the_model_wrote() {
 
 #[tokio::test]
 async fn a_source_cut_off_where_it_still_compiles_is_a_pdf_said_to_be_truncated() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let made = rig
         .compiled(
             pdf_job(json!({})),
@@ -94,7 +94,7 @@ const BROKEN: &str = "#let broken = [unclosed";
 async fn a_source_cut_off_where_it_does_not_compile_fails_at_once_naming_the_length_asked_for() {
     // No repair restores what was never written: every repair is asked for at the same length.
     for (stated, ceiling) in [(json!({}), "500"), (json!({ "maxTokens": 1200 }), "1200")] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let (writer, compiler) = (Writer::cut_off(BROKEN), Compiler::recording());
 
         let made = rig.compiled(pdf_job(stated), &writer, &compiler).await;
@@ -116,7 +116,7 @@ async fn a_source_cut_off_where_it_does_not_compile_fails_at_once_naming_the_len
 
 #[tokio::test]
 async fn a_source_that_does_not_compile_is_handed_back_to_the_model_with_what_the_compiler_said() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let writer = Writer::writing(&[BROKEN, "= Fixed\nBody."]);
     let compiler = Compiler::recording();
     let job = pdf_job(json!({}));
@@ -144,7 +144,7 @@ async fn a_source_that_does_not_compile_is_handed_back_to_the_model_with_what_th
 #[tokio::test]
 async fn a_source_that_never_compiles_fails_the_job_after_two_repairs_with_what_the_compiler_said()
 {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let (writer, compiler) = (Writer::writing(&[BROKEN]), Compiler::recording());
     let job = pdf_job(json!({}));
 
@@ -173,7 +173,7 @@ fn refused_at_length() -> String {
 #[tokio::test]
 async fn logging_a_repair() {
     logging();
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let writer = Writer::writing(&[&refused_at_length(), "= Fixed"]);
     let job = pdf_job(json!({}));
     rig.compiled(job.clone(), &writer, &Compiler::recording())
@@ -212,7 +212,7 @@ async fn a_repair_is_said_with_the_first_five_hundred_characters_of_what_the_com
 async fn a_pdf_that_cites_is_compiled_again_with_the_end_of_each_claim_marked_and_that_pdf_is_uploaded()
  {
     // Where each claim is in the PDF is the compiler's to say, and what it says of its pages is that compile's own.
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     with_no_text(&rig);
     let compiler = Compiler::recording();
 
@@ -236,7 +236,7 @@ async fn a_pdf_that_cites_is_compiled_again_with_the_end_of_each_claim_marked_an
 
 #[tokio::test]
 async fn a_claim_the_model_wrapped_has_its_own_end_marked() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     with_no_text(&rig);
     let written = "= Answer\nThe theory was [[ctx-9: proposed by Smith]].";
     rig.compiled(
@@ -258,7 +258,7 @@ async fn a_claim_the_model_wrapped_has_its_own_end_marked() {
 async fn the_marks_are_taken_out_of_a_source_before_every_compile_and_a_repair_is_handed_it_without_them()
  {
     // Y4: a mark never reaches what is rendered.
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     with_no_text(&rig);
     let writer = Writer::writing(&[
         "= Answer\n#let x = [ As [[ctx-9]] says, Paris is the capital.",
@@ -285,7 +285,7 @@ async fn the_marks_are_taken_out_of_a_source_before_every_compile_and_a_repair_i
 
 #[tokio::test]
 async fn without_cite_a_pdf_s_source_is_compiled_as_the_model_wrote_it() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
     let written = "= Answer\nSee [[ctx-9]].";
     rig.compiled(pdf_job(json!({})), &Writer::writing(&[written]), &compiler)
@@ -304,7 +304,7 @@ async fn a_name_is_written_as_the_job_s_format_writes_it() {
         ("text/plain", "See Notes (1879)."),
         ("application/pdf", "See Notes \\(1879\\)."),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         with_no_text(&rig);
         let compiler = Compiler::recording();
         let job =
@@ -329,7 +329,7 @@ const UNMARKABLE: &str = "#let n = 1 + [[ctx-9: 1]]\nThere are #n.";
 #[tokio::test]
 async fn logging_a_marked_source_the_compiler_refuses() {
     logging();
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.compiled(
         pdf_job(json!({ "cite": true })),
         &Writer::writing(&[UNMARKABLE]),
@@ -368,7 +368,7 @@ async fn a_marked_source_the_compiler_refuses_keeps_the_pdf_and_drops_its_citati
 #[tokio::test]
 async fn logging_a_claim_with_no_landing() {
     logging();
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     // A page as high as what is on it has no height the compiler's point could be measured up from.
     let claim = "é".repeat(81);
     let written =
@@ -425,7 +425,7 @@ fn a_claim_the_compiler_gives_no_point_for_is_dropped_saying_so_and_the_others_a
 
 #[tokio::test]
 async fn a_pdf_over_the_budget_is_refused_before_anything_says_it_is_being_created() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
     compiler.weighs(0, budget() + 1);
     let made = rig
@@ -443,7 +443,7 @@ async fn a_pdf_over_the_budget_is_refused_before_anything_says_it_is_being_creat
 
 #[tokio::test]
 async fn a_pdf_that_weighs_the_whole_budget_is_uploaded() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
     compiler.weighs(0, budget());
     rig.compiled(
@@ -459,7 +459,7 @@ async fn a_pdf_that_weighs_the_whole_budget_is_uploaded() {
 #[tokio::test]
 async fn the_budget_is_held_to_the_pdf_that_is_made_which_is_the_marked_one() {
     for (heavy, refused) in [(0, false), (1, true)] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         with_no_text(&rig);
         let compiler = Compiler::recording();
         compiler.weighs(heavy, budget() + 1);
@@ -482,7 +482,7 @@ async fn the_budget_is_held_to_the_pdf_that_is_made_which_is_the_marked_one() {
 
 #[tokio::test]
 async fn a_compiler_that_cannot_be_run_fails_the_job_and_asks_the_model_for_no_repair() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let mut compiler = Compiler::recording();
     compiler.program = TypstCompiler::running(PathBuf::from("/nowhere/typst"));
     let writer = Writer::writing(&["= Title"]);
@@ -500,7 +500,7 @@ async fn a_compiler_that_cannot_be_run_fails_the_job_and_asks_the_model_for_no_r
 
 #[tokio::test]
 async fn the_worker_goes_on_with_everything_else_while_the_compiler_runs() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
     compiler.hold();
     let goes_on = async {

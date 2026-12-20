@@ -17,7 +17,7 @@ use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, position};
 #[tokio::test(start_paused = true)]
 async fn the_document_is_uploaded_where_the_job_says_and_the_job_s_result_names_the_resource_it_became()
  {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let stated = json!({
         "title": "Initial", "storageUri": "file://generated/initial.md", "prompt": "Be brief.",
         "entityTypes": ["Person"], "language": "de", "sourceLanguage": "fr",
@@ -55,7 +55,7 @@ async fn the_document_is_uploaded_where_the_job_says_and_the_job_s_result_names_
 
 #[tokio::test(start_paused = true)]
 async fn what_a_job_does_not_state_its_upload_does_not_state() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.written(job(json!({})), &Writer::writing(&["Body."]))
         .await
         .result();
@@ -74,7 +74,7 @@ async fn what_a_job_does_not_state_its_upload_does_not_state() {
 async fn a_document_the_model_was_cut_off_in_is_kept_and_said_to_be_truncated_on_the_report_and_on_the_result()
  {
     // Y3 and Y8.
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let made = rig
         .written(job(json!({})), &Writer::cut_off("Cut off mid-sen"))
         .await;
@@ -85,7 +85,7 @@ async fn a_document_the_model_was_cut_off_in_is_kept_and_said_to_be_truncated_on
 
 #[tokio::test(start_paused = true)]
 async fn a_job_that_states_plain_text_writes_plain_text() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.written(
         job(json!({ "outputMediaType": "text/plain", "storageUri": "file://generated/out.txt" })),
         &Writer::writing(&["c"]),
@@ -100,7 +100,7 @@ async fn a_format_the_registry_does_not_mark_generatable_is_refused_as_determini
  {
     // Y1.
     for media_type in ["image/png", "text/html"] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let writer = Writer::writing(&["c"]);
 
         let made = rig
@@ -123,7 +123,7 @@ async fn a_format_the_registry_does_not_mark_generatable_is_refused_as_determini
 
 #[tokio::test(start_paused = true)]
 async fn a_job_focused_on_a_resource_links_that_resource_as_a_whole_to_what_was_made() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.written(job(json!({})), &Writer::writing(&["Body."]))
         .await
         .result();
@@ -151,7 +151,7 @@ async fn a_job_focused_on_a_resource_links_that_resource_as_a_whole_to_what_was_
 
 #[tokio::test(start_paused = true)]
 async fn a_job_focused_on_an_annotation_is_bound_to_it_by_its_upload_and_links_nothing() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let mut context = context();
     context["focus"] = json!({
         "kind": "annotation",
@@ -187,7 +187,7 @@ async fn a_job_focused_on_an_annotation_is_bound_to_it_by_its_upload_and_links_n
 
 #[tokio::test(start_paused = true)]
 async fn each_claim_is_cited_on_the_new_resource_where_it_is_in_the_text_as_uploaded() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let written = "Café: [[ctx-9: tea is hot]], as [[res-source]] says.";
 
     rig.written(job(json!({ "cite": true })), &Writer::writing(&[written]))
@@ -222,7 +222,7 @@ async fn each_claim_is_cited_on_the_new_resource_where_it_is_in_the_text_as_uplo
 #[tokio::test(start_paused = true)]
 async fn without_cite_what_is_in_double_brackets_is_the_document_s_own() {
     for stated in [json!({}), json!({ "cite": false })] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let written = "Wiki-style [[ctx-9]] links are legitimate content.";
         rig.written(job(stated), &Writer::writing(&[written]))
             .await
@@ -235,7 +235,7 @@ async fn without_cite_what_is_in_double_brackets_is_the_document_s_own() {
 #[tokio::test(start_paused = true)]
 async fn logging_a_mark_the_context_did_not_show() {
     logging();
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let written = "A bold claim. [[not-in-context]]";
     rig.written(job(json!({ "cite": true })), &Writer::writing(&[written]))
         .await
@@ -260,7 +260,7 @@ fn a_mark_whose_id_the_context_did_not_show_is_warned_of_once() {
 #[tokio::test(start_paused = true)]
 async fn logging_a_location_of_another_format() {
     logging();
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     rig.written(
         job(json!({ "storageUri": "file://generated/out.txt" })),
         &Writer::writing(&["Body."]),
@@ -278,7 +278,7 @@ async fn logging_a_location_of_another_format() {
 #[tokio::test(start_paused = true)]
 async fn logging_a_location_of_the_format_in_capitals() {
     logging();
-    Rig::new()
+    Rig::for_a_job()
         .written(
             job(json!({ "storageUri": "file://generated/OUT.MD" })),
             &Writer::writing(&["Body."]),
@@ -316,7 +316,7 @@ fn a_location_whose_extension_is_not_the_format_s_is_said_and_one_that_is_in_any
 
 #[tokio::test(start_paused = true)]
 async fn a_text_over_the_budget_is_refused_by_its_weight_in_bytes_once_it_is_made() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     // One byte of UTF-8 over the budget, in half as many characters.
     let heavy = "é".repeat(budget() / 2) + "e";
 
@@ -338,7 +338,7 @@ async fn logging_a_generation() {
     logging();
     let title = "\u{1f600}".repeat(101);
     let stated = json!({ "title": title, "maxTokens": 300, "entityTypes": ["Person"], "prompt": "Be brief." });
-    Rig::new()
+    Rig::for_a_job()
         .written(job(stated), &Writer::writing(&[" Café. "]))
         .await
         .result();

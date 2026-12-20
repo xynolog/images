@@ -12,7 +12,7 @@ use xynolog::types::FailureClass;
 
 use super::model::Model;
 use super::ran::{DoesMarkJobs, Ran};
-use crate::recorded::{recorded_kb, spans_of};
+use xynolog_worker_jobs::testing::recorded::{recorded_kb, spans_of};
 use xynolog_worker_jobs::testing::{Rig, SOURCE, position, selector};
 
 fn highlighting() -> Value {
@@ -53,7 +53,7 @@ async fn a_text_is_read_from_the_resource_s_bytes_and_a_span_of_it_is_anchored_b
         "application/json",
         "text/x-obscure-notation",
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         rig.text(media_type, "alpha beta gamma");
         let (ran, _) = read(&rig).await;
         ran.result();
@@ -209,7 +209,7 @@ async fn a_type_with_no_text_fails_the_job_as_unextractable_and_nothing_is_read(
         ),
         (json!([]), "unknown"),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         rig.describe(representations.as_array().expect("representations"));
         let (ran, model) = read(&rig).await;
         assert_eq!(
@@ -223,7 +223,7 @@ async fn a_type_with_no_text_fails_the_job_as_unextractable_and_nothing_is_read(
 
 #[tokio::test(start_paused = true)]
 async fn a_resource_the_record_does_not_have_fails_the_job_in_the_record_s_words() {
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let (ran, model) = read(&rig).await;
     assert!(
         ran.failure()

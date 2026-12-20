@@ -12,6 +12,8 @@
 //!
 //! Behind the `testing` feature, which tests turn on and no binary does.
 
+pub mod recorded;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -255,7 +257,8 @@ impl Transport for Gateway {
 /// A knowledge base jobs are done for, and all that was sent it.
 pub struct Rig {
     pub kb: KbDid,
-    pub client: XynologClient,
+    /// Shared, as it is among the tasks of a worker.
+    pub client: Arc<XynologClient>,
     pub transport: FaultyTransport,
     pub content: InMemoryContent,
     texts: Arc<Mutex<VecDeque<Answered>>>,
@@ -314,7 +317,7 @@ pub fn job(id: &str, job_type: &str, params: Value, metadata: Value) -> Value {
 
 impl Rig {
     /// One whose stream names what a job awaits.
-    pub fn new() -> Rig {
+    pub fn for_a_job() -> Rig {
         let awaited: Vec<&str> = JOB_CLAIM_CHANNELS
             .into_iter()
             .chain(JOB_COMMIT_CHANNELS)
@@ -395,7 +398,7 @@ impl Rig {
         let content = InMemoryContent::default();
         let texts = Arc::default();
         let taking = Arc::default();
-        let client = XynologClient::new(
+        let client = Arc::new(XynologClient::new(
             Arc::new(Gateway {
                 double: transport.clone(),
                 taking: Arc::clone(&taking),
@@ -409,7 +412,7 @@ impl Rig {
                 timing: ClientTiming::default(),
                 cache_persistence: None,
             },
-        );
+        ));
         Rig {
             kb: KbDid::new("did:web:test.local").expect("a knowledge base's DID"),
             client,
@@ -423,14 +426,14 @@ impl Rig {
 
     /// One with a resource of `text`.
     pub fn of(text: &str) -> Rig {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         rig.text("text/markdown", text);
         rig
     }
 
     /// One with a PDF the Smelter answers `answer` of.
     pub fn of_pdf(answer: Value) -> Rig {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         rig.describe(&[json!({ "mediaType": "application/pdf" })]);
         let answer: AnchoredTextAnswer = serde_json::from_value(answer).expect("an answer");
         rig.content.seed_anchored_text(&source(), answer);

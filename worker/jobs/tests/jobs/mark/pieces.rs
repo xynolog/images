@@ -13,7 +13,7 @@ use xynolog_worker_jobs::failure::{CallError, WorkError};
 use super::kinds::{HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
 use super::model::{Model, budget_of, cuts_of, room_beside};
 use super::ran::{DoesMarkJobs, cursor};
-use crate::recorded::{calls_counted, recorded_kb};
+use xynolog_worker_jobs::testing::recorded::{counted, recorded_kb};
 use xynolog_worker_jobs::testing::{Rig, quoted, report};
 
 /// The pieces `kind`'s job cuts of `text` with `room` for its prompt, and the
@@ -418,7 +418,7 @@ async fn a_kind_s_calls_are_counted_as_that_kind_s() {
             ("detection.reroll", "false"),
         ];
         assert_eq!(
-            calls_counted(&rig.kb),
+            counted(&rig.kb, "xynolog.detection.calls"),
             [(
                 filed
                     .map(|(key, value)| (key.to_owned(), value.to_owned()))
