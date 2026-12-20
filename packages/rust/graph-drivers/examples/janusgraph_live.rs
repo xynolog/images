@@ -26,9 +26,10 @@
 //! connected only when the server has taken them in; that what the store
 //! writes is the table's labels, edge labels and stub, each vertex exactly
 //! its codec's row; that writers at once leave one vertex of each key; that
-//! every key, and the one lookup a read finds by, is served by its index;
-//! that any text is written into a statement and read back as itself; and
-//! that no transaction is left open.
+//! a resource rebuilt as it is linked to keeps the link; that every key,
+//! and the one lookup a read finds by, is served by its index; that any
+//! text is written into a statement and read back as itself; and that no
+//! transaction is left open.
 
 #[cfg(feature = "janusgraph")]
 #[path = "../tests/store_cases/mod.rs"]
@@ -54,6 +55,9 @@ mod live {
     use xynolog_graph_drivers::gremlin::store::{JanusGraphDatabase, JanusGraphReader};
 
     use super::store_cases;
+
+    /// How many times writes are made to race.
+    const ROUNDS: usize = 50;
 
     /// The JanusGraphs, as this file asks them.
     struct Live {
@@ -490,6 +494,41 @@ mod live {
         );
     }
 
+    async fn a_resource_rebuilt_as_it_is_linked_to_keeps_the_link(live: Arc<Live>) {
+        let store = Arc::new(live.store().await);
+        let raced = resource("res-raced", "Raced");
+        for _ in 0..ROUNDS {
+            // A link that was there before the delete would hide that one of this round was lost.
+            store.clear_database().await.expect("cleared");
+            store
+                .create_resource(&resource("res-on", "On"))
+                .await
+                .expect("stored");
+            store.create_resource(&raced).await.expect("stored");
+            let rebuilt = tokio::spawn({
+                let (store, raced) = (Arc::clone(&store), raced.clone());
+                async move {
+                    store.delete_resource(&raced.id).await?;
+                    store.create_resource(&raced).await.map(drop)
+                }
+            });
+            let linked = tokio::spawn({
+                let store = Arc::clone(&store);
+                let link = linking("ann-raced", "res-on", "res-raced", "Place");
+                async move { store.create_annotation(&link).await.map(drop) }
+            });
+            for write in [rebuilt, linked] {
+                write.await.expect("the write ran").expect("the write took");
+            }
+            let links = store
+                .get_resource_referenced_by(&raced.id, None)
+                .await
+                .expect("read");
+            let links: Vec<&str> = links.iter().map(|link| link.id.as_str()).collect();
+            assert_eq!(links, ["ann-raced"]);
+        }
+    }
+
     async fn every_key_and_the_lookup_a_read_finds_by_is_served_by_its_index(live: Arc<Live>) {
         live.store().await;
         for index in stated() {
@@ -620,7 +659,7 @@ mod live {
         });
         // In this order: the first two ask of a JanusGraph no store has
         // connected to, and the third is the first store's.
-        let checks: [(&str, Check); 9] = [
+        let checks: [(&str, Check); 10] = [
             ("a reader makes nothing in the graph", |live| {
                 Box::pin(a_reader_makes_nothing_in_the_graph(live))
             }),
@@ -657,6 +696,10 @@ mod live {
             ("writers at once leave one vertex of each key", |live| {
                 Box::pin(writers_at_once_leave_one_vertex_of_each_key(live))
             }),
+            (
+                "a resource rebuilt as it is linked to keeps the link",
+                |live| Box::pin(a_resource_rebuilt_as_it_is_linked_to_keeps_the_link(live)),
+            ),
             (
                 "every key, and the lookup a read finds by, is served by its index",
                 |live| {

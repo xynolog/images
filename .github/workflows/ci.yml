@@ -11,11 +11,13 @@ on:
 permissions:
   contents: read
 
-# A newer run of the same event on the same ref supersedes an older one. A
-# merge queue entry has a ref of its own, so entries never cancel each other.
+# A newer run of a pull request cancels the older one. A run on main finishes,
+# as only it saves the caches every other run reads (scripts/gha-cache.sh),
+# and of the runs waiting for it GitHub keeps the newest. A merge queue entry
+# has a ref of its own, so entries never wait for each other.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Every commit of a pull request is signed off by its author (the org's
@@ -252,17 +254,9 @@ jobs:
       # supervisor's beside it), on each platform the images are built for, is
       # under a permitted licence and credited in its image's NOTICE.
       - name: Every crate a service image's binaries link is permitted and credited
-        working-directory: packages/rust
         run: |
-          mkdir "$RUNNER_TEMP/crates"
-          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/crates/metadata.json"
-          for binary in xynolog-gateway xynolog-dispatcher xynolog-archivist xynolog-smelter xynolog-weaver xynolog-supervisor; do
-            for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-              cargo tree --locked -p "$binary" -e normal,no-proc-macro --target "$target" --prefix none --format '{p}' \
-                > "$RUNNER_TEMP/crates/linked-$binary-$target.txt"
-            done
-          done
-          node ../../scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
+          scripts/list-image-crates.sh "$RUNNER_TEMP/crates"
+          node scripts/check-image-crates.mjs "$RUNNER_TEMP/crates"
 
   # The Rust workspace's format, lints, tests and dependency boundaries
   # (`make test-rust`, scripts/test-rust.sh), against the SDK's crates from the
@@ -286,32 +280,11 @@ jobs:
           name: sdk-artifacts
           path: ${{ runner.temp }}/sdk-artifacts
 
-      # The target keeps cargo's registry and target directory here
-      # (scripts/test-rust.sh), what its part uses of them. Every run reads
-      # main's, and only a run on main saves it, as only a run on main writes the image builds' cache
-      # (scripts/gha-cache.sh says why). It is saved even when the checks
-      # fail: what compiled is still good.
-      - name: Restore cargo's registry and target directory
-        id: cargo
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ~/.cache/xynolog-images/rust
-          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ matrix.part }}-${{ hashFiles('packages/rust/rust-toolchain.toml', 'packages/rust/Cargo.lock', 'upstream.lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-rust-${{ matrix.part }}-
-
       - name: Run the part's checks
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
           PART: ${{ matrix.part }}
         run: scripts/test-rust.sh "$PART"
-
-      - name: Save cargo's registry and target directory
-        if: always() && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: ~/.cache/xynolog-images/rust
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # The Rust Qdrant store held against a real Qdrant (`make test-qdrant-live`,
   # scripts/test-qdrant-live.sh): vectors-drivers' examples/qdrant_live.rs,
@@ -469,8 +442,9 @@ jobs:
           path: ${{ runner.temp }}/sdk-artifacts
 
       # The target keeps uv's cache here (scripts/test-python.sh). Every run
-      # reads main's, and only a run on main saves it, as with cargo's. It is
-      # saved even when the checks fail: what was downloaded is still good.
+      # reads main's, and only a run on main saves it (scripts/gha-cache.sh says
+      # why). It is saved even when the checks fail: what was downloaded is
+      # still good.
       - name: Restore uv's cache
         id: uv
         uses: actions/cache/restore@v6.1.0

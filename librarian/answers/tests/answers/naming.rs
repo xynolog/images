@@ -31,9 +31,9 @@ fn asked(profiles: &HeldProfiles) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `xynolog_core::naming` is given the profiles of the principals this crate
-/// finds in a reply, and of no other: one it did not find goes unnamed here,
-/// where the table names it.
+/// The profiles asked for are those of the principals `xynolog_core::naming`
+/// lists, and of no other: one it did not list goes unnamed here, where the
+/// table names it.
 #[tokio::test]
 async fn a_reply_is_named_as_the_table_states_by_the_profiles_of_those_it_mentions() {
     let table = principals_naming_cases(&protocol()).expect("the table is read as its type");

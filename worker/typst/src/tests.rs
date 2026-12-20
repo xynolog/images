@@ -166,6 +166,23 @@ async fn a_source_the_compiler_refuses_answers_what_the_compiler_said() {
 }
 
 #[tokio::test]
+async fn the_compiler_runs_where_the_source_is_and_so_names_it_by_its_file_s_name_alone() {
+    // It names a file by its path from where it is run. From anywhere else, what the model is handed to repair its source by
+    // would say where the Worker keeps it.
+    let stand_in = StandIn::new("where").await;
+    let typst =
+        stand_in.does("[ \"$(dirname \"$4\")\" -ef . ] && echo 'in its directory' >&2; exit 1");
+    assert_eq!(typst.compile(SOURCE).await, refused("in its directory\n"));
+    let typst = stand_in.does(
+        "[ \"$1\" = compile ] && exec touch \"$5\"\n[ \"$(dirname \"$4\")\" -ef . ] && echo 'in its directory' >&2; exit 1",
+    );
+    assert_eq!(
+        typst.compile_landing(SOURCE, &[]).await,
+        refused("in its directory\n")
+    );
+}
+
+#[tokio::test]
 async fn what_the_compiler_said_is_read_as_utf_8_and_a_byte_that_is_none_is_replaced() {
     let stand_in = StandIn::new("no-utf-8").await;
     let typst = stand_in.does(r"printf 'error: \377 here\n' >&2; exit 1");

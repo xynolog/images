@@ -25,10 +25,9 @@
 #
 # Cargo's registry and target directory outlive the container, under the XDG
 # cache's xynolog-images/rust, so a run compiles only what changed since the
-# last one. CI's rust jobs cache that directory, each part's apart.
-# Incremental compilation is off: its session locks are the container user's
-# alone, so the runner could not read them to save the cache, and a restored
-# target gains nothing by it.
+# last one. CI's rust jobs start from nothing: the directory is gigabytes,
+# and takes a runner about as long to restore as it saves. Incremental
+# compilation is off, as it costs a build from nothing time and disk.
 #
 # The Smelter's drivers are tested in a second container, rust:<channel>-alpine,
 # where what they drive is installed: Alpine's `tesseract` program and its

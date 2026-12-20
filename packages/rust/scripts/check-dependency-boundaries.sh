@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# check-dependency-boundaries.sh — what some crates must never link, as cargo
-# resolves each crate's normal dependencies at its default features:
+# check-dependency-boundaries.sh — what some crates must never link, and what
+# a service's binary must, as cargo resolves each crate's normal dependencies
+# at its default features:
 #
 #   - xynolog-core, xynolog-http-service, xynolog-observability and
 #     xynolog-dispatcher-handlers reach no NATS client. xynolog-core reaches
@@ -33,9 +34,10 @@
 #     drivers, no reader's or engine's library and nothing that loads one at
 #     run time, and no vendor's crate. The binary, xynolog-smelter, hands it
 #     the ones its configuration names.
-#   - Of the workspace, xynolog-smelter alone links xynolog-vectors-drivers,
-#     xynolog-smelter-pdfium and xynolog-smelter-tesseract: every other crate
-#     that reaches one is refused, by its name.
+#   - Of the workspace, xynolog-smelter alone links xynolog-smelter-pdfium and
+#     xynolog-smelter-tesseract, and it and xynolog-librarian alone link
+#     xynolog-vectors-drivers: every other crate that links one is refused, by
+#     its name.
 #   - xynolog-service, which every service of a knowledge base beside the
 #     Archivist runs on, names no vendor: it links no -drivers crate and no
 #     vendor's crate (NATS's, Qdrant's, PDFium's). A service reaches a vendor
@@ -77,16 +79,21 @@
 #     xynolog-inference-drivers, reach reqwest through each provider's
 #     feature, which their default features name, so with those they do:
 #     proof the check sees what xynolog-inference must not link. With no
-#     feature they reach no HTTP crate. Of the workspace, only a service's
-#     binary may link them, and none does yet: every crate that does is
-#     refused, by its name.
+#     feature they reach no HTTP crate. Of the workspace, xynolog-librarian
+#     alone links them: every other crate that does is refused, by its name.
 #   - xynolog-graph-drivers, the graph's stores and the factory that makes
 #     the one a configuration names, is a service binary's to link: of the
-#     workspace, xynolog-weaver alone links it. Its Neo4j store reaches
-#     reqwest and xynolog-bolt through the `neo4j` feature, which its default
-#     features name, so with those it does: proof the next check sees them.
+#     workspace, xynolog-librarian and xynolog-weaver alone link it. Its Neo4j
+#     store reaches reqwest and xynolog-bolt through the `neo4j` feature, which
+#     its default features name, so with those it does: proof the next check
+#     sees them.
 #     With none of its stores' features it links no HTTP crate and no Bolt
 #     client: the store in memory reaches nothing.
+#   - A service's image serves whichever store its configuration names, so its
+#     binary links its drivers with every feature they have: xynolog-weaver
+#     xynolog-graph-drivers, and xynolog-smelter xynolog-vectors-drivers. Each
+#     names them in its manifest, and one the drivers gained and it did not
+#     would compile, and be refused when the service starts.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
@@ -125,6 +132,18 @@ refuse() {
   fi
 }
 
+# linkers_are <crate> <names>: the crates of the workspace that name <crate>
+# among their normal dependencies are <names>, in the alphabet's order, and no
+# other. The tree's first line is the crate itself.
+linkers_are() {
+  local crate="$1" named="$2" found
+  found="$(cargo tree --locked --workspace -e normal --invert "$crate" --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u | paste -sd ' ' -)"
+  if [[ "$found" != "$named" ]]; then
+    echo "$crate is linked by ${found:-nothing}, and it is to be linked by ${named:-nothing}" >&2
+    status=1
+  fi
+}
+
 for crate in xynolog-core xynolog-http-service xynolog-observability xynolog-dispatcher-handlers; do
   refuse "$crate" 'async-nats'
 done
@@ -150,16 +169,13 @@ if [[ -z "$reached" ]]; then
 fi
 refuse xynolog-smelter-extraction 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
 refuse xynolog-smelter-follow 'xynolog-[a-z-]+-drivers|xynolog-smelter-pdfium|xynolog-smelter-tesseract|pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|async-nats|qdrant-client'
-for driver in xynolog-vectors-drivers xynolog-smelter-pdfium xynolog-smelter-tesseract; do
-  # The crates of the workspace that name the driver among their normal
-  # dependencies: the first line is the driver itself.
-  linkers="$(cargo tree --locked --workspace -e normal --invert "$driver" --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-  if [[ "$linkers" != "xynolog-smelter" ]]; then
-    echo "$driver is linked by what is not xynolog-smelter, or by nothing:" >&2
-    sed 's/^/    /' <<<"$linkers" >&2
-    status=1
-  fi
-done
+linkers_are xynolog-smelter-pdfium 'xynolog-smelter'
+linkers_are xynolog-smelter-tesseract 'xynolog-smelter'
+linkers_are xynolog-vectors-drivers 'xynolog-librarian xynolog-smelter'
+linkers_are xynolog-inference-drivers 'xynolog-librarian'
+linkers_are xynolog-graph-drivers 'xynolog-librarian xynolog-weaver'
+linkers_are xynolog-bolt 'xynolog-graph-drivers'
+linkers_are xynolog-supervisor ''
 refuse xynolog-service 'xynolog-[a-z-]+-drivers|async-nats|qdrant-client|pdfium-render'
 refuse xynolog-vectors 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-vectors-drivers'
 reached="$(linked xynolog-vectors-drivers 'reqwest')"
@@ -191,19 +207,7 @@ if [[ -n "$slim" ]]; then
   sed 's/^/    /' <<<"$slim" >&2
   status=1
 fi
-linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-inference-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ -n "$linkers" ]]; then
-  echo "xynolog-inference-drivers is linked by a crate of the workspace, where only a service's binary may link it, and none does yet:" >&2
-  sed 's/^/    /' <<<"$linkers" >&2
-  status=1
-fi
 
-linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-graph-drivers --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ "$linkers" != "xynolog-weaver" ]]; then
-  echo "xynolog-graph-drivers is linked by what is not xynolog-weaver, or by nothing:" >&2
-  sed 's/^/    /' <<<"$linkers" >&2
-  status=1
-fi
 for reached in reqwest xynolog-bolt; do
   if [[ -z "$(linked xynolog-graph-drivers "$reached")" ]]; then
     echo "xynolog-graph-drivers no longer reaches $reached: the check below can no longer see it" >&2
@@ -223,19 +227,23 @@ if [[ -n "$janusgraph" ]]; then
   status=1
 fi
 
-refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
-linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ -n "$linkers" && "$linkers" != "xynolog-graph-drivers" ]]; then
-  echo "xynolog-bolt is linked by what is not xynolog-graph-drivers:" >&2
-  sed 's/^/    /' <<<"$linkers" >&2
-  status=1
-fi
+# features <drivers> <cargo tree argument>...: the features <drivers> is
+# resolved with there, but `default`, which only names others.
+features() {
+  local drivers="$1"
+  shift
+  cargo tree --locked "$@" -e normal --prefix none --format '{p} {f}' | grep "^$drivers v" | sort -u | sed 's/.* //; s/^default,//'
+}
+for pair in 'xynolog-weaver xynolog-graph-drivers' 'xynolog-smelter xynolog-vectors-drivers'; do
+  read -r binary drivers <<<"$pair"
+  every="$(features "$drivers" -p "$drivers" --all-features)"
+  asked="$(features "$drivers" -p "$binary")"
+  if [[ -z "$every" || "$asked" != "$every" ]]; then
+    echo "$binary links $drivers with the features '$asked', and it has '$every': an image serves every one" >&2
+    status=1
+  fi
+done
 
-linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-supervisor --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
-if [[ -n "$linkers" ]]; then
-  echo "xynolog-supervisor is linked by a crate of the workspace:" >&2
-  sed 's/^/    /' <<<"$linkers" >&2
-  status=1
-fi
+refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
 
 exit "$status"

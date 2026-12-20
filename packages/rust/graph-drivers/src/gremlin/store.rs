@@ -12,10 +12,10 @@
 //!   the codec's row; an edge `BELONGS_TO` to the resource it is on; an
 //!   edge `REFERENCES` to the resource it links to; and an edge `TAGGED_AS`
 //!   to an `EntityType` vertex, by its `name`, for each entity tag;
-//! - a link's target the graph has not been given yet is a stub: a
-//!   `Resource` of its id and `stub: true`, and nothing else. No read
-//!   answers it, lists it, counts it or follows it. Storing the resource
-//!   fills it in, and the mark goes.
+//! - a link's target the graph has not been given yet is a stub, and so is
+//!   a resource that was deleted: a `Resource` of its id and `stub: true`,
+//!   and nothing else. No read answers it, lists it, counts it or follows
+//!   it. Storing the resource fills it in, and the mark goes.
 //!
 //! The codec's `id` is kept as `identifier` (`super::spelled`). Each vertex
 //! is found by its kind's key, never by the id the server gives it. The live
@@ -106,7 +106,7 @@ impl Reads {
         resource_id: &ResourceId,
     ) -> Result<Vec<Annotation>, GraphError> {
         let answered = self.run(statements::annotations_on(resource_id)).await?;
-        Ok(newest_first(annotations(&answered)?))
+        newest_first(annotations(&answered)?)
     }
 
     async fn get_resource_referenced_by(
@@ -117,7 +117,7 @@ impl Reads {
         let answered = self
             .run(statements::annotations_linking(resource_id, motivation))
             .await?;
-        Ok(newest_first(annotations(&answered)?))
+        newest_first(annotations(&answered)?)
     }
 
     async fn get_resource_connections(
@@ -144,13 +144,15 @@ impl Reads {
                 .annotations
                 .push(link);
         }
-        Ok(connections
+        connections
             .into_values()
-            .map(|connection| GraphConnection {
-                annotations: newest_first(connection.annotations),
-                ..connection
+            .map(|connection| {
+                Ok(GraphConnection {
+                    annotations: newest_first(connection.annotations)?,
+                    ..connection
+                })
             })
-            .collect())
+            .collect()
     }
 
     async fn get_entity_type_stats(&self) -> Result<Vec<EntityTypeCount>, GraphError> {

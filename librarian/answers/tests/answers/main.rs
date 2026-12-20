@@ -14,6 +14,7 @@ mod gathering;
 mod grace;
 mod graph_bounds;
 mod knowledge_graph_cases;
+mod librarian;
 mod naming;
 mod progress;
 mod projections;

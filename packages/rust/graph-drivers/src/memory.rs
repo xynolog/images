@@ -114,7 +114,7 @@ impl GraphReader for MemoryGraphDatabase {
             .filter(|annotation| target_source(&annotation.target) == resource_id)
             .cloned()
             .collect();
-        Ok(newest_first(on_it))
+        newest_first(on_it)
     }
 
     async fn get_resource_referenced_by(
@@ -132,7 +132,7 @@ impl GraphReader for MemoryGraphDatabase {
             })
             .cloned()
             .collect();
-        Ok(newest_first(linking))
+        newest_first(linking)
     }
 
     async fn get_resource_connections(
@@ -140,15 +140,16 @@ impl GraphReader for MemoryGraphDatabase {
         resource_id: &ResourceId,
     ) -> Result<Vec<GraphConnection>, GraphError> {
         let held = self.held();
-        Ok(held
-            .links_from(resource_id)
+        held.links_from(resource_id)
             .into_iter()
-            .map(|(linked, annotations)| GraphConnection {
-                bidirectional: held.links_from(&linked).contains_key(resource_id),
-                target_resource: held.resources[&linked].clone(),
-                annotations: newest_first(annotations),
+            .map(|(linked, annotations)| {
+                Ok(GraphConnection {
+                    bidirectional: held.links_from(&linked).contains_key(resource_id),
+                    target_resource: held.resources[&linked].clone(),
+                    annotations: newest_first(annotations)?,
+                })
             })
-            .collect())
+            .collect()
     }
 
     async fn get_entity_type_stats(&self) -> Result<Vec<EntityTypeCount>, GraphError> {
