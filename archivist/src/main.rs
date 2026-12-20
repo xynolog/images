@@ -41,6 +41,7 @@ use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_http_transport::transport::{HttpTransport, HttpTransportConfig};
 use xynolog_observability::telemetry;
+use xynolog_service_account::service_account;
 
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
@@ -85,8 +86,7 @@ fn boot() -> Result<(), String> {
     let path =
         config::path_from_args(std::env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
     let document: ArchivistConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
-    let (client_id, client_secret) =
-        config::service_account(&DOCUMENT).map_err(|e| e.to_string())?;
+    let (client_id, client_secret) = service_account(&DOCUMENT).map_err(|e| e.to_string())?;
     xynolog_logging::initialize(document.log_level, document.log_format);
     // What the knowledge base says of itself is read from its tree.
     let root = PathBuf::from(&document.root);

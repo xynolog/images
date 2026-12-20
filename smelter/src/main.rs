@@ -44,6 +44,7 @@ use xynolog_service::health::bind_health;
 use xynolog_service::knowledge_base::{confirmed, confirming_channels, log_confirmed};
 use xynolog_service::stopping::told_to_stop;
 use xynolog_service::stream;
+use xynolog_service_account::service_account;
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_follow::anchored::{self, AnchoredTextStore};
 use xynolog_smelter_follow::index_stamp::{hold_to, stamp_of};
@@ -116,8 +117,7 @@ fn started() -> Result<Started, String> {
     };
     let chunking = Chunking::new(document.chunking.chunk_size, document.chunking.overlap)
         .map_err(|e| e.to_string())?;
-    let (client_id, client_secret) =
-        config::service_account(&DOCUMENT).map_err(|e| e.to_string())?;
+    let (client_id, client_secret) = service_account(&DOCUMENT).map_err(|e| e.to_string())?;
     let key = match &document.embedding {
         EmbeddingConfig::VoyageEmbeddingConfig(voyage) => Some(
             config::from_environment("/embedding/apiKeyEnv", &voyage.api_key_env)

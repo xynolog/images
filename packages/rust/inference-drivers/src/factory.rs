@@ -22,10 +22,11 @@ use std::fmt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+#[cfg(feature = "google")]
+use xynolog::service_texts::worker_messages_factory_effort_unsendable;
 #[cfg(feature = "catalogued")]
 use xynolog::service_texts::{
     worker_messages_factory_catalogue_lacks_model, worker_messages_factory_catalogue_unreadable,
-    worker_messages_factory_effort_unsendable,
 };
 use xynolog::service_texts::{
     worker_messages_factory_key_required, worker_messages_factory_not_made,
@@ -44,6 +45,10 @@ use crate::google::{self, GoogleInferenceClient};
 use crate::keys::keys;
 #[cfg(feature = "ollama")]
 use crate::ollama::OllamaInferenceClient;
+#[cfg(feature = "openai")]
+use crate::openai::OpenAiInferenceClient;
+#[cfg(feature = "together")]
+use crate::together::TogetherInferenceClient;
 
 /// Why no client was made of an engine.
 #[derive(Debug, Clone)]
@@ -139,6 +144,10 @@ pub enum InferenceDriver {
     Google(GoogleInferenceClient),
     #[cfg(feature = "ollama")]
     Ollama(OllamaInferenceClient),
+    #[cfg(feature = "openai")]
+    Openai(OpenAiInferenceClient),
+    #[cfg(feature = "together")]
+    Together(TogetherInferenceClient),
 }
 
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
@@ -197,10 +206,29 @@ pub fn create_inference_client(
             .map_err(|cause| unready(engine.provider, &*cause)),
         #[cfg(not(feature = "ollama"))]
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
-        InferenceProvider::Llamacpp
-        | InferenceProvider::Openai
-        | InferenceProvider::Together
-        | InferenceProvider::Vllm => Err(FactoryError::NotMade(engine.provider)),
+        #[cfg(feature = "openai")]
+        InferenceProvider::Openai => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let facts = facts(engine, catalogue, |catalogue| catalogue.openai)?;
+            OpenAiInferenceClient::new(&engine.model, base_url, api_key, &facts)
+                .map(InferenceDriver::Openai)
+                .map_err(|cause| unready(engine.provider, &*cause))
+        }
+        #[cfg(not(feature = "openai"))]
+        InferenceProvider::Openai => Err(FactoryError::FeatureOff(engine.provider)),
+        #[cfg(feature = "together")]
+        InferenceProvider::Together => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let facts = facts(engine, catalogue, |catalogue| catalogue.together)?;
+            TogetherInferenceClient::new(&engine.model, base_url, api_key, &facts)
+                .map(InferenceDriver::Together)
+                .map_err(|cause| unready(engine.provider, &*cause))
+        }
+        #[cfg(not(feature = "together"))]
+        InferenceProvider::Together => Err(FactoryError::FeatureOff(engine.provider)),
+        InferenceProvider::Llamacpp | InferenceProvider::Vllm => {
+            Err(FactoryError::NotMade(engine.provider))
+        }
     }
 }
 
@@ -215,6 +243,10 @@ macro_rules! of_the_client {
             InferenceDriver::Google(ref $client) => $asked,
             #[cfg(feature = "ollama")]
             InferenceDriver::Ollama(ref $client) => $asked,
+            #[cfg(feature = "openai")]
+            InferenceDriver::Openai(ref $client) => $asked,
+            #[cfg(feature = "together")]
+            InferenceDriver::Together(ref $client) => $asked,
         }
     };
 }
@@ -240,6 +272,10 @@ impl InferenceClient for InferenceDriver {
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
         of_the_client!(self, client => client.limits().await)
+    }
+
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        of_the_client!(self, client => client.holds_to_a_schema().await)
     }
 
     async fn generate_text(

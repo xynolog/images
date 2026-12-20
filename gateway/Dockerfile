@@ -98,6 +98,8 @@ COPY packages/rust/observability/Cargo.toml packages/rust/observability/
 COPY packages/rust/observability/src packages/rust/observability/src
 COPY packages/rust/service/Cargo.toml packages/rust/service/
 COPY packages/rust/service/src packages/rust/service/src
+COPY packages/rust/service-account/Cargo.toml packages/rust/service-account/
+COPY packages/rust/service-account/src packages/rust/service-account/src
 COPY packages/rust/supervisor/Cargo.toml packages/rust/supervisor/
 COPY packages/rust/supervisor/src packages/rust/supervisor/src
 COPY packages/rust/text/Cargo.toml packages/rust/text/

@@ -49,6 +49,7 @@ const SERVICES = [
   { name: 'smelter', crate: 'smelter', dockerfile: 'smelter/Dockerfile', cases: 'protocol/conformance/ocaml/smelter' },
   { name: 'weaver', crate: 'weaver', dockerfile: 'weaver/Dockerfile', cases: 'protocol/conformance/ocaml/weaver' },
   { name: 'librarian', crate: 'librarian', dockerfile: 'librarian/Dockerfile', cases: 'protocol/conformance/ocaml/librarian' },
+  { name: 'worker', crate: 'worker', dockerfile: 'worker/Dockerfile', cases: 'protocol/conformance/ocaml/worker_service' },
 ];
 
 const READERS = new Set(['service', 'opentelemetry']);
@@ -58,6 +59,7 @@ const PROVIDERS = new Set(['launcher', 'image', 'operator']);
 const DYNAMIC = {
   'packages/rust/core/src/config.rs': 'from_environment reads the variables a document names (the gateway\'s signal.userEnv and signal.passwordEnv, the dispatcher\'s queue.userEnv and queue.passwordEnv, the Smelter\'s vectors.tokenEnv and embedding.apiKeyEnv, the Weaver\'s graph.passwordEnv)',
   'librarian/src/main.rs': 'secret reads the variables the Librarian\'s document names (graph.passwordEnv, vectors.tokenEnv, embedding.apiKeyEnv, matcher.apiKeyEnv, gatherer.apiKeyEnv), refusing in the words of its own messages table',
+  'worker/src/main.rs': 'started reads the variable each engine of the document names for its provider\'s key (knowledgeBases[].engines[].apiKeyEnv)',
 };
 
 const failures = [];

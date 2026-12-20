@@ -220,8 +220,14 @@ async fn what_the_compiler_says_of_a_source_it_compiles_is_no_refusal() {
 
 #[tokio::test]
 async fn the_compiler_is_told_nothing_of_the_worker_s_environment_and_every_fetch_is_refused() {
-    // Cargo sets variables of its own for a test, none of which the compiler may be told.
-    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    // Cargo sets variables of its own for a test, and a program that is run is told them unless it is kept from them. The
+    // compiler may be told none.
+    let ran = Command::new("/usr/bin/env").output().await;
+    let told = String::from_utf8(ran.expect("env runs").stdout).expect("UTF-8");
+    assert!(
+        told.lines()
+            .any(|line| line.starts_with("CARGO_MANIFEST_DIR="))
+    );
     let stand_in = StandIn::new("environment").await;
     let typst = stand_in.does("env > \"$kept/env\"\nprintf '%%PDF-STAND-IN' > \"$5\"");
 

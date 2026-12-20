@@ -210,6 +210,11 @@ impl InferenceClient for OllamaInferenceClient {
             .await
     }
 
+    // An Ollama is sent a schema whatever model it serves, and refuses none.
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,

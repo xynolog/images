@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::time::Instant;
 use xynolog::protocol_data::{
     InferenceDriverCasesAnswersItem, InferenceDriverCasesElements, InferenceDriverCasesFailure,
     InferenceDriverCasesLimitsItem, InferenceDriverCasesProvidersValue,
@@ -96,9 +97,9 @@ fn fails_as(
         InferenceError::StructuredUnsupported(_) => {
             (Some("StructuredUnsupportedError"), None, None)
         }
-        InferenceError::LimitsUnstated(_) | InferenceError::ProviderUnanswered(_) => {
-            (None, None, None)
-        }
+        InferenceError::LimitsUnstated(_)
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::ProviderUnanswered(_) => (None, None, None),
         other => panic!("{name}: the table states no failure of this kind: {other:?}"),
     };
     assert_eq!(
@@ -137,7 +138,13 @@ pub async fn is_as_stated<P: Provider>() {
     };
     let bound = Duration::from_secs(seconds.try_into().expect("a wait"));
     played.set_model(Answer::Held);
-    let ended = stepped(|| LONG, client.limits()).await;
+    let asked = Instant::now();
+    let step = || {
+        // It is asked three times: a driver with no bound would be waited for without end.
+        assert!(asked.elapsed() < bound * 4, "it waits past its bound");
+        LONG
+    };
+    let ended = stepped(step, client.limits()).await;
     assert!(
         matches!(ended, Err(InferenceError::ProviderUnanswered(_))),
         "{ended:?}"
@@ -231,6 +238,16 @@ pub async fn posts<P: Provider>(case: &InferenceDriverCasesRequestsItem) {
         played.script([StandIn::<P>::told(400, "no", &[])]);
     }
     let client = client::<P>(&case.model, &played.origin);
+    if case.elements.is_some() {
+        // Whether an array can be asked of the model is known of the catalogue, and in the words an array fails in.
+        match (&case.failure, client.holds_to_a_schema().await) {
+            (None, held) => held.unwrap_or_else(|failed| panic!("{name}: {failed:?}")),
+            (Some(failure), held) => {
+                fails_as(name, failure, &held.expect_err(name), &failure.says);
+            }
+        }
+        assert!(played.asked().is_empty(), "{name}: {:?}", played.whats());
+    }
     let max_tokens = case.max_tokens.try_into().expect("a length");
     let ended = match &case.elements {
         None => client

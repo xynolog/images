@@ -22,6 +22,7 @@ xynolog-http-transport.workspace = true
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
+xynolog-service-account.workspace = true
 xynolog-smelter-extraction.workspace = true
 xynolog-smelter-follow.workspace = true
 xynolog-smelter-pdfium.workspace = true

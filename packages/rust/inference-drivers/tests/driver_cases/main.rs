@@ -4,11 +4,14 @@
 //! F10, F11), and the outcome each generation is counted with (T3). Of a
 //! provider a model catalogue tells of, also what is so of its every
 //! request, the model no client is made for, how a model's limits are
-//! learned, the request a generation posts, and what is made of an answer.
+//! learned, the request a generation posts, and what is made of an answer;
+//! and what is so of each such provider that the table does not state.
 //!
 //! Whether a provider has a driver is asked of the factory, so one that
 //! gains a driver fails here until its cases are run.
 
+#[cfg(feature = "catalogued")]
+mod alike;
 #[cfg(feature = "catalogued")]
 mod answers;
 #[cfg(feature = "anthropic")]
@@ -21,8 +24,14 @@ mod catalogued;
 mod google;
 #[cfg(feature = "hosted")]
 mod hosted;
+#[cfg(feature = "catalogued")]
+mod limits;
 #[cfg(feature = "ollama")]
 mod ollama;
+#[cfg(feature = "openai")]
+mod openai;
+#[cfg(feature = "together")]
+mod together;
 
 #[cfg(feature = "requests")]
 #[allow(dead_code)]
@@ -46,9 +55,10 @@ use xynolog::protocol_data::{
     inference_driver_cases,
 };
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_details_not_an_object,
-    worker_messages_details_not_array, worker_messages_details_not_json,
-    worker_messages_details_several, worker_messages_errors_unreadable,
+    worker_messages_details_empty, worker_messages_details_no_elements,
+    worker_messages_details_not_an_object, worker_messages_details_not_array,
+    worker_messages_details_not_json, worker_messages_details_several,
+    worker_messages_errors_unreadable,
 };
 use xynolog::types::{Engine, InferenceProvider};
 use xynolog_inference::error::InferenceError;
@@ -106,10 +116,20 @@ macro_rules! played_on {
         match $provider {
             #[cfg(feature = "google")]
             InferenceProvider::Google => {
-                type $P = google::GoogleApi;
+                type $P = $crate::google::GoogleApi;
                 $run
             }
-            unplayed => is_undriven(unplayed, $case),
+            #[cfg(feature = "openai")]
+            InferenceProvider::Openai => {
+                type $P = $crate::openai::OpenAiApi;
+                $run
+            }
+            #[cfg(feature = "together")]
+            InferenceProvider::Together => {
+                type $P = $crate::together::TogetherApi;
+                $run
+            }
+            unplayed => $crate::is_undriven(unplayed, $case),
         }
     };
 }
@@ -174,13 +194,6 @@ async fn each_client_and_each_request_is_as_the_table_says_of_its_provider() {
 fn no_client_is_made_of_a_model_that_cannot_be_asked_as_each_case_says() {
     for case in cases().unmade {
         played_on!(provider_of(&case.model), &case.name, P => catalogued::is_not_made::<P>(&case));
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_models_limits_are_learned_as_each_case_says() {
-    for case in cases().limits {
-        played_on!(provider_of(&case.model), &case.name, P => catalogued::learns::<P>(&case).await);
     }
 }
 
@@ -277,6 +290,10 @@ async fn ended(
         InferenceProvider::Google => Some(hosted::counted::<google::GoogleApi>(case).await),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => Some(ollama::counted(case).await),
+        #[cfg(feature = "openai")]
+        InferenceProvider::Openai => Some(hosted::counted::<openai::OpenAiApi>(case).await),
+        #[cfg(feature = "together")]
+        InferenceProvider::Together => Some(hosted::counted::<together::TogetherApi>(case).await),
         unplayed => {
             is_undriven(unplayed, &case.name);
             None
@@ -302,6 +319,7 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
                 // What the stand-ins answer in the place of an array.
                 Some("not-array") => worker_messages_details_not_array("object"),
                 Some("several") => worker_messages_details_several("2"),
+                Some("no-elements") => worker_messages_details_no_elements(),
                 other => panic!("{name}: nothing here is unreadable as {other:?}"),
             };
             assert_eq!(
@@ -313,6 +331,7 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
         ("refused" | "wait-stated", InferenceError::ProviderStatus(_))
         | ("withheld", InferenceError::ProviderWithheld(_))
         | ("generation-unanswered", InferenceError::ProviderUnanswered(_))
+        | ("generation-failed", InferenceError::ProviderFailed(_))
         | (
             "no-structured-outputs" | "catalogue-no-structured-outputs",
             InferenceError::StructuredUnsupported(_),

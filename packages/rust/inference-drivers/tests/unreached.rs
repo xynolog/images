@@ -146,3 +146,54 @@ async fn each_asking_of_a_google_api_waits_ten_seconds_for_a_connection() {
     held_to(bound, waited(client.limits()).await);
     held_to(bound, waited(client.generate_text("p", 100, 0.0)).await);
 }
+
+#[cfg(feature = "openai")]
+#[tokio::test]
+async fn each_asking_of_an_openai_api_waits_ten_seconds_for_a_connection() {
+    use xynolog_inference::catalogue::ModelFacts;
+    use xynolog_inference_drivers::openai::OpenAiInferenceClient;
+
+    // Three askings, and the least wait before the second and the third (F10).
+    let bound = 3 * Duration::from_secs(10) + Duration::from_millis(375 + 750);
+
+    let facts = ModelFacts {
+        context_tokens: 400_000,
+        max_output_tokens: 128_000,
+        accepts_temperature: None,
+        structured_output: None,
+        thinking_off: false,
+        efforts: Vec::new(),
+        least_budget: None,
+    };
+    let listener = listening();
+    let _full = filling(&listener).await;
+    let client = OpenAiInferenceClient::new("gpt-x", &origin(&listener), "played", &facts)
+        .expect("a client");
+    held_to(bound, waited(client.generate_text("p", 100, 0.0)).await);
+}
+
+#[cfg(feature = "together")]
+#[tokio::test]
+async fn each_asking_of_a_together_api_waits_ten_seconds_for_a_connection() {
+    use xynolog_inference::catalogue::ModelFacts;
+    use xynolog_inference_drivers::together::TogetherInferenceClient;
+
+    // Three askings, and the least wait before the second and the third (F10).
+    let bound = 3 * Duration::from_secs(10) + Duration::from_millis(375 + 750);
+
+    let facts = ModelFacts {
+        context_tokens: 262_144,
+        max_output_tokens: 16_384,
+        accepts_temperature: None,
+        structured_output: None,
+        thinking_off: false,
+        efforts: Vec::new(),
+        least_budget: None,
+    };
+    let listener = listening();
+    let _full = filling(&listener).await;
+    let client = TogetherInferenceClient::new("a/model", &origin(&listener), "played", &facts)
+        .expect("a client");
+    held_to(bound, waited(client.limits()).await);
+    held_to(bound, waited(client.generate_text("p", 100, 0.0)).await);
+}

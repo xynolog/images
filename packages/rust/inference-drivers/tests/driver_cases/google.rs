@@ -17,10 +17,6 @@ impl Provider for GoogleApi {
     const PROVIDER: InferenceProvider = InferenceProvider::Google;
     const MODEL: &'static str = "gemini-by-level";
 
-    fn states_limits() -> String {
-        worker_messages_said_limits_from_google()
-    }
-
     fn reply(text: &str) -> Reply {
         reply(text)
     }
@@ -42,10 +38,11 @@ impl Provider for GoogleApi {
 
 #[tokio::test(start_paused = true)]
 async fn a_generation_is_asked_again_as_each_case_states() {
-    each_asked_again::<GoogleApi>(Asking::Generation(100)).await;
+    each_asked_again::<GoogleApi>(&Asking::Generation(100)).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_models_limits_are_asked_for_again_as_each_case_states() {
-    each_asked_again::<GoogleApi>(Asking::Limits).await;
+    let source = worker_messages_said_limits_from_google();
+    each_asked_again::<GoogleApi>(&Asking::Limits(source)).await;
 }

@@ -15,23 +15,16 @@ use std::time::Duration;
 use reqwest::{Client, Method, RequestBuilder};
 use serde_json::{Map, Value, json};
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_errors_generation_failed,
-    worker_messages_errors_no_structured_outputs, worker_messages_errors_withheld,
+    worker_messages_details_empty, worker_messages_errors_no_structured_outputs,
     worker_messages_said_limits_from_anthropic, worker_messages_stop_details_category,
-    worker_messages_stop_details_explanation,
 };
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::{
-    InferenceError, ProviderFailedError, ProviderWithheldError, StructuredReadError,
-    StructuredUnsupportedError,
-};
+use xynolog_inference::error::{InferenceError, StructuredReadError, StructuredUnsupportedError};
 use xynolog_inference::once::Once;
-use xynolog_inference::said::{generation_failed, withheld};
 use xynolog_inference::structured::read_array;
 
-use crate::hosted::{Answered, Failure, Hosted, segment, unanswered};
-use crate::keys::keys;
+use crate::hosted::{Answered, Failure, Hosted, explained, segment, unanswered};
 use crate::requests::{self, Connections, Failed, Timeouts};
 use reply::{Answer, Reply};
 
@@ -125,6 +118,14 @@ impl InferenceClient for AnthropicInferenceClient {
         Ok(self.learned().await?.limits)
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        if self.learned().await?.holds_to_a_schema {
+            return Ok(());
+        }
+        let refusal = worker_messages_errors_no_structured_outputs(self.model_id());
+        Err(StructuredUnsupportedError::new(refusal).into())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,
@@ -146,12 +147,8 @@ impl InferenceClient for AnthropicInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        let model = self.model_id();
-        if !self.learned().await?.holds_to_a_schema {
-            let refusal = worker_messages_errors_no_structured_outputs(model);
-            return Err(StructuredUnsupportedError::new(refusal).into());
-        }
-        let mut request = request(model, prompt, max_tokens);
+        self.holds_to_a_schema().await?;
+        let mut request = request(self.model_id(), prompt, max_tokens);
         request["output_config"] = json!({
             "format": {
                 "type": "json_schema",
@@ -183,26 +180,18 @@ fn request(model: &str, prompt: &str, max_tokens: u64) -> Value {
     request
 }
 
-/// The text `model` answered in `reply`. Whatever a reply carries that the
-/// provider withheld is no answer.
-fn text_of<'a>(model: &str, reply: &'a Reply) -> Result<&'a str, InferenceError> {
+/// The text the model `hosted` is answered in `reply`. Whatever a reply
+/// carries that the provider withheld is no answer.
+fn text_of<'a>(hosted: &Hosted, reply: &'a Reply) -> Result<&'a str, InferenceError> {
     let stop_reason = reply.stop_reason();
     if stop_reason == "refusal" {
         let category = reply.stop_detail("category");
-        let explanation = reply.stop_detail("explanation");
-        withheld(model, stop_reason, category).write();
-        let why: String = [
-            category.map(worker_messages_stop_details_category),
-            explanation.map(worker_messages_stop_details_explanation),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let refusal = worker_messages_errors_withheld(stop_reason, &why);
-        return Err(ProviderWithheldError::new(refusal, stop_reason.to_owned()).into());
+        let mut why = category.map_or_else(String::new, worker_messages_stop_details_category);
+        why.push_str(&explained(reply.stop_detail("explanation")));
+        return Err(hosted.withheld(stop_reason, category, &why));
     }
     reply.text().ok_or_else(|| {
-        said::empty(model, reply).write();
+        said::empty(&hosted.model, reply).write();
         StructuredReadError::new(&worker_messages_details_empty(), stop_reason).into()
     })
 }
@@ -254,7 +243,6 @@ impl Api {
     /// not asked for again: the provider answered, and may have written most
     /// of it.
     async fn message(&self, request: &Value) -> Result<Answered, InferenceError> {
-        let model = &self.hosted.model;
         let streams = request["stream"] == true;
         let answer = self
             .hosted
@@ -273,21 +261,14 @@ impl Api {
             .await?;
         match answer {
             Answer::Reply(reply) => Ok(Answered {
-                text: text_of(model, &reply).map(str::to_owned),
+                text: text_of(&self.hosted, &reply).map(str::to_owned),
                 stop_reason: reply.stop_reason().to_owned(),
                 request_id: reply.request_id,
                 counts: reply.counts,
             }),
             Answer::NoObject(unread) => Err(self.hosted.no_object(unread)),
             Answer::Failed { code, message } => {
-                generation_failed(PROVIDER, model, &code).write();
-                let why = message.as_deref();
-                let failure = worker_messages_errors_generation_failed(
-                    &keys(PROVIDER).called,
-                    &code,
-                    &why.map_or_else(String::new, worker_messages_stop_details_explanation),
-                );
-                Err(ProviderFailedError::new(failure).into())
+                Err(self.hosted.failed(code.as_deref(), message.as_deref()))
             }
         }
     }

@@ -329,8 +329,11 @@ async fn a_tagging_job_handed_over_without_its_schema_fails_as_deterministic() {
     let mut params = tagging(&["catA"]);
     params.as_object_mut().expect("an object").remove("schema");
 
-    let ran = rig.ran(params, &Model::finding_nothing()).await;
+    let model = Model::finding_nothing();
 
+    let ran = rig.ran(params, &model).await;
+
+    assert_eq!(model.asked(), []);
     assert!(
         matches!(ran.failure(), WorkError::Refused(_)),
         "{:?}",

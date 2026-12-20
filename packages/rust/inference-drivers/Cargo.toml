@@ -9,10 +9,12 @@ description = "The implementations of xynolog-inference's client: a mock, the re
 # slimmer build names the ones it wants. An engine that names a provider whose
 # feature is off is refused, by the provider's name.
 [features]
-default = ["ollama", "anthropic", "google"]
+default = ["ollama", "anthropic", "google", "openai", "together"]
 ollama = ["requests"]
 anthropic = ["hosted"]
 google = ["catalogued"]
+openai = ["catalogued"]
+together = ["catalogued"]
 # What the drivers share, by the module of the name: a driver turns on what it is made with, and no build names one.
 requests = ["dep:jiff", "dep:reqwest", "dep:rustls", "dep:xynolog-logging", "tokio/time"]
 hosted = ["requests", "dep:percent-encoding"]

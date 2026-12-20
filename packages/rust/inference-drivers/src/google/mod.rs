@@ -18,23 +18,18 @@ use std::time::Duration;
 use reqwest::header::{HeaderValue, InvalidHeaderValue};
 use reqwest::{Client, Method, RequestBuilder};
 use serde_json::{Map, Value, json};
-use xynolog::service_texts::{
-    worker_messages_errors_catalogue_no_structured_outputs, worker_messages_said_limits_from_google,
-};
+use xynolog::service_texts::worker_messages_said_limits_from_google;
 use xynolog::types::{InferenceLimits, InferenceProvider};
 use xynolog_inference::catalogue::{Effort, ModelFacts};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
-use xynolog_inference::error::{InferenceError, StructuredUnsupportedError};
+use xynolog_inference::error::InferenceError;
 use xynolog_inference::once::Once;
 use xynolog_inference::schema::{Dialect, array_schema};
 
-use crate::hosted::{Answered, Hosted, segment};
+use crate::hosted::{Answered, Hosted, REACH, WHOLE, segment};
 use crate::requests::{self, Connections, Timeouts};
 
 const PROVIDER: InferenceProvider = InferenceProvider::Google;
-
-/// How long the provider is given to take a connection.
-const REACH: Duration = Duration::from_secs(10);
 
 /// What the request for a model's limits is bounded by.
 const LIMITS: Timeouts = Timeouts {
@@ -42,19 +37,13 @@ const LIMITS: Timeouts = Timeouts {
     read: Some(Duration::from_secs(60)),
 };
 
-/// What a generation is bounded by. It is answered whole, once it is all
-/// written, so a bound on its answer would be one on its length that no
-/// caller chose.
-const GENERATION: Timeouts = Timeouts {
-    reach: REACH,
-    read: None,
-};
-
 /// A model of Google's, asked with a key.
 pub struct GoogleInferenceClient {
     api: Arc<Api>,
     limits: Once<Limits>,
-    holds_to_a_schema: bool,
+    /// What the model catalogue says of whether the model holds a reply to
+    /// a schema.
+    structured_output: Option<bool>,
     /// The `thinkingConfig` each request carries, where the model's thinking
     /// is set at all.
     thinking: Option<Value>,
@@ -92,7 +81,7 @@ impl GoogleInferenceClient {
                     wait_in: reply::wait_in,
                 },
                 discovery: client(LIMITS)?,
-                generation: client(GENERATION)?,
+                generation: client(WHOLE)?,
                 address: format!(
                     "{}/v1beta/models/{}",
                     base_url.trim_end_matches('/'),
@@ -102,7 +91,7 @@ impl GoogleInferenceClient {
                 accepts_temperature: facts.accepts_temperature,
             }),
             limits: Once::default(),
-            holds_to_a_schema: facts.structured_output == Some(true),
+            structured_output: facts.structured_output,
             thinking,
         })
     }
@@ -154,6 +143,10 @@ impl InferenceClient for GoogleInferenceClient {
             .await
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        self.api.hosted.catalogued_to_hold(self.structured_output)
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,
@@ -175,10 +168,7 @@ impl InferenceClient for GoogleInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        if !self.holds_to_a_schema {
-            let refusal = worker_messages_errors_catalogue_no_structured_outputs(self.model_id());
-            return Err(StructuredUnsupportedError::new(refusal).into());
-        }
+        self.holds_to_a_schema().await?;
         // The API ignores a `const`, and an `enum` of more than text and numbers, and says nothing of it.
         let array = array_schema(element_schema, Dialect::AsWrittenPlainEnums)?;
         let mut request = self.request(prompt, max_tokens, temperature);
@@ -267,14 +257,14 @@ impl Api {
 
     /// What the generation `request` is answered with.
     async fn generated(&self, request: &Value) -> Result<Answered, InferenceError> {
-        let said = self
+        let (said, _) = self
             .hosted
             .whole(|| {
                 self.request(&self.generation, Method::POST, ":generateContent")
                     .json(request)
             })
             .await?;
-        Ok(reply::answered(&self.hosted.model, &said))
+        Ok(reply::answered(&self.hosted, &said))
     }
 }
 

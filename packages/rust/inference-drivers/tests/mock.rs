@@ -202,6 +202,13 @@ async fn its_limits_are_the_ones_it_was_given_its_rate_with_them() {
 }
 
 #[tokio::test]
+async fn it_holds_a_reply_to_a_schema_and_keeps_no_call_that_asks() {
+    let client = MockInferenceClient::new(Replies::of("x", "end_turn"), limits());
+    client.holds_to_a_schema().await.expect("it holds one");
+    assert!(client.calls().is_empty());
+}
+
+#[tokio::test]
 async fn set_replies_replaces_the_replies_and_starts_from_the_first_and_keeps_the_calls() {
     let client = MockInferenceClient::new(
         Replies::of("one", "end_turn").then("two", "end_turn"),

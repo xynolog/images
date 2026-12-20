@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.4-dev.20261220041022.gc9f4b41"
+version = "0.8.4-dev.20261220132714.g6e2b375"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3282,6 +3282,7 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3357,6 +3358,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3421,6 +3423,7 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-service-account",
  "xynolog-telemetry",
 ]
 
@@ -3467,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.4-dev.20261220041022.gc9f4b41"
+version = "0.8.4-dev.20261220132714.g6e2b375"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3606,6 +3609,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-service-account"
+version = "0.0.0"
+dependencies = [
+ "xynolog",
+ "xynolog-core",
+]
+
+[[package]]
 name = "xynolog-smelter"
 version = "0.0.0"
 dependencies = [
@@ -3620,6 +3631,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-smelter-extraction",
  "xynolog-smelter-follow",
  "xynolog-smelter-pdfium",
@@ -3699,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.4-dev.20261220041022.gc9f4b41"
+version = "0.8.4-dev.20261220132714.g6e2b375"
 dependencies = [
  "opentelemetry",
  "xynolog",
@@ -3759,6 +3771,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-service-account",
  "xynolog-weaver-follow",
 ]
 

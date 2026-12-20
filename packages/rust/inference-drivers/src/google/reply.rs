@@ -3,16 +3,13 @@
 
 use serde_json::Value;
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_details_several,
-    worker_messages_errors_withheld, worker_messages_stop_details_explanation,
-    worker_messages_stop_details_prompt_blocked,
+    worker_messages_details_empty, worker_messages_stop_details_prompt_blocked,
 };
-use xynolog_inference::error::{InferenceError, ProviderWithheldError, StructuredReadError};
-use xynolog_inference::said::{several, withheld};
+use xynolog_inference::error::{InferenceError, StructuredReadError};
 use xynolog_inference::tokens::Counts;
 
-use super::{PROVIDER, said};
-use crate::hosted::{Answered, UNKNOWN};
+use super::said;
+use crate::hosted::{Answered, Hosted, UNKNOWN, explained, stated};
 use crate::requests::StatedWait;
 
 /// The reasons a candidate stops for that say the provider withheld its
@@ -30,12 +27,13 @@ const WITHHELD: [&str; 8] = [
     "PUP_LIMITED_DISABLED",
 ];
 
-/// What `model` answered in the reply `said`, and what it cost.
-pub(super) fn answered(model: &str, said: &Value) -> Answered {
+/// What the model `hosted` is answered in the reply `said`, and what it
+/// cost.
+pub(super) fn answered(hosted: &Hosted, said: &Value) -> Answered {
     let candidates = candidates(said);
     let candidate = candidates.first().copied().unwrap_or(&Value::Null);
     Answered {
-        text: text_of(model, said, &candidates),
+        text: text_of(hosted, said, &candidates),
         stop_reason: stop_reason(candidate).to_owned(),
         request_id: said["responseId"].as_str().map(str::to_owned),
         counts: counts(&said["usageMetadata"]),
@@ -50,30 +48,27 @@ fn candidates(said: &Value) -> Vec<&Value> {
 
 /// The text of the one candidate. Whatever a reply carries that the
 /// provider withheld is no answer, and of several answers none is chosen.
-fn text_of(model: &str, said: &Value, candidates: &[&Value]) -> Result<String, InferenceError> {
+fn text_of(hosted: &Hosted, said: &Value, candidates: &[&Value]) -> Result<String, InferenceError> {
     if let Some(reason) = stated(&said["promptFeedback"]["blockReason"]) {
         let why = worker_messages_stop_details_prompt_blocked();
-        return Err(withheld_for(model, reason, &why));
+        return Err(hosted.withheld(reason, None, &why));
     }
     let candidate = candidates.first().copied().unwrap_or(&Value::Null);
     if let Some(reason) = stated(&candidate["finishReason"])
         && WITHHELD.contains(&reason)
     {
-        let why = stated(&candidate["finishMessage"])
-            .map_or_else(String::new, worker_messages_stop_details_explanation);
-        return Err(withheld_for(model, reason, &why));
+        let why = explained(stated(&candidate["finishMessage"]));
+        return Err(hosted.withheld(reason, None, &why));
     }
     let stop_reason = stop_reason(candidate);
     if candidates.len() > 1 {
-        several(PROVIDER, model, stop_reason, candidates.len()).write();
-        let detail = worker_messages_details_several(&candidates.len().to_string());
-        return Err(StructuredReadError::new(&detail, stop_reason).into());
+        return Err(hosted.several(stop_reason, candidates.len()));
     }
     let text = written(candidate);
     if text.is_empty() {
         // Thinking is counted against the length asked for: a model can spend all of it before it answers.
         let thoughts = said["usageMetadata"]["thoughtsTokenCount"].as_u64();
-        said::empty(model, stop_reason, thoughts).write();
+        said::empty(&hosted.model, stop_reason, thoughts).write();
         return Err(StructuredReadError::new(&worker_messages_details_empty(), stop_reason).into());
     }
     Ok(text)
@@ -100,18 +95,6 @@ fn stop_reason(candidate: &Value) -> &str {
         Some(other) => other,
         None => UNKNOWN,
     }
-}
-
-/// The answer of `model` withheld for `reason`, which `why` says more of.
-fn withheld_for(model: &str, reason: &str, why: &str) -> InferenceError {
-    withheld(model, reason, None).write();
-    let refusal = worker_messages_errors_withheld(reason, why);
-    ProviderWithheldError::new(refusal, reason.to_owned()).into()
-}
-
-/// The text `value` is, where it is one and says anything.
-fn stated(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| !text.is_empty())
 }
 
 /// What `usage` counts. What was written is the answer's tokens and the

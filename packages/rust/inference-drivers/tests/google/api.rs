@@ -32,8 +32,8 @@ impl Api for GoogleApi {
         }
     }
 
-    fn model() -> Value {
-        model_info(1_048_576, 65_536)
+    fn model() -> Option<Value> {
+        Some(model_info(1_048_576, 65_536))
     }
 
     fn refusal(status: u16, message: &str) -> Value {

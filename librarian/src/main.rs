@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 use serde_json::json;
+use std::env::{self, VarError};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -110,19 +111,19 @@ fn main() {
     });
 }
 
-/// What the environment holds by `name`: nothing is not a value.
-fn set_to(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+/// What a variable is set to: nothing is not a value.
+fn set_to(read: Result<String, VarError>) -> Option<String> {
+    read.ok().filter(|value| !value.is_empty())
 }
 
 /// One half of the account the Librarian signs in as.
-fn of_account(name: &str) -> Result<String, String> {
-    set_to(name).ok_or_else(|| librarian_messages_boot_service_account_unset(name))
+fn of_account(name: &str, read: Result<String, VarError>) -> Result<String, String> {
+    set_to(read).ok_or_else(|| librarian_messages_boot_service_account_unset(name))
 }
 
 /// The secret in the variable the document's `member` names.
 fn secret(member: &str, name: &str) -> Result<String, String> {
-    set_to(name).ok_or_else(|| librarian_messages_boot_secret_unset(member))
+    set_to(env::var(name)).ok_or_else(|| librarian_messages_boot_secret_unset(member))
 }
 
 /// The client of `actor`'s engine, as its part of the document states it.
@@ -169,8 +170,7 @@ fn client_of(
 /// embedding provider's key, the vector index's token, the Matcher's key and
 /// the Gatherer's.
 fn started() -> Result<Started, String> {
-    let path =
-        config::path_from_args(std::env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
+    let path = config::path_from_args(env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
     let document: LibrarianConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     let (graph_kind, password_env) = match &document.graph {
         GraphConfig::Neo4jGraphConfig(neo4j) => (neo4j.r#type.as_str(), Some(&neo4j.password_env)),
@@ -192,8 +192,14 @@ fn started() -> Result<Started, String> {
 
     let credential = SecretCredential {
         issuer: document.identity.issuer.clone(),
-        client_id: of_account("XYNOLOG_OIDC_CLIENT_ID")?,
-        client_secret: of_account("XYNOLOG_OIDC_CLIENT_SECRET")?,
+        client_id: of_account(
+            xynolog::service_environment::XYNOLOG_OIDC_CLIENT_ID,
+            env::var(xynolog::service_environment::XYNOLOG_OIDC_CLIENT_ID),
+        )?,
+        client_secret: of_account(
+            xynolog::service_environment::XYNOLOG_OIDC_CLIENT_SECRET,
+            env::var(xynolog::service_environment::XYNOLOG_OIDC_CLIENT_SECRET),
+        )?,
     };
     let password = password_env
         .map(|name| secret("graph.passwordEnv", name))

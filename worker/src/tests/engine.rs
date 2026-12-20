@@ -1,15 +1,15 @@
 //! One engine at work at a knowledge base: what it claims, and what ends its
 //! work.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use xynolog_logging::testing::logging;
 use xynolog_worker_jobs::testing::Rig;
 
 use crate::tests::{
-    AGENT, BEFORE_LONG, Model, a_little_passes, at, before_long, engine, jobs_of, knowledge_base,
-    marking, marks, said,
+    AGENT, BEFORE_LONG, Model, a_little_passes, at, before_long, engine, generating, jobs_of,
+    knowledge_base, marking, marks, said,
 };
 use crate::unserved::Unserved;
 
@@ -107,6 +107,79 @@ fn any_other_refusal_of_a_claim_is_said_in_the_log() {
             "refusal": "The queue cannot be reached",
         })]
     );
+}
+
+/// `generating`, with `change` made to what it states.
+fn generating_with(id: &str, change: impl FnOnce(&mut Map<String, Value>)) -> Value {
+    let mut job = generating(id);
+    change(job["params"].as_object_mut().expect("params"));
+    job
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_whose_params_are_not_its_type_s_fails_as_it_is_claimed_and_the_next_is_claimed() {
+    let rig = knowledge_base();
+    rig.queue(generating_with("no-whole-number", |params| {
+        params.insert("maxTokens".to_owned(), json!(300.5));
+    }));
+    rig.queue(generating_with("no-title", |params| {
+        params.remove("title");
+    }));
+    rig.queue(generating_with("no-location", |params| {
+        params.insert("storageUri".to_owned(), json!(""));
+    }));
+    rig.queue(generating("a-generation"));
+    let model = Model::finding(&[]);
+    let engine = engine(&rig, &model, json!({ "jobType": "yield" }));
+    let (there, stopping) = (at(&rig), CancellationToken::new());
+    let stop = async {
+        a_little_passes().await;
+        let failures: Vec<Value> = rig
+            .sent("job:fail")
+            .iter()
+            .map(|failed| {
+                json!([
+                    failed["jobId"],
+                    failed["error"],
+                    failed["failureClass"],
+                    failed["willRetry"]
+                ])
+            })
+            .collect();
+        let faulty = |fault: &str| {
+            format!("the params of a `yield` job are not `GenerationJobParams`'s: {fault}")
+        };
+        assert_eq!(
+            failures,
+            [
+                json!([
+                    "no-whole-number",
+                    faulty("its `maxTokens` is malformed"),
+                    "deterministic",
+                    false
+                ]),
+                json!([
+                    "no-title",
+                    faulty("it has no `title`"),
+                    "deterministic",
+                    false
+                ]),
+                json!([
+                    "no-location",
+                    faulty("its `storageUri` is malformed"),
+                    "deterministic",
+                    false
+                ]),
+            ]
+        );
+        // None was begun: the model was asked for the fourth alone.
+        assert_eq!(jobs_of(&rig, "job:start"), ["a-generation"]);
+        assert_eq!(jobs_of(&rig, "job:complete"), ["a-generation"]);
+        model.asked(1).await;
+        stopping.cancel();
+    };
+    let working = async { tokio::join!(engine.work(&there, &stopping), stop) };
+    assert_eq!(before_long(working).await.0, Ok(()));
 }
 
 /// The gateway never takes its start, and nothing more is done for it.

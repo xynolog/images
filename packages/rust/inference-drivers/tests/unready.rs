@@ -27,6 +27,10 @@ const MADE: &[InferenceProvider] = &[
     InferenceProvider::Google,
     #[cfg(feature = "ollama")]
     InferenceProvider::Ollama,
+    #[cfg(feature = "openai")]
+    InferenceProvider::Openai,
+    #[cfg(feature = "together")]
+    InferenceProvider::Together,
 ];
 
 /// Holds that an engine of `provider` is refused as one no client can be
