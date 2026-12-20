@@ -72,17 +72,14 @@ async fn a_job_cancelled_while_its_source_compiles_stops_once_the_compile_has_en
         let rig = Rig::for_a_job();
         let writer = Writer::stopped_for(stop_reason, written);
         let compiler = Compiler::recording();
+        compiler.hold(compiles - 1);
         let (_claims, held) = rig.yielding(pdf_job(json!({ "cite": true }))).await;
         let cancelling = async {
-            while compiler.sources().len() + 1 < compiles {
-                sleep(Duration::from_millis(1)).await;
-            }
-            compiler.hold();
             while compiler.sources().len() < compiles {
                 sleep(Duration::from_millis(1)).await;
             }
             rig.cancelled(held.cancelled()).await;
-            compiler.let_go();
+            compiler.let_go(compiles - 1);
         };
 
         let (made, ()) = timeout(Duration::from_secs(20), async {

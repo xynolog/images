@@ -502,13 +502,13 @@ async fn a_compiler_that_cannot_be_run_fails_the_job_and_asks_the_model_for_no_r
 async fn the_worker_goes_on_with_everything_else_while_the_compiler_runs() {
     let rig = Rig::for_a_job();
     let compiler = Compiler::recording();
-    compiler.hold();
+    compiler.hold(0);
     let goes_on = async {
         // This test has one thread. Were the job to hold it while it compiles, nothing would let the compile go.
         while compiler.sources().is_empty() {
             sleep(Duration::from_millis(5)).await;
         }
-        compiler.let_go();
+        compiler.let_go(0);
     };
     let writer = Writer::writing(&["= Title"]);
     let compiling = rig.compiled(pdf_job(json!({})), &writer, &compiler);

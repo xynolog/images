@@ -26,7 +26,9 @@
 #    (tests/service-suites/Dockerfile), with the harness built on the Alpine
 #    release that image carries, each Rust service the suites start at the
 #    program its image's CMD names (image_command.py), and the broker's
-#    nats-server, from the image cli's nats-image.sh prints.
+#    nats-server, from the image cli's nats-image.sh prints. The Librarian's
+#    holds the two services that write what it reads too, a Weaver and a
+#    Smelter.
 # 3. The stores the suites need, on a network of the run's own: each the
 #    image cli's script for it prints, at the commit the cli submodule pins,
 #    run as the launcher runs it, in the memory the launcher's row for it
@@ -40,10 +42,19 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
 # The suites, in the order they run.
-SUITES=(smelter gateway dispatcher archivist weaver worker)
+SUITES=(smelter gateway dispatcher archivist weaver worker librarian)
 # The Rust services the suites start beside the one each holds. Each binary is
 # static, so every test image carries all three.
 STARTED=(gateway archivist dispatcher)
+
+# started <suite>: the services the suite starts beside the one it holds and
+# those of STARTED, which its test image alone carries.
+started() {
+  case "$1" in
+    librarian) printf '%s\n' weaver smelter ;;
+    gateway | dispatcher | archivist | smelter | weaver | worker) ;;
+  esac
+}
 
 asked=run
 case "${1:-}" in
@@ -68,7 +79,10 @@ for suite in "$@"; do
   suites+=("$suite")
 done
 if [[ "$asked" == images ]]; then
-  printf '%s\n' "${STARTED[@]}" "${suites[@]}" | awk '!seen[$0]++'
+  {
+    printf '%s\n' "${STARTED[@]}" "${suites[@]}"
+    for suite in "${suites[@]}"; do started "$suite"; done
+  } | awk '!seen[$0]++'
   exit
 fi
 
@@ -84,6 +98,7 @@ stores() {
   case "$1" in
     smelter) echo qdrant ;;
     weaver) echo neo4j ;;
+    librarian) printf '%s\n' neo4j qdrant ;;
     gateway | dispatcher | archivist | worker) ;;
   esac
 }
@@ -142,6 +157,8 @@ program() {
 gateway_program="$(program gateway)"
 archivist_program="$(program archivist)"
 dispatcher_program="$(program dispatcher)"
+weaver_program="$(program weaver)"
+smelter_program="$(program smelter)"
 
 nats_image="$(sh "$cli_scripts/nats-image.sh")"
 echo "NATS: $nats_image"
@@ -150,17 +167,26 @@ echo "NATS: $nats_image"
 test_image() {
   echo "xynolog-service-suite-$1:local"
 }
+# test_stage <suite>: the stage of the Dockerfile its image is, by whether the
+# suite starts the writers of the stores too.
+test_stage() {
+  if [[ -n "$(started "$1")" ]]; then echo with-writers; else echo suite; fi
+}
 for index in "${!suites[@]}"; do
   suite="${suites[$index]}"
-  docker build \
+  docker build --target "$(test_stage "$suite")" \
     --build-arg "SERVICE_IMAGE=$(scripts/local-image.sh "$suite")" \
     --build-arg "GATEWAY_IMAGE=$(scripts/local-image.sh gateway)" \
     --build-arg "ARCHIVIST_IMAGE=$(scripts/local-image.sh archivist)" \
     --build-arg "DISPATCHER_IMAGE=$(scripts/local-image.sh dispatcher)" \
+    --build-arg "WEAVER_IMAGE=$(scripts/local-image.sh weaver)" \
+    --build-arg "SMELTER_IMAGE=$(scripts/local-image.sh smelter)" \
     --build-arg "NATS_IMAGE=$nats_image" \
     --build-arg "GATEWAY_PROGRAM=$gateway_program" \
     --build-arg "ARCHIVIST_PROGRAM=$archivist_program" \
     --build-arg "DISPATCHER_PROGRAM=$dispatcher_program" \
+    --build-arg "WEAVER_PROGRAM=$weaver_program" \
+    --build-arg "SMELTER_PROGRAM=$smelter_program" \
     --build-arg "ALPINE_RELEASE=${releases[$index]}" \
     --file tests/service-suites/Dockerfile --tag "$(test_image "$suite")" .
 done
@@ -169,7 +195,7 @@ network="xynolog-service-suites-$$"
 qdrant="xynolog-service-suites-qdrant-$$"
 neo4j="xynolog-service-suites-neo4j-$$"
 # The secret the run's stores are started with: its Qdrant's key, from which
-# the Smelter's suite mints each service's token, and its Neo4j's password.
+# the suites mint each service's token, and its Neo4j's password.
 # The stores are the run's alone, and gone when it ends.
 key=service-suites
 remove() {
