@@ -48,8 +48,9 @@ pub enum Ungathered {
     Record(RecordUnread),
     Text(TextUnread),
     Graph(Unbuilt),
-    /// How many resources have each entity type could not be read.
-    EntityTypes(GraphError),
+    /// The graph failed at a read that builds no graph: of how many resources
+    /// have each entity type, or of what refers to a resource.
+    GraphUnread(GraphError),
     /// The graph's lists name what is no resource's id.
     Views(InvalidIdentifier),
     /// The index has no such collection.
@@ -70,7 +71,7 @@ impl fmt::Display for Ungathered {
             Ungathered::Record(unread) => unread.fmt(f),
             Ungathered::Text(unread) => unread.fmt(f),
             Ungathered::Graph(unbuilt) => unbuilt.fmt(f),
-            Ungathered::EntityTypes(failed) => failed.fmt(f),
+            Ungathered::GraphUnread(failed) => failed.fmt(f),
             Ungathered::Views(invalid) => invalid.fmt(f),
             Ungathered::Index(failed) => failed.fmt(f),
             Ungathered::Model(failed) => failed.fmt(f),
@@ -82,7 +83,7 @@ impl std::error::Error for Ungathered {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Ungathered::Graph(unbuilt) => unbuilt.source(),
-            Ungathered::EntityTypes(failed) => failed.source(),
+            Ungathered::GraphUnread(failed) => failed.source(),
             Ungathered::Index(failed) => failed.source(),
             Ungathered::Model(failed) => failed.source(),
             _ => None,

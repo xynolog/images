@@ -30,9 +30,9 @@ in order. A member of a case that has no place here fails.
 
 After the table's cases comes what no case of it states: a wait that fails,
 what is asked of the stores, what a graph that stays behind leaves in the
-log and the count, a depth out of bounds, and the ceiling on a graph's
-resources, over a graph that is made here because 200 resources written out
-are more than a table's reader can check.
+log and the count, a depth out of bounds, that the view of a resource left
+out is not read, and the ceiling on a graph's resources where it is the links
+further out that reach it.
 """
 
 import asyncio
@@ -43,7 +43,7 @@ from typing import Final, Literal, final, override
 import pytest
 from aio import SteppedLoop, hurried, pass_time, run
 from pydantic import JsonValue
-from rig import FakeDegraded, FakeGraph, FakeRecord, FakeWeave, described, view
+from rig import FakeDegraded, FakeGraph, FakeRecord, FakeWeave, described, link, reference, view
 from spec import SPEC, JsonObject, objects, read, text, thing, whole
 from xynolog.identifiers import ResourceId
 from xynolog.model import WireModel
@@ -54,6 +54,8 @@ from xynolog_librarian.knowledge_graph import (
     GRAPH_WAIT_BUDGET,
     LARGEST_DEPTH,
     LEAST_DEPTH,
+    MOST_EDGES,
+    MOST_NODES,
     RESOURCE_CEILING,
     DepthRefused,
     GraphBehind,
@@ -87,7 +89,7 @@ PAUSES: Final = (0.025, 0.05, 0.1, 0.2)
 """The pause before each later ask of the store, in seconds, as the page states them."""
 
 TURNS: Final = 50
-"""More turns than a build takes between two waits."""
+"""More turns than a build one link out takes between two waits."""
 
 MAIN: Final = ResourceId("res-main")
 
@@ -312,6 +314,12 @@ class Outcome:
     """Each gather counted as one that went without something."""
 
 
+def turns_of(case: Case) -> int:
+    """More turns than a case's build takes between two waits: each read of a resource further out, and of a view, is one more."""
+    citations = len(case.referenced_by) + sum(len(each.referenced_by) for each in case.further)
+    return TURNS + len(FURTHER_PLACES) * len(case.further) + citations
+
+
 async def outcome_of(case: Case) -> Outcome:
     """Run a case's build, moving the clock by each wait the page states until the build is done."""
     loop = asyncio.get_running_loop()
@@ -331,7 +339,7 @@ async def outcome_of(case: Case) -> Outcome:
         for wait in (0.0, *PAUSES) if case.applied else (0.0, SIGNAL_WAIT, *PAUSES):
             if wait > 0:
                 await pass_time(wait, step=wait)
-            for _ in range(TURNS):
+            for _ in range(turns_of(case)):
                 await asyncio.sleep(0)
             if building.done():
                 break
@@ -353,7 +361,7 @@ async def outcome_of(case: Case) -> Outcome:
 
 
 def test_the_runner_found_the_table_s_cases() -> None:
-    assert len(CASES) >= 40
+    assert len(CASES) >= 50
 
 
 def test_each_case_is_told_from_the_others_by_its_why() -> None:
@@ -510,11 +518,15 @@ def test_a_resource_no_one_holds_is_logged_and_counted_as_nothing(caplog: pytest
     assert [record for record in caplog.records if record.name == "xynolog_librarian"] == []
 
 
-# ── Depth, and the ceiling ────────────────────────────────────────────
+# ── Depth, and what bounds a graph ────────────────────────────────────
 
 
 def test_the_depths_a_graph_is_built_to_are_1_to_3_and_its_ceiling_is_200_resources() -> None:
     assert (LEAST_DEPTH, LARGEST_DEPTH, RESOURCE_CEILING) == (1, 3, 200)
+
+
+def test_a_graph_holds_at_most_500_nodes_and_1000_edges() -> None:
+    assert (MOST_NODES, MOST_EDGES) == (500, 1000)
 
 
 @pytest.mark.parametrize("depth", [-1, 0, 4, 200])
@@ -641,5 +653,43 @@ def test_one_link_out_is_not_cut_at_the_ceiling() -> None:
 
         assert resources_of(built) == [MAIN, *near]
         assert "truncated" not in wire(built)
+
+    run(scenario())
+
+
+def test_the_view_of_a_citing_resource_there_is_no_room_for_is_not_read() -> None:
+    async def scenario() -> None:
+        # The connections leave room for one node. A citation from a resource the graph has not is two.
+        near = numbered("near", MOST_NODES - 2)
+        graph = a_graph_of(near, {})
+        graph.referenced_by[MAIN] = [
+            reference("ann-apart", "res-apart", link(MAIN)),
+            reference("ann-near", near[0], link(MAIN)),
+        ]
+        record = FakeRecord(view(described("res-apart")))
+
+        built = await build_knowledge_graph(MAIN, graph=graph, record=record, weave=FakeWeave(), degraded=FakeDegraded(), depth=1)
+
+        assert [node.id for node in built.nodes] == [MAIN, *near, "ann-near"]
+        assert wire(built)["truncated"] is True
+        assert record.asked == []
+
+    run(scenario())
+
+
+def test_the_view_of_a_resource_the_ceiling_kept_out_is_not_read() -> None:
+    async def scenario() -> None:
+        # One resource one link out is cited from 198 others, which fills the graph, and then from one too many.
+        (near,) = numbered("near", 1)
+        far = numbered("far", RESOURCE_CEILING - 2)
+        graph = a_graph_of([near], {})
+        graph.referenced_by[near] = [reference(f"ann-{source}", source, link(near)) for source in [*far, "res-beyond"]]
+        record = FakeRecord()
+
+        built = await build_knowledge_graph(MAIN, graph=graph, record=record, weave=FakeWeave(), degraded=FakeDegraded(), depth=2)
+
+        assert resources_of(built) == [MAIN, near, *far]
+        assert wire(built)["truncated"] is True
+        assert record.asked == far
 
     run(scenario())
