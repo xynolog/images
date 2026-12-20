@@ -14,7 +14,8 @@ use xynolog_inference::client::InferenceClient;
 use xynolog_inference::error::InferenceError;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
-use crate::api::{Answer, Anthropic, Ended, event, refused, reply, saying, streaming, told};
+use crate::api::{Anthropic, event, reply, streaming};
+use crate::stand_in::{Answer, Ended, saying};
 use crate::{
     CALLED, LONG, MODEL, STREAMED, WHOLE, at_once, both_failures, driver, hurried, not_waited,
     refusal, refused_with, soon, text, unanswered,
@@ -39,7 +40,10 @@ async fn a_refusal_is_asked_again_by_its_status_three_times_in_all_and_fails_wit
     ] {
         for max_tokens in [WHOLE, STREAMED] {
             let played = Anthropic::stood_in().await;
-            played.script(vec![refused(status, "what the provider said"); 2 * askings]);
+            played.script(vec![
+                Anthropic::refused(status, "what the provider said");
+                2 * askings
+            ]);
             for (path, failure) in both_failures(&driver(&played), max_tokens).await {
                 let failed = refused_with(failure);
                 assert_eq!(failed.status, status, "{path}");
@@ -126,7 +130,7 @@ async fn a_wait_of_over_two_minutes_is_not_waited_and_the_failure_says_it_as_it_
         };
         for max_tokens in [WHOLE, STREAMED] {
             let played = Anthropic::stood_in().await;
-            played.script([told(429, "over its rate", &beside)]);
+            played.script([Anthropic::told(429, "over its rate", &beside)]);
             let failure = soon(text(&driver(&played), max_tokens)).await;
             let failed = refused_with(failure.expect_err("no text"));
             assert_eq!(failed.status, 429);
@@ -142,7 +146,7 @@ async fn a_wait_of_over_two_minutes_is_not_waited_and_the_failure_says_it_as_it_
 #[tokio::test]
 async fn a_wait_of_over_two_minutes_is_said_of_a_refusal_no_request_is_made_again_for() {
     let played = Anthropic::stood_in().await;
-    played.script([told(403, "not you", &[("retry-after", "600")])]);
+    played.script([Anthropic::told(403, "not you", &[("retry-after", "600")])]);
     let failure = text(&driver(&played), WHOLE).await.expect_err("no text");
     let failed = refused_with(failure);
     assert_eq!(failed.status, 403);

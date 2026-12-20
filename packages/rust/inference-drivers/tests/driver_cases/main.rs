@@ -10,6 +10,8 @@
 
 #[cfg(feature = "anthropic")]
 mod anthropic;
+#[cfg(feature = "hosted")]
+mod hosted;
 #[cfg(feature = "ollama")]
 mod ollama;
 
@@ -17,9 +19,13 @@ mod ollama;
 #[allow(dead_code)]
 #[path = "../support/clock.rs"]
 mod clock;
+#[cfg(feature = "hosted")]
+#[allow(dead_code)]
+#[path = "../support/stand_in.rs"]
+mod stand_in;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use opentelemetry::{KeyValue, global};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -41,9 +47,12 @@ use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 #[cfg(feature = "ollama")]
 use clock::soon;
 
+fn protocol() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
+}
+
 fn cases() -> InferenceDriverCases {
-    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
-    inference_driver_cases(&protocol).expect("the driver cases are read as their type")
+    inference_driver_cases(&protocol()).expect("the driver cases are read as their type")
 }
 
 /// The provider a case names, as an engine names it.
@@ -166,7 +175,9 @@ async fn ended(
 ) -> Option<Result<(), InferenceError>> {
     match provider {
         #[cfg(feature = "anthropic")]
-        InferenceProvider::Anthropic => Some(anthropic::counted(case).await),
+        InferenceProvider::Anthropic => {
+            Some(hosted::counted::<anthropic::AnthropicApi>(case).await)
+        }
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => Some(ollama::counted(case).await),
         unplayed => {

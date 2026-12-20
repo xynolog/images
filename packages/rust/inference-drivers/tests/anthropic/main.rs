@@ -23,6 +23,9 @@ mod waits;
 
 #[path = "../support/clock.rs"]
 mod clock;
+#[allow(dead_code)]
+#[path = "../support/stand_in.rs"]
+mod stand_in;
 
 use std::error::Error;
 
@@ -34,8 +37,9 @@ use xynolog_inference::client::{InferenceClient, InferenceResponse, StructuredRe
 use xynolog_inference::error::{InferenceError, ProviderStatusError, ProviderUnansweredError};
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
-use api::{Anthropic, element};
+use api::Anthropic;
 use clock::{LONG, at_once, hurried, soon};
+use stand_in::element;
 
 const MODEL: &str = "claude-x";
 /// No key of any provider's.

@@ -1,7 +1,8 @@
 //! A caller that leaves: its request is closed and asked no more, and what
 //! others wait for of the same discovery goes on.
 
-use crate::api::{Answer, Anthropic, model_info, saying};
+use crate::api::{Anthropic, model_info};
+use crate::stand_in::{Answer, Asks, saying};
 use crate::{STREAMED, WHOLE, driver, soon, structured, text};
 use xynolog_inference::client::InferenceClient;
 
@@ -57,6 +58,6 @@ async fn a_caller_that_leaves_while_the_model_is_learned_of_leaves_the_others_to
     })
     .await;
     assert_eq!(learned.expect("limits").wire.context_tokens, 200_000);
-    assert_eq!(played.retrievals().len(), 1);
+    assert_eq!(played.asked_for(Asks::Model).len(), 1);
     assert!(played.generations().is_empty());
 }
