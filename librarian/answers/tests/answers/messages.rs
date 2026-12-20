@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value, json};
 use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::protocol_data::librarian_messages;
+use xynolog::timing::INFERENCE_SCHEMA_TIMEOUT;
 use xynolog_inference::error::StructuredReadError;
 use xynolog_logging::testing::{line_of, logged_by};
 
@@ -24,7 +25,35 @@ type Said = (&'static str, &'static [(&'static str, &'static str)], Value);
 
 /// The lines of each test, by its name.
 fn said_by_each() -> Vec<(&'static str, Vec<Said>)> {
+    let away = StructuredReadError::new("the provider is away", "unknown").to_string();
+    let late = format!(
+        "its provider did not say within {} ms",
+        INFERENCE_SCHEMA_TIMEOUT.as_millis()
+    );
     vec![
+        (
+            "schemas::one_whose_provider_fails_to_say_is_started_on_and_it_is_said",
+            vec![(
+                "schema-unanswered",
+                &[("actor", "gatherer"), ("model", "g")],
+                json!({"error": away}),
+            )],
+        ),
+        (
+            "schemas::both_are_asked_at_once_and_waited_for_no_longer_than_the_bound",
+            vec![
+                (
+                    "schema-unanswered",
+                    &[("actor", "matcher"), ("model", "m")],
+                    json!({"error": late}),
+                ),
+                (
+                    "schema-unanswered",
+                    &[("actor", "gatherer"), ("model", "g")],
+                    json!({"error": late}),
+                ),
+            ],
+        ),
         (
             "librarian::a_request_that_is_not_its_channels_is_failed_where_it_states_what_its_failure_names",
             vec![

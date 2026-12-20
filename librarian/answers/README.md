@@ -36,6 +36,7 @@ that writes a store.
 | `grace` | A resource read from the graph, or from the record where the graph has none |
 | `said` | The lines logged that a reader of the output relies on, each built from its row of Protocol's table |
 | `limit` | The least limit of a search |
+| `schemas` | Whether both models hold a reply to a schema, which a Librarian that starts asks |
 | `bounds` | How many things a list of a reply holds at most, read from its schema |
 
 Of the traits in `reads`, the anchored texts have no implementation here:

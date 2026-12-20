@@ -72,11 +72,15 @@ It follows no recorded event.
 
 ## When it starts
 
-It reads its document, signs in, asks the knowledge base which it is, reaches the graph
-database and the vector index, begins to take requests from the bus, and opens its health port
-last. So a Librarian whose health answers is answering, and its health names the knowledge
+It reads its document, asks whether its two models hold a reply to a schema, signs in, asks
+the knowledge base which it is, reaches the graph database and the vector index, begins to take
+requests from the bus, and opens its health port last. So a Librarian whose health answers is answering, and its health names the knowledge
 base it serves by its DID. It loads nothing at start: no view, no graph and no index is read
 into it.
+
+**It refuses to start on a model that holds no reply to a schema.** Both actors ask for such
+replies. It asks for no generation to learn it. Where a provider does not say in a second and a
+half, the Librarian logs that it does not know, and starts.
 
 **It serves the knowledge base its document names, and no other.** Before it reaches the graph
 database it asks the knowledge base which it is (`browse:kb-requested`), and asks again while

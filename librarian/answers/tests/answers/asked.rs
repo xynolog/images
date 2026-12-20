@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
-use xynolog::types::{InferenceProvider, LibrarianModelAsked, LibrarianStoreAsked};
+use xynolog::types::{
+    InferenceProvider, LibrarianHealthActorsItem, LibrarianModelAsked, LibrarianStoreAsked,
+};
 use xynolog_graph::store::{GraphReader, ResourceListing, ResourceQuery};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{InferenceError, StructuredReadError, StructuredUnsupportedError};
 use xynolog_librarian_answers::asked::{
-    Actor, AskedEmbedding, AskedGraph, AskedModel, AskedVectors, LastAsked,
+    AskedEmbedding, AskedGraph, AskedModel, AskedVectors, LastAsked,
 };
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::{SearchOptions, VectorReader};
@@ -72,6 +74,10 @@ impl InferenceClient for Slow {
         Err(StructuredReadError::new("nothing states the limits", "end_turn").into())
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,
@@ -126,7 +132,7 @@ async fn a_model_is_asked_for_no_more_at_once_than_its_provider_says_and_the_nex
         let slow = Slow::taking(said);
         let model = Arc::new(AskedModel::new(
             slow.clone(),
-            Actor::Matcher,
+            LibrarianHealthActorsItem::Matcher,
             Arc::new(LastAsked::default()),
         ));
         let prompts = ["a", "b", "c", "d"];
@@ -145,7 +151,11 @@ async fn a_model_is_asked_for_no_more_at_once_than_its_provider_says_and_the_nex
 async fn a_generation_that_is_given_up_leaves_its_room_and_the_last_result_as_it_was() {
     let slow = Slow::taking(1);
     let last = Arc::new(LastAsked::default());
-    let model = Arc::new(AskedModel::new(slow.clone(), Actor::Matcher, last.clone()));
+    let model = Arc::new(AskedModel::new(
+        slow.clone(),
+        LibrarianHealthActorsItem::Matcher,
+        last.clone(),
+    ));
     let first = ask(&model, "a", false);
     ask(&model, "b", false);
     assert_eq!(slow.begun().await, ["a"]);
@@ -160,7 +170,11 @@ async fn a_generation_that_is_given_up_leaves_its_room_and_the_last_result_as_it
 async fn the_limits_of_a_model_are_asked_while_its_room_is_taken_and_are_no_generation() {
     let slow = Slow::taking(1);
     let last = Arc::new(LastAsked::default());
-    let model = Arc::new(AskedModel::new(slow.clone(), Actor::Matcher, last.clone()));
+    let model = Arc::new(AskedModel::new(
+        slow.clone(),
+        LibrarianHealthActorsItem::Matcher,
+        last.clone(),
+    ));
     ask(&model, "a", false);
     assert_eq!(slow.begun().await, ["a"]);
 
@@ -190,7 +204,7 @@ async fn the_last_generation_of_each_actor_is_kept_and_one_cut_off_is_a_failure(
             stop_reason,
             ..Model::of(elements)
         };
-        AskedModel::new(model, Actor::Matcher, last.clone())
+        AskedModel::new(model, LibrarianHealthActorsItem::Matcher, last.clone())
     };
     for (elements, stop_reason, kept) in [
         (Some(Vec::new()), "end_turn", LibrarianModelAsked::Answered),
@@ -209,7 +223,7 @@ async fn the_last_generation_of_each_actor_is_kept_and_one_cut_off_is_a_failure(
         texts: vec![Some("a summary"), None],
         ..Model::of(None)
     };
-    let gatherer = AskedModel::new(gatherer, Actor::Gatherer, last.clone());
+    let gatherer = AskedModel::new(gatherer, LibrarianHealthActorsItem::Gatherer, last.clone());
     for kept in [LibrarianModelAsked::Answered, LibrarianModelAsked::Failed] {
         let _ = gatherer.generate_text("summarize", 100, 0.0).await;
         assert_eq!(last.models().gatherer, kept);
@@ -223,7 +237,7 @@ async fn a_generation_the_driver_never_asked_for_says_nothing_of_the_model() {
         unsupported: true,
         ..Model::of(Some(Vec::new()))
     };
-    let refused = AskedModel::new(model, Actor::Matcher, last.clone())
+    let refused = AskedModel::new(model, LibrarianHealthActorsItem::Matcher, last.clone())
         .generate_structured("score", 100, 0.0, &Map::new())
         .await
         .expect_err("the model holds no schema");

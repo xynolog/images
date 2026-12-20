@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde_json::{Map, Value};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use xynolog::types::{
-    Annotation, InferenceProvider, LibrarianHealthModels, LibrarianHealthStores,
-    LibrarianModelAsked, LibrarianStoreAsked, Motivation, ResourceDescriptor, ResourceId,
+    Annotation, InferenceProvider, LibrarianHealthActorsItem, LibrarianHealthModels,
+    LibrarianHealthStores, LibrarianModelAsked, LibrarianStoreAsked, Motivation,
+    ResourceDescriptor, ResourceId,
 };
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
@@ -247,24 +248,17 @@ impl<E: EmbeddingProvider> EmbeddingProvider for AskedEmbedding<E> {
     }
 }
 
-/// Which of the two actors a model is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Actor {
-    Matcher,
-    Gatherer,
-}
-
 /// The model of one actor. A generation that would be one too many at once
 /// waits, and is begun in the order it was asked for.
 pub struct AskedModel<M> {
     model: M,
-    actor: Actor,
+    actor: LibrarianHealthActorsItem,
     room: Semaphore,
     last: Arc<LastAsked>,
 }
 
 impl<M: InferenceClient> AskedModel<M> {
-    pub fn new(model: M, actor: Actor, last: Arc<LastAsked>) -> Self {
+    pub fn new(model: M, actor: LibrarianHealthActorsItem, last: Arc<LastAsked>) -> Self {
         AskedModel {
             room: Semaphore::new(model.max_concurrency().max(1)),
             model,
@@ -298,8 +292,8 @@ impl<M: InferenceClient> AskedModel<M> {
         };
         let models = &mut self.last.held().1;
         match self.actor {
-            Actor::Matcher => models.matcher = model_asked(answered),
-            Actor::Gatherer => models.gatherer = model_asked(answered),
+            LibrarianHealthActorsItem::Matcher => models.matcher = model_asked(answered),
+            LibrarianHealthActorsItem::Gatherer => models.gatherer = model_asked(answered),
         }
     }
 }
@@ -323,6 +317,10 @@ impl<M: InferenceClient> InferenceClient for AskedModel<M> {
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
         self.model.limits().await
+    }
+
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        self.model.holds_to_a_schema().await
     }
 
     async fn generate_text(

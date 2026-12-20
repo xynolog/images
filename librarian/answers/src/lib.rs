@@ -31,6 +31,7 @@ pub mod replies;
 pub mod resource_gather;
 pub mod resource_text;
 mod said;
+pub mod schemas;
 pub mod score;
 pub mod searching;
 pub mod summary;

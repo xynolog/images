@@ -38,9 +38,9 @@ use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
     CommandError, ContextualSummaryResponse, Delivered, FrameRefusal, GatherAnnotationComplete,
     GatherAnnotationRequest, GatherReferencedByRequest, GatherReferencedByResult,
-    GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest, LibrarianPlaces,
-    MatchResourcesRequest, MatchResourcesResult, MatchSearchRequest, MatchSearchResult,
-    TraceCarrier,
+    GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest, LibrarianHealthActorsItem,
+    LibrarianPlaces, MatchResourcesRequest, MatchResourcesResult, MatchSearchRequest,
+    MatchSearchResult, TraceCarrier,
 };
 use xynolog_graph::store::GraphReader;
 use xynolog_inference::client::InferenceClient;
@@ -49,7 +49,7 @@ use xynolog_service::content::ContentReads;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::VectorReader;
 
-use crate::asked::{Actor, AskedEmbedding, AskedGraph, AskedModel, AskedVectors, LastAsked};
+use crate::asked::{AskedEmbedding, AskedGraph, AskedModel, AskedVectors, LastAsked};
 use crate::gathering::{self, Ungathered};
 use crate::places::{Full, Places};
 use crate::progress::{SmeltProgress, WeaveProgress};
@@ -478,8 +478,16 @@ impl Librarian {
             graph: AskedGraph::new(parts.graph, last.clone()),
             vectors: AskedVectors::new(parts.vectors, last.clone()),
             embedding: AskedEmbedding::new(parts.embedding, last.clone()),
-            matcher: AskedModel::new(parts.matcher, Actor::Matcher, last.clone()),
-            gatherer: AskedModel::new(parts.gatherer, Actor::Gatherer, last.clone()),
+            matcher: AskedModel::new(
+                parts.matcher,
+                LibrarianHealthActorsItem::Matcher,
+                last.clone(),
+            ),
+            gatherer: AskedModel::new(
+                parts.gatherer,
+                LibrarianHealthActorsItem::Gatherer,
+                last.clone(),
+            ),
             content: parts.content,
             anchored: parts.anchored,
             weave: parts.weave.clone(),

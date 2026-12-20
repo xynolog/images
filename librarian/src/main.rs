@@ -10,10 +10,10 @@
 //! boot: one refusal on stderr, and status 1. Once it has started, everything
 //! it writes is its log, on stdout.
 //!
-//! It starts in the order LIBRARIAN.md § Boot states: it signs in, asks the
-//! knowledge base which it is on a stream that names no request, reaches its
-//! graph database and then its vector index, takes requests, and opens its
-//! health port. Told to stop, at any point of that or after it, it gives up
+//! It starts in the order LIBRARIAN.md § Boot states: it asks whether its
+//! two models hold a reply to a schema, signs in, asks the knowledge base
+//! which it is on a stream that names no request, reaches its graph database
+//! and then its vector index, takes requests, and opens its health port. Told to stop, at any point of that or after it, it gives up
 //! what it was waiting for, closes what it opened, and exits with status 0.
 
 #![forbid(unsafe_code)]
@@ -52,6 +52,7 @@ use xynolog_librarian_answers::knowledge_graph::LONGEST_WAIT;
 use xynolog_librarian_answers::librarian::{Librarian, Parts, channels};
 use xynolog_librarian_answers::progress::{SmeltProgress, WeaveProgress};
 use xynolog_librarian_answers::reads::AnchoredText;
+use xynolog_librarian_answers::schemas::both_hold_to_a_schema;
 use xynolog_observability::telemetry;
 use xynolog_service::archivist::Archivist;
 use xynolog_service::connect::connected;
@@ -274,6 +275,13 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
         matcher,
         gatherer,
     } = started;
+    let asking = both_hold_to_a_schema(&matcher, &gatherer);
+    let Some(held) = stopping.run_until_cancelled(asking).await else {
+        shutting_down();
+        return Ok(());
+    };
+    held?;
+
     let http = reqwest::Client::builder()
         .build()
         .map_err(|e| format!("cannot build the HTTP client: {e}"))?;

@@ -28,6 +28,7 @@ mod referenced_by;
 mod reply_cases;
 mod resource_gather;
 mod resource_text;
+mod schemas;
 mod score_cases;
 mod search_cases;
 mod summary;
