@@ -195,6 +195,20 @@ impl Hosted {
             .map_err(|gave_up| self.unwritten(gave_up))
     }
 
+    /// The JSON object the generation `request` asks for is answered with,
+    /// whole.
+    #[cfg(feature = "catalogued")]
+    pub(crate) async fn whole(
+        &self,
+        request: impl Fn() -> RequestBuilder,
+    ) -> Result<Value, InferenceError> {
+        self.generation(request, |response| async {
+            object(response).await.map_err(unanswered)
+        })
+        .await?
+        .map_err(|unread| self.no_object(unread))
+    }
+
     /// What the provider states of the model in its answer to `request`,
     /// which learns the model's limits of `source`. An answer that is not
     /// JSON states nothing.

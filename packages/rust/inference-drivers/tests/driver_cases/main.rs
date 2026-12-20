@@ -84,7 +84,7 @@ fn driven(provider: InferenceProvider) -> bool {
         Some("k"),
         Path::new("/no/such/catalogue.json"),
     ) {
-        Ok(_) => true,
+        Ok(_) | Err(FactoryError::CatalogueRequired { .. }) => true,
         Err(FactoryError::NotMade(_) | FactoryError::FeatureOff(_)) => false,
         Err(refusal) => panic!("{provider:?} has a driver, and no client of it: {refusal}"),
     }

@@ -11,6 +11,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
 use xynolog::protocol_data::{
     WorkerFailureClassCasesFailure, WorkerFailureClassCasesStatus, worker_failure_class_cases,
 };
@@ -26,6 +27,7 @@ use xynolog_inference::error::{
     StructuredUnsupportedError,
 };
 use xynolog_inference::estimate::OverWindow;
+use xynolog_inference::schema::{Dialect, array_schema};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
@@ -51,7 +53,8 @@ fn named(failure: &InferenceError) -> Option<&'static str> {
         InferenceError::OverWindow(_) => std::any::type_name::<OverWindowError>(),
         InferenceError::ProviderUnanswered(_)
         | InferenceError::ProviderFailed(_)
-        | InferenceError::LimitsUnstated(_) => return None,
+        | InferenceError::LimitsUnstated(_)
+        | InferenceError::ElementSchema(_) => return None,
     };
     named.rsplit("::").next()
 }
@@ -213,6 +216,17 @@ fn limits_a_provider_did_not_state_fail_in_its_drivers_words_with_no_cause() {
 
     let failure = InferenceError::from(error);
     assert_eq!(failure.to_string(), unstated);
+    assert!(failure.source().is_none(), "{:?}", failure.source());
+}
+
+#[test]
+fn a_schema_no_provider_is_sent_says_what_of_it_is_not_with_no_cause() {
+    let element =
+        json!({"type": "object", "properties": {"kind": {"type": "string", "const": "a"}}});
+    let element = element.as_object().expect("a schema");
+    let unsent = array_schema(element, Dialect::AsWrittenPlainEnums).expect_err("a const");
+    let failure = InferenceError::from(unsent.clone());
+    assert_eq!(failure.to_string(), unsent.to_string());
     assert!(failure.source().is_none(), "{:?}", failure.source());
 }
 

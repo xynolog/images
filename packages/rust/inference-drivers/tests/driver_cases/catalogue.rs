@@ -19,6 +19,18 @@ pub fn answered_model(case: &InferenceDriverCasesAnswersItem) -> String {
     format!("answered-{}", case.name)
 }
 
+/// What a catalogue says of a model it knows only the limits of.
+fn silent() -> Value {
+    json!({
+        "limit": {"context": 1_000_000, "input": null, "output": 10_000},
+        "reasoning": false,
+        "reasoning_options": null,
+        "status": null,
+        "structured_output": null,
+        "temperature": null,
+    })
+}
+
 /// What the table says of a model, as the catalogue says it.
 fn entry(stated: &InferenceDriverCasesModelsValue) -> Value {
     let mut options = Vec::new();
@@ -31,18 +43,14 @@ fn entry(stated: &InferenceDriverCasesModelsValue) -> Value {
     if let Some(least) = stated.least_budget {
         options.push(json!({"type": "budget_tokens", "min": least, "max": null}));
     }
-    json!({
-        "limit": {
-            "context": stated.context_tokens,
-            "input": null,
-            "output": stated.max_output_tokens,
-        },
-        "reasoning": !options.is_empty(),
-        "reasoning_options": options,
-        "status": null,
-        "structured_output": stated.holds_to_schema,
-        "temperature": stated.accepts_temperature,
-    })
+    let mut said = silent();
+    said["limit"]["context"] = json!(stated.context_tokens);
+    said["limit"]["output"] = json!(stated.max_output_tokens);
+    said["reasoning"] = json!(!options.is_empty());
+    said["reasoning_options"] = json!(options);
+    said["structured_output"] = json!(stated.holds_to_schema);
+    said["temperature"] = json!(stated.accepts_temperature);
+    said
 }
 
 /// The catalogue of every model the cases ask: the table's, and beside them
@@ -61,20 +69,13 @@ fn written() -> Value {
         (provider, of_it.collect::<Map<String, Value>>())
     });
     for case in &table.counted {
-        let stated = InferenceDriverCasesModelsValue {
-            provider: Named::Google,
-            context_tokens: 1_000_000,
-            max_output_tokens: 10_000,
-            accepts_temperature: None,
-            holds_to_schema: (case.fails.as_deref() != Some("catalogue-no-structured-outputs"))
-                .then_some(true),
-            thinking_off: None,
-            efforts: None,
-            least_budget: None,
-        };
+        let mut stated = silent();
+        if case.fails.as_deref() != Some("catalogue-no-structured-outputs") {
+            stated["structured_output"] = json!(true);
+        }
         for (provider, of_it) in &mut providers {
             if case.providers.contains(provider) {
-                of_it.insert(counted_model(&case.name), entry(&stated));
+                of_it.insert(counted_model(&case.name), stated.clone());
             }
         }
     }
@@ -93,9 +94,14 @@ pub fn catalogue() -> &'static Path {
     static WRITTEN: OnceLock<PathBuf> = OnceLock::new();
     WRITTEN.get_or_init(|| {
         let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("driver-cases-catalogue.json");
-        // This program also runs beside itself: what either reads is written whole.
+        let written = written().to_string();
+        // This program also runs beside itself: one that is there is left to whoever reads it, and one that is not is
+        // put there whole.
+        if std::fs::read_to_string(&kept).is_ok_and(|held| held == written) {
+            return kept;
+        }
         let part = kept.with_extension(std::process::id().to_string());
-        std::fs::write(&part, written().to_string()).expect("the catalogue is written");
+        std::fs::write(&part, &written).expect("the catalogue is written");
         std::fs::rename(&part, &kept).expect("the catalogue is put in its place");
         kept
     })

@@ -8,6 +8,9 @@
 
 #![cfg(feature = "requests")]
 
+#[path = "support/catalogue.rs"]
+mod catalogue;
+
 use std::error::Error;
 use std::path::Path;
 
@@ -20,6 +23,8 @@ use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 const MADE: &[InferenceProvider] = &[
     #[cfg(feature = "anthropic")]
     InferenceProvider::Anthropic,
+    #[cfg(feature = "google")]
+    InferenceProvider::Google,
     #[cfg(feature = "ollama")]
     InferenceProvider::Ollama,
 ];
@@ -29,13 +34,13 @@ const MADE: &[InferenceProvider] = &[
 fn refused(provider: InferenceProvider) -> String {
     let engine = Engine {
         provider,
-        model: "m".to_owned(),
+        model: catalogue::listed(provider),
     };
     let refusal = create_inference_client(
         &engine,
         "http://127.0.0.1:1",
         Some("k"),
-        Path::new("/no/such/catalogue.json"),
+        &catalogue::catalogue(),
     )
     .err()
     .expect("no client is made");

@@ -42,6 +42,9 @@ use xynolog::service_texts::{
     worker_messages_logged_limits_unsent_fields_operation,
     worker_messages_logged_not_an_object_fields_model,
     worker_messages_logged_not_an_object_fields_provider,
+    worker_messages_logged_several_fields_answers, worker_messages_logged_several_fields_model,
+    worker_messages_logged_several_fields_provider,
+    worker_messages_logged_several_fields_stop_reason,
     worker_messages_logged_unreadable_fields_model,
     worker_messages_logged_unreadable_fields_stop_reason,
     worker_messages_logged_unreadable_fields_text_length,
@@ -321,6 +324,43 @@ pub fn not_an_object(provider: InferenceProvider, model: &str) -> Line {
             (
                 "model",
                 json!(worker_messages_logged_not_an_object_fields_model(model)),
+            ),
+        ],
+    )
+}
+
+/// So many `answers` of `provider`'s to one generation of `model`, where one
+/// was asked for, the first of which stopped for `stop_reason`.
+pub fn several(
+    provider: InferenceProvider,
+    model: &str,
+    stop_reason: &str,
+    answers: usize,
+) -> Line {
+    line(
+        "several",
+        [
+            (
+                "provider",
+                json!(worker_messages_logged_several_fields_provider(
+                    provider.as_str()
+                )),
+            ),
+            (
+                "model",
+                json!(worker_messages_logged_several_fields_model(model)),
+            ),
+            (
+                "stopReason",
+                json!(worker_messages_logged_several_fields_stop_reason(
+                    stop_reason
+                )),
+            ),
+            (
+                "answers",
+                json!(worker_messages_logged_several_fields_answers(
+                    &answers.to_string()
+                )),
             ),
         ],
     )

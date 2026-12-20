@@ -27,11 +27,11 @@ use xynolog::bus::Bus;
 use xynolog::errors::TransportError;
 use xynolog::identity::kb_did;
 use xynolog::service_texts::{
-    librarian_messages_boot_api_key_unnamed, librarian_messages_boot_graph_in_memory,
-    librarian_messages_boot_provider_unmade, librarian_messages_boot_secret_unset,
-    librarian_messages_boot_service_account_unset, librarian_messages_boot_settle_too_long,
-    librarian_messages_boot_vectors_in_memory, service_environment_boot_refusals_line,
-    worker_messages_boot_cannot_listen,
+    librarian_messages_boot_api_key_unnamed, librarian_messages_boot_catalogue_refused,
+    librarian_messages_boot_graph_in_memory, librarian_messages_boot_provider_unmade,
+    librarian_messages_boot_secret_unset, librarian_messages_boot_service_account_unset,
+    librarian_messages_boot_settle_too_long, librarian_messages_boot_vectors_in_memory,
+    service_environment_boot_refusals_line, worker_messages_boot_cannot_listen,
 };
 use xynolog::timing::{ClientTiming, HELD_JOB_STALL, TransportTiming};
 use xynolog::transport::{ContentTransport, Transport};
@@ -147,6 +147,11 @@ fn client_of(
             FactoryError::KeyRequired(_) => {
                 librarian_messages_boot_api_key_unnamed(actor, provider, &why)
             }
+            FactoryError::CatalogueRequired { .. } => librarian_messages_boot_catalogue_refused(
+                &catalogue.display().to_string(),
+                actor,
+                &why,
+            ),
             FactoryError::FeatureOff(_)
             | FactoryError::NotMade(_)
             | FactoryError::Unready { .. } => {

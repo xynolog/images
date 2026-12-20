@@ -9,26 +9,38 @@
 //! says, is refused without one, before anything else is asked of the
 //! engine. A provider this implementation makes no client of is refused by
 //! its name, and so is one whose driver this build was made without, by
-//! turning off the feature of the provider's name. A refusal is a kind, in
-//! the words of Protocol's `factory` row, which the refusal to start of the
-//! service that asked carries. A process that can make no client to send
-//! requests with is refused one too.
+//! turning off the feature of the provider's name. A provider whose API does
+//! not say how a model is to be asked is made a client with what the model
+//! catalogue says of it, and refused one where the catalogue does not say. No
+//! other provider has the catalogue read. A refusal is a kind, in the words
+//! of Protocol's `factory` row, which the refusal to start of the service
+//! that asked carries. A process that can make no client to send requests
+//! with is refused one too.
 
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+#[cfg(feature = "catalogued")]
+use xynolog::service_texts::{
+    worker_messages_factory_catalogue_lacks_model, worker_messages_factory_catalogue_unreadable,
+    worker_messages_factory_effort_unsendable,
+};
 use xynolog::service_texts::{
     worker_messages_factory_key_required, worker_messages_factory_not_made,
     worker_messages_factory_unready,
 };
 use xynolog::types::{Engine, InferenceProvider, InferenceProviderKeysProvidersValueKey};
+#[cfg(feature = "catalogued")]
+use xynolog_inference::catalogue::{Catalogue, ModelFacts, Models, read_catalogue};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
 #[cfg(feature = "anthropic")]
 use crate::anthropic::AnthropicInferenceClient;
+#[cfg(feature = "google")]
+use crate::google::{self, GoogleInferenceClient};
 use crate::keys::keys;
 #[cfg(feature = "ollama")]
 use crate::ollama::OllamaInferenceClient;
@@ -44,6 +56,14 @@ pub enum FactoryError {
     FeatureOff(InferenceProvider),
     /// The engine names a provider this implementation makes no client of.
     NotMade(InferenceProvider),
+    /// The model catalogue does not say how the engine's model is asked: it
+    /// cannot be read, it has no such model of the provider's, or the least
+    /// effort it names of the model is one the provider's API has no level
+    /// for. `refusal` says which, and is the whole of the words.
+    CatalogueRequired {
+        provider: InferenceProvider,
+        refusal: String,
+    },
     /// The process can make no client to send the provider's requests with:
     /// it installed no crypto provider, or the machine has no certificates
     /// to trust. `why` says which: the refusal's words hold it, and nothing
@@ -63,6 +83,7 @@ impl fmt::Display for FactoryError {
             FactoryError::FeatureOff(provider) | FactoryError::NotMade(provider) => {
                 worker_messages_factory_not_made(provider.as_str())
             }
+            FactoryError::CatalogueRequired { refusal, .. } => refusal.clone(),
             FactoryError::Unready { provider, why } => {
                 worker_messages_factory_unready(&keys(*provider).called, why)
             }
@@ -82,11 +103,40 @@ fn unready(provider: InferenceProvider, cause: &(dyn Error + 'static)) -> Factor
     }
 }
 
+/// What the model catalogue at `path` says of the model of `engine`, one of
+/// those it lists under `of_the_provider`.
+#[cfg(feature = "catalogued")]
+fn facts(
+    engine: &Engine,
+    path: &Path,
+    of_the_provider: fn(Catalogue) -> Models,
+) -> Result<ModelFacts, FactoryError> {
+    let required = |refusal| FactoryError::CatalogueRequired {
+        provider: engine.provider,
+        refusal,
+    };
+    let catalogue = read_catalogue(path).map_err(|unread| {
+        let why = xynolog_logging::chain(&unread);
+        required(worker_messages_factory_catalogue_unreadable(&why))
+    })?;
+    let generated_at = catalogue.generated_at.clone();
+    let mut models = of_the_provider(catalogue);
+    models.remove(&engine.model).ok_or_else(|| {
+        required(worker_messages_factory_catalogue_lacks_model(
+            &generated_at,
+            &engine.model,
+            engine.provider.as_str(),
+        ))
+    })
+}
+
 /// The client of an engine's provider: the one type a service holds,
 /// whichever provider each of its engines names.
 pub enum InferenceDriver {
     #[cfg(feature = "anthropic")]
     Anthropic(AnthropicInferenceClient),
+    #[cfg(feature = "google")]
+    Google(GoogleInferenceClient),
     #[cfg(feature = "ollama")]
     Ollama(OllamaInferenceClient),
 }
@@ -103,7 +153,7 @@ pub fn create_inference_client(
     api_key: Option<&str>,
     catalogue: &Path,
 ) -> Result<InferenceDriver, FactoryError> {
-    // A build with no feature on makes no client, and reads no address. No provider that reads the catalogue is made yet.
+    // A build whose features are off makes no client, reads no address, and has no provider that reads the catalogue.
     let _ = (base_url, catalogue);
     let api_key = api_key.filter(|key| !key.trim().is_empty());
     if keys(engine.provider).key == InferenceProviderKeysProvidersValueKey::Always
@@ -121,14 +171,33 @@ pub fn create_inference_client(
         }
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
+        #[cfg(feature = "google")]
+        InferenceProvider::Google => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let facts = facts(engine, catalogue, |catalogue| catalogue.google)?;
+            GoogleInferenceClient::new(&engine.model, base_url, api_key, &facts)
+                .map(InferenceDriver::Google)
+                .map_err(|unmade| match unmade {
+                    google::Unmade::Effort(effort) => FactoryError::CatalogueRequired {
+                        provider: engine.provider,
+                        refusal: worker_messages_factory_effort_unsendable(
+                            &effort.to_string(),
+                            &engine.model,
+                            &keys(engine.provider).called,
+                        ),
+                    },
+                    google::Unmade::Client(cause) => unready(engine.provider, &*cause),
+                })
+        }
+        #[cfg(not(feature = "google"))]
+        InferenceProvider::Google => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => OllamaInferenceClient::new(&engine.model, base_url)
             .map(InferenceDriver::Ollama)
             .map_err(|cause| unready(engine.provider, &*cause)),
         #[cfg(not(feature = "ollama"))]
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
-        InferenceProvider::Google
-        | InferenceProvider::Llamacpp
+        InferenceProvider::Llamacpp
         | InferenceProvider::Openai
         | InferenceProvider::Together
         | InferenceProvider::Vllm => Err(FactoryError::NotMade(engine.provider)),
@@ -142,6 +211,8 @@ macro_rules! of_the_client {
         match *$driver {
             #[cfg(feature = "anthropic")]
             InferenceDriver::Anthropic(ref $client) => $asked,
+            #[cfg(feature = "google")]
+            InferenceDriver::Google(ref $client) => $asked,
             #[cfg(feature = "ollama")]
             InferenceDriver::Ollama(ref $client) => $asked,
         }

@@ -120,3 +120,29 @@ async fn each_asking_of_an_anthropic_api_waits_five_seconds_for_a_connection() {
     held_to(bound, waited(client.limits()).await);
     held_to(bound, waited(client.generate_text("p", 100, 0.0)).await);
 }
+
+#[cfg(feature = "google")]
+#[tokio::test]
+async fn each_asking_of_a_google_api_waits_ten_seconds_for_a_connection() {
+    use xynolog_inference::catalogue::ModelFacts;
+    use xynolog_inference_drivers::google::GoogleInferenceClient;
+
+    // Three askings, and the least wait before the second and the third (F10).
+    let bound = 3 * Duration::from_secs(10) + Duration::from_millis(375 + 750);
+
+    let facts = ModelFacts {
+        context_tokens: 1_048_576,
+        max_output_tokens: 65_536,
+        accepts_temperature: None,
+        structured_output: None,
+        thinking_off: false,
+        efforts: Vec::new(),
+        least_budget: None,
+    };
+    let listener = listening();
+    let _full = filling(&listener).await;
+    let client = GoogleInferenceClient::new("gemini-x", &origin(&listener), "played", &facts)
+        .expect("a client");
+    held_to(bound, waited(client.limits()).await);
+    held_to(bound, waited(client.generate_text("p", 100, 0.0)).await);
+}
