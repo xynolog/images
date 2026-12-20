@@ -179,6 +179,10 @@ impl InferenceClient for Model {
         Ok(self.window.clone())
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
     async fn generate_text(
         &self,
         _prompt: &str,

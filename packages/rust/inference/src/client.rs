@@ -122,6 +122,16 @@ pub trait InferenceClient: Send + Sync {
     /// and `LimitsUnstated` when the answer did not state them.
     fn limits(&self) -> impl Future<Output = Result<Limits, InferenceError>> + Send;
 
+    /// Whether the model holds a reply to a schema, known with no generation
+    /// asked for: nothing where it does, so that a service can learn at its
+    /// start that a model it needs arrays of can answer none.
+    ///
+    /// A model not known to hold one fails as `StructuredUnsupported`, as
+    /// `generate_structured` does of it. Any other failure is one of learning
+    /// it, as `limits` fails: it says nothing of the model, it is not kept,
+    /// and the next call asks again.
+    fn holds_to_a_schema(&self) -> impl Future<Output = Result<(), InferenceError>> + Send;
+
     /// The model's answer to `prompt`, in at most `max_tokens` tokens: its
     /// text, why it stopped, and what it cost.
     ///
@@ -177,6 +187,10 @@ impl<Client: InferenceClient> InferenceClient for Arc<Client> {
 
     fn limits(&self) -> impl Future<Output = Result<Limits, InferenceError>> + Send {
         (**self).limits()
+    }
+
+    fn holds_to_a_schema(&self) -> impl Future<Output = Result<(), InferenceError>> + Send {
+        (**self).holds_to_a_schema()
     }
 
     fn generate_text(

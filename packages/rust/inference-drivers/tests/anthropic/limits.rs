@@ -247,6 +247,40 @@ async fn text_asks_nothing_of_the_models_api_and_an_array_asks_once_for_every_la
 }
 
 #[tokio::test]
+async fn whether_it_holds_a_reply_to_a_schema_is_asked_with_its_limits_and_kept_for_them() {
+    let played = Anthropic::stood_in().await;
+    played.script([reply("[]")]);
+    let client = driver(&played);
+    client.holds_to_a_schema().await.expect("it holds one");
+    assert_eq!(played.whats(), ["GET /v1/models/claude-x"]);
+    client.holds_to_a_schema().await.expect("it holds one");
+    client.limits().await.expect("limits");
+    structured(&client, WHOLE).await.expect("an array");
+    assert_eq!(
+        played.whats(),
+        ["GET /v1/models/claude-x", "POST /v1/messages"]
+    );
+}
+
+#[tokio::test]
+async fn whether_it_holds_a_reply_to_a_schema_is_unanswered_where_its_limits_are_and_asked_again() {
+    let played = Anthropic::stood_in().await;
+    played.set_model(Anthropic::refused(404, "model: claude-x"));
+    let client = driver(&played);
+    let unlearned = refused_with(client.holds_to_a_schema().await.expect_err("no answer"));
+    assert_eq!(unlearned.status, 404);
+    assert_eq!(
+        unlearned.to_string(),
+        limits_refusal(404, "model: claude-x")
+    );
+
+    played.set_model(saying(200, &model_info(200_000, 64_000)));
+    client.holds_to_a_schema().await.expect("it holds one");
+    assert_eq!(played.asked_for(Asks::Model).len(), 2);
+    assert!(played.generations().is_empty());
+}
+
+#[tokio::test]
 async fn an_array_of_a_model_the_models_api_refuses_to_state_fails_by_its_status_and_the_next_asks_again()
  {
     let played = Anthropic::stood_in().await;
@@ -298,13 +332,17 @@ async fn a_model_that_does_not_report_it_holds_a_reply_to_a_schema_is_asked_for_
         played.set_model(answer);
         played.script([reply("It was never built.")]);
         let client = driver(&played);
-        match structured(&client, WHOLE).await {
-            Err(InferenceError::StructuredUnsupported(refused)) => assert_eq!(
-                refused.to_string(),
-                worker_messages_errors_no_structured_outputs(MODEL),
-                "{reported}"
-            ),
-            other => panic!("{reported}: {other:?}"),
+        let asked_first = client.holds_to_a_schema().await;
+        let asked_for_an_array = structured(&client, WHOLE).await.map(drop);
+        for refused in [asked_first, asked_for_an_array] {
+            match refused {
+                Err(InferenceError::StructuredUnsupported(refused)) => assert_eq!(
+                    refused.to_string(),
+                    worker_messages_errors_no_structured_outputs(MODEL),
+                    "{reported}"
+                ),
+                other => panic!("{reported}: {other:?}"),
+            }
         }
         // It learned of the model, and asked it for nothing.
         assert_eq!(played.whats(), ["GET /v1/models/claude-x"], "{reported}");

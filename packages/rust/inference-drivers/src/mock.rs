@@ -133,6 +133,10 @@ impl InferenceClient for MockInferenceClient {
         Ok(self.limits.clone())
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        Ok(())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,

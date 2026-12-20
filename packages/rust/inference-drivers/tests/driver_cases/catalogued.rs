@@ -231,6 +231,16 @@ pub async fn posts<P: Provider>(case: &InferenceDriverCasesRequestsItem) {
         played.script([StandIn::<P>::told(400, "no", &[])]);
     }
     let client = client::<P>(&case.model, &played.origin);
+    if case.elements.is_some() {
+        // Whether an array can be asked of the model is known of the catalogue, and in the words an array fails in.
+        match (&case.failure, client.holds_to_a_schema().await) {
+            (None, held) => held.unwrap_or_else(|failed| panic!("{name}: {failed:?}")),
+            (Some(failure), held) => {
+                fails_as(name, failure, &held.expect_err(name), &failure.says);
+            }
+        }
+        assert!(played.asked().is_empty(), "{name}: {:?}", played.whats());
+    }
     let max_tokens = case.max_tokens.try_into().expect("a length");
     let ended = match &case.elements {
         None => client

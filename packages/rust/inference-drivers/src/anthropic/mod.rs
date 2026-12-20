@@ -118,6 +118,14 @@ impl InferenceClient for AnthropicInferenceClient {
         Ok(self.learned().await?.limits)
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        if self.learned().await?.holds_to_a_schema {
+            return Ok(());
+        }
+        let refusal = worker_messages_errors_no_structured_outputs(self.model_id());
+        Err(StructuredUnsupportedError::new(refusal).into())
+    }
+
     async fn generate_text(
         &self,
         prompt: &str,
@@ -139,12 +147,8 @@ impl InferenceClient for AnthropicInferenceClient {
         temperature: f64,
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
-        let model = self.model_id();
-        if !self.learned().await?.holds_to_a_schema {
-            let refusal = worker_messages_errors_no_structured_outputs(model);
-            return Err(StructuredUnsupportedError::new(refusal).into());
-        }
-        let mut request = request(model, prompt, max_tokens);
+        self.holds_to_a_schema().await?;
+        let mut request = request(self.model_id(), prompt, max_tokens);
         request["output_config"] = json!({
             "format": {
                 "type": "json_schema",

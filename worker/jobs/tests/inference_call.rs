@@ -124,6 +124,10 @@ impl InferenceClient for Asked {
         panic!("the bound asks for no limits")
     }
 
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        panic!("the bound asks nothing of a schema")
+    }
+
     async fn generate_text(
         &self,
         _prompt: &str,
