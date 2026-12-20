@@ -222,6 +222,7 @@ impl Drop for DetectionCall<'_> {
         meter.u64_counter(CALLS).build().add(1, &filed);
         meter
             .f64_histogram(CALL_DURATION)
+            .with_unit("ms")
             .build()
             .record(self.begun.elapsed().as_secs_f64() * 1000.0, &filed);
         meter

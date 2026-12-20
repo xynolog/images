@@ -90,9 +90,7 @@ def test_limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
                 await client.limits()
             # A refused discovery is classed as a refused generation is, by its status: the library's failure is its cause.
             assert isinstance(unlearned.value.__cause__, anthropic.NotFoundError)
-            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-unknown", status="404", said=anthropic_refused(404, "model: claude-unknown")
-            )
+            assert str(unlearned.value) == limits_refused("claude-unknown", 404, "model: claude-unknown")
             assert "model: claude-unknown" in str(unlearned.value)
             assert unlearned.value.status == 404
 
@@ -110,9 +108,7 @@ def test_a_models_api_that_refuses_is_asked_three_times_in_all() -> None:
             played.model = refused(500, "api_error", "the provider failed")
             with pytest.raises(ProviderStatusError) as unlearned:
                 await driver(played).limits()
-            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="500", said=anthropic_refused(500, "the provider failed")
-            )
+            assert str(unlearned.value) == limits_refused("claude-x", 500, "the provider failed")
             assert unlearned.value.status == 500
             assert len(played.retrievals) == 3
 
@@ -125,7 +121,9 @@ def test_limits_a_connection_that_ends_leaves_unlearned_are_a_plain_error_with_i
             played.model = HANG_UP
             with pytest.raises(RuntimeError) as unreached:
                 await hurried(driver(played).limits())
-            assert str(unreached.value) == service_texts.worker_messages_errors_anthropic_limits_unanswered(model="claude-x")
+            assert str(unreached.value) == service_texts.worker_messages_errors_limits_unanswered(
+                model="claude-x", source=service_texts.worker_messages_said_limits_from_anthropic()
+            )
             # Nothing refused it, so there is no status to class it by.
             assert type(unreached.value) is RuntimeError
             assert not hasattr(unreached.value, "status")
@@ -135,13 +133,28 @@ def test_limits_a_connection_that_ends_leaves_unlearned_are_a_plain_error_with_i
     run(scenario())
 
 
-def test_a_model_whose_ceilings_the_models_api_does_not_state_is_refused() -> None:
+@pytest.mark.parametrize(
+    "model",
+    [
+        model_info(max_input_tokens=None, max_tokens=None),
+        model_info(max_input_tokens=None),
+        model_info(max_tokens=None),
+        saying({"type": "model", "id": "claude-played"}),
+        saying(["not", "an", "object"]),
+        Answer(headers={"content-type": "text/html"}, body=b"<html>a gateway's page</html>"),
+    ],
+    ids=["neither", "what it reads", "what it writes", "no member for either", "not an object", "not JSON"],
+)
+def test_a_model_whose_ceilings_the_models_api_does_not_state_is_refused(model: Answer) -> None:
     async def scenario() -> None:
         async with Anthropic() as played:
-            played.model = model_info(max_input_tokens=None, max_tokens=None)
+            played.model = model
             with pytest.raises(RuntimeError) as unstated:
                 await driver(played).limits()
-            assert str(unstated.value) == service_texts.worker_messages_errors_no_ceilings(model="claude-x")
+            assert str(unstated.value) == service_texts.worker_messages_errors_limits_unstated(
+                model="claude-x", source=service_texts.worker_messages_said_limits_from_anthropic()
+            )
+            assert len(played.retrievals) == 1
 
     run(scenario())
 
@@ -192,9 +205,7 @@ def test_a_structured_generation_whose_model_the_models_api_refuses_to_state_fai
             client = driver(played)
             with pytest.raises(ProviderStatusError) as unlearned:
                 await client.generate_structured("p", 100, 0, ELEMENT)
-            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="404", said=anthropic_refused(404, "model: claude-x")
-            )
+            assert str(unlearned.value) == limits_refused("claude-x", 404, "model: claude-x")
             assert "model: claude-x" in str(unlearned.value)
             assert unlearned.value.status == 404
             assert played.generations == []
@@ -448,11 +459,12 @@ def test_a_reply_with_nothing_in_it_and_no_stop_reason_fails_with_the_stop_reaso
             [{"type": "text", "text": '[{"exact":"Paris"}]'}],
             {"type": "refusal", "category": "cyber", "explanation": "This request could enable cyber harm."},
             service_texts.worker_messages_errors_withheld(
+                reason="refusal",
                 why=service_texts.worker_messages_stop_details_category(category="cyber")
-                + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm.")
+                + service_texts.worker_messages_stop_details_explanation(explanation="This request could enable cyber harm."),
             ),
         ),
-        ([], None, service_texts.worker_messages_errors_withheld(why="")),
+        ([], None, service_texts.worker_messages_errors_withheld(reason="refusal", why="")),
     ],
     ids=["with what it had written, and why", "with nothing written, and no word of why"],
 )
@@ -516,17 +528,17 @@ def test_a_call_logs_what_typescripts_does_at_the_same_levels(caplog: pytest.Log
         "temperature": 0.2,
     }
     # The provider's id of the request, for telling one attempt from another in its logs and in ours.
-    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "requestId")} == {
+    assert {key: vars(completed)[key] for key in ("model", "textLength", "stopReason", "providerRequestId")} == {
         "model": "claude-x",
         "textLength": 5,
         "stopReason": "end_turn",
-        "requestId": "req_played_1",
+        "providerRequestId": "req_played_1",
     }
-    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "requestId")} == {
+    assert {key: vars(structured)[key] for key in ("model", "items", "stopReason", "providerRequestId")} == {
         "model": "claude-x",
         "items": 1,
         "stopReason": "end_turn",
-        "requestId": "req_played_2",
+        "providerRequestId": "req_played_2",
     }
     assert {key: vars(unread)[key] for key in ("model", "textLength", "stopReason")} == {
         "model": "claude-x",
@@ -543,7 +555,9 @@ def test_a_streamed_answer_is_logged_with_the_id_of_its_request(caplog: pytest.L
 
     caplog.set_level(logging.INFO, logger="xynolog_inference")
     run(scenario())
-    assert [vars(record)["requestId"] for record in ours(caplog) if record.getMessage() == "Text generation completed"] == ["req_played_1"]
+    assert [vars(record)["providerRequestId"] for record in ours(caplog) if record.getMessage() == "Text generation completed"] == [
+        "req_played_1"
+    ]
 
 
 # ── failures ────────────────────────────────────────────────────────────
@@ -566,7 +580,7 @@ def test_a_refused_generation_is_a_provider_status_error_with_the_librarys_failu
             with pytest.raises(ProviderStatusError) as failed:
                 await driver(played).generate_text("p", 100, 0)
             assert isinstance(failed.value.__cause__, anthropic.APIStatusError)
-            # What `anthropic-refused` says of it: the status, and the provider's own words.
+            # What is said of it: the status, and the provider's own words.
             assert (failed.value.status, str(failed.value)) == (status, anthropic_refused(status, "what the provider said"))
             # The retries are this driver's choice of two: a refusal the library retries is asked three times in all, and any other once.
             assert played.generations == [said_to("claude-x", "p", max_tokens=100)] * asked
@@ -654,9 +668,14 @@ def not_waited(refusal: str, header: str, stated: str) -> str:
 
 
 def anthropic_refused(status: int, message: str) -> str:
-    """What `anthropic-refused` says of a refusal of `status` whose body's `error.message` is `message`, or whose body is `message`."""
-    return service_texts.worker_messages_errors_anthropic_refused(
-        said=service_texts.worker_messages_said_anthropic(status=str(status), message=message)
+    """What a refusal of `status` fails with, whose body's `error.message` is `message`, or whose body is `message`."""
+    return service_texts.worker_messages_errors_refused(called="Anthropic", status=str(status), message=message)
+
+
+def limits_refused(model: str, status: int, message: str) -> str:
+    """What learning of `model` fails with where the Models API refuses, with `status` and the words `message`."""
+    return service_texts.worker_messages_errors_limits_refused(
+        model=model, source=service_texts.worker_messages_said_limits_from_anthropic(), status=str(status), message=message
     )
 
 
@@ -745,9 +764,7 @@ def test_a_models_api_that_says_to_wait_over_two_minutes_is_asked_once_and_the_f
             played.model = told_to_wait(header, stated)
             with pytest.raises(ProviderStatusError) as unlearned:
                 await hurried(driver(played).limits())
-            refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="429", said=anthropic_refused(429, "the account is over its rate")
-            )
+            refusal = limits_refused("claude-x", 429, "the account is over its rate")
             assert str(unlearned.value) == not_waited(refusal, header, stated)
             assert unlearned.value.status == 429
             assert len(played.retrievals) == 1
@@ -762,9 +779,7 @@ def test_a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_thre
             with pytest.raises(ProviderStatusError) as unlearned:
                 await hurried(driver(played).limits())
             # A wait that was waited is not spoken of: the failure is the refusal's alone.
-            assert str(unlearned.value) == service_texts.worker_messages_errors_anthropic_limits_refused(
-                model="claude-x", status="429", said=anthropic_refused(429, "the account is over its rate")
-            )
+            assert str(unlearned.value) == limits_refused("claude-x", 429, "the account is over its rate")
             at = [asked.at for asked in played.asked]
             assert len(at) == 3
             assert all(120.0 <= later - earlier < 122.0 for earlier, later in itertools.pairwise(at)), at
@@ -772,34 +787,132 @@ def test_a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_thre
     run(scenario())
 
 
-def test_a_connection_that_ends_unanswered_is_asked_three_times_and_then_passed_on_as_the_library_reports_it() -> None:
+UNANSWERED = service_texts.worker_messages_errors_generation_unanswered(model="claude-x", called="Anthropic")
+
+
+@pytest.mark.parametrize("max_tokens", [100, 64_000], ids=["whole", "streamed"])
+def test_a_connection_that_ends_unanswered_is_asked_three_times_and_is_then_a_plain_failure_with_the_librarys_as_its_cause(
+    max_tokens: int, caplog: pytest.LogCaptureFixture
+) -> None:
     async def scenario() -> None:
         async with Anthropic() as played:
             played.script(HANG_UP, HANG_UP, HANG_UP)
             client = driver(played)
-            with pytest.raises(anthropic.APIConnectionError) as ended:
-                await hurried(client.generate_text("p", 100, 0))
-            # It carries no status: it is the library's failure, and none of those the interface declares.
+            with pytest.raises(RuntimeError) as ended:
+                await hurried(client.generate_text("p", max_tokens, 0))
+            # It carries no status: nothing refused the generation, and it is none of the failures the interface declares.
+            assert (type(ended.value), str(ended.value)) == (RuntimeError, UNANSWERED)
             assert not hasattr(ended.value, "status")
+            assert isinstance(ended.value.__cause__, anthropic.APIConnectionError)
             assert len(played.generations) == 3
 
+    caplog.set_level(logging.DEBUG, logger="xynolog_inference")
     run(scenario())
+    (error,) = [record for record in ours(caplog) if record.levelno == logging.ERROR]
+    assert error.getMessage() == "The provider left a generation unanswered"
+    assert {key: vars(error)[key] for key in ("provider", "model")} == {"provider": "anthropic", "model": "claude-x"}
+    assert vars(error)["reason"]
 
 
-def test_a_failure_the_provider_reports_inside_a_stream_it_had_begun_carries_no_refusing_status_and_is_passed_on() -> None:
-    # The library builds this failure from the response the stream opened with, whose status is 200.
-    # That is no status the provider refused the generation with, so the failure is not read as one.
-    overloaded = b'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+# The beginning of a stream, whose message is never ended.
+BEGUN = (
+    b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant",'
+    b'"model":"claude-x","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}\n\n'
+    b'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+    b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The Loire"}}\n\n'
+)
 
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer(headers={"content-type": "text/event-stream"}, body=BEGUN),
+        Answer(headers={"content-type": "text/event-stream"}, body=b""),
+        Answer(headers={"content-type": "text/html"}, body=b"<html>a gateway's page</html>"),
+        Answer(headers={"content-type": "text/event-stream"}, body=BEGUN + b"event: message_delta\ndata: not JSON\n\n"),
+    ],
+    ids=["a message that is not ended", "no event", "no stream", "an event that is not JSON"],
+)
+def test_a_stream_that_tells_no_whole_message_leaves_the_generation_unanswered_and_what_it_had_told_is_not_returned(answer: Answer) -> None:
     async def scenario() -> None:
         async with Anthropic() as played:
-            played.script(Answer(headers={"content-type": "text/event-stream"}, body=overloaded))
-            with pytest.raises(anthropic.APIStatusError) as failed:
+            played.script(answer)
+            with pytest.raises(RuntimeError) as unfinished:
                 await driver(played).generate_text("p", 64_000, 0)
-            assert failed.value.status_code == 200
+            assert (type(unfinished.value), str(unfinished.value)) == (RuntimeError, UNANSWERED)
+            # A stream that had begun is not asked for again.
             assert len(played.generations) == 1
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Answer(headers={"content-type": "text/html"}, body=b"<html>a gateway's page</html>"),
+        Answer(headers={"content-type": "application/json"}, body=b"not JSON"),
+        saying(["not", "an", "object"]),
+        Answer(headers={"content-type": "application/json"}, body=b""),
+    ],
+    ids=["a page", "not JSON", "JSON that is not an object", "nothing"],
+)
+def test_a_whole_answer_that_is_not_a_json_object_is_a_failure_and_not_an_empty_text(
+    answer: Answer, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def scenario() -> None:
+        async with Anthropic() as played:
+            played.script(answer)
+            with pytest.raises(StructuredReadError) as unread:
+                await driver(played).generate_text("p", 100, 0)
+            assert (unread.value.stop_reason, str(unread.value)) == (
+                "unknown",
+                service_texts.worker_messages_errors_unreadable(
+                    detail=service_texts.worker_messages_details_not_an_object(), stop_reason="unknown"
+                ),
+            )
+            assert len(played.generations) == 1
+
+    caplog.set_level(logging.DEBUG, logger="xynolog_inference")
+    run(scenario())
+    (error,) = [record for record in ours(caplog) if record.levelno == logging.ERROR]
+    assert error.getMessage() == "The provider's answer is not a JSON object"
+    assert {key: vars(error)[key] for key in ("provider", "model")} == {"provider": "anthropic", "model": "claude-x"}
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "why"),
+    [
+        (
+            '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+            "overloaded_error",
+            service_texts.worker_messages_stop_details_explanation(explanation="Overloaded"),
+        ),
+        ('{"type":"error"}', "unknown", ""),
+    ],
+    ids=["its type and its words", "nothing stated"],
+)
+def test_a_failure_the_provider_reports_inside_a_stream_it_had_begun_is_a_generation_that_failed_and_carries_no_status(
+    error: str, code: str, why: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The library builds this failure from the response the stream opened with, whose status is 200.
+    # That is no status the provider refused the generation with, so the failure is not read as one.
+    async def scenario() -> None:
+        async with Anthropic() as played:
+            played.script(Answer(headers={"content-type": "text/event-stream"}, body=f"event: error\ndata: {error}\n\n".encode()))
+            with pytest.raises(RuntimeError) as failed:
+                await driver(played).generate_text("p", 64_000, 0)
+            assert (type(failed.value), str(failed.value)) == (
+                RuntimeError,
+                service_texts.worker_messages_errors_generation_failed(called="Anthropic", code=code, why=why),
+            )
+            assert not hasattr(failed.value, "status")
+            assert len(played.generations) == 1
+
+    caplog.set_level(logging.DEBUG, logger="xynolog_inference")
+    run(scenario())
+    (logged,) = [record for record in ours(caplog) if record.levelno == logging.ERROR]
+    assert logged.getMessage() == "The provider reported that a generation failed"
+    assert {key: vars(logged)[key] for key in ("provider", "model", "code")} == {"provider": "anthropic", "model": "claude-x", "code": code}
 
 
 # ── cancelling ──────────────────────────────────────────────────────────

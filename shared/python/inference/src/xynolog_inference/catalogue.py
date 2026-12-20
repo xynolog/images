@@ -34,6 +34,7 @@ __all__ = [
     "CatalogueFacts",
     "CatalogueLimit",
     "CatalogueProvider",
+    "CatalogueRequired",
     "EffortOption",
     "ModelStatus",
     "ReasoningEffort",
@@ -51,6 +52,18 @@ type ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhig
 
 type ModelStatus = Literal["alpha", "beta", "deprecated"]
 """Where a model is in its life. `deprecated` is one the provider's public API no longer serves."""
+
+
+@final
+class CatalogueRequired(ValueError):
+    """A provider whose API does not state a model's facts was named, and no catalogue file states ones the model can be asked by.
+
+    None was named, or the one named cannot be read, or it lacks the model,
+    or the least effort it names for the model is one the provider's API has
+    no way to ask for. Its words say which of the four, and name the provider
+    and the model, or the file.
+    """
+
 
 # How every part of a catalogue file is read: a member that is not known is refused, and no value is made into another.
 _AS_WRITTEN: Final = ConfigDict(extra="forbid", strict=True)

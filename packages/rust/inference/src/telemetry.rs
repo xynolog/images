@@ -24,6 +24,14 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// How a generation ended, by what was `read` of its answer.
+    pub fn of<T, E>(read: &Result<T, E>) -> Outcome {
+        match read {
+            Ok(_) => Outcome::Success,
+            Err(_) => Outcome::Error,
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Outcome::Success => "success",
@@ -75,6 +83,7 @@ impl Drop for Generation {
         meter.u64_counter(CALLS).build().add(1, &ended);
         meter
             .f64_histogram(DURATION)
+            .with_unit("ms")
             .build()
             .record(self.begun.elapsed().as_secs_f64() * 1000.0, &ended);
         for (direction, count) in [("input", counts.input), ("output", counts.output)] {

@@ -36,7 +36,9 @@ mod live {
 
     use serde_json::{Map, Value, json};
     use xynolog::service_tables::{librarian_answer_formats, worker_answer_formats};
-    use xynolog::service_texts::worker_messages_errors_ollama_limits_refused;
+    use xynolog::service_texts::{
+        worker_messages_errors_limits_refused, worker_messages_said_limits_from_ollama,
+    };
     use xynolog::types::InferenceLimits;
     use xynolog_inference::client::{InferenceClient, Limits};
     use xynolog_inference::error::InferenceError;
@@ -212,7 +214,12 @@ mod live {
     async fn a_model_the_ollama_does_not_hold_is_refused_with_its_status(live: Arc<Live>) {
         let (status, body) = live.shown(NOT_HELD).await;
         assert_eq!(status, 404, "{body}");
-        let words = worker_messages_errors_ollama_limits_refused(NOT_HELD, "404", &body);
+        let words = worker_messages_errors_limits_refused(
+            NOT_HELD,
+            &worker_messages_said_limits_from_ollama(),
+            "404",
+            &body,
+        );
         let driver = live.driver(NOT_HELD);
         let limits = driver.limits().await.expect_err("no limits");
         let text = driver.generate_text("p", TOO_FEW, 0.0).await;

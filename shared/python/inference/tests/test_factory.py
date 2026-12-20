@@ -15,8 +15,8 @@ from xynolog.service_tables import INFERENCE_PROVIDER_KEYS
 from xynolog.types import InferenceProvider
 
 from xynolog_inference.anthropic import AnthropicInferenceClient
-from xynolog_inference.catalogue import read_catalogue
-from xynolog_inference.factory import CatalogueRequired, KeyRequired, create_inference_client
+from xynolog_inference.catalogue import CatalogueRequired, read_catalogue
+from xynolog_inference.factory import KeyRequired, create_inference_client
 from xynolog_inference.google import GoogleInferenceClient
 from xynolog_inference.llamacpp import LlamaCppInferenceClient
 from xynolog_inference.ollama import OllamaInferenceClient

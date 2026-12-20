@@ -32,7 +32,12 @@ that a new release of it is read for the same:
   reads it. The client it is handed here is its own default
   (`DefaultAsyncHttpxClient`), with one hook.
 - It builds a reply into typed models without checking it, so a member its
-  types promise can be absent.
+  types promise can be absent, and one that is no JSON object is built into
+  nothing it promises. A reply given whole, and what is learned of the
+  model, are read here as the JSON the provider wrote. A stream is put
+  together by the library, which calls what it has a whole message even
+  where the stream ended before its message did, so the message's end is
+  looked for here.
 - It traces its own calls, wherever the process has a tracer, and sends
   each call's trace context to the provider in a `traceparent` header: both
   by default. A service exports the spans its row of
@@ -41,8 +46,9 @@ that a new release of it is read for the same:
   (`open_telemetry`). `False` alone would turn off the spans and leave the
   header.
 - Its failures: `APIStatusError` carries the status the provider refused
-  with; `APIConnectionError` carries none. It has no failure of its own for a
-  call that was cancelled, and catches no cancellation.
+  with, or the 200 a stream opened with, where the provider reported a
+  failure inside it; `APIConnectionError` carries none. It has no failure of
+  its own for a call that was cancelled, and catches no cancellation.
 """
 
 import email.utils
@@ -55,17 +61,17 @@ from pydantic import JsonValue, TypeAdapter
 from xynolog import service_texts
 from xynolog.model import json_value
 
+from xynolog_inference import _failures
 from xynolog_inference._log import LOG
 from xynolog_inference._once import Once
 from xynolog_inference._structured import read_array
 from xynolog_inference._telemetry import record
-from xynolog_inference._tokens import Counts, as_usage, read_counts
+from xynolog_inference._tokens import Counts, as_usage, count, read_counts
 from xynolog_inference.interface import (
     ElementSchema,
     InferenceLimits,
     InferenceResponse,
     ProviderStatusError,
-    ProviderWithheldError,
     StructuredReadError,
     StructuredResponse,
     StructuredUnsupportedError,
@@ -73,7 +79,7 @@ from xynolog_inference.interface import (
 
 try:
     from anthropic import APIStatusError, AsyncAnthropic, DefaultAsyncHttpxClient, Omit, omit
-    from anthropic.types import Message, ModelInfo, OutputConfigParam
+    from anthropic.types import OutputConfigParam
 except ModuleNotFoundError as missing:
     # A module the library itself lacks is another failure, and is left as it is.
     if missing.name != "anthropic":
@@ -87,6 +93,9 @@ except ModuleNotFoundError as missing:
 __all__ = ["AnthropicInferenceClient"]
 
 _OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
+
+# What a model's limits are asked of.
+_LIMITS_FROM: Final = service_texts.worker_messages_said_limits_from_anthropic()
 
 # The library's own worst-case rate: it reckons a call's longest duration as an
 # hour for every 128,000 tokens asked for, and refuses to wait for a whole answer
@@ -215,40 +224,23 @@ def _stating_the_wait(failure: ProviderStatusError, refused: APIStatusError) -> 
     return ProviderStatusError(service_texts.worker_messages_errors_wait_stated(failure=str(failure), said=said), failure.status)
 
 
-def _anthropic_refused(refused: APIStatusError) -> str:
-    """What `anthropic-refused` says of `refused`: its status, and the words of its body's `error.message`, or the body as it was sent.
-
-    The library has read the body of every refusal it raises.
-    """
-    sent = refused.response.text
-    message = _error_message(sent)
-    said = service_texts.worker_messages_said_anthropic(status=str(refused.status_code), message=sent if message is None else message)
-    return service_texts.worker_messages_errors_anthropic_refused(said=said)
-
-
-def _error_message(sent: str) -> str | None:
-    """The words of a refusal's `error.message`, where its body `sent` is JSON whose `error` has a `message` that is a text."""
+def _reported(body: object) -> tuple[JsonValue, JsonValue]:
+    """The type and the words of a failure the provider reported inside a stream it had begun, where its event states them."""
     try:
-        error = _OBJECT.validate_python(json_value(sent)).get("error")
+        error = _OBJECT.validate_python(body).get("error")
     except ValueError:
-        return None
-    message = error.get("message") if isinstance(error, dict) else None
-    return message if isinstance(message, str) else None
+        return None, None
+    return (error.get("type"), error.get("message")) if isinstance(error, dict) else (None, None)
 
 
-def _said(model: Message | ModelInfo) -> dict[str, JsonValue]:
-    """What the provider sent, as the JSON it was.
-
-    The library builds a reply into its typed models without checking it, so
-    a member a type says is always there can be absent. What may be absent is
-    read from here, by what is there.
-    """
-    return _OBJECT.validate_python(model.to_dict(mode="json"))
-
-
-def _counts(message: Message) -> Counts:
+def _counts(said: dict[str, JsonValue]) -> Counts:
     """What the provider counted, where a reply states it."""
-    return read_counts(_said(message).get("usage"), "input_tokens", "output_tokens")
+    return read_counts(said.get("usage"), "input_tokens", "output_tokens")
+
+
+def _text_of(value: JsonValue) -> str | None:
+    """`value`, where it is a text that is not empty."""
+    return value if isinstance(value, str) and value else None
 
 
 @final
@@ -279,16 +271,16 @@ class AnthropicInferenceClient:
         )
         # The temperature a caller states is not sent: the provider refuses one on every model.
         started = time.perf_counter()
-        message, request_id = await self._recorded(started, prompt, max_tokens, omit)
+        said, request_id = await self._recorded(started, prompt, max_tokens, omit)
 
-        counts = _counts(message)
-        text = self._answer(started, message, counts)
+        counts = _counts(said)
+        text, stop_reason = self._answer(started, said, counts)
         self._record(started, "success", counts)
         LOG.info(
             "Text generation completed",
-            extra={"model": self.model_id, "textLength": len(text), "stopReason": message.stop_reason, "requestId": request_id},
+            extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "providerRequestId": request_id},
         )
-        return InferenceResponse(text=text, stop_reason=message.stop_reason or "unknown", usage=as_usage(counts))
+        return InferenceResponse(text=text, stop_reason=stop_reason, usage=as_usage(counts))
 
     async def generate_structured(
         self, prompt: str, max_tokens: int, temperature: float, element_schema: ElementSchema
@@ -310,30 +302,32 @@ class AnthropicInferenceClient:
         # and no assistant turn to begin the answer.
         output_config: OutputConfigParam = {"format": {"type": "json_schema", "schema": {"type": "array", "items": dict(element_schema)}}}
         started = time.perf_counter()
-        message, request_id = await self._recorded(started, prompt, max_tokens, output_config)
+        said, request_id = await self._recorded(started, prompt, max_tokens, output_config)
 
-        counts = _counts(message)
-        text = self._answer(started, message, counts)
-        stop_reason = message.stop_reason or "unknown"
+        counts = _counts(said)
+        text, stop_reason = self._answer(started, said, counts)
         try:
             items = read_array(text, stop_reason)
         except StructuredReadError as unread:
             self._record(started, "error", counts)
             LOG.error(
                 "Structured response could not be read",
-                extra={"model": self.model_id, "textLength": len(text), "stopReason": message.stop_reason, "reason": str(unread)},
+                extra={"model": self.model_id, "textLength": len(text), "stopReason": stop_reason, "reason": str(unread)},
             )
             raise
 
         self._record(started, "success", counts)
         LOG.info(
             "Structured generation completed",
-            extra={"model": self.model_id, "items": len(items), "stopReason": message.stop_reason, "requestId": request_id},
+            extra={"model": self.model_id, "items": len(items), "stopReason": stop_reason, "providerRequestId": request_id},
         )
         return StructuredResponse(items=items, stop_reason=stop_reason, usage=as_usage(counts))
 
-    def _answer(self, started: float, message: Message, counts: Counts) -> str:
-        """The text of the reply's first text block. A reply the provider withheld, and one with no text or an empty one, is a failure.
+    def _answer(self, started: float, said: dict[str, JsonValue], counts: Counts) -> tuple[str, str]:
+        """The text of the reply's first text block, and why the model stopped.
+
+        A reply the provider withheld, and one with no text or an empty one,
+        is a failure.
 
         A refusal is asked about first: what a refused reply carries is not
         an answer, however much of one it looks like.
@@ -343,30 +337,25 @@ class AnthropicInferenceClient:
         before its first character is still cut off, so the stop reason goes
         with the failure, and `max_tokens` is read as a budget too small.
         """
-        if message.stop_reason == "refusal":
+        stop_reason = _text_of(said.get("stop_reason")) or "unknown"
+        if stop_reason == "refusal":
             self._record(started, "error", counts)
-            category = message.stop_details.category if message.stop_details else None
-            explanation = message.stop_details.explanation if message.stop_details else None
-            LOG.error(
-                "The provider withheld its answer", extra={"model": self.model_id, "stopReason": message.stop_reason, "category": category}
-            )
-            why = (service_texts.worker_messages_stop_details_category(category=category) if category else "") + (
-                service_texts.worker_messages_stop_details_explanation(explanation=explanation) if explanation else ""
-            )
-            raise ProviderWithheldError(service_texts.worker_messages_errors_withheld(why=why), "refusal")
-        text = next((block.text for block in message.content if block.type == "text"), None)
-        if not text:
+            details = said.get("stop_details")
+            category = _text_of(details.get("category")) if isinstance(details, dict) else None
+            explanation = details.get("explanation") if isinstance(details, dict) else None
+            why = "" if category is None else service_texts.worker_messages_stop_details_category(category=category)
+            raise _failures.withheld(self.model_id, stop_reason, why + _failures.explained(explanation), category=category)
+        content = said.get("content")
+        blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+        text = next((block.get("text") for block in blocks if block.get("type") == "text"), None)
+        if not isinstance(text, str) or not text:
             self._record(started, "error", counts)
             LOG.error(
                 "Empty response from Anthropic",
-                extra={
-                    "model": self.model_id,
-                    "stopReason": message.stop_reason,
-                    "contentTypes": [block.type for block in message.content],
-                },
+                extra={"model": self.model_id, "stopReason": stop_reason, "contentTypes": [block.get("type") for block in blocks]},
             )
-            raise StructuredReadError(service_texts.worker_messages_details_empty(), message.stop_reason or "unknown")
-        return text
+            raise StructuredReadError(service_texts.worker_messages_details_empty(), stop_reason)
+        return text, stop_reason
 
     def _library(self) -> AsyncAnthropic:
         """The library's client, for one call. It is closed when the call ends, so a driver holds nothing open and has nothing to close.
@@ -391,54 +380,65 @@ class AnthropicInferenceClient:
             # The Models API states each model's ceilings and what it can do, so there is no
             # table here to go stale when a model is released.
             try:
-                info = await library.models.retrieve(self.model_id)
+                response = await library.models.with_raw_response.retrieve(self.model_id)
+                answer = await response.text()
             except APIStatusError as refused:
-                refusal = service_texts.worker_messages_errors_anthropic_limits_refused(
-                    model=self.model_id, status=str(refused.status_code), said=_anthropic_refused(refused)
-                )
-                raise _stating_the_wait(ProviderStatusError(refusal, refused.status_code), refused) from refused
+                refusal = _failures.limits_refused(self.model_id, _LIMITS_FROM, refused.status_code, refused.response.text)
+                raise _stating_the_wait(refusal, refused) from refused
             except Exception as unlearned:
-                raise RuntimeError(service_texts.worker_messages_errors_anthropic_limits_unanswered(model=self.model_id)) from unlearned
-            if info.max_input_tokens is None or info.max_tokens is None:
-                raise RuntimeError(service_texts.worker_messages_errors_no_ceilings(model=self.model_id))
-            # A model the provider says nothing of here is read as one that does not answer in
-            # a schema: a structured generation is then refused, and nothing is guessed.
-            capabilities = _said(info).get("capabilities")
-            structured_outputs = capabilities.get("structured_outputs") if isinstance(capabilities, dict) else None
-            structured_outputs_supported = isinstance(structured_outputs, dict) and structured_outputs.get("supported") is True
+                raise _failures.limits_unanswered(self.model_id, _LIMITS_FROM) from unlearned
+        try:
+            stated = _OBJECT.validate_python(json_value(answer))
+        except ValueError as not_an_object:
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM) from not_an_object
+        context_tokens, max_output_tokens = count(stated.get("max_input_tokens")), count(stated.get("max_tokens"))
+        if context_tokens is None or max_output_tokens is None:
+            raise _failures.limits_unstated(self.model_id, _LIMITS_FROM)
+        # A model the provider says nothing of here is read as one that does not answer in
+        # a schema: a structured generation is then refused, and nothing is guessed.
+        capabilities = stated.get("capabilities")
+        structured_outputs = capabilities.get("structured_outputs") if isinstance(capabilities, dict) else None
         return _Discovery(
             limits=InferenceLimits(
-                context_tokens=info.max_input_tokens,
-                max_output_tokens=info.max_tokens,
+                context_tokens=context_tokens,
+                max_output_tokens=max_output_tokens,
                 output_tokens_per_hour=_OUTPUT_TOKENS_PER_HOUR,
                 accepts_temperature=False,
             ),
-            structured_outputs_supported=structured_outputs_supported,
+            structured_outputs_supported=isinstance(structured_outputs, dict) and structured_outputs.get("supported") is True,
         )
 
     async def _recorded(
         self, started: float, prompt: str, max_tokens: int, output_config: OutputConfigParam | Omit
-    ) -> tuple[Message, str | None]:
+    ) -> tuple[dict[str, JsonValue], str | None]:
         """Ask for one generation. A request that fails is counted, and is raised as the interface states a generation's failures."""
         try:
             return await self._request(prompt, max_tokens, output_config)
         except APIStatusError as refused:
             self._record(started, "error", (None, None))
-            if refused.status_code < 400:
+            if refused.response.is_success:
                 # A failure the provider reported inside a stream it had begun: the library builds
-                # it from the response the stream opened with, whose status is 200. No status
-                # refused this generation, so it is passed on as it came.
-                raise
-            raise _stating_the_wait(ProviderStatusError(_anthropic_refused(refused), refused.status_code), refused) from refused
+                # it from the response the stream opened with. No status refused this generation.
+                raise _failures.failed(self.provider, self.model_id, *_reported(refused.body)) from refused
+            refusal = _failures.refused(self.provider, self.model_id, refused.status_code, refused.response.text)
+            raise _stating_the_wait(refusal, refused) from refused
+        except StructuredReadError:
+            self._record(started, "error", (None, None))
+            raise
+        except Exception as unanswered:
+            # A connection that ended, and a stream that told no whole message.
+            self._record(started, "error", (None, None))
+            raise _failures.unanswered(self.provider, self.model_id, unanswered) from unanswered
         except BaseException:
-            # A failure of the library's with no status (a connection that ended), which is passed
-            # on as it came, and a caller that cancelled. The library has no failure of its own
-            # for a cancelled call and catches no cancellation, so that reaches the caller as it is.
+            # A caller that cancelled. The library has no failure of its own for a cancelled call
+            # and catches no cancellation, so that reaches the caller as it is.
             self._record(started, "error", (None, None))
             raise
 
-    async def _request(self, prompt: str, max_tokens: int, output_config: OutputConfigParam | Omit) -> tuple[Message, str | None]:
-        """The provider's reply to one generation, and the id the provider gave the request.
+    async def _request(
+        self, prompt: str, max_tokens: int, output_config: OutputConfigParam | Omit
+    ) -> tuple[dict[str, JsonValue], str | None]:
+        """The provider's reply to one generation, as the JSON it was, and the id the provider gave the request.
 
         The request is made in the caller's own task: cancelling the caller
         ends the attempt under way, and with it the library's waiting to try
@@ -452,15 +452,26 @@ class AnthropicInferenceClient:
                     messages=[{"role": "user", "content": prompt}],
                     output_config=output_config,
                 ) as stream:
-                    return await stream.get_final_message(), stream.request_id
-            # Asked for with its headers, which is where the provider states the request's id.
+                    ended = False
+                    async for event in stream:
+                        ended = ended or event.type == "message_stop"
+                    if not ended:
+                        raise EOFError("the stream ended before its message did")
+                    message = await stream.get_final_message()
+                    return _OBJECT.validate_python(message.to_dict(mode="json")), stream.request_id
+            # Asked for with its headers, which is where the provider states the request's id, and as the
+            # provider wrote it: the library's typed reply is built without being checked.
             response = await library.messages.with_raw_response.create(
                 model=self.model_id,
                 max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}],
                 output_config=output_config,
             )
-            return await response.parse(to=Message), response.request_id
+            answer = await response.text()
+        try:
+            return _OBJECT.validate_python(json_value(answer)), response.request_id
+        except ValueError as not_an_object:
+            raise _failures.not_an_object(self.provider, self.model_id) from not_an_object
 
     def _record(self, started: float, outcome: Literal["success", "error"], counts: Counts) -> None:
         input_tokens, output_tokens = counts

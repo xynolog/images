@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use xynolog::service_texts::{
-    worker_messages_errors_no_context_length, worker_messages_errors_ollama_limits_refused,
+    worker_messages_errors_limits_refused, worker_messages_errors_limits_unanswered,
+    worker_messages_errors_limits_unstated, worker_messages_said_limits_from_ollama,
 };
 use xynolog::types::InferenceLimits;
 use xynolog_inference::client::{InferenceClient, Limits};
@@ -89,17 +90,33 @@ async fn limits_the_provider_refuses_to_state_are_a_status_error_that_says_what_
     let failure = client.limits().await.expect_err("its limits are refused");
     assert_eq!(
         failure.to_string(),
-        worker_messages_errors_ollama_limits_refused("llama3", "500", said)
+        worker_messages_errors_limits_refused(
+            "llama3",
+            &worker_messages_said_limits_from_ollama(),
+            "500",
+            said
+        )
     );
     let InferenceError::ProviderStatus(refusal) = failure else {
         panic!("{failure:?}");
     };
     assert_eq!(refusal.status, 500);
 
+    ollama.show(refused(404, r#"{"error":{"message":"no such model"}}"#));
+    assert_eq!(
+        client.limits().await.expect_err("refused").to_string(),
+        worker_messages_errors_limits_refused(
+            "llama3",
+            &worker_messages_said_limits_from_ollama(),
+            "404",
+            "no such model"
+        )
+    );
+
     // The provider recovers, and the next call asks again.
     ollama.show(window(8192));
     assert_eq!(client.limits().await.expect("its limits"), shared(8192));
-    assert_eq!(ollama.shows().len(), 2);
+    assert_eq!(ollama.shows().len(), 3);
 }
 
 #[tokio::test]
@@ -125,7 +142,10 @@ async fn a_show_that_states_no_context_length_is_refused() {
         );
         assert_eq!(
             failure.to_string(),
-            worker_messages_errors_no_context_length("llama3"),
+            worker_messages_errors_limits_unstated(
+                "llama3",
+                &worker_messages_said_limits_from_ollama()
+            ),
             "{said}"
         );
     }
@@ -140,7 +160,13 @@ async fn limits_whose_request_ends_unanswered_fail_with_what_ended_it_and_are_no
         matches!(failure, InferenceError::ProviderUnanswered(_)),
         "{failure:?}"
     );
-    assert!(failure.to_string().contains("'llama3'"), "{failure}");
+    assert_eq!(
+        failure.to_string(),
+        worker_messages_errors_limits_unanswered(
+            "llama3",
+            &worker_messages_said_limits_from_ollama()
+        )
+    );
     let cause = failure.source().expect("what ended it");
     assert!(cause.is::<reqwest::Error>(), "{cause:?}");
     assert!(!failure.to_string().contains(&cause.to_string()));
