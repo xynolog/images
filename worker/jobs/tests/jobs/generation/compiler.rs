@@ -54,13 +54,14 @@ impl Compiler {
         .expect("the weight is told");
     }
 
-    /// Its compiles end from now on only once they are let go.
-    pub fn hold(&self) {
-        fs::write(self.directory.join("held"), "").expect("the compiles are held");
+    /// The compile of the nth source, from 0, ends only once it is let go. It
+    /// is said before that compile begins: one under way may have looked.
+    pub fn hold(&self, nth: usize) {
+        fs::write(self.directory.join(format!("held-{nth}")), "").expect("the compile is held");
     }
 
-    pub fn let_go(&self) {
-        fs::remove_file(self.directory.join("held")).expect("the compiles were held");
+    pub fn let_go(&self, nth: usize) {
+        fs::remove_file(self.directory.join(format!("held-{nth}"))).expect("the compile was held");
     }
 }
 
