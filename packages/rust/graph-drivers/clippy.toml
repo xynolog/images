@@ -1,0 +1,9 @@
+# No store of the graph reads a clock: every date in the graph is one an event
+# carried, and a store that stamped its own would date everything again at
+# every rebuild. weaver/follow's clippy.toml holds the Weaver's fold to the
+# same.
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "a date in the graph is one its event carried" },
+  # xynolog-graph reads its dates with jiff, and the drivers do not depend on it.
+  { path = "jiff::Timestamp::now", reason = "a date in the graph is one its event carried", allow-invalid = true },
+]

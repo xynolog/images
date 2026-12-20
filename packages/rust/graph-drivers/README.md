@@ -32,6 +32,16 @@ no Bolt client (`scripts/check-dependency-boundaries.sh`).
 A binary that links the Neo4j store installs a rustls crypto provider before
 it makes one: reqwest and Bolt's TLS take the process's provider.
 
+## A deleted resource
+
+In a Neo4j and in a JanusGraph, deleting a resource takes the annotations on
+it and leaves it a stub: its id and the mark, which no read answers, and
+which storing the resource fills in. It is left whether or not anything
+links to it, because that cannot be decided as it is deleted: a link another
+writer has written and not committed is not seen, and would be lost with the
+node. So what links to a resource is followed to it again once it is stored,
+whenever the link was written.
+
 ## Neo4j
 
 The address's scheme picks the connection: `bolt://` and `bolt+s://` are
@@ -68,10 +78,6 @@ said. Nothing else is sent again: no other failure, even one Neo4j says to
 try again, and no request whose answer never came, which may have been
 written.
 
-Deleting a resource keeps its id from every other writer until the delete
-commits. So one that stores the resource again as it is deleted, or links to
-it, waits, and then makes the node it needs.
-
 ## JanusGraph
 
 The store and the reader send Gremlin to the server at the configuration's
@@ -88,8 +94,11 @@ request is one transaction, whatever traversals it holds.
 A vertex is found by its kind's key, never by the id the server gives it,
 and the codec's `id` is kept as `identifier`. Every write finds a vertex or
 makes it (`fold().coalesce(unfold(), addV(…))`), so it does the same thing
-twice, and one that lost a race for a lock is sent again, as often as
-Neo4j's is.
+twice. One that lost a race with another is sent again, as often as Neo4j's
+is: one whose lock JanusGraph could not take, and one its storage cancelled
+to break a deadlock. The statement that makes the indexes is not sent again
+after a deadlock, since it may have made them. Any other failure is the
+store's answer at once.
 
 When the store connects it holds the graph to its indexes, derived from
 Protocol's graph schema table (`gremlin/indexes.rs`): a unique composite
@@ -132,14 +141,18 @@ memory store answers them.
   store over each connection and readers over both; the schema the store
   makes, made once, and one made under other names taken as it is; that a
   reader makes nothing; that what the store writes is the table's labels,
-  types and stub, each node its codec's row; a listing by instant; that an
-  update the codec refuses leaves no transaction open; that two resources
-  that link to each other and are deleted at once are both deleted; and that
-  a resource deleted as it is stored and linked to fails neither writer.
+  types and stub, each node its codec's row; a listing, and annotations, by
+  instant; that an update the codec refuses leaves no transaction open; that
+  two resources that link to each other and are deleted at once are both
+  deleted; and that a resource deleted as it is stored and linked to fails
+  neither writer, and keeps the link.
 - The Gremlin modules' unit tests hold the literal writer, the statements,
   the answers as JanusGraph's typed GraphSON 3.0 gives them, the indexes,
   which are derived from the table with each lookup decided by name, and
   the address.
+- `tests/janusgraph.rs` holds which statements the JanusGraph store sends
+  again, against a stand-in server that answers with a deadlock's
+  cancellation as JanusGraph gave it.
 - `examples/janusgraph_live.rs` is the live leg (`make
   test-janusgraph-live`, CI's `janusgraph-live` job), against two
   JanusGraphs, the image `scripts/test-janusgraph-live.sh` pins by its
@@ -148,7 +161,7 @@ memory store answers them.
   refused, naming them; the indexes the store makes, made once, and taken in
   by the server once the store is connected; that what the store writes is
   the table's labels, edge labels and stub, each vertex its codec's row;
-  that writers at once leave one vertex of each key; that
-  each index serves its lookup, by `profile()`; a property test that any
-  text is written into a statement and read back as itself; and that no
-  transaction is left open.
+  that writers at once leave one vertex of each key; that a resource rebuilt
+  as it is linked to keeps the link; that each index serves its lookup, by
+  `profile()`; a property test that any text is written into a statement and
+  read back as itself; and that no transaction is left open.

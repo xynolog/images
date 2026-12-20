@@ -34,6 +34,7 @@ components:
     chrono - MIT OR Apache-2.0
     cmov - Apache-2.0 OR MIT
     const-oid - Apache-2.0 OR MIT
+    core_detect - MIT OR Apache-2.0
     cpubits - MIT OR Apache-2.0
     cpufeatures - MIT OR Apache-2.0
     crypto-bigint - Apache-2.0 OR MIT
@@ -50,6 +51,7 @@ components:
     ed25519-dalek - BSD-3-Clause
     elliptic-curve - Apache-2.0 OR MIT
     email_address - MIT
+    encoding_rs - (Apache-2.0 OR MIT) AND BSD-3-Clause
     equivalent - Apache-2.0 OR MIT
     errno - MIT OR Apache-2.0
     fancy-regex - MIT
@@ -106,6 +108,7 @@ components:
     micromap - MIT
     mime - MIT OR Apache-2.0
     mio - MIT
+    multer - MIT
     nuid - Apache-2.0
     num - MIT OR Apache-2.0
     num-bigint - MIT OR Apache-2.0
@@ -171,9 +174,11 @@ components:
     sha2 - MIT OR Apache-2.0
     signal-hook-registry - MIT OR Apache-2.0
     signature - Apache-2.0 OR MIT
+    simdutf8 - MIT OR Apache-2.0
     slab - MIT
     smallvec - MIT OR Apache-2.0
     socket2 - MIT OR Apache-2.0
+    spin - MIT
     spki - Apache-2.0 OR MIT
     stable_deref_trait - MIT OR Apache-2.0
     strum - MIT

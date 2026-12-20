@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# check-dependency-boundaries.sh — what some crates must never link, as cargo
-# resolves each crate's normal dependencies at its default features:
+# check-dependency-boundaries.sh — what some crates must never link, and what
+# a service's binary must, as cargo resolves each crate's normal dependencies
+# at its default features:
 #
 #   - xynolog-core, xynolog-http-service, xynolog-observability and
 #     xynolog-dispatcher-handlers reach no NATS client. xynolog-core reaches
@@ -87,6 +88,11 @@
 #     features name, so with those it does: proof the next check sees them.
 #     With none of its stores' features it links no HTTP crate and no Bolt
 #     client: the store in memory reaches nothing.
+#   - A service's image serves whichever store its configuration names, so its
+#     binary links its drivers with every feature they have: xynolog-weaver
+#     xynolog-graph-drivers, and xynolog-smelter xynolog-vectors-drivers. Each
+#     names them in its manifest, and one the drivers gained and it did not
+#     would compile, and be refused when the service starts.
 #   - xynolog-bolt, Neo4j's Bolt protocol, is the client's own: it links no
 #     Bolt or Neo4j crate of a vendor's, no HTTP or NATS crate, not the SDK
 #     and no -drivers crate. Of the workspace, xynolog-graph-drivers alone
@@ -222,6 +228,23 @@ if [[ -n "$janusgraph" ]]; then
   sed 's/^/    /' <<<"$janusgraph" >&2
   status=1
 fi
+
+# features <drivers> <cargo tree argument>...: the features <drivers> is
+# resolved with there, but `default`, which only names others.
+features() {
+  local drivers="$1"
+  shift
+  cargo tree --locked "$@" -e normal --prefix none --format '{p} {f}' | grep "^$drivers v" | sort -u | sed 's/.* //; s/^default,//'
+}
+for pair in 'xynolog-weaver xynolog-graph-drivers' 'xynolog-smelter xynolog-vectors-drivers'; do
+  read -r binary drivers <<<"$pair"
+  every="$(features "$drivers" -p "$drivers" --all-features)"
+  asked="$(features "$drivers" -p "$binary")"
+  if [[ -z "$every" || "$asked" != "$every" ]]; then
+    echo "$binary links $drivers with the features '$asked', and it has '$every': an image serves every one" >&2
+    status=1
+  fi
+done
 
 refuse xynolog-bolt 'neo4rs|neo4j[a-z0-9_-]*|reqwest|hyper|axum|h2|async-nats|xynolog|xynolog-[a-z-]+-drivers'
 linkers="$(cargo tree --locked --workspace -e normal --invert xynolog-bolt --depth 1 --prefix none --format '{p}' | sed 1d | cut -d' ' -f1 | sort -u)"
