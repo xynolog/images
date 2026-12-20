@@ -4,11 +4,14 @@
 //! F10, F11), and the outcome each generation is counted with (T3). Of a
 //! provider a model catalogue tells of, also what is so of its every
 //! request, the model no client is made for, how a model's limits are
-//! learned, the request a generation posts, and what is made of an answer.
+//! learned, the request a generation posts, and what is made of an answer;
+//! and what is so of each such provider that the table does not state.
 //!
 //! Whether a provider has a driver is asked of the factory, so one that
 //! gains a driver fails here until its cases are run.
 
+#[cfg(feature = "catalogued")]
+mod alike;
 #[cfg(feature = "catalogued")]
 mod answers;
 #[cfg(feature = "anthropic")]
