@@ -30,6 +30,7 @@ use xynolog_worker_jobs::mark::{mark, motivation_of};
 use xynolog_worker_jobs::work::{AtWork, Ended, Stood};
 use xynolog_worker_typst::TypstCompiler;
 
+use crate::said;
 use crate::telemetry::{JobOutcome, NamedJob};
 
 /// How a held job was left.
@@ -149,7 +150,7 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
                 (job.cancel(Some(reached)).await, JobOutcome::Cancelled)
             }
             Ok(Err(failure)) => {
-                self.note_the(&failure);
+                said::job_failed(self.job_id, &failure).write();
                 self.fail(job, &failure).await;
                 return Err(failure);
             }
@@ -162,7 +163,7 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
         settling.map(|()| Left::Settled(outcome)).map_err(|unsaid| {
             // The job is released all the same, so there is nothing more to say of it.
             let failure = WorkError::from(unsaid);
-            self.note_the(&failure);
+            said::job_failed(self.job_id, &failure).write();
             failure
         })
     }
@@ -181,22 +182,8 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
         };
         if let Err(unsaid) = job.fail(failure.words(), reported).await {
             // The job is released, and the dispatcher's sweep concludes it.
-            xynolog_logging::error(
-                "Job failure could not be reported",
-                json!({ "jobId": self.job_id, "error": xynolog_logging::chain(&unsaid) }),
-            );
+            said::failure_unsent(self.job_id, &unsaid).write();
         }
-    }
-
-    fn note_the(&self, failure: &WorkError) {
-        xynolog_logging::error(
-            "Job failed",
-            json!({
-                "jobId": self.job_id,
-                "error": failure.words(),
-                "failureClass": failure.class(),
-            }),
-        );
     }
 }
 
@@ -204,10 +191,7 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
 /// work stops where it can: nothing is ended here.
 async fn note_a_cancellation(mut cancelled: watch::Receiver<bool>, job_id: &JobId) -> Infallible {
     if cancelled.wait_for(|cancelled| *cancelled).await.is_ok() {
-        xynolog_logging::info(
-            "Cancel requested for active job \u{2014} stopping at its next stopping place",
-            json!({ "jobId": job_id }),
-        );
+        said::cancel_requested(job_id).write();
     }
     std::future::pending().await
 }

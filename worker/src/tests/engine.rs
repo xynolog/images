@@ -66,10 +66,7 @@ async fn a_claim_refused_as_unauthorized_refuses_the_worker_and_no_other_is_made
 #[test]
 fn a_claim_refused_as_unauthorized_is_not_said_in_the_log_where_it_is_made() {
     let test = "engine::a_claim_refused_as_unauthorized_refuses_the_worker_and_no_other_is_made";
-    assert_eq!(
-        said(test, "Claim declined; parked until the next wake-up"),
-        [] as [Value; 0]
-    );
+    assert_eq!(said(test, "claim-declined"), [] as [Value; 0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -101,7 +98,7 @@ fn any_other_refusal_of_a_claim_is_said_in_the_log() {
     assert_eq!(
         said(
             "engine::after_any_other_refusal_the_engine_claims_again_when_it_is_woken",
-            "Claim declined; parked until the next wake-up"
+            "claim-declined"
         ),
         [json!({
             "level": "warn",

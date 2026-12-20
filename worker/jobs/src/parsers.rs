@@ -99,7 +99,11 @@ fn anchored<Said, Match>(
     let mut dropped = 0;
     for (quoted, said_of_it) in proposals {
         let Some(found) = reconcile(text, &quoted) else {
-            said::proposal_not_found(kind.motivation, kind.category, &quoted.exact);
+            let unfound = match kind.category {
+                Some(category) => said::tag_not_found(category, &quoted.exact),
+                None => said::proposal_not_found(kind.motivation, &quoted.exact),
+            };
+            unfound.write();
             dropped += 1;
             continue;
         };
@@ -131,7 +135,7 @@ pub fn read_comments(kb: &KbDid, elements: &[Value], text: &str) -> Anchored<Com
         .iter()
         .filter_map(|element| said_of(element, "comment"))
         .collect();
-    said::proposals_read(Motivation::Commenting, proposals.len(), elements.len());
+    said::proposals_read(Motivation::Commenting, proposals.len(), elements.len()).write();
     let kind = Kind {
         label: DetectionLabel::Comment,
         motivation: Motivation::Commenting,
@@ -167,7 +171,7 @@ pub fn read_tags(kb: &KbDid, elements: &[Value], text: &str, category: &str) -> 
         .iter()
         .filter_map(|element| Some((quoted_of(element)?, ())))
         .collect();
-    said::proposals_read(Motivation::Tagging, proposals.len(), elements.len());
+    said::proposals_read(Motivation::Tagging, proposals.len(), elements.len()).write();
     let kind = Kind {
         label: DetectionLabel::Tag,
         motivation: Motivation::Tagging,

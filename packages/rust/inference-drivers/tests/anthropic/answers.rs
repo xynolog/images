@@ -13,7 +13,8 @@ use xynolog::service_texts::{
 use xynolog_inference::client::TokenUsage;
 use xynolog_inference::error::{InferenceError, StructuredReadError};
 
-use crate::api::{Answer, Anthropic, Ended, Reply, event, reply, streaming};
+use crate::api::{Anthropic, Reply, event, reply, streaming};
+use crate::stand_in::{Answer, Ended};
 use crate::{STREAMED, WHOLE, both_failures, driver, structured, text};
 
 /// `failure`, which is an answer that could not be read.

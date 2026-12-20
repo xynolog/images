@@ -15,7 +15,8 @@ use xynolog_inference::client::{InferenceClient, Limits};
 use xynolog_inference::error::InferenceError;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
-use crate::api::{Answer, Anthropic, Ended, model_info, refused, reply, saying, told};
+use crate::api::{Anthropic, model_info, reply};
+use crate::stand_in::{Answer, Asks, Ended, saying};
 use crate::{
     LONG, MODEL, PLAYED_KEY, WHOLE, driver, hurried, not_waited, refused_with, soon, structured,
     text, unanswered,
@@ -98,7 +99,7 @@ async fn limits_the_provider_refuses_fail_by_its_status_and_its_words_and_are_no
     let played = Anthropic::stood_in().await;
     let client = driver(&played);
     for status in [401, 404] {
-        played.set_model(refused(status, "what the provider said"));
+        played.set_model(Anthropic::refused(status, "what the provider said"));
         let unlearned = refused_with(client.limits().await.expect_err("no limits"));
         assert_eq!(unlearned.status, status);
         assert_eq!(
@@ -110,7 +111,7 @@ async fn limits_the_provider_refuses_fail_by_its_status_and_its_words_and_are_no
     // A later call asks again.
     played.set_model(saying(200, &model_info(1000, 100)));
     assert_eq!(client.limits().await.expect("limits"), limits(1000, 100));
-    assert_eq!(played.retrievals().len(), 3);
+    assert_eq!(played.asked_for(Asks::Model).len(), 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -120,7 +121,7 @@ async fn limits_whose_every_asking_ends_unanswered_fail_with_what_ended_the_last
     let client = driver(&played);
     let unlearned = hurried(LONG, client.limits()).await.expect_err("no limits");
     assert_eq!(unanswered(unlearned).to_string(), limits_unanswered());
-    assert_eq!(played.retrievals().len(), 3);
+    assert_eq!(played.asked_for(Asks::Model).len(), 3);
 
     // It is not kept: the next call asks again.
     played.set_model(saying(200, &model_info(1000, 100)));
@@ -143,7 +144,7 @@ async fn limits_whose_answer_ends_partway_are_asked_for_again() {
         .await
         .expect_err("no limits");
     assert_eq!(unanswered(unlearned).to_string(), limits_unanswered());
-    assert_eq!(played.retrievals().len(), 3);
+    assert_eq!(played.asked_for(Asks::Model).len(), 3);
 }
 
 #[tokio::test]
@@ -199,7 +200,7 @@ async fn a_model_either_of_whose_ceilings_the_models_api_does_not_state_has_no_l
             ),
             other => panic!("{stated}: {other:?}"),
         }
-        assert_eq!(played.retrievals().len(), 1, "{stated}");
+        assert_eq!(played.asked_for(Asks::Model).len(), 1, "{stated}");
     }
 }
 
@@ -219,7 +220,7 @@ async fn callers_that_ask_at_once_share_one_discovery() {
     assert_eq!(first.expect("an array").items, Vec::<Value>::new());
     assert_eq!(second.expect("an array").items, Vec::<Value>::new());
     assert_eq!(learned.expect("limits"), limits(200_000, 64_000));
-    assert_eq!(played.retrievals().len(), 1);
+    assert_eq!(played.asked_for(Asks::Model).len(), 1);
 }
 
 #[tokio::test]
@@ -249,7 +250,7 @@ async fn text_asks_nothing_of_the_models_api_and_an_array_asks_once_for_every_la
 async fn an_array_of_a_model_the_models_api_refuses_to_state_fails_by_its_status_and_the_next_asks_again()
  {
     let played = Anthropic::stood_in().await;
-    played.set_model(refused(404, "model: claude-x"));
+    played.set_model(Anthropic::refused(404, "model: claude-x"));
     played.script([reply("[]")]);
     let client = driver(&played);
     let unlearned = refused_with(structured(&client, WHOLE).await.expect_err("no array"));
@@ -262,7 +263,7 @@ async fn an_array_of_a_model_the_models_api_refuses_to_state_fails_by_its_status
 
     played.set_model(saying(200, &model_info(200_000, 64_000)));
     structured(&client, WHOLE).await.expect("an array");
-    assert_eq!(played.retrievals().len(), 2);
+    assert_eq!(played.asked_for(Asks::Model).len(), 2);
 }
 
 #[tokio::test]
@@ -317,7 +318,7 @@ async fn a_models_api_that_says_to_wait_over_two_minutes_is_asked_once_and_the_f
  {
     for (header, stated) in [("retry-after", "121"), ("retry-after-ms", "121000")] {
         let played = Anthropic::stood_in().await;
-        played.set_model(told(429, "over its rate", &[(header, stated)]));
+        played.set_model(Anthropic::told(429, "over its rate", &[(header, stated)]));
         let unlearned = soon(driver(&played).limits()).await.expect_err("no limits");
         let unlearned = refused_with(unlearned);
         assert_eq!(unlearned.status, 429);
@@ -325,20 +326,28 @@ async fn a_models_api_that_says_to_wait_over_two_minutes_is_asked_once_and_the_f
             unlearned.to_string(),
             not_waited(&limits_refusal(429, "over its rate"), header, stated)
         );
-        assert_eq!(played.retrievals().len(), 1);
+        assert_eq!(played.asked_for(Asks::Model).len(), 1);
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_models_api_that_says_to_wait_two_minutes_is_waited_for_and_asked_three_times_in_all() {
     let played = Anthropic::stood_in().await;
-    played.set_model(told(429, "over its rate", &[("retry-after", "120")]));
+    played.set_model(Anthropic::told(
+        429,
+        "over its rate",
+        &[("retry-after", "120")],
+    ));
     let unlearned = hurried(LONG, driver(&played).limits())
         .await
         .expect_err("no limits");
     // A wait that was waited is not spoken of: the failure is the refusal's alone.
     assert_eq!(unlearned.to_string(), limits_refusal(429, "over its rate"));
-    let at: Vec<_> = played.retrievals().iter().map(|asked| asked.at).collect();
+    let at: Vec<_> = played
+        .asked_for(Asks::Model)
+        .iter()
+        .map(|asked| asked.at)
+        .collect();
     assert_eq!(at.len(), 3);
     for pair in at.windows(2) {
         let waited = (pair[1] - pair[0]).as_secs_f64();

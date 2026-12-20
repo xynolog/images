@@ -191,7 +191,7 @@ fn a_provider_no_client_is_made_of_is_refused_by_its_name() {
     able_to_ask();
     let keys = inference_provider_keys().expect("Protocol's table of them");
     let mut unmade: Vec<&str> = keys.providers.keys().map(|named| named.as_str()).collect();
-    unmade.retain(|provider| !["anthropic", "ollama"].contains(provider));
+    unmade.retain(|provider| !["anthropic", "google", "ollama"].contains(provider));
     assert!(!unmade.is_empty());
     for provider in unmade {
         let refused = keyed(engine(provider, "a-model"), "FIRST_KEY");

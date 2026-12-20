@@ -10,6 +10,9 @@
 mod api;
 #[path = "../support/lines.rs"]
 mod lines;
+#[allow(dead_code)]
+#[path = "../support/stand_in.rs"]
+mod stand_in;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -26,8 +29,9 @@ use xynolog_inference::client::InferenceClient;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 use xynolog_logging::testing::{line_of, logged_by, logging};
 
-use api::{Answer, Anthropic, Reply, element, refused, reply, streaming};
+use api::{Anthropic, AnthropicApi, Reply, reply, streaming};
 use lines::of_a_driver;
+use stand_in::{Answer, Scripted, element, saying};
 
 const WHOLE: u64 = 100;
 const STREAMED: u64 = 64_000;
@@ -191,7 +195,7 @@ fn expected() -> Vec<(&'static str, Vec<Expected>)> {
 
 /// What answers each asking of the generation of `model`, and how many
 /// tokens it asks.
-fn scripted(model: &str) -> (Vec<api::Scripted>, u64) {
+fn scripted(model: &str) -> (Vec<Scripted<AnthropicApi>>, u64) {
     let thought = json!({"type": "thinking", "thinking": "Let me see.", "signature": "sig"});
     let empty = |content: Vec<Value>, stop_reason| Reply {
         content,
@@ -226,9 +230,12 @@ fn scripted(model: &str) -> (Vec<api::Scripted>, u64) {
         "text-empty" => (vec![empty(Vec::new(), None).into()], STREAMED),
         "text-withheld" => (vec![withheld(cyber).into()], WHOLE),
         "array-withheld" => (vec![withheld(Value::Null).into()], STREAMED),
-        "text-refused" => (vec![refused(400, "what the provider said").into()], WHOLE),
+        "text-refused" => (
+            vec![Anthropic::refused(400, "what the provider said").into()],
+            WHOLE,
+        ),
         "text-refused-at-first" => {
-            let refused = refused(529, "not now");
+            let refused = Anthropic::refused(529, "not now");
             (
                 vec![refused.clone().into(), refused.into(), reply("ok").into()],
                 WHOLE,
@@ -262,7 +269,7 @@ async fn generations_are_written_to_the_log() {
         if model == "array-unsupported" {
             let mut info = api::model_info(200_000, 64_000);
             info["capabilities"] = Value::Null;
-            played.set_model(api::saying(200, &info));
+            played.set_model(saying(200, &info));
         }
         let (answer, max_tokens) = scripted(model);
         played.script(answer);

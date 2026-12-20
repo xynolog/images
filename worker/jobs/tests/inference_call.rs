@@ -525,7 +525,7 @@ fn the_bound_ending_a_call_is_logged_once_with_what_it_ended_and_its_bound() {
         "provider": "ollama",
         "model": "bound-model",
         "label": "ollama:bound-model",
-        "boundMs": 600_000,
+        "boundMs": "600000",
     });
     let logged: Vec<Value> = logged_by("logging_a_call_its_bound_ended")
         .into_iter()

@@ -77,6 +77,13 @@ pub enum Effort {
     Max,
 }
 
+/// The word for it.
+impl fmt::Display for Effort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
+    }
+}
+
 /// Why a file gave no catalogue. Each names the file, and what is wrong is
 /// its source.
 #[derive(Debug)]

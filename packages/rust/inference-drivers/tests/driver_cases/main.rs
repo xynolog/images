@@ -1,25 +1,41 @@
 //! Protocol's `inference/driver-cases`, run against every driver this build
 //! makes, each asking a stand-in for its provider: when a request is asked
 //! again, how long is waited first and what it fails with (WORKER-SERVICE.md
-//! F10, F11), and the outcome each generation is counted with (T3).
+//! F10, F11), and the outcome each generation is counted with (T3). Of a
+//! provider a model catalogue tells of, also what is so of its every
+//! request, the model no client is made for, how a model's limits are
+//! learned, the request a generation posts, and what is made of an answer.
 //!
-//! The table's other sections are of the providers a model catalogue tells
-//! of, and this implementation has no driver of one. Whether a provider has
-//! a driver is asked of the factory, so one that gains a driver fails here
-//! until its cases are run.
+//! Whether a provider has a driver is asked of the factory, so one that
+//! gains a driver fails here until its cases are run.
 
+#[cfg(feature = "catalogued")]
+mod answers;
 #[cfg(feature = "anthropic")]
 mod anthropic;
+#[cfg(feature = "hosted")]
+mod catalogue;
+#[cfg(feature = "catalogued")]
+mod catalogued;
+#[cfg(feature = "google")]
+mod google;
+#[cfg(feature = "hosted")]
+mod hosted;
 #[cfg(feature = "ollama")]
 mod ollama;
 
-#[cfg(any(feature = "ollama", feature = "anthropic"))]
+#[cfg(feature = "requests")]
 #[allow(dead_code)]
 #[path = "../support/clock.rs"]
 mod clock;
+#[cfg(feature = "hosted")]
+#[allow(dead_code)]
+#[path = "../support/stand_in.rs"]
+mod stand_in;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use opentelemetry::{KeyValue, global};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -32,7 +48,7 @@ use xynolog::protocol_data::{
 use xynolog::service_texts::{
     worker_messages_details_empty, worker_messages_details_not_an_object,
     worker_messages_details_not_array, worker_messages_details_not_json,
-    worker_messages_errors_unreadable,
+    worker_messages_details_several, worker_messages_errors_unreadable,
 };
 use xynolog::types::{Engine, InferenceProvider};
 use xynolog_inference::error::InferenceError;
@@ -41,9 +57,12 @@ use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 #[cfg(feature = "ollama")]
 use clock::soon;
 
+fn protocol() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
+}
+
 fn cases() -> InferenceDriverCases {
-    let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
-    inference_driver_cases(&protocol).expect("the driver cases are read as their type")
+    inference_driver_cases(&protocol()).expect("the driver cases are read as their type")
 }
 
 /// The provider a case names, as an engine names it.
@@ -59,16 +78,57 @@ fn driven(provider: InferenceProvider) -> bool {
         provider,
         model: "m".to_owned(),
     };
-    match create_inference_client(&engine, "http://127.0.0.1:1", Some("k"), None) {
-        Ok(_) => true,
+    match create_inference_client(
+        &engine,
+        "http://127.0.0.1:1",
+        Some("k"),
+        Path::new("/no/such/catalogue.json"),
+    ) {
+        Ok(_) | Err(FactoryError::CatalogueRequired { .. }) => true,
         Err(FactoryError::NotMade(_) | FactoryError::FeatureOff(_)) => false,
         Err(refusal) => panic!("{provider:?} has a driver, and no client of it: {refusal}"),
     }
 }
 
+/// Holds that `provider`, which is not played here, has no driver that
+/// `case` would be run against.
+fn is_undriven(provider: InferenceProvider, case: &str) {
+    assert!(
+        !driven(provider),
+        "{provider:?} has a driver, and this is not run against it: {case}"
+    );
+}
+
+/// `$run`, with `$P` the API of `$provider`, one a model catalogue tells of,
+/// as it is played here. One that is not played has no driver.
+macro_rules! played_on {
+    ($provider:expr, $case:expr, $P:ident => $run:expr) => {
+        match $provider {
+            #[cfg(feature = "google")]
+            InferenceProvider::Google => {
+                type $P = google::GoogleApi;
+                $run
+            }
+            unplayed => is_undriven(unplayed, $case),
+        }
+    };
+}
+
+#[cfg(feature = "catalogued")]
+use played_on;
+
+/// The provider of a model the cases ask.
+fn provider_of(model: &str) -> InferenceProvider {
+    let models = cases().models;
+    let stated = models
+        .get(model)
+        .unwrap_or_else(|| panic!("the table states no model {model}"));
+    named(stated.provider)
+}
+
 #[test]
-fn no_case_of_a_provider_that_has_a_driver_is_left_unrun() {
-    // Each section by its name: one the table gains does not compile until it is run, or is of no driver here.
+fn each_section_of_the_table_states_a_case_and_is_run_here() {
+    // Each by its name: one the table gains does not compile until it is run.
     let InferenceDriverCases {
         _comment,
         providers,
@@ -78,36 +138,56 @@ fn no_case_of_a_provider_that_has_a_driver_is_left_unrun() {
         requests,
         answers,
         askings,
-        counted: _,
+        counted,
     } = cases();
-    let of = |model: &str| {
-        let stated = models.get(model);
-        stated
-            .unwrap_or_else(|| panic!("the table states no model {model}"))
-            .provider
-    };
-    let mut unrun = Vec::new();
-    unrun.extend(providers.keys().map(|named| (*named, "what is so of it")));
-    unrun.extend(unmade.iter().map(|case| (of(&case.model), &*case.name)));
-    unrun.extend(limits.iter().map(|case| (of(&case.model), &*case.name)));
-    unrun.extend(requests.iter().map(|case| (of(&case.model), &*case.name)));
-    unrun.extend(answers.iter().map(|case| (of(&case.model), &*case.name)));
-    // A case of every provider's is run below, and so is a case that counts.
-    unrun.extend(
-        askings
-            .iter()
-            .filter_map(|case| Some((case.provider?, &*case.name))),
-    );
-    assert!(
-        !unrun.is_empty(),
-        "the table states no case: this reads nothing"
-    );
-    for (provider, case) in unrun {
-        assert!(
-            !driven(named(provider)),
-            "{} has a driver, and this is not run against it: {case}",
-            provider.as_str()
-        );
+    for (section, stated) in [
+        ("providers", providers.len()),
+        ("models", models.len()),
+        ("unmade", unmade.len()),
+        ("limits", limits.len()),
+        ("requests", requests.len()),
+        ("answers", answers.len()),
+        ("askings", askings.len()),
+        ("counted", counted.len()),
+    ] {
+        assert!(stated > 0, "{section} states no case: nothing is read");
+    }
+    // Those that name a provider are run with that provider's own.
+    for case in askings {
+        let Some(provider) = case.provider.map(named) else {
+            continue;
+        };
+        played_on!(provider, &case.name, P => {
+            assert_eq!(<P as hosted::Provider>::PROVIDER, provider);
+        });
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_client_and_each_request_is_as_the_table_says_of_its_provider() {
+    for provider in cases().providers.into_keys().map(named) {
+        played_on!(provider, "what is so of it", P => catalogued::is_as_stated::<P>().await);
+    }
+}
+
+#[test]
+fn no_client_is_made_of_a_model_that_cannot_be_asked_as_each_case_says() {
+    for case in cases().unmade {
+        played_on!(provider_of(&case.model), &case.name, P => catalogued::is_not_made::<P>(&case));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_models_limits_are_learned_as_each_case_says() {
+    for case in cases().limits {
+        played_on!(provider_of(&case.model), &case.name, P => catalogued::learns::<P>(&case).await);
+    }
+}
+
+#[tokio::test]
+async fn a_generation_posts_the_request_each_case_says() {
+    for case in cases().requests {
+        played_on!(provider_of(&case.model), &case.name, P => catalogued::posts::<P>(&case).await);
     }
 }
 
@@ -117,40 +197,69 @@ fn counted_model(case: &str) -> String {
     format!("counted-{case}")
 }
 
-/// How many generations of each case's model, of each provider, were
-/// counted with each outcome.
-fn outcomes(
-    exporter: &InMemoryMetricExporter,
-) -> BTreeMap<(String, String), BTreeMap<String, u64>> {
-    let mut outcomes: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
-    let exports = exporter.get_finished_metrics().expect("the metrics");
-    let calls = exports
-        .last()
-        .into_iter()
-        .flat_map(|export| export.scope_metrics())
-        .flat_map(|scope| scope.metrics())
-        .filter(|metric| metric.name() == "xynolog.inference.calls");
-    for metric in calls {
-        let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
-            panic!("the calls are no counter: {:?}", metric.data());
-        };
-        for point in sum.data_points() {
-            let stated = |key: &str| {
-                let mut each = point.attributes();
-                let found: Option<&KeyValue> = each.find(|each| each.key.as_str() == key);
-                found.expect(key).value.as_str().into_owned()
+/// What was counted of each model, by its provider and its name: each value
+/// of one attribute, and how many.
+type Counted = BTreeMap<(String, String), BTreeMap<String, u64>>;
+
+/// What every generation of this program is counted to.
+struct Counting {
+    exporter: InMemoryMetricExporter,
+    provider: SdkMeterProvider,
+}
+
+/// The one there is: what a process counts to is the whole process's.
+fn counting() -> &'static Counting {
+    static COUNTING: OnceLock<Counting> = OnceLock::new();
+    COUNTING.get_or_init(|| {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        global::set_meter_provider(provider.clone());
+        Counting { exporter, provider }
+    })
+}
+
+/// The counter of generations, and the attribute that says how each ended.
+const CALLS: [&str; 2] = ["xynolog.inference.calls", "inference.outcome"];
+
+impl Counting {
+    /// What `counter` holds of each model whose name begins with `named`, by
+    /// the values of its attribute `by`.
+    fn held(&self, [counter, by]: [&str; 2], named: &str) -> Counted {
+        self.provider
+            .force_flush()
+            .expect("the metrics are exported");
+        let exports = self.exporter.get_finished_metrics().expect("the metrics");
+        let metrics = exports
+            .last()
+            .into_iter()
+            .flat_map(|export| export.scope_metrics())
+            .flat_map(|scope| scope.metrics())
+            .filter(|metric| metric.name() == counter);
+        let mut held = Counted::new();
+        for metric in metrics {
+            let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+                panic!("{counter} is no counter: {:?}", metric.data());
             };
-            let model = stated("inference.model");
-            if model.starts_with(&counted_model("")) {
-                *outcomes
-                    .entry((stated("inference.provider"), model))
-                    .or_default()
-                    .entry(stated("inference.outcome"))
-                    .or_default() += point.value();
+            for point in sum.data_points() {
+                let stated = |key: &str| {
+                    let mut each = point.attributes();
+                    let found: Option<&KeyValue> = each.find(|each| each.key.as_str() == key);
+                    found.expect(key).value.as_str().into_owned()
+                };
+                let model = stated("inference.model");
+                if model.starts_with(named) {
+                    *held
+                        .entry((stated("inference.provider"), model))
+                        .or_default()
+                        .entry(stated(by))
+                        .or_default() += point.value();
+                }
             }
         }
+        held
     }
-    outcomes
 }
 
 /// How the generation of `case` ended, of a `provider` that is played here.
@@ -161,15 +270,15 @@ async fn ended(
 ) -> Option<Result<(), InferenceError>> {
     match provider {
         #[cfg(feature = "anthropic")]
-        InferenceProvider::Anthropic => Some(anthropic::counted(case).await),
+        InferenceProvider::Anthropic => {
+            Some(hosted::counted::<anthropic::AnthropicApi>(case).await)
+        }
+        #[cfg(feature = "google")]
+        InferenceProvider::Google => Some(hosted::counted::<google::GoogleApi>(case).await),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => Some(ollama::counted(case).await),
         unplayed => {
-            assert!(
-                !driven(unplayed),
-                "{unplayed:?} has a driver, and this is not run against it: {}",
-                case.name
-            );
+            is_undriven(unplayed, &case.name);
             None
         }
     }
@@ -192,6 +301,7 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
                 Some("not-json") => worker_messages_details_not_json(),
                 // What the stand-ins answer in the place of an array.
                 Some("not-array") => worker_messages_details_not_array("object"),
+                Some("several") => worker_messages_details_several("2"),
                 other => panic!("{name}: nothing here is unreadable as {other:?}"),
             };
             assert_eq!(
@@ -203,20 +313,18 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
         ("refused" | "wait-stated", InferenceError::ProviderStatus(_))
         | ("withheld", InferenceError::ProviderWithheld(_))
         | ("generation-unanswered", InferenceError::ProviderUnanswered(_))
-        | ("no-structured-outputs", InferenceError::StructuredUnsupported(_)) => {}
+        | (
+            "no-structured-outputs" | "catalogue-no-structured-outputs",
+            InferenceError::StructuredUnsupported(_),
+        ) => {}
         (row, failure) => panic!("{name}: {failure:?}, where the case fails by {row}"),
     }
 }
 
 #[tokio::test]
 async fn each_generation_is_counted_once_with_the_outcome_its_case_states() {
-    let exporter = InMemoryMetricExporter::default();
-    let provider = SdkMeterProvider::builder()
-        .with_reader(PeriodicReader::builder(exporter.clone()).build())
-        .build();
-    global::set_meter_provider(provider.clone());
-
-    let mut stated: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+    let counting = counting();
+    let mut stated = Counted::new();
     for case in cases().counted {
         for each in &case.providers {
             let Some(ended) = ended(named(*each), &case).await else {
@@ -231,6 +339,5 @@ async fn each_generation_is_counted_once_with_the_outcome_its_case_states() {
             }
         }
     }
-    provider.force_flush().expect("the metrics are exported");
-    assert_eq!(outcomes(&exporter), stated);
+    assert_eq!(counting.held(CALLS, &counted_model("")), stated);
 }

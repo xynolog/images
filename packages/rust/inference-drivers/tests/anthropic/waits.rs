@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::api::{Answer, Anthropic, reply, slowly};
+use crate::api::{Anthropic, reply, slowly};
+use crate::stand_in::Answer;
 use crate::{MODEL, STREAMED, WHOLE, driver, soon, text};
 
 /// Move the clock ahead, `steps` times by fifty seconds, with a moment of

@@ -255,7 +255,7 @@ async fn a_run_that_is_not_done_in_its_time_is_ended_and_its_source_is_as_one_re
 
     let compiled = stand_in.does("exec sleep 600").compile("#endless").await;
     assert_eq!(compiled, refused(ENDED));
-    assert_eq!(began.elapsed().as_secs(), COMPILE_TIMEOUT.as_secs());
+    assert_eq!(began.elapsed().as_secs(), PDF_COMPILE_TIMEOUT.as_secs());
     stand_in.left_nothing();
 
     // The asking where the marks landed is a run of its own. While a thread works the paused clock stands still, so this one

@@ -15,7 +15,8 @@ use xynolog::protocol_data::{
 };
 use xynolog_inference::client::{InferenceClient, TokenUsage};
 
-use crate::api::{Anthropic, element, model_info, reply, saying};
+use crate::api::{Anthropic, model_info, reply};
+use crate::stand_in::{element, saying};
 use crate::{MODEL, PLAYED_KEY, driver};
 
 /// The request for `max_tokens` of an answer to `prompt`, and nothing else.

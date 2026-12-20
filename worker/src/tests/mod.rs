@@ -9,12 +9,14 @@ mod held_job;
 mod knowledge_base;
 mod telemetry;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
+use xynolog::service_tables::worker_messages;
 use xynolog::testing::as_id;
 use xynolog::types::{InferenceProvider, WorkerEngineConfig};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
@@ -257,9 +259,40 @@ pub(super) fn sequence(rig: &Rig) -> Vec<String> {
         .collect()
 }
 
+/// The lines of the row named `row` of `logged` in Protocol's
+/// `worker/messages`, of those `test` logged, as `saying` gives them. Each is
+/// at the level its row states, and says what the row does and no more.
+pub(super) fn said(test: &str, row: &str) -> Vec<Value> {
+    let messages = worker_messages().expect("the SDK holds the table of what a Worker says");
+    let row = messages
+        .logged
+        .iter()
+        .find(|stated| stated.name == row)
+        .unwrap_or_else(|| panic!("the table has no {row} row"));
+    let stated: BTreeSet<&str> = row
+        .fields
+        .keys()
+        .chain(&row.carries)
+        .map(String::as_str)
+        .chain(["level"])
+        .collect();
+    let lines = saying(test, &row.message);
+    for line in &lines {
+        let facts = line.as_object().expect("a line is an object");
+        assert_eq!(line["level"], row.level.as_str(), "{}", row.name);
+        assert_eq!(
+            facts.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            stated,
+            "{}",
+            row.name
+        );
+    }
+    lines
+}
+
 /// The lines whose message is `message`, of those `test` logged: the level and
 /// the facts of each, without the trace it was logged in.
-pub(super) fn said(test: &str, message: &str) -> Vec<Value> {
+pub(super) fn saying(test: &str, message: &str) -> Vec<Value> {
     logged_by(&format!("tests::{test}"))
         .into_iter()
         .filter(|line| line["message"] == message)

@@ -45,7 +45,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 Ok(landing) => (landing.pdf, placed(citations, landing.landed)),
                 // The marks broke it, so no citation can be placed. The document is whole without them.
                 Err(Refused(said)) => {
-                    said::marks_refused(citations.len(), &said);
+                    said::marks_refused(citations.len(), &said).write();
                     (unmarked, Vec::new())
                 }
             }
@@ -86,7 +86,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 return Err(GenerationFailed::Uncompiled { said }.into());
             }
             repairs += 1;
-            said::repairing(repairs, &said);
+            said::repairing(repairs, &said).write();
             let repair = Repair {
                 source: document.text,
                 error: said,
@@ -107,7 +107,7 @@ fn placed(citations: Vec<GenerationCitation>, landed: Vec<Option<Landed>>) -> Ve
         .zip(landed)
         .filter_map(|(citation, landed)| {
             let Some(landed) = landed else {
-                said::claim_not_landed(&citation);
+                said::claim_not_landed(&citation).write();
                 return None;
             };
             Some(PdfCitation {

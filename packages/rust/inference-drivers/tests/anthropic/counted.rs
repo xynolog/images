@@ -12,7 +12,7 @@ use serde_json::json;
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference_drivers::anthropic::AnthropicInferenceClient;
 
-use crate::api::{Anthropic, refused, reply};
+use crate::api::{Anthropic, reply};
 use crate::{PLAYED_KEY, STREAMED, WHOLE, element};
 
 /// A model no other test asks, so that what is counted of it is this test's.
@@ -81,7 +81,10 @@ async fn each_generation_is_counted_once_by_how_it_ended_with_the_tokens_it_was_
     // Answered: at once, at the third asking, and as a stream.
     played.script([counted("ok", 4000, 500)]);
     text(WHOLE).await.expect("text");
-    played.script([refused(529, "not now"), refused(529, "not now")]);
+    played.script([
+        Anthropic::refused(529, "not now"),
+        Anthropic::refused(529, "not now"),
+    ]);
     played.script([counted("[]", 127, 71)]);
     array().await.expect("an array");
     played.script([counted("ok", 1, 2)]);
@@ -96,7 +99,7 @@ async fn each_generation_is_counted_once_by_how_it_ended_with_the_tokens_it_was_
     text(WHOLE).await.expect_err("an answer withheld");
 
     // Failed, with none: no answer was one to count.
-    played.script([refused(400, "no")]);
+    played.script([Anthropic::refused(400, "no")]);
     text(WHOLE).await.expect_err("a refusal");
 
     provider.force_flush().expect("the metrics are exported");

@@ -4,7 +4,6 @@
 use std::pin::pin;
 use std::sync::Arc;
 
-use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use xynolog::claims::Claims;
 use xynolog::client::XynologClient;
@@ -19,6 +18,7 @@ use xynolog_worker_jobs::work::AtWork;
 use xynolog_worker_typst::TypstCompiler;
 
 use crate::held_job::hold;
+use crate::said;
 use crate::unserved::Unserved;
 
 /// Where an engine works, and as whom: what every engine of one life of the
@@ -120,14 +120,7 @@ impl<Model: InferenceClient> EngineAtWork<Model> {
                             .to_owned(),
                     ));
                 }
-                Some(Err(refusal)) => xynolog_logging::warn(
-                    "Claim declined; parked until the next wake-up",
-                    json!({
-                        "domain": there.domain,
-                        "code": refusal.code,
-                        "refusal": refusal.message,
-                    }),
-                ),
+                Some(Err(refusal)) => said::claim_declined(&there.domain, &refusal).write(),
             }
         }
     }
