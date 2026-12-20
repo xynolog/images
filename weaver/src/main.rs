@@ -45,6 +45,7 @@ use xynolog_service::health::bind_health;
 use xynolog_service::knowledge_base::{confirmed, confirming_channels, log_confirmed};
 use xynolog_service::stopping::told_to_stop;
 use xynolog_service::stream;
+use xynolog_service_account::service_account;
 use xynolog_weaver_follow::weaver::{Parts, Weaver, channels};
 
 // jemalloc, whose count of what is in use the heap gauge reads.
@@ -91,8 +92,7 @@ fn started() -> Result<Started, String> {
             return Err("graph.type is memory: a graph held in the weaver's own memory could not be shared with a reader of the graph".to_owned());
         }
     };
-    let (client_id, client_secret) =
-        config::service_account(&DOCUMENT).map_err(|e| e.to_string())?;
+    let (client_id, client_secret) = service_account(&DOCUMENT).map_err(|e| e.to_string())?;
     let password = password_env
         .map(|name| config::from_environment("/graph/passwordEnv", name))
         .transpose()

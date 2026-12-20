@@ -12,7 +12,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_invalid,
-    service_environment_boot_refusals_refusals_no_service_account,
     service_environment_boot_refusals_refusals_not_json,
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable,
@@ -132,33 +131,4 @@ pub fn from_environment(field: &str, name: &str) -> Result<String, ConfigError> 
             service_environment_boot_refusals_refusals_unset(field, name),
         )),
     }
-}
-
-/// The service's own account at the issuer, `XYNOLOG_OIDC_CLIENT_ID` and
-/// `XYNOLOG_OIDC_CLIENT_SECRET`: the credential it signs in with, whose token
-/// is its bearer at the gateway. Both are required; the refusal names each
-/// one missing, and never a value.
-pub fn service_account(document: &Document) -> Result<(String, String), ConfigError> {
-    let id = std::env::var("XYNOLOG_OIDC_CLIENT_ID")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let secret = std::env::var("XYNOLOG_OIDC_CLIENT_SECRET")
-        .ok()
-        .filter(|v| !v.is_empty());
-    if let (Some(id), Some(secret)) = (&id, &secret) {
-        return Ok((id.clone(), secret.clone()));
-    }
-    let missing: Vec<&str> = [
-        ("XYNOLOG_OIDC_CLIENT_ID", id.is_none()),
-        ("XYNOLOG_OIDC_CLIENT_SECRET", secret.is_none()),
-    ]
-    .into_iter()
-    .filter_map(|(name, absent)| absent.then_some(name))
-    .collect();
-    Err(ConfigError::Unset(
-        service_environment_boot_refusals_refusals_no_service_account(
-            &missing.join(" and "),
-            document.service,
-        ),
-    ))
 }

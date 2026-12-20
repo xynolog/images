@@ -517,6 +517,16 @@ mod live {
             .upsert_annotation_vector(&[1.0, 0.0], &annotated)
             .await
             .expect("written");
+        let skipped = resource("res-skipped");
+        let declined = Declined {
+            content_checksum: "checksum".into(),
+            media_type: "text/plain".into(),
+            reason: "empty".into(),
+        };
+        store
+            .decline_resource(&skipped, &declined)
+            .await
+            .expect("written");
 
         let reader = live
             .reader(&own)
@@ -558,6 +568,11 @@ mod live {
         let stamp = reader.get_resource_stamp(&first).await.expect("read");
         assert!(stamp.is_some());
         assert_eq!(stamp, store.get_resource_stamp(&first).await.expect("read"));
+        assert_eq!(
+            reader.get_declined(&skipped).await.expect("read"),
+            Some(declined)
+        );
+        assert_eq!(reader.get_declined(&first).await.expect("read"), None);
     }
 
     async fn a_reader_makes_nothing_in_a_qdrant_that_holds_nothing(live: Arc<Live>) {
@@ -604,6 +619,7 @@ mod live {
                 "get_resource_stamp",
                 reader.get_resource_stamp(&resource).await.err(),
             ),
+            ("get_declined", reader.get_declined(&resource).await.err()),
         ] {
             let Some(StoreError::Answered(said)) = refused else {
                 panic!("{read} of another knowledge base's index: {refused:?}");
