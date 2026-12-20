@@ -75,7 +75,9 @@ RUN smelter="$(cut -d. -f1,2 /tmp/smelter/alpine-release)"; here="$(cut -d. -f1,
     [ "$smelter" = "$here" ] || { echo "The Smelter's image is on Alpine $smelter and this one on $here" >&2; exit 1; }; \
     xargs apk add --no-cache < /tmp/smelter/world && rm -r /tmp/smelter
 COPY --from=smelter /opt/pdfium /opt/pdfium
-COPY --from=smelter /usr/lib/libpdfium.so /usr/lib/
+# A link, as in the Smelter's image: the Smelter reads PDFium's VERSION beside
+# the library the link leads to, and COPY would copy that library in its place.
+RUN ln -s /opt/pdfium/lib/libpdfium.so /usr/lib/libpdfium.so
 ARG SMELTER_PROGRAM
 COPY --from=smelter ${SMELTER_PROGRAM} ${SMELTER_PROGRAM}
 RUN out="$(ldd ${SMELTER_PROGRAM} 2>&1)"; echo "$out"; ! echo "$out" | grep -q Error
