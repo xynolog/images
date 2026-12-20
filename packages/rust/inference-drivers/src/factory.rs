@@ -44,6 +44,8 @@ use crate::google::{self, GoogleInferenceClient};
 use crate::keys::keys;
 #[cfg(feature = "ollama")]
 use crate::ollama::OllamaInferenceClient;
+#[cfg(feature = "openai")]
+use crate::openai::OpenAiInferenceClient;
 
 /// Why no client was made of an engine.
 #[derive(Debug, Clone)]
@@ -139,6 +141,8 @@ pub enum InferenceDriver {
     Google(GoogleInferenceClient),
     #[cfg(feature = "ollama")]
     Ollama(OllamaInferenceClient),
+    #[cfg(feature = "openai")]
+    Openai(OpenAiInferenceClient),
 }
 
 /// The client of `engine`'s provider, for its model, reached at `base_url`.
@@ -197,10 +201,19 @@ pub fn create_inference_client(
             .map_err(|cause| unready(engine.provider, &*cause)),
         #[cfg(not(feature = "ollama"))]
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
-        InferenceProvider::Llamacpp
-        | InferenceProvider::Openai
-        | InferenceProvider::Together
-        | InferenceProvider::Vllm => Err(FactoryError::NotMade(engine.provider)),
+        #[cfg(feature = "openai")]
+        InferenceProvider::Openai => {
+            let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
+            let facts = facts(engine, catalogue, |catalogue| catalogue.openai)?;
+            OpenAiInferenceClient::new(&engine.model, base_url, api_key, &facts)
+                .map(InferenceDriver::Openai)
+                .map_err(|cause| unready(engine.provider, &*cause))
+        }
+        #[cfg(not(feature = "openai"))]
+        InferenceProvider::Openai => Err(FactoryError::FeatureOff(engine.provider)),
+        InferenceProvider::Llamacpp | InferenceProvider::Together | InferenceProvider::Vllm => {
+            Err(FactoryError::NotMade(engine.provider))
+        }
     }
 }
 
@@ -215,6 +228,8 @@ macro_rules! of_the_client {
             InferenceDriver::Google(ref $client) => $asked,
             #[cfg(feature = "ollama")]
             InferenceDriver::Ollama(ref $client) => $asked,
+            #[cfg(feature = "openai")]
+            InferenceDriver::Openai(ref $client) => $asked,
         }
     };
 }
