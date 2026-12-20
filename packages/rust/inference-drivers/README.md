@@ -32,14 +32,17 @@ engine among them, and `tests/anthropic_logged` reads the lines the driver
 writes to its process's log, against `worker/messages`. `tests/driver_cases`
 runs Protocol's `inference/driver-cases` against every driver: all that it
 states of Google's, and how a request of the others is asked again and how a
-generation of theirs is counted. `tests/ollama` runs the driver against an
-Ollama it plays over HTTP: each request `worker/prompt-cases` states of an
-Ollama, the lines it logs against `worker/messages`, and what it counts
-against `service-telemetry/telemetry`. `tests/unready.rs` asks for a client
-where none can be made, and `tests/unreached.rs` asks a provider that takes no
-connection. `src/python_census.rs` holds the numbers the Ollama driver
-restates from Python's `xynolog_inference` equal to Python's, while both
-stand.
+generation of theirs is counted. `tests/google` and `tests/google_logged` hold
+what that table does not state of Google's: how long a request lasts, what
+callers share of a discovery, the values its lines carry, and how each Gemini
+model is asked that the catalogue in an image lists. `tests/ollama` runs the
+driver against an Ollama it plays over HTTP: each request
+`worker/prompt-cases` states of an Ollama, the lines it logs against
+`worker/messages`, and what it counts against `service-telemetry/telemetry`.
+`tests/unready.rs` asks for a client where none can be made, and
+`tests/unreached.rs` asks a provider that takes no connection.
+`src/python_census.rs` holds the numbers the Ollama driver restates from
+Python's `xynolog_inference` equal to Python's, while both stand.
 
 The live leg, `examples/ollama_live.rs`, holds the Ollama driver against a real
 Ollama, to what only one shows: its `/api/show`, its hold on an answer's
