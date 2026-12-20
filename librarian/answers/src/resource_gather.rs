@@ -82,8 +82,12 @@ async fn summarized(
 }
 
 /// The checksum of a resource's bytes, where the Smelter indexes them: its
-/// description states one, and a media type that has text.
+/// description states one, and a media type that has text, and does not say
+/// that it is archived.
 fn indexed_checksum(resource: &ResourceDescriptor) -> Option<&str> {
+    if resource.archived == Some(true) {
+        return None;
+    }
     let primary = primary_representation(resource)?;
     let has_text = match text_source_of(&primary.media_type) {
         TextSource::Decode | TextSource::PdfTextLayer => true,
@@ -109,9 +113,9 @@ impl From<StoreError> for Unfound {
 }
 
 /// What the index finds like a resource by the resource's own vectors. Where
-/// it finds nothing and does not hold the resource's bytes yet, the
-/// Smelter's decision of exactly those bytes is waited for, and the index
-/// asked again where they are indexed.
+/// it finds nothing, and neither holds the resource's bytes nor remembers
+/// that they were skipped, the Smelter's decision of exactly those bytes is
+/// waited for, and the index asked again where they are indexed.
 async fn alike(
     resource: &ResourceDescriptor,
     asking: &SearchOptions,
@@ -123,8 +127,14 @@ async fn alike(
     let Some(checksum) = indexed_checksum(resource).filter(|_| found.is_empty()) else {
         return Ok(found);
     };
-    let held = vectors.get_resource_stamp(&resource.id).await?;
-    if held.is_some_and(|stamp| stamp.content_checksum.as_deref() == Some(checksum)) {
+    let decided = match vectors.get_resource_stamp(&resource.id).await? {
+        Some(stamp) => stamp.content_checksum.as_deref() == Some(checksum),
+        None => vectors
+            .get_declined(&resource.id)
+            .await?
+            .is_some_and(|skipped| skipped.content_checksum == checksum),
+    };
+    if decided {
         return Ok(found);
     }
     match smelt

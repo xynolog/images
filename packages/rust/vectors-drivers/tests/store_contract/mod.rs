@@ -199,9 +199,19 @@ where
                     .expect("the declined are listed");
                 assert_eq!(
                     listed,
-                    BTreeMap::from([(resource_id.clone(), declined)]),
+                    BTreeMap::from([(resource_id.clone(), declined.clone())]),
                     "{why}"
                 );
+                let remembered = store
+                    .get_declined(&resource_id)
+                    .await
+                    .expect("the decline is read");
+                assert_eq!(remembered, Some(declined), "{why}");
+                let another = store
+                    .get_declined(&resource("a-resource-nobody-declined"))
+                    .await
+                    .expect("the decline is read");
+                assert_eq!(another, None, "{why}");
                 // What is remembered is no point: nothing is counted, and the resource has no stamp.
                 assert_eq!(
                     store.count().await.expect("the index is counted"),

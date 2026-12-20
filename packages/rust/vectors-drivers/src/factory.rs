@@ -262,6 +262,13 @@ macro_rules! reads {
         ) -> Result<Option<ResourceStamp>, StoreError> {
             $each!(self, index => index.get_resource_stamp(resource_id).await)
         }
+
+        async fn get_declined(
+            &self,
+            resource_id: &ResourceId,
+        ) -> Result<Option<Declined>, StoreError> {
+            $each!(self, index => index.get_declined(resource_id).await)
+        }
     };
 }
 

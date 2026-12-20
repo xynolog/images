@@ -7,7 +7,7 @@ use xynolog_librarian_answers::knowledge_graph::RESOURCE_CEILING;
 use xynolog_librarian_answers::prompts::{ReferenceSuggestions, ResourceSummary};
 use xynolog_librarian_answers::reads::{Projection, Unsignalled};
 use xynolog_librarian_answers::replies::SUGGESTION_ELEMENT;
-use xynolog_vectors::store::{ResourceStamp, SearchFilter, SearchOptions};
+use xynolog_vectors::store::{Declined, ResourceStamp, SearchFilter, SearchOptions};
 
 use crate::doubles::{Call, IndexFailure, described, for_a_text, hit, id, reference};
 use crate::gathering::{SETTLE, World, checksum, link, nodes, said, stored};
@@ -402,10 +402,12 @@ async fn an_index_that_fails_at_any_read_leaves_the_context_without_what_is_alik
     no_search.index.alike = vec![Err(IndexFailure::Unreached)];
     let mut no_stamp = quay(json!({}));
     no_stamp.index.stamp = Some(Err(IndexFailure::Unreached));
+    let mut no_skip = quay(json!({}));
+    no_skip.index.declined = Some(Err(IndexFailure::Unreached));
     let mut not_again = quay(json!({}));
     not_again.smelt.settled = Some(Ok(Some(Indexed)));
     not_again.index.alike = vec![Ok(Vec::new()), Err(IndexFailure::Unreached)];
-    for (world, waits) in [(no_search, 0), (no_stamp, 0), (not_again, 1)] {
+    for (world, waits) in [(no_search, 0), (no_stamp, 0), (no_skip, 0), (not_again, 1)] {
         let said = gathered(&world, json!({})).await;
         assert!(said.get("semanticContext").is_none());
         assert_eq!(said["focus"]["content"]["main"], TEXT);
@@ -420,10 +422,12 @@ async fn an_index_with_no_such_collection_at_any_read_fails_the_gather() {
     no_search.index.alike = vec![Err(IndexFailure::CollectionAbsent)];
     let mut no_stamp = quay(json!({}));
     no_stamp.index.stamp = Some(Err(IndexFailure::CollectionAbsent));
+    let mut no_skip = quay(json!({}));
+    no_skip.index.declined = Some(Err(IndexFailure::CollectionAbsent));
     let mut not_again = quay(json!({}));
     not_again.smelt.settled = Some(Ok(Some(Indexed)));
     not_again.index.alike = vec![Ok(Vec::new()), Err(IndexFailure::CollectionAbsent)];
-    for world in [no_search, no_stamp, not_again] {
+    for world in [no_search, no_stamp, no_skip, not_again] {
         assert_eq!(refusal(&world).await, "the index has no such collection");
         assert!(world.degraded.all().is_empty());
     }
@@ -438,6 +442,27 @@ async fn a_resource_the_index_holds_the_bytes_of_is_not_waited_for_and_one_of_ot
         assert!(said.get("semanticContext").is_none());
         assert_eq!(world.index.asked_stamps.all(), [id(QUAY)]);
         assert_eq!(world.smelt.asked.all().len(), waits, "{held}");
+        // A resource with points is not one that was skipped.
+        assert!(world.index.asked_declined.all().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_resource_whose_bytes_the_index_remembers_a_skip_of_is_not_waited_for_and_one_of_other_bytes_is()
+ {
+    for (skipped, waits) in [(checksum(QUAY), 0), ("sum-of-what-it-was".to_owned(), 1)] {
+        let mut world = quay(json!({}));
+        world.index.declined = Some(Ok(Some(Declined {
+            content_checksum: skipped.clone(),
+            media_type: "text/markdown".to_owned(),
+            reason: "empty".to_owned(),
+        })));
+        let said = gathered(&world, json!({})).await;
+        assert!(said.get("semanticContext").is_none());
+        assert_eq!(world.index.asked_declined.all(), [id(QUAY)]);
+        assert_eq!(world.smelt.asked.all().len(), waits, "{skipped}");
+        assert_eq!(world.index.asked_alike.all().len(), 1);
+        assert!(world.degraded.all().is_empty());
     }
 }
 
@@ -445,13 +470,14 @@ async fn a_resource_the_index_holds_the_bytes_of_is_not_waited_for_and_one_of_ot
 async fn a_resource_the_smelter_never_indexes_is_not_waited_for_and_the_index_is_not_asked_what_it_holds()
  {
     let uri = format!("file://{QUAY}");
-    for representations in [
-        json!([{"mediaType": "text/plain", "storageUri": uri}]),
-        json!([{"mediaType": "text/plain", "storageUri": uri, "checksum": ""}]),
-        json!([{"mediaType": "image/png", "storageUri": uri, "checksum": "sum-of-a-chart"}]),
-        json!([]),
+    for described in [
+        json!({"representations": [{"mediaType": "text/plain", "storageUri": uri}]}),
+        json!({"representations": [{"mediaType": "text/plain", "storageUri": uri, "checksum": ""}]}),
+        json!({"representations": [{"mediaType": "image/png", "storageUri": uri, "checksum": "sum-of-a-chart"}]}),
+        json!({"representations": []}),
+        json!({"archived": true}),
     ] {
-        let world = quay(json!({"representations": representations}));
+        let world = quay(described);
         let said = gathered(&world, json!({})).await;
         assert!(said.get("semanticContext").is_none());
         assert!(world.index.asked_stamps.all().is_empty());
