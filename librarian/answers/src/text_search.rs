@@ -24,7 +24,7 @@ use xynolog_vectors::store::{
 use crate::grace::{Graced, resource_with_view_grace};
 use crate::limit::{LimitRefused, refuse_limit_below_least};
 use crate::naming::named;
-use crate::reads::{Profiles, Record};
+use crate::reads::{Profiles, Record, SearchSource, SearchesDegraded};
 use crate::resource_text::preview_of;
 use crate::said::{self, TextScores};
 use crate::searching::Sources;
@@ -126,6 +126,7 @@ pub async fn search_resources(
     record: &impl Record,
     vectors: &impl VectorReader,
     embedding: &impl EmbeddingProvider,
+    degraded: &impl SearchesDegraded,
     semantic_floor: f64,
 ) -> Result<Page, Unsearched> {
     refuse_limit_below_least(filters.limit).map_err(Unsearched::Limit)?;
@@ -165,6 +166,7 @@ pub async fn search_resources(
         Ok(hits) => hits,
         Err(Unlike::Absent(absent)) => return Err(Unsearched::Index(absent)),
         Err(Unlike::Failed(reason)) => {
+            degraded.note(SearchSource::Vectors);
             said::text_unanswered_by_meaning(&reason).write();
             return Ok(Page::nothing());
         }
@@ -291,6 +293,7 @@ pub async fn answer(
         impl VectorReader,
         impl EmbeddingProvider,
         impl Profiles,
+        impl SearchesDegraded,
     >,
     content: &impl ContentReads,
     semantic_floor: f64,
@@ -301,6 +304,7 @@ pub async fn answer(
         sources.record,
         sources.vectors,
         sources.embedding,
+        sources.degraded,
         semantic_floor,
     )
     .await?;

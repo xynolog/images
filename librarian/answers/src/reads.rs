@@ -164,14 +164,14 @@ pub trait Degraded: Send + Sync {
     fn note(&self, projection: Projection);
 }
 
-/// What a reference search went without: the values of `source`, the
+/// What a search went without: the values of `source`, the
 /// attribute of `xynolog.search.degraded` in Protocol's telemetry table,
 /// which `tests/answers/degraded.rs` holds these to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchSource {
-    /// The vector index, or the embedding its search is made with, failed.
+    /// The vector index failed, or the embedding it is searched with did.
     Vectors,
-    /// A model gave no scores.
+    /// A model gave the candidates of a reference no scores.
     Scores,
 }
 
@@ -186,7 +186,7 @@ impl SearchSource {
     }
 }
 
-/// What counts a reference search that went without something.
+/// What counts a search that went without something.
 pub trait SearchesDegraded: Send + Sync {
     /// Count one search that went without `source`.
     fn note(&self, source: SearchSource);

@@ -409,9 +409,9 @@ pub async fn search(
         impl VectorReader,
         impl EmbeddingProvider,
         impl Profiles,
+        impl SearchesDegraded,
     >,
     inference: &impl InferenceClient,
-    degraded: &impl SearchesDegraded,
     now: Timestamp,
 ) -> Result<MatchSearchResult, Unmatched> {
     let Sources {
@@ -420,6 +420,7 @@ pub async fn search(
         vectors,
         embedding,
         profiles,
+        degraded,
     } = *sources;
     let context = &request.context;
     let focus = match &context.focus {

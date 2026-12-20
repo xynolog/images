@@ -1,5 +1,5 @@
 //! What a Librarian tells OpenTelemetry of its own work: the gathers and the
-//! reference searches that went without something.
+//! searches that went without something.
 //!
 //! The meter is taken from `opentelemetry::global` under the SDK's scope at
 //! each count, so a provider the process installs later is counted to all
@@ -26,7 +26,7 @@ impl Degraded for GatherDegraded {
     }
 }
 
-/// The count of the reference searches that went without something.
+/// The count of the searches that went without something.
 pub struct SearchDegraded;
 
 impl SearchesDegraded for SearchDegraded {

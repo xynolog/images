@@ -116,8 +116,9 @@ impl World {
             vectors: &self.index,
             embedding: &self.embedding,
             profiles: &self.profiles,
+            degraded: &self.degraded,
         };
-        search(request, &sources, &self.model, &self.degraded, now()).await
+        search(request, &sources, &self.model, now()).await
     }
 
     async fn searched(

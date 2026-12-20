@@ -182,6 +182,7 @@ where
         AskedVectors<V>,
         AskedEmbedding<E>,
         BusProfiles,
+        SearchDegraded,
     > {
         searching::Sources {
             graph: &self.graph,
@@ -189,6 +190,7 @@ where
             vectors: &self.vectors,
             embedding: &self.embedding,
             profiles: &self.profiles,
+            degraded: &SearchDegraded,
         }
     }
 
@@ -403,14 +405,7 @@ where
         request: MatchSearchRequest,
     ) -> Result<MatchSearchResult, Unmatched> {
         let sources = self.searched_by();
-        reference_search::search(
-            &request,
-            &sources,
-            &self.matcher,
-            &SearchDegraded,
-            Timestamp::now(),
-        )
-        .await
+        reference_search::search(&request, &sources, &self.matcher, Timestamp::now()).await
     }
 
     async fn text_found(
