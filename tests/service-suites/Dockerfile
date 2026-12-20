@@ -11,17 +11,24 @@
 # (scripts/local-image.sh), and the broker's is the image the launcher runs
 # (cli's nats-image.sh). There is no default: without one a FROM names no
 # image.
+#
+# A suite's image is the stage `suite`, or, where the suite starts the services
+# that write the stores its service reads, `with-writers`, which adds them.
 ARG SERVICE_IMAGE
 ARG GATEWAY_IMAGE
 ARG ARCHIVIST_IMAGE
 ARG DISPATCHER_IMAGE
+ARG WEAVER_IMAGE
+ARG SMELTER_IMAGE
 ARG NATS_IMAGE
 FROM ${GATEWAY_IMAGE} AS gateway
 FROM ${ARCHIVIST_IMAGE} AS archivist
 FROM ${DISPATCHER_IMAGE} AS dispatcher
+FROM ${WEAVER_IMAGE} AS weaver
+FROM ${SMELTER_IMAGE} AS smelter
 FROM ${NATS_IMAGE} AS nats
 
-FROM ${SERVICE_IMAGE}
+FROM ${SERVICE_IMAGE} AS suite
 USER root
 # git, which the Archivist's staging driver runs and the suites' knowledge
 # bases are checkouts of; GMP, which the harness links.
@@ -51,4 +58,25 @@ RUN out="$(ldd /usr/local/bin/xynolog-conformance 2>&1)"; echo "$out"; ! echo "$
 COPY .local/service-suites/implementations.json /opt/xynolog/service-suites/
 COPY --chown=xynolog:xynolog protocol /opt/xynolog/protocol
 WORKDIR /opt/xynolog/protocol
+USER xynolog
+
+# The Weaver and the Smelter, which write the graph and the index a Librarian
+# reads. The Weaver's binary is static, as the others are.
+FROM suite AS with-writers
+USER root
+ARG WEAVER_PROGRAM
+COPY --from=weaver ${WEAVER_PROGRAM} ${WEAVER_PROGRAM}
+# The Smelter's is not: it runs with the packages its image installs, which
+# are the ones that image's apk names as asked for, and with PDFium. Its C
+# library and those packages are its Alpine release's, so it runs on an image
+# of that release alone.
+COPY --from=smelter /etc/alpine-release /etc/apk/world /tmp/smelter/
+RUN smelter="$(cut -d. -f1,2 /tmp/smelter/alpine-release)"; here="$(cut -d. -f1,2 /etc/alpine-release)"; \
+    [ "$smelter" = "$here" ] || { echo "The Smelter's image is on Alpine $smelter and this one on $here" >&2; exit 1; }; \
+    xargs apk add --no-cache < /tmp/smelter/world && rm -r /tmp/smelter
+COPY --from=smelter /opt/pdfium /opt/pdfium
+COPY --from=smelter /usr/lib/libpdfium.so /usr/lib/
+ARG SMELTER_PROGRAM
+COPY --from=smelter ${SMELTER_PROGRAM} ${SMELTER_PROGRAM}
+RUN out="$(ldd ${SMELTER_PROGRAM} 2>&1)"; echo "$out"; ! echo "$out" | grep -q Error
 USER xynolog
