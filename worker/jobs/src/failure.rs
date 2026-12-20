@@ -11,12 +11,15 @@ use std::fmt;
 
 use serde_json::Value;
 use tokio::task::JoinError;
-use xynolog::errors::XynologError;
+use xynolog::errors::{SpanRefusal, XynologError};
 use xynolog::retry::{JOB, RetryFacts};
-use xynolog::types::FailureClass;
+use xynolog::service_texts::worker_messages_errors_not_settled;
+use xynolog::types::{FailureClass, InvalidIdentifier, ResourceId};
 use xynolog_inference::error::InferenceError;
 use xynolog_logging::chain;
+use xynolog_worker_typst::CompilerFailed;
 
+use crate::generation::{MAX_COMPILE_REPAIRS, MAX_OUTPUT_BYTES};
 use crate::inference_call::InferenceTimeoutError;
 
 /// A failure the worker knows cannot succeed on a second identical attempt.
@@ -150,14 +153,103 @@ impl From<InferenceError> for CallError {
     }
 }
 
+/// The Smelter has not settled the resource's text: the work is not ready,
+/// and a later attempt may find it so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextNotSettled {
+    pub resource_id: ResourceId,
+}
+
+impl fmt::Display for TextNotSettled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&worker_messages_errors_not_settled(
+            self.resource_id.as_str(),
+        ))
+    }
+}
+
+impl std::error::Error for TextNotSettled {}
+
+/// A tagging job names a category its schema does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownCategory {
+    pub category: String,
+    pub schema_id: String,
+}
+
+impl fmt::Display for UnknownCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Invalid category \"{}\" for schema {}",
+            self.category, self.schema_id
+        )
+    }
+}
+
+impl std::error::Error for UnknownCategory {}
+
+/// What a model wrote could not be made into what a `yield` job uploads. `said`
+/// is what the compiler said of the last source it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GenerationFailed {
+    /// The source was cut off at the length asked for, and what there is of it
+    /// does not compile.
+    CutOff { max_tokens: u64, said: String },
+    /// No source the model wrote compiles, its repairs among them.
+    Uncompiled { said: String },
+    /// The text or the PDF is over what a generation may weigh.
+    OverBudget { bytes: usize },
+}
+
+impl fmt::Display for GenerationFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GenerationFailed::CutOff { max_tokens, said } => write!(
+                f,
+                "Generation stopped at the maxTokens ceiling ({max_tokens} tokens) and the cut-off Typst source does not \
+                 compile — repair cannot help; raise maxTokens. Compile error: {said}"
+            ),
+            GenerationFailed::Uncompiled { said } => write!(
+                f,
+                "Typst compilation failed after {MAX_COMPILE_REPAIRS} repair attempts: {said}"
+            ),
+            GenerationFailed::OverBudget { bytes } => write!(
+                f,
+                "Generated artifact exceeds the output byte budget: {bytes} bytes > {MAX_OUTPUT_BYTES}. Refusing a \
+                 runaway generation."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GenerationFailed {}
+
 /// What ended a job's work.
 #[derive(Debug)]
 pub enum WorkError {
+    /// The job is one no attempt could do: its resource has nothing to read
+    /// it by, or it states something the worker does not do.
+    Refused(DeterministicJobError),
+    /// There is no text yet to do the job over.
+    NotSettled(TextNotSettled),
+    /// The job names a category that is none.
+    UnknownCategory(UnknownCategory),
+    /// The SDK builds no annotation of a span the job found.
+    Span(SpanRefusal),
     /// What the worker, or the client it asked, says of a call to a model.
     Call(CallError),
     /// What the SDK says of the gateway: a request it refused, or one nothing
     /// answered.
     Gateway(XynologError),
+    /// The job's context has a graph that names, where a resource is to be,
+    /// what is no resource's id.
+    Graph(InvalidIdentifier),
+    /// Nothing could be made of what the model wrote.
+    Generation(GenerationFailed),
+    /// The program a PDF is compiled with could not be run, or failed in a way
+    /// no source is at fault for.
+    Compiler(CompilerFailed),
     /// The job's own task ended before the work did: torn down by the worker
     /// that started it, or panicked.
     Task(JoinError),
@@ -168,8 +260,15 @@ impl WorkError {
     /// and no link to the chain of causes.
     fn failure(&self) -> &(dyn std::error::Error + 'static) {
         match self {
+            WorkError::Refused(failure) => failure,
+            WorkError::NotSettled(failure) => failure,
+            WorkError::UnknownCategory(failure) => failure,
+            WorkError::Span(failure) => failure,
             WorkError::Call(failure) => failure,
             WorkError::Gateway(failure) => failure,
+            WorkError::Graph(failure) => failure,
+            WorkError::Generation(failure) => failure,
+            WorkError::Compiler(failure) => failure,
             WorkError::Task(failure) => failure,
         }
     }
@@ -186,9 +285,17 @@ impl WorkError {
     /// unclassified, and is retried.
     pub fn class(&self) -> Option<FailureClass> {
         match self {
-            WorkError::Call(CallError::Deterministic(_) | CallError::YieldCollapse(_)) => {
+            // The job's context is the same at each attempt, and so is its graph.
+            WorkError::Refused(_)
+            | WorkError::Graph(_)
+            | WorkError::Call(CallError::Deterministic(_) | CallError::YieldCollapse(_)) => {
                 Some(FailureClass::Deterministic)
             }
+            WorkError::NotSettled(_)
+            | WorkError::UnknownCategory(_)
+            | WorkError::Span(_)
+            | WorkError::Generation(_)
+            | WorkError::Compiler(_) => None,
             WorkError::Call(CallError::TimedOut(_)) => Some(FailureClass::Transient),
             WorkError::Call(CallError::Inference(failure)) => class_of_a_client_s(failure),
             WorkError::Gateway(failure) => failure.status().and_then(class_of_a_status),
@@ -203,6 +310,42 @@ impl WorkError {
     /// is written.
     pub fn words(&self) -> String {
         chain(self)
+    }
+}
+
+impl From<CallError> for WorkError {
+    fn from(failure: CallError) -> WorkError {
+        WorkError::Call(failure)
+    }
+}
+
+impl From<XynologError> for WorkError {
+    fn from(failure: XynologError) -> WorkError {
+        WorkError::Gateway(failure)
+    }
+}
+
+impl From<InvalidIdentifier> for WorkError {
+    fn from(failure: InvalidIdentifier) -> WorkError {
+        WorkError::Graph(failure)
+    }
+}
+
+impl From<GenerationFailed> for WorkError {
+    fn from(failure: GenerationFailed) -> WorkError {
+        WorkError::Generation(failure)
+    }
+}
+
+impl From<CompilerFailed> for WorkError {
+    fn from(failure: CompilerFailed) -> WorkError {
+        WorkError::Compiler(failure)
+    }
+}
+
+impl From<SpanRefusal> for WorkError {
+    fn from(failure: SpanRefusal) -> WorkError {
+        WorkError::Span(failure)
     }
 }
 

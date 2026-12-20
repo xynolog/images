@@ -3781,6 +3781,7 @@ dependencies = [
 name = "xynolog-worker-jobs"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "opentelemetry",
  "opentelemetry_sdk",
  "serde_json",
@@ -3789,6 +3790,7 @@ dependencies = [
  "xynolog-inference",
  "xynolog-inference-drivers",
  "xynolog-logging",
+ "xynolog-telemetry",
  "xynolog-text",
  "xynolog-worker-typst",
 ]
