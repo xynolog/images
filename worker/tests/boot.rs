@@ -10,7 +10,7 @@
 //! (`src/tests`), and a job's work by `xynolog-worker-jobs`'.
 
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command as Program, Output};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -23,9 +23,10 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_not_json,
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable, worker_messages_boot_api_key_unset,
-    worker_messages_boot_cannot_listen, worker_messages_boot_domain_twice,
-    worker_messages_boot_key_not_rsa, worker_messages_boot_key_unreadable,
-    worker_messages_boot_key_unset, worker_messages_boot_none_admits,
+    worker_messages_boot_cannot_listen, worker_messages_boot_catalogue_refused,
+    worker_messages_boot_domain_twice, worker_messages_boot_key_not_rsa,
+    worker_messages_boot_key_unreadable, worker_messages_boot_key_unset,
+    worker_messages_boot_none_admits, worker_messages_factory_catalogue_lacks_model,
 };
 use xynolog::types::{CommandErrorCode, Fault, FrameRefusalReason};
 use xynolog_service::knowledge_base::confirming_channels;
@@ -344,6 +345,39 @@ async fn the_document_is_settled_before_the_key_and_the_key_before_each_engine_s
 }
 
 /// Its port is taken before anything is dialled.
+#[tokio::test]
+async fn an_engine_whose_model_the_catalogue_does_not_list_is_refused_by_the_catalogue_and_its_place()
+ {
+    const GOOGLE_KEY: (&str, &str) = ("GOOGLE_KEY", "played");
+    let carried = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../packages/rust/inference/catalogue/model-catalogue.json");
+    let read = std::fs::read(&carried).expect("the catalogue an image carries");
+    let read: Value = serde_json::from_slice(&read).expect("the catalogue is JSON");
+    let generated_at = read["generatedAt"].as_str().expect("when it was made");
+    let carried = carried.to_str().expect("a path");
+
+    let refusing = Refusing::new("unlisted");
+    let mut document = refusing.document();
+    document["modelCatalogue"] = json!(carried);
+    let mut unlisted = claude(GOOGLE_KEY.0);
+    unlisted["engine"] = json!({ "provider": "google", "model": "a-model" });
+    document["knowledgeBases"][1]["engines"] = json!([gemma(), unlisted]);
+    assert_eq!(
+        refusing
+            .refused(
+                &document,
+                &[(KEY, &PEM), ("FIRST_KEY", "played"), GOOGLE_KEY]
+            )
+            .await,
+        said(&worker_messages_boot_catalogue_refused(
+            carried,
+            "1",
+            "1",
+            &worker_messages_factory_catalogue_lacks_model(generated_at, "a-model", "google")
+        ))
+    );
+}
+
 #[tokio::test]
 async fn a_health_port_that_cannot_be_taken_is_a_refusal_to_start() {
     let refusing = Refusing::new("no-port");
