@@ -320,3 +320,80 @@ async fn the_last_read_of_the_index_is_kept_and_one_with_no_such_collection_answ
         assert_eq!(last.stores().graph, LibrarianStoreAsked::Answered);
     }
 }
+
+/// What a generation of [`Weighty`]'s keeps while it waits.
+const WEIGHT: usize = 64 * 1024;
+
+/// A model whose every generation is big, as a provider's grows with what
+/// its driver does.
+struct Weighty;
+
+impl Weighty {
+    async fn held<Answer>(&self) -> Result<Answer, InferenceError> {
+        let kept = [0_u8; WEIGHT];
+        std::future::pending::<()>().await;
+        std::hint::black_box(kept);
+        unreachable!("it waits forever")
+    }
+}
+
+impl InferenceClient for Weighty {
+    fn provider(&self) -> InferenceProvider {
+        InferenceProvider::Ollama
+    }
+
+    fn model_id(&self) -> &str {
+        "weighty"
+    }
+
+    fn max_concurrency(&self) -> usize {
+        1
+    }
+
+    fn verify_detection_yield(&self) -> bool {
+        false
+    }
+
+    async fn limits(&self) -> Result<Limits, InferenceError> {
+        self.held().await
+    }
+
+    async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
+        self.held().await
+    }
+
+    async fn generate_text(
+        &self,
+        _prompt: &str,
+        _max_tokens: u64,
+        _temperature: f64,
+    ) -> Result<InferenceResponse, InferenceError> {
+        self.held().await
+    }
+
+    async fn generate_structured(
+        &self,
+        _prompt: &str,
+        _max_tokens: u64,
+        _temperature: f64,
+        _element_schema: &Map<String, Value>,
+    ) -> Result<StructuredResponse, InferenceError> {
+        self.held().await
+    }
+}
+
+#[test]
+fn what_is_asked_of_a_model_is_no_bigger_for_what_its_client_keeps_while_it_waits() {
+    let schema = Map::new();
+    assert!(size_of_val(&Weighty.generate_text("p", 100, 0.1)) >= WEIGHT);
+
+    let last = Arc::new(LastAsked::default());
+    let asked = AskedModel::new(Weighty, LibrarianHealthActorsItem::Matcher, last);
+    let sizes = [
+        size_of_val(&asked.limits()),
+        size_of_val(&asked.holds_to_a_schema()),
+        size_of_val(&asked.generate_text("p", 100, 0.1)),
+        size_of_val(&asked.generate_structured("p", 100, 0.0, &schema)),
+    ];
+    assert!(sizes.iter().all(|size| *size < WEIGHT), "{sizes:?}");
+}

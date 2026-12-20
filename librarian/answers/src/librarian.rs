@@ -306,7 +306,7 @@ where
                     return Err(HandlerError::Command(CommandError::new(busy)));
                 }
                 let again = request.clone();
-                match handle(self.clone(), request.payload).await {
+                match Box::pin(handle(self.clone(), request.payload)).await {
                     Ok(reply) => {
                         answered = Some(again);
                         Ok(reply)

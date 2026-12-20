@@ -250,6 +250,11 @@ impl<E: EmbeddingProvider> EmbeddingProvider for AskedEmbedding<E> {
 
 /// The model of one actor. A generation that would be one too many at once
 /// waits, and is begun in the order it was asked for.
+///
+/// What is asked of the model is held by its address. Each async function a
+/// future goes through keeps it again, and a provider's, kept in full all the
+/// way up to the request it answers, comes near what a thread's stack holds in
+/// a debug build.
 pub struct AskedModel<M> {
     model: M,
     actor: LibrarianHealthActorsItem,
@@ -316,11 +321,11 @@ impl<M: InferenceClient> InferenceClient for AskedModel<M> {
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
-        self.model.limits().await
+        Box::pin(self.model.limits()).await
     }
 
     async fn holds_to_a_schema(&self) -> Result<(), InferenceError> {
-        self.model.holds_to_a_schema().await
+        Box::pin(self.model.holds_to_a_schema()).await
     }
 
     async fn generate_text(
@@ -330,10 +335,7 @@ impl<M: InferenceClient> InferenceClient for AskedModel<M> {
         temperature: f64,
     ) -> Result<InferenceResponse, InferenceError> {
         let _room = self.room().await;
-        let answer = self
-            .model
-            .generate_text(prompt, max_tokens, temperature)
-            .await;
+        let answer = Box::pin(self.model.generate_text(prompt, max_tokens, temperature)).await;
         self.note(&answer, |_| true);
         answer
     }
@@ -346,10 +348,10 @@ impl<M: InferenceClient> InferenceClient for AskedModel<M> {
         element_schema: &Map<String, Value>,
     ) -> Result<StructuredResponse, InferenceError> {
         let _room = self.room().await;
-        let answer = self
-            .model
-            .generate_structured(prompt, max_tokens, temperature, element_schema)
-            .await;
+        let asking =
+            self.model
+                .generate_structured(prompt, max_tokens, temperature, element_schema);
+        let answer = Box::pin(asking).await;
         self.note(&answer, |reply| !cut_off(reply));
         answer
     }
