@@ -32,6 +32,6 @@ pub fn note_anchor(kb: &KbDid, label: DetectionLabel, exact: &str, found: &Recon
     };
     record_anchor(kb, label, method);
     if doubtful {
-        said::anchored_in_doubt(label, exact, method);
+        said::anchored_in_doubt(label, exact, method).write();
     }
 }

@@ -13,13 +13,15 @@ use serde_json::Value;
 use tokio::task::JoinError;
 use xynolog::errors::{SpanRefusal, XynologError};
 use xynolog::retry::{JOB, RetryFacts};
-use xynolog::service_texts::worker_messages_errors_not_settled;
+use xynolog::service_texts::{
+    worker_messages_errors_not_settled, worker_messages_errors_output_too_large,
+    worker_messages_errors_pdf_cut_off, worker_messages_errors_pdf_uncompiled,
+};
 use xynolog::types::{FailureClass, InvalidIdentifier, ResourceId};
 use xynolog_inference::error::InferenceError;
 use xynolog_logging::chain;
 use xynolog_worker_typst::CompilerFailed;
 
-use crate::generation::{MAX_COMPILE_REPAIRS, MAX_OUTPUT_BYTES};
 use crate::inference_call::InferenceTimeoutError;
 
 /// A failure the worker knows cannot succeed on a second identical attempt.
@@ -204,22 +206,15 @@ pub enum GenerationFailed {
 
 impl fmt::Display for GenerationFailed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GenerationFailed::CutOff { max_tokens, said } => write!(
-                f,
-                "Generation stopped at the maxTokens ceiling ({max_tokens} tokens) and the cut-off Typst source does not \
-                 compile — repair cannot help; raise maxTokens. Compile error: {said}"
-            ),
-            GenerationFailed::Uncompiled { said } => write!(
-                f,
-                "Typst compilation failed after {MAX_COMPILE_REPAIRS} repair attempts: {said}"
-            ),
-            GenerationFailed::OverBudget { bytes } => write!(
-                f,
-                "Generated artifact exceeds the output byte budget: {bytes} bytes > {MAX_OUTPUT_BYTES}. Refusing a \
-                 runaway generation."
-            ),
-        }
+        f.write_str(&match self {
+            GenerationFailed::CutOff { max_tokens, said } => {
+                worker_messages_errors_pdf_cut_off(&max_tokens.to_string(), said)
+            }
+            GenerationFailed::Uncompiled { said } => worker_messages_errors_pdf_uncompiled(said),
+            GenerationFailed::OverBudget { bytes } => {
+                worker_messages_errors_output_too_large(&bytes.to_string())
+            }
+        })
     }
 }
 

@@ -15,8 +15,10 @@
 //!
 //! **What a source is held to.** It is a model's, written from whatever the
 //! model read, and Typst is a language with loops. So each run of the
-//! compiler has [`COMPILE_TIMEOUT`], after which it is ended and the source
-//! is as one refused. And a source reaches nothing but itself: the compiler
+//! compiler has [`PDF_COMPILE_TIMEOUT`], after which it is ended and the
+//! source is as one refused: a source of 64000 tokens of prose compiles in
+//! under a fifth of a second, so one that reaches it is at fault, and is not
+//! only long. And a source reaches nothing but itself: the compiler
 //! reads no file outside the source's directory, is told nothing of the
 //! Worker's environment, and is given a proxy that refuses every fetch of a
 //! package.
@@ -47,10 +49,11 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
 use tokio::process::Command;
 use uuid::Uuid;
+use xynolog::service_texts::worker_messages_said_compile_timed_out;
 use xynolog::text_offsets::Offsets;
+use xynolog::timing::PDF_COMPILE_TIMEOUT;
 
 /// The program, as it is named in what fails.
 const PROGRAM: &str = "typst";
@@ -63,16 +66,6 @@ const PROGRAM: &str = "typst";
 /// nothing in it changed. Which instant this is does not matter. That it is
 /// always the same one does.
 pub const PINNED_CREATION_TIMESTAMP: i64 = 1_700_000_000;
-
-/// How long one run of the compiler may take before it is ended.
-///
-/// A source of 64000 tokens of prose compiles in under a fifth of a second,
-/// so one that reaches this is at fault, and is not only long.
-pub const COMPILE_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// What is said of a source whose compile was ended, in the place of what
-/// the compiler says of one it refuses.
-const TIMED_OUT: &str = "error: the source was still compiling after {seconds} seconds and was stopped. Look for a loop that runs too long";
 
 /// The proxy the compiler is told to fetch packages through. No program can
 /// listen there, so every fetch is refused at once. The compiler fetches a
@@ -87,7 +80,7 @@ const QUOTED: usize = 400;
 
 /// A source the compiler refused, by what the compiler said: its standard
 /// error as it said it, or where it said nothing there, the status it exited
-/// with. Of a source still compiling after [`COMPILE_TIMEOUT`], it says so.
+/// with. Of a source still compiling after [`PDF_COMPILE_TIMEOUT`], it says so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
@@ -217,7 +210,8 @@ impl TypstCompiler {
 
     /// What the program prints on its standard output, run in `directory` with
     /// `asked`, or what it said where it exited with a failure. The program is
-    /// ended if the caller stops waiting for it, and after [`COMPILE_TIMEOUT`].
+    /// ended if the caller stops waiting for it, and after
+    /// [`PDF_COMPILE_TIMEOUT`].
     async fn run(
         &self,
         directory: &Directory,
@@ -233,10 +227,10 @@ impl TypstCompiler {
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output();
-        let Ok(ran) = tokio::time::timeout(COMPILE_TIMEOUT, ran).await else {
-            return Ok(Err(Refused(
-                TIMED_OUT.replace("{seconds}", &COMPILE_TIMEOUT.as_secs().to_string()),
-            )));
+        let Ok(ran) = tokio::time::timeout(PDF_COMPILE_TIMEOUT, ran).await else {
+            return Ok(Err(Refused(worker_messages_said_compile_timed_out(
+                &PDF_COMPILE_TIMEOUT.as_secs().to_string(),
+            ))));
         };
         let output = ran.map_err(|error| match error.kind() {
             ErrorKind::NotFound => CompilerFailed(format!(

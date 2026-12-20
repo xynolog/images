@@ -1,22 +1,26 @@
 //! The values this crate restates from the Python Worker
 //! (worker/src/xynolog_worker), held equal to Python's while both stand.
 //!
-//! No table of Protocol owns them, so the Python module that states each is
-//! its source. Each is read there as text, and Python is never imported. A
-//! value the source no longer states as it is read here fails, so a name
-//! Python changes breaks this census and does not pass it.
+//! No table of Protocol owns them, but for the two times a call to a model
+//! keeps: this crate takes those from the SDK, and Python's are held to them.
+//! Of the others the Python module that states each is the source. Each is
+//! read there as text, and Python is never imported. A value the source no
+//! longer states as it is read here fails, so a name Python changes breaks
+//! this census and does not pass it.
 //!
 //! This census is deleted with the Python Worker: from then on the values
 //! here are the only ones.
 
 use std::path::Path;
 
+use xynolog::timing::{INFERENCE_HEARTBEAT, INFERENCE_TIMEOUT};
+
+use crate::generation::MAX_OUTPUT_BYTES;
 use crate::generation::document::DEFAULT_TEMPERATURE;
+use crate::generation::pdf::MAX_COMPILE_REPAIRS;
 use crate::generation::prompt::{
     RESOURCE_CONTENT_CAP, SEMANTIC_MATCH_CODE_POINTS, SEMANTIC_MATCH_LIMIT,
 };
-use crate::generation::{MAX_COMPILE_REPAIRS, MAX_OUTPUT_BYTES};
-use crate::inference_call::{INFERENCE_HEARTBEAT_SECONDS, INFERENCE_TIMEOUT_SECONDS};
 use crate::languages::ENGLISH;
 use crate::mark::unit::{COUNT_MAX_TOKENS, DETECTION_TEMPERATURE};
 
@@ -61,12 +65,12 @@ fn each_value_restated_from_python_is_the_value_python_states() {
         (
             "inference_call.py",
             "INFERENCE_TIMEOUT_SECONDS",
-            INFERENCE_TIMEOUT_SECONDS as f64,
+            INFERENCE_TIMEOUT.as_secs_f64(),
         ),
         (
             "inference_call.py",
             "INFERENCE_HEARTBEAT_SECONDS",
-            INFERENCE_HEARTBEAT_SECONDS as f64,
+            INFERENCE_HEARTBEAT.as_secs_f64(),
         ),
         (
             "detection/chunk_plan.py",

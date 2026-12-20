@@ -192,7 +192,8 @@ impl Asks<'_> {
                 let mut spans = Vec::new();
                 for mention in read.mentions {
                     let Some(found) = reconcile(text, &mention.quoted) else {
-                        said::mention_not_found(&mention.quoted.exact, &mention.entity_type);
+                        said::mention_not_found(&mention.quoted.exact, &mention.entity_type)
+                            .write();
                         nowhere += 1;
                         continue;
                     };
@@ -314,7 +315,7 @@ impl<'a, Model: InferenceClient> Unit<'a, Model> {
         let budget = derive_detection_budget(&limits, estimate_tokens(&asks.prompt("")), 1)
             .map_err(CallError::from)?;
         if let Asks::Mentions { entity_type, .. } = asks {
-            said::extraction_begun(entity_type, Offsets::of(source.text()).len(), &budget);
+            said::extraction_begun(entity_type, Offsets::of(source.text()).len(), &budget).write();
         }
         Ok(Unit {
             kb,
@@ -425,7 +426,7 @@ impl<'a, Model: InferenceClient> Unit<'a, Model> {
         )
         .await?;
         if let Asks::Mentions { .. } = self.asks {
-            said::extraction_answered(chunk, &piece, response.items.len());
+            said::extraction_answered(chunk, &piece, response.items.len()).write();
         }
         // Before anything is made of it: a reply cut off mid-array still reads as an array.
         assert_not_truncated(
