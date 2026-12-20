@@ -13,6 +13,7 @@ __all__ = [
     "InferenceClient",
     "InferenceLimits",
     "InferenceResponse",
+    "OverWindowError",
     "ProviderStatusError",
     "ProviderWithheldError",
     "StructuredReadError",
@@ -167,6 +168,16 @@ class StructuredUnsupportedError(Exception):
 
 
 @final
+class OverWindowError(Exception):
+    """A generation whose prompt and length are together over its model's window, refused with nothing asked of the provider.
+
+    A driver whose server does not refuse what does not fit raises it: the
+    Ollama and the llama.cpp drivers. The window is as small at every
+    attempt, so asking again is wasted.
+    """
+
+
+@final
 class ProviderStatusError(Exception):
     """The provider answered a request with an HTTP status that refuses it.
 
@@ -180,8 +191,8 @@ class ProviderStatusError(Exception):
     status, and the provider's own words for the refusal. A discovery that
     fails with no status (a connection that ended, an answer that does not
     state what was asked, a model a list does not have) is not one of these:
-    it raises a plain error, with what failed as its cause where something
-    did.
+    it raises a plain error that says so in Protocol's words, with what
+    failed as its cause where something did.
     """
 
     def __init__(self, message: str, status: int) -> None:
@@ -217,8 +228,14 @@ class InferenceClient(Protocol):
     `StructuredUnsupportedError`, when a structured generation is asked of a
     model not known to hold a reply to a schema; a `StructuredReadError`,
     when the reply cannot be read as what was asked for, or is empty; a
-    `ProviderWithheldError`, when the provider withheld its answer; and
-    anything else as it came, a connection that ended or a network failure.
+    `ProviderWithheldError`, when the provider withheld its answer; an
+    `OverWindowError`, when what is asked is known not to fit the model's
+    window; and for anything else a plain `RuntimeError` that carries no
+    status. That is a generation no whole answer came to (a connection that
+    ended, a network failure, a stream that broke off), with the failure the
+    driver's library raised as its cause, or one the provider answered as
+    failed, with the code it stated. Each failure of a generation asked of
+    the provider is logged once, by the driver that raises it.
 
     **Cancelling.** No method takes a signal. A call is cancelled by
     cancelling the task that awaits it: the request to the provider is torn
@@ -270,9 +287,9 @@ class InferenceClient(Protocol):
         raises when the ceilings cannot be learned, and there is no guessed
         value to fall back on: a `ProviderStatusError` when the provider
         refused with an HTTP status (a wrong key, a model the provider does
-        not have, a provider that is overloaded), and a plain error when
-        there was no status (a provider that cannot be reached, an answer
-        that states no ceilings). A driver whose provider cannot be asked
+        not have, a provider that is overloaded), and a plain `RuntimeError`
+        when there was no status (a provider that cannot be reached, an
+        answer that states no ceilings). A driver whose provider cannot be asked
         (the OpenAI driver) answers what it was handed when it was made, and
         asks nothing.
         """

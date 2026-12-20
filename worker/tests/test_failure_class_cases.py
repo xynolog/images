@@ -14,7 +14,13 @@ from xynolog import service_texts
 from xynolog.errors import TransportError
 from xynolog.retry import JOB, RetryFacts
 from xynolog.types import FailureClass
-from xynolog_inference.interface import ProviderStatusError, ProviderWithheldError, StructuredReadError, StructuredUnsupportedError
+from xynolog_inference.interface import (
+    OverWindowError,
+    ProviderStatusError,
+    ProviderWithheldError,
+    StructuredReadError,
+    StructuredUnsupportedError,
+)
 
 from xynolog_worker.detection.chunk_plan import UnderReportedPiece, YieldCollapseError
 from xynolog_worker.failure_class import DeterministicJobError, classify_failure, words_of
@@ -61,6 +67,8 @@ def named(described: Described) -> BaseException:
             return YieldCollapseError(SAID, [], UnderReportedPiece(found=0, counted=0, piece_chars=0))
         case "InferenceTimeoutError":
             return InferenceTimeoutError(SAID)
+        case "OverWindowError":
+            return OverWindowError(SAID)
         case "StructuredUnsupportedError":
             return StructuredUnsupportedError(SAID)
         case "StructuredReadError":

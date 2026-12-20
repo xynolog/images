@@ -366,7 +366,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}, "prefix": {"type": ["string", "null"]}, "suffix": {"type": ["string", "null"]}}, "required": ["exact", "prefix", "suffix"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {},
       "stopReason": "end_turn",
-      "failure": "the object has no `elements`"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "an array under another name is not the wrapper",
@@ -375,7 +375,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"items": ["a"]},
       "stopReason": "end_turn",
-      "failure": "the object has no `elements`"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapper that holds null is a failure",
@@ -384,7 +384,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"elements": null},
       "stopReason": "end_turn",
-      "failure": "`elements` parsed to null, not an array"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapper that holds one element and not an array of them is a failure",
@@ -393,7 +393,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "object", "properties": {"exact": {"type": "string"}}, "required": ["exact"], "additionalProperties": false}}}, "required": ["elements"], "additionalProperties": false},
       "answer": {"elements": {"exact": "x"}},
       "stopReason": "end_turn",
-      "failure": "`elements` parsed to object, not an array"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "an array at the root, where an object was asked for, is a failure",
@@ -402,7 +402,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": ["a"],
       "stopReason": "end_turn",
-      "failure": "parsed to array, not the object asked for"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "text at the root, where an object was asked for, is a failure",
@@ -411,7 +411,7 @@
       "sent": {"type": "object", "properties": {"elements": {"type": "array", "items": {"type": "string"}}}, "required": ["elements"], "additionalProperties": false},
       "answer": "Nothing in this text is worth a highlight.",
       "stopReason": "end_turn",
-      "failure": "parsed to string, not the object asked for"
+      "failure": "the reply is no object whose `elements` is an array"
     },
     {
       "name": "a wrapped answer cut off by its budget is a failure that carries the stop reason",

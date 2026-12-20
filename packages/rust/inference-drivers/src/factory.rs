@@ -12,28 +12,24 @@
 //! turning off the feature of the provider's name. A refusal is a kind, in
 //! the words of Protocol's `factory` row, which the refusal to start of the
 //! service that asked carries. A process that can make no client to send
-//! requests with is refused one too, in words of this factory's own, which
-//! Protocol has no row for.
+//! requests with is refused one too.
 
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
-use xynolog::service_tables;
 use xynolog::service_texts::{
     worker_messages_factory_key_required, worker_messages_factory_not_made,
+    worker_messages_factory_unready,
 };
-use xynolog::types::{
-    Engine, InferenceProvider, InferenceProviderKeys, InferenceProviderKeysProvidersValue,
-    InferenceProviderKeysProvidersValueKey,
-};
+use xynolog::types::{Engine, InferenceProvider, InferenceProviderKeysProvidersValueKey};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
 #[cfg(feature = "anthropic")]
 use crate::anthropic::AnthropicInferenceClient;
+use crate::keys::keys;
 #[cfg(feature = "ollama")]
 use crate::ollama::OllamaInferenceClient;
 
@@ -50,11 +46,11 @@ pub enum FactoryError {
     NotMade(InferenceProvider),
     /// The process can make no client to send the provider's requests with:
     /// it installed no crypto provider, or the machine has no certificates
-    /// to trust. `cause` says which, and is the failure's source.
+    /// to trust. `why` says which: the refusal's words hold it, and nothing
+    /// beneath them says it again.
     Unready {
         provider: InferenceProvider,
-        // Shared, not boxed: a refusal is Clone.
-        cause: Arc<dyn Error + Send + Sync>,
+        why: String,
     },
 }
 
@@ -67,40 +63,23 @@ impl fmt::Display for FactoryError {
             FactoryError::FeatureOff(provider) | FactoryError::NotMade(provider) => {
                 worker_messages_factory_not_made(provider.as_str())
             }
-            FactoryError::Unready { provider, .. } => {
-                format!(
-                    "no client can be made to ask {} with",
-                    keys(*provider).called
-                )
+            FactoryError::Unready { provider, why } => {
+                worker_messages_factory_unready(&keys(*provider).called, why)
             }
         })
     }
 }
 
-impl Error for FactoryError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            FactoryError::Unready { cause, .. } => Some(&**cause),
-            FactoryError::KeyRequired(_)
-            | FactoryError::FeatureOff(_)
-            | FactoryError::NotMade(_) => None,
-        }
-    }
-}
+impl Error for FactoryError {}
 
-/// Whether `provider` takes a key, and what it is called, as Protocol's
-/// provider-keys table says.
-fn keys(provider: InferenceProvider) -> &'static InferenceProviderKeysProvidersValue {
-    static KEYS: LazyLock<InferenceProviderKeys> = LazyLock::new(|| {
-        service_tables::inference_provider_keys()
-            .expect("the SDK embeds Protocol's provider-keys table, which reads as its type")
-    });
-    KEYS.providers.get(provider.as_str()).unwrap_or_else(|| {
-        panic!(
-            "Protocol's provider-keys table names every provider, and not {}",
-            provider.as_str()
-        )
-    })
+/// The refusal of a client of `provider` that could not be made, for
+/// `cause`.
+#[cfg(any(feature = "ollama", feature = "anthropic"))]
+fn unready(provider: InferenceProvider, cause: &(dyn Error + 'static)) -> FactoryError {
+    FactoryError::Unready {
+        provider,
+        why: xynolog_logging::chain(cause),
+    }
 }
 
 /// The client of an engine's provider: the one type a service holds,
@@ -138,20 +117,14 @@ pub fn create_inference_client(
             let api_key = api_key.ok_or(FactoryError::KeyRequired(engine.provider))?;
             AnthropicInferenceClient::new(&engine.model, base_url, api_key)
                 .map(InferenceDriver::Anthropic)
-                .map_err(|cause| FactoryError::Unready {
-                    provider: engine.provider,
-                    cause: cause.into(),
-                })
+                .map_err(|cause| unready(engine.provider, &*cause))
         }
         #[cfg(not(feature = "anthropic"))]
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(engine.provider)),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => OllamaInferenceClient::new(&engine.model, base_url)
             .map(InferenceDriver::Ollama)
-            .map_err(|cause| FactoryError::Unready {
-                provider: engine.provider,
-                cause: cause.into(),
-            }),
+            .map_err(|cause| unready(engine.provider, &*cause)),
         #[cfg(not(feature = "ollama"))]
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(engine.provider)),
         InferenceProvider::Google

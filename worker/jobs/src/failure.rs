@@ -364,7 +364,9 @@ fn class_of_a_client_s(failure: &InferenceError) -> Option<FailureClass> {
         }
         InferenceError::ProviderWithheld(_) => Some(FailureClass::Withheld),
         InferenceError::ProviderStatus(refused) => class_of_a_status(refused.status),
-        InferenceError::ProviderUnanswered(_) | InferenceError::LimitsUnstated(_) => None,
+        InferenceError::ProviderUnanswered(_)
+        | InferenceError::ProviderFailed(_)
+        | InferenceError::LimitsUnstated(_) => None,
     }
 }
 

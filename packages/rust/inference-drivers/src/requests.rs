@@ -15,6 +15,7 @@ use std::time::Duration;
 use reqwest::header::HeaderMap;
 use reqwest::{Client, StatusCode};
 use rustls::crypto::CryptoProvider;
+use serde_json::Value;
 
 /// How long a driver's requests may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,16 @@ pub fn client(
         Connections::Closed => client.pool_max_idle_per_host(0),
     };
     Ok(client.build()?)
+}
+
+/// The words a provider refused a request in: the `error.message` of the
+/// refusal's `body`, or the body as it was sent, where it states none.
+pub(crate) fn refused_in(body: &[u8]) -> String {
+    let stated: Option<Value> = serde_json::from_slice(body).ok();
+    stated
+        .as_ref()
+        .and_then(|stated| stated["error"]["message"].as_str())
+        .map_or_else(|| String::from_utf8_lossy(body).into_owned(), str::to_owned)
 }
 
 /// When a driver asks again for a request its provider refused, or left

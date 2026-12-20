@@ -32,8 +32,9 @@ from dataclasses import dataclass
 from typing import Final, Literal, NoReturn, assert_never, final
 
 from pydantic import JsonValue
+from xynolog import service_texts
 
-from xynolog_inference._structured import kind, read_array, read_json
+from xynolog_inference._structured import read_array, read_json
 from xynolog_inference.interface import ElementSchema, StructuredReadError
 
 type Dialect = Literal["as-written", "as-written-plain-enums", "object-root-all-required"]
@@ -294,13 +295,9 @@ class ArraySchema:
         if not self._wrapped:
             return [_restored(element, self._left_out) for element in read_array(text, stop_reason)]
         answer = read_json(text, stop_reason)
-        if not isinstance(answer, dict):
-            raise StructuredReadError(f"parsed to {kind(answer)}, not the object asked for", stop_reason)
-        if WRAPPER not in answer:
-            raise StructuredReadError(f"the object has no `{WRAPPER}`", stop_reason)
-        elements = answer[WRAPPER]
+        elements = answer.get(WRAPPER) if isinstance(answer, dict) else None
         if not isinstance(elements, list):
-            raise StructuredReadError(f"`{WRAPPER}` parsed to {kind(elements)}, not an array", stop_reason)
+            raise StructuredReadError(service_texts.worker_messages_details_no_elements(), stop_reason)
         return [_restored(element, self._left_out) for element in elements]
 
 

@@ -1,7 +1,5 @@
-//! The lines this driver logs of each generation it asks for, and of what
-//! comes of it.
+//! The lines this driver logs that no other provider's does.
 
-use reqwest::StatusCode;
 use serde_json::json;
 use xynolog::service_texts::{
     worker_messages_logged_ollama_answered_fields_model,
@@ -12,9 +10,6 @@ use xynolog::service_texts::{
     worker_messages_logged_ollama_asked_fields_prompt_length,
     worker_messages_logged_ollama_empty_fields_model,
     worker_messages_logged_ollama_empty_fields_stop_reason,
-    worker_messages_logged_ollama_refused_fields_body,
-    worker_messages_logged_ollama_refused_fields_model,
-    worker_messages_logged_ollama_refused_fields_status,
     worker_messages_logged_ollama_thinking_fields_model,
     worker_messages_logged_ollama_thinking_fields_thinking_chars,
 };
@@ -73,29 +68,6 @@ pub(super) fn thinking(model: &str, chars: usize) -> Line {
                         &chars.to_string()
                     )
                 ),
-            ),
-        ],
-    )
-}
-
-/// A generation of `model` refused with `status`, and the `body` said.
-pub(super) fn refused(model: &str, status: StatusCode, body: &str) -> Line {
-    line(
-        "ollama-refused",
-        [
-            (
-                "model",
-                json!(worker_messages_logged_ollama_refused_fields_model(model)),
-            ),
-            (
-                "status",
-                json!(worker_messages_logged_ollama_refused_fields_status(
-                    status.as_str()
-                )),
-            ),
-            (
-                "body",
-                json!(worker_messages_logged_ollama_refused_fields_body(body)),
             ),
         ],
     )

@@ -1,21 +1,8 @@
-"""What a driver learns once for every caller: its model's limits. And what it says of a provider that refused to state them."""
+"""What a driver learns once for every caller: its model's limits."""
 
 import asyncio
 from collections.abc import Callable, Coroutine
 from typing import final
-
-from xynolog_inference.interface import ProviderStatusError
-
-
-def refused_discovery(learning: str, status: int, said: str) -> ProviderStatusError:
-    """The failure of a discovery the provider refused with `status`.
-
-    Its message is `learning`, which says what was being learned, the status,
-    and `said`, the provider's own words for the refusal. Those words are what
-    tell a spent usage limit from a retired model or a revoked key, and a
-    usage limit states there when access returns.
-    """
-    return ProviderStatusError(f"{learning}: refused with status {status}: {said}", status)
 
 
 @final
