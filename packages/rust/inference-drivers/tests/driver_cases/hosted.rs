@@ -45,8 +45,8 @@ pub trait Provider: Api {
     /// A model of it that holds a reply to a schema.
     const MODEL: &'static str;
 
-    /// What states its models' limits, as Protocol calls it.
-    fn states_limits() -> String;
+    /// The text of an answer that holds no element of the array asked for.
+    const NO_ELEMENT: &'static str = "[]";
 
     /// A reply of `text`, which ended its turn.
     fn reply(text: &str) -> Self::Reply;
@@ -74,7 +74,7 @@ pub async fn counted<P: Provider>(
     let played = StandIn::<P>::stood_in().await;
     let reply = |text: &str| played.script([P::reply(text)]);
     match (case.fails.as_deref(), case.detail.as_deref()) {
-        (None, None) => reply(if case.structured { "[]" } else { "ok" }),
+        (None, None) => reply(if case.structured { P::NO_ELEMENT } else { "ok" }),
         (Some("unreadable"), Some("empty")) => reply(""),
         (Some("unreadable"), Some("not-an-object")) => played.script([page(200, "<html>")]),
         (Some("unreadable"), Some("not-json")) => reply("I found three."),
@@ -106,19 +106,19 @@ pub async fn counted<P: Provider>(
 }
 
 /// What is asked, and asked again.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub enum Asking {
     /// A generation of so many tokens, which some answer as a stream.
     Generation(u64),
-    /// What a model's limits are.
-    Limits,
+    /// What a model's limits are, of what states them, as Protocol calls it.
+    Limits(String),
 }
 
 impl Asking {
-    fn asks(self) -> Asks {
+    fn asks(&self) -> Asks {
         match self {
             Asking::Generation(_) => Asks::Generation,
-            Asking::Limits => Asks::Model,
+            Asking::Limits(_) => Asks::Model,
         }
     }
 }
@@ -186,19 +186,16 @@ impl Refused {
     }
 
     /// What a failure says of it, where it is not `waited` for.
-    fn words<P: Provider>(&self, asking: Asking, waited: bool) -> String {
+    fn words<P: Provider>(&self, asking: &Asking, waited: bool) -> String {
         let message = self.body["error"]["message"].as_str().expect("a message");
         let status = self.status.to_string();
         let refusal = match asking {
             Asking::Generation(_) => {
                 worker_messages_errors_refused(&called::<P>(), &status, message)
             }
-            Asking::Limits => worker_messages_errors_limits_refused(
-                P::MODEL,
-                &P::states_limits(),
-                &status,
-                message,
-            ),
+            Asking::Limits(source) => {
+                worker_messages_errors_limits_refused(P::MODEL, source, &status, message)
+            }
         };
         if waited {
             refusal
@@ -219,13 +216,13 @@ fn milliseconds(stated: i64) -> Duration {
 }
 
 /// When each asking of what `played` was asked for arrived.
-fn arrivals<P: Provider>(played: &StandIn<P>, asking: Asking) -> Vec<Instant> {
+fn arrivals<P: Provider>(played: &StandIn<P>, asking: &Asking) -> Vec<Instant> {
     let asked = played.asked_for(asking.asks());
     asked.iter().map(|asked| asked.at).collect()
 }
 
 /// Runs `case`, with a generation or a model's limits asked for.
-async fn asked_again<P: Provider>(case: &InferenceDriverCasesAskingsItem, asking: Asking) {
+async fn asked_again<P: Provider>(case: &InferenceDriverCasesAskingsItem, asking: &Asking) {
     let told = format!("{}, {asking:?}", case.name);
     let played = StandIn::<P>::stood_in().await;
     let mut last = None;
@@ -241,17 +238,20 @@ async fn asked_again<P: Provider>(case: &InferenceDriverCasesAskingsItem, asking
             }
         };
         match (answer, asking) {
-            (Some(answer), Asking::Limits) => played.script_models([answer]),
+            (Some(answer), Asking::Limits(_)) => played.script_models([answer]),
             (Some(answer), Asking::Generation(_)) => played.script([answer]),
-            (None, Asking::Limits) => played.script_models([saying(200, &P::model())]),
+            (None, Asking::Limits(_)) => {
+                let stated = P::model().expect("what the API states of a model");
+                played.script_models([saying(200, &stated)]);
+            }
             (None, Asking::Generation(_)) => played.script([P::reply("ok")]),
         }
     }
     let client = client::<P>(P::MODEL, &played.origin);
     let asked = async {
         match asking {
-            Asking::Generation(tokens) => client.generate_text("p", tokens, 0.0).await.map(drop),
-            Asking::Limits => client.limits().await.map(drop),
+            Asking::Generation(tokens) => client.generate_text("p", *tokens, 0.0).await.map(drop),
+            Asking::Limits(_) => client.limits().await.map(drop),
         }
     };
     // By large steps while the wait has long to go, and by small ones from a second before it may end.
@@ -300,8 +300,8 @@ async fn asked_again<P: Provider>(case: &InferenceDriverCasesAskingsItem, asking
                 Asking::Generation(_) => {
                     worker_messages_errors_generation_unanswered(P::MODEL, &called::<P>())
                 }
-                Asking::Limits => {
-                    worker_messages_errors_limits_unanswered(P::MODEL, &P::states_limits())
+                Asking::Limits(source) => {
+                    worker_messages_errors_limits_unanswered(P::MODEL, source)
                 }
             };
             assert_eq!(failed.to_string(), words, "{told}");
@@ -312,7 +312,7 @@ async fn asked_again<P: Provider>(case: &InferenceDriverCasesAskingsItem, asking
 
 /// Runs every case that is so of this provider: those of every provider's,
 /// and those that name it.
-pub async fn each_asked_again<P: Provider>(asking: Asking) {
+pub async fn each_asked_again<P: Provider>(asking: &Asking) {
     let mut run = 0;
     for case in cases().askings {
         if case

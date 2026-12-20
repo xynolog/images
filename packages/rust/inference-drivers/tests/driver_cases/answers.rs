@@ -9,7 +9,7 @@ use xynolog::types::InferenceProvider;
 use xynolog_logging::testing::{logged_by, logging};
 
 use crate::catalogue::answered_model;
-use crate::{CALLS, Counted, cases, counting, google, hosted, is_undriven, played_on};
+use crate::{CALLS, Counted, cases, counting, hosted, played_on};
 use crate::{catalogued, protocol, provider_of};
 
 /// The counter of tokens, and the attribute that says which way each went.

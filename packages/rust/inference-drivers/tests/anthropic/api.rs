@@ -34,8 +34,8 @@ impl Api for AnthropicApi {
         }
     }
 
-    fn model() -> Value {
-        model_info(200_000, 64_000)
+    fn model() -> Option<Value> {
+        Some(model_info(200_000, 64_000))
     }
 
     fn refusal(_status: u16, message: &str) -> Value {

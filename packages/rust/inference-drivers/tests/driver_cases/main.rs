@@ -23,6 +23,8 @@ mod google;
 mod hosted;
 #[cfg(feature = "ollama")]
 mod ollama;
+#[cfg(feature = "openai")]
+mod openai;
 
 #[cfg(feature = "requests")]
 #[allow(dead_code)]
@@ -46,9 +48,10 @@ use xynolog::protocol_data::{
     inference_driver_cases,
 };
 use xynolog::service_texts::{
-    worker_messages_details_empty, worker_messages_details_not_an_object,
-    worker_messages_details_not_array, worker_messages_details_not_json,
-    worker_messages_details_several, worker_messages_errors_unreadable,
+    worker_messages_details_empty, worker_messages_details_no_elements,
+    worker_messages_details_not_an_object, worker_messages_details_not_array,
+    worker_messages_details_not_json, worker_messages_details_several,
+    worker_messages_errors_unreadable,
 };
 use xynolog::types::{Engine, InferenceProvider};
 use xynolog_inference::error::InferenceError;
@@ -106,10 +109,15 @@ macro_rules! played_on {
         match $provider {
             #[cfg(feature = "google")]
             InferenceProvider::Google => {
-                type $P = google::GoogleApi;
+                type $P = $crate::google::GoogleApi;
                 $run
             }
-            unplayed => is_undriven(unplayed, $case),
+            #[cfg(feature = "openai")]
+            InferenceProvider::Openai => {
+                type $P = $crate::openai::OpenAiApi;
+                $run
+            }
+            unplayed => $crate::is_undriven(unplayed, $case),
         }
     };
 }
@@ -277,6 +285,8 @@ async fn ended(
         InferenceProvider::Google => Some(hosted::counted::<google::GoogleApi>(case).await),
         #[cfg(feature = "ollama")]
         InferenceProvider::Ollama => Some(ollama::counted(case).await),
+        #[cfg(feature = "openai")]
+        InferenceProvider::Openai => Some(hosted::counted::<openai::OpenAiApi>(case).await),
         unplayed => {
             is_undriven(unplayed, &case.name);
             None
@@ -302,6 +312,7 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
                 // What the stand-ins answer in the place of an array.
                 Some("not-array") => worker_messages_details_not_array("object"),
                 Some("several") => worker_messages_details_several("2"),
+                Some("no-elements") => worker_messages_details_no_elements(),
                 other => panic!("{name}: nothing here is unreadable as {other:?}"),
             };
             assert_eq!(
@@ -313,6 +324,7 @@ fn as_stated(case: &InferenceDriverCasesCountedItem, ended: Result<(), Inference
         ("refused" | "wait-stated", InferenceError::ProviderStatus(_))
         | ("withheld", InferenceError::ProviderWithheld(_))
         | ("generation-unanswered", InferenceError::ProviderUnanswered(_))
+        | ("generation-failed", InferenceError::ProviderFailed(_))
         | (
             "no-structured-outputs" | "catalogue-no-structured-outputs",
             InferenceError::StructuredUnsupported(_),
