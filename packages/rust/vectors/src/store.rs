@@ -191,6 +191,13 @@ pub trait VectorReader: Send + Sync {
         &self,
         resource_id: &ResourceId,
     ) -> impl Future<Output = Result<Option<ResourceStamp>, StoreError>> + Send;
+
+    /// What is remembered of a resource's decline; `None` for a resource
+    /// nothing is remembered of.
+    fn get_declined(
+        &self,
+        resource_id: &ResourceId,
+    ) -> impl Future<Output = Result<Option<Declined>, StoreError>> + Send;
 }
 
 /// The index, as the service that writes it asks it.

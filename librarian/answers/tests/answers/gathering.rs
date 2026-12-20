@@ -86,6 +86,7 @@ impl World {
                 annotations: Some(Ok(Vec::new())),
                 alike: vec![Ok(Vec::new())],
                 stamp: Some(Ok(None)),
+                declined: Some(Ok(None)),
                 ..Index::default()
             },
             embedding: Embedding::of(Some(vec![1.0])),

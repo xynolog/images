@@ -619,6 +619,23 @@ impl Reads {
             .next()
             .map(|point| stamp_of(&point.said())))
     }
+
+    async fn get_declined(&self, resource_id: &ResourceId) -> Result<Option<Declined>, StoreError> {
+        let path = self.declined.at("/points/scroll");
+        let asked = json!({
+            "limit": 1,
+            "filter": {"must": [{"has_id": [qdrant_id(resource_id.as_str())]}]},
+            "with_payload": true,
+            "with_vector": false,
+        });
+        let answered = self.read(&path, &asked).await?;
+        let page: Page = read_as(answered, &format!("POST {path}"))?;
+        page.points
+            .into_iter()
+            .next()
+            .map(|point| declined_of(&point.said()).map(|(_, remembered)| remembered))
+            .transpose()
+    }
 }
 
 /// The index of the knowledge base whose DID it was made for, in a Qdrant,
@@ -686,6 +703,13 @@ macro_rules! reads {
                 resource_id: &ResourceId,
             ) -> Result<Option<ResourceStamp>, StoreError> {
                 self.reads.get_resource_stamp(resource_id).await
+            }
+
+            async fn get_declined(
+                &self,
+                resource_id: &ResourceId,
+            ) -> Result<Option<Declined>, StoreError> {
+                self.reads.get_declined(resource_id).await
             }
         }
     };

@@ -531,6 +531,7 @@ async fn every_request_a_store_makes_presents_its_token_in_the_api_key_header_al
         .get_resource_stamp(&res)
         .await
         .expect("get_resource_stamp");
+    store.get_declined(&res).await.expect("get_declined");
     store
         .list_annotation_stamps()
         .await
@@ -639,6 +640,11 @@ async fn a_read_of_a_collection_that_is_not_there_says_so_and_makes_nothing() {
             reader.get_resource_stamp(&res).await.err(),
             format!("/collections/{}/points/scroll", names.resources),
         ),
+        (
+            "get_declined",
+            reader.get_declined(&res).await.err(),
+            format!("/collections/{}/points/scroll", names.declined),
+        ),
     ] {
         let Some(StoreError::CollectionAbsent(said)) = refused else {
             panic!("{read} of a collection that is not there: {refused:?}");
@@ -685,9 +691,10 @@ async fn every_request_a_reader_makes_presents_its_token_in_the_api_key_header_a
         .get_resource_stamp(&res)
         .await
         .expect("get_resource_stamp");
+    reader.get_declined(&res).await.expect("get_declined");
 
     let asked = played.asked().split_off(before);
-    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert_eq!(asked.len(), 6, "{asked:?}");
     for each in asked {
         assert_eq!(
             each.headers

@@ -246,6 +246,10 @@ impl VectorReader for MemoryVectorStore {
         }
         Ok(None)
     }
+
+    async fn get_declined(&self, resource_id: &ResourceId) -> Result<Option<Declined>, StoreError> {
+        Ok(self.held().declined.get(resource_id).cloned())
+    }
 }
 
 impl VectorStore for MemoryVectorStore {
