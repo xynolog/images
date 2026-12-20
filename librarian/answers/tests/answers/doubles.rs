@@ -9,8 +9,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::types::{
-    AnchoredTextAnswer, Annotation, AnnotationId, InferenceProvider, Motivation, Profile,
-    ResourceDescriptor, ResourceId, SmeltSettledOutcome, UserId,
+    AnchoredTextAnswer, Annotation, AnnotationId, InferenceLimits, InferenceProvider, Motivation,
+    Profile, ResourceDescriptor, ResourceId, SmeltSettledOutcome, UserId,
 };
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
@@ -466,8 +466,11 @@ pub fn for_a_text(prompt: &Prompt) -> Call {
 }
 
 /// A model that answers elements, or fails as one whose reply is no array,
-/// and answers each call for a text in turn, or fails at it.
+/// and answers each call for a text in turn, or fails at it. Its limits
+/// cannot be learned where none are stated.
 pub struct Model {
+    pub named: &'static str,
+    pub limits: Option<InferenceLimits>,
     pub elements: Option<Vec<Value>>,
     pub texts: Vec<Option<&'static str>>,
     pub stop_reason: &'static str,
@@ -477,6 +480,8 @@ pub struct Model {
 impl Model {
     pub fn of(elements: Option<Vec<Value>>) -> Model {
         Model {
+            named: "stated",
+            limits: None,
             elements,
             texts: Vec::new(),
             stop_reason: "end_turn",
@@ -491,7 +496,7 @@ impl InferenceClient for Model {
     }
 
     fn model_id(&self) -> &str {
-        "stated"
+        self.named
     }
 
     fn max_concurrency(&self) -> usize {
@@ -503,7 +508,13 @@ impl InferenceClient for Model {
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
-        Err(StructuredReadError::new("nothing states the limits", "end_turn").into())
+        match &self.limits {
+            Some(wire) => Ok(Limits {
+                wire: wire.clone(),
+                output_tokens_per_hour: None,
+            }),
+            None => Err(StructuredReadError::new("nothing states the limits", "end_turn").into()),
+        }
     }
 
     async fn generate_text(

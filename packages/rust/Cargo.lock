@@ -3517,6 +3517,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-librarian"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-graph",
+ "xynolog-graph-drivers",
+ "xynolog-http-transport",
+ "xynolog-inference-drivers",
+ "xynolog-librarian-answers",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-vectors-drivers",
+]
+
+[[package]]
 name = "xynolog-librarian-answers"
 version = "0.0.0"
 dependencies = [

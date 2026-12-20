@@ -15,6 +15,7 @@ mod cut;
 pub mod gathering;
 pub mod grace;
 pub mod knowledge_graph;
+pub mod librarian;
 pub mod limit;
 pub mod naming;
 pub mod progress;
