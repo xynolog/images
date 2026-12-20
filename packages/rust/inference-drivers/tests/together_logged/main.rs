@@ -110,6 +110,17 @@ fn expected() -> Vec<Told> {
                 json!({}),
             )],
         ),
+        (
+            // None of several is read, the first's thinking neither.
+            "several-that-thought",
+            true,
+            replied(json!([choice("one"), choice("another")])).with("reasoning", json!(THOUGHT)),
+            vec![(
+                "several",
+                vec![("stopReason", "end_turn"), ("count", "2")],
+                json!({}),
+            )],
+        ),
     ]
 }
 
