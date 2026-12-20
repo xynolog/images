@@ -1,14 +1,16 @@
-//! What the tests of a job share: a real client over the SDK's doubles, and
-//! a job handed over by a real claim.
+//! What the tests of a job, and of the worker that claims it, share: a real
+//! client over the SDK's doubles, and jobs handed over by real claims.
 //!
 //! The test plays the dispatcher and the record by what it gives the rig,
 //! and the gateway by what it seeds: a resource's bytes, and the Smelter's
-//! text of a PDF. It reads back everything the job sent. The transport's
-//! stream names the channels a job awaits and no others, so a request whose
-//! reply they could not carry is refused where it is made.
+//! text of a PDF. It reads back everything that was sent. The transport's
+//! stream names the channels the rig is made with and no others, so a request
+//! whose reply they could not carry is refused where it is made.
 //!
 //! The gateway takes a millisecond over each reply, which is what lets a
 //! cancellation arrive, and be read, while one is awaited.
+//!
+//! Behind the `testing` feature, which tests turn on and no binary does.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -21,6 +23,7 @@ use xynolog::claims::{Claims, HeldJob, JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS};
 use xynolog::client::{ClientOptions, ClientTiming, XynologClient};
 use xynolog::errors::{BusRequestError, TransportError};
 use xynolog::event_bus::EventBus;
+use xynolog::job_filter::job_matches_filter;
 use xynolog::prelude::JobNamespace;
 use xynolog::testing::{FaultAction, FaultyTransport, InMemoryContent, as_id};
 use xynolog::transport::{
@@ -29,15 +32,15 @@ use xynolog::transport::{
 };
 use xynolog::types::{
     Agent, AnchoredTextAnswer, Binary, BusFrame, ClaimOptions, ConnectionState, Envelope,
-    GetAnnotationsResponse, GetResourceResponse, InferenceLimits, KbDid, PutBinaryRequest,
-    ResourceId, ResourceRepresentation, ResourceRepresentationStream,
+    GetAnnotationsResponse, GetResourceResponse, InferenceLimits, JobClaimCommand, KbDid,
+    PutBinaryRequest, ResourceId, ResourceRepresentation, ResourceRepresentationStream,
 };
 use xynolog_inference::client::Limits;
 
 /// The resource the jobs here are about.
 pub const SOURCE: &str = "res-source";
 
-/// The job a test hands over.
+/// The job a test that has one hands over.
 pub const JOB: &str = "job-1";
 
 /// How long the gateway takes over a reply, and a model over an answer.
@@ -66,9 +69,32 @@ pub fn window(tokens: u64) -> Limits {
 
 // ── the gateway, the dispatcher and the record ──────────────────────────
 
+/// A job the dispatcher has, to hand to the next claim that accepts it, or to
+/// the next of all, `whatever` it accepts.
+struct Queued {
+    job: Value,
+    whatever: bool,
+}
+
+impl Queued {
+    fn is_for(&self, claim: &JobClaimCommand) -> bool {
+        let described = json!({
+            "jobType": self.job["metadata"]["type"],
+            "params": self.job["params"],
+        });
+        self.whatever
+            || claim
+                .accepts
+                .iter()
+                .any(|filter| job_matches_filter(filter, &described))
+    }
+}
+
 #[derive(Default)]
 struct Parties {
-    queue: Mutex<VecDeque<Value>>,
+    queue: Mutex<VecDeque<Queued>>,
+    /// What every claim is refused with, where it is.
+    claims_refused: Mutex<Option<Value>>,
     descriptors: Mutex<BTreeMap<String, Value>>,
     /// Every batch the record took: the resource, and its annotations.
     commits: Mutex<Vec<(String, Vec<Value>)>>,
@@ -76,6 +102,22 @@ struct Parties {
     commit_refusals: Mutex<VecDeque<Option<Value>>>,
     /// Whether a cancellation arrives as each batch is with the record.
     cancelling: Mutex<bool>,
+}
+
+impl Parties {
+    /// The place in the queue of the job the claim `asked` is handed.
+    fn for_claim(&self, asked: &Map<String, Value>) -> Option<usize> {
+        let claim: JobClaimCommand =
+            serde_json::from_value(Value::Object(asked.clone())).expect("a claim");
+        let queue = self.queue.lock().expect("the queue");
+        queue.iter().position(|queued| queued.is_for(&claim))
+    }
+
+    fn handed(&self, asked: &Map<String, Value>) -> Option<Value> {
+        let at = self.for_claim(asked)?;
+        let queued = self.queue.lock().expect("the queue").remove(at);
+        queued.map(|queued| queued.job)
+    }
 }
 
 /// What the gateway answers an ask for a PDF's text with.
@@ -210,7 +252,7 @@ impl Transport for Gateway {
     }
 }
 
-/// A knowledge base a job is done for, and all the job sent it.
+/// A knowledge base jobs are done for, and all that was sent it.
 pub struct Rig {
     pub kb: KbDid,
     pub client: XynologClient,
@@ -221,16 +263,17 @@ pub struct Rig {
     parties: Arc<Parties>,
 }
 
-/// The frame that tells a worker its job is cancelled.
-fn cancellation() -> Frame {
-    let Value::Object(payload) = json!({ "jobId": JOB }) else {
-        unreachable!("an object")
+/// A frame of `payload` on `channel`, the request `correlation_id` names
+/// where it is one.
+fn frame(channel: &str, payload: Value, correlation_id: Option<&str>) -> Frame {
+    let Value::Object(payload) = payload else {
+        panic!("a payload is an object")
     };
     Frame {
         bus_frame: BusFrame {
-            channel: "job:cancel-requested".to_owned(),
+            channel: channel.to_owned(),
             payload,
-            correlation_id: None,
+            correlation_id: correlation_id.map(str::to_owned),
             scope: None,
         },
         trace: None,
@@ -238,22 +281,59 @@ fn cancellation() -> Frame {
     }
 }
 
+/// The frame that tells a worker its job is cancelled.
+fn cancellation() -> Frame {
+    frame("job:cancel-requested", json!({ "jobId": JOB }), None)
+}
+
+/// A job `id` of `job_type`, as a claim hands it over, that states `params`,
+/// and of which the record says `metadata`.
+pub fn job(id: &str, job_type: &str, params: Value, metadata: Value) -> Value {
+    let mut job = json!({
+        "status": "running",
+        "metadata": {
+            "id": id,
+            "type": job_type,
+            "userId": "did:web:test.local:users:requester",
+            "created": "2026-01-01T00:00:00.000Z",
+            "retryCount": 0,
+            "maxRetries": 1,
+        },
+        "params": { "resourceId": SOURCE },
+        "startedAt": "2026-01-01T00:00:01.000Z",
+        "progress": {},
+    });
+    for (part, more) in [("metadata", metadata), ("params", params)] {
+        let Value::Object(more) = more else {
+            panic!("{part} is an object")
+        };
+        job[part].as_object_mut().expect("an object").extend(more);
+    }
+    job
+}
+
 impl Rig {
+    /// One whose stream names what a job awaits.
     pub fn new() -> Rig {
-        let parties = Arc::new(Parties::default());
-        let channels: Vec<&str> = JOB_CLAIM_CHANNELS
+        let awaited: Vec<&str> = JOB_CLAIM_CHANNELS
             .into_iter()
             .chain(JOB_COMMIT_CHANNELS)
             .chain(reply_channels_for(&["browse:resource-requested"]))
             .collect();
+        Rig::naming(&awaited)
+    }
+
+    /// One whose stream names `channels`.
+    pub fn naming(channels: &[&str]) -> Rig {
+        let parties = Arc::new(Parties::default());
         let playing = parties.clone();
         let transport = FaultyTransport::answering(
-            &channels,
+            channels,
             vec![FaultAction::Delay(A_MOMENT)],
             move |operation, payload| {
                 let resource_id = payload.get("resourceId").and_then(Value::as_str);
                 match (operation, resource_id) {
-                    ("job:claim", _) => Ok(playing.queue.lock().expect("the queue").pop_front()),
+                    ("job:claim", _) => Ok(playing.handed(payload)),
                     ("browse:resource-requested", Some(id)) => Ok(Some(json!({
                         "resource": playing.descriptors.lock().expect("the resources")[id],
                         "lastSequence": 1,
@@ -279,8 +359,14 @@ impl Rig {
         );
         let (playing, wire) = (parties.clone(), transport.clone());
         transport.refuse_when(move |operation, payload| match operation {
-            "job:claim" if playing.queue.lock().expect("the queue").is_empty() => {
-                Some(json!({ "code": "none-pending", "message": "No pending job matches" }))
+            "job:claim" => {
+                let refused = playing.claims_refused.lock().expect("the refusal").clone();
+                let pending = playing.for_claim(payload).is_some();
+                refused.or_else(|| {
+                    (!pending).then(
+                        || json!({ "code": "none-pending", "message": "No pending job matches" }),
+                    )
+                })
             }
             "browse:resource-requested" => {
                 let id = payload["resourceId"].as_str().expect("a resource");
@@ -428,36 +514,55 @@ impl Rig {
         move || transport.deliver(cancellation())
     }
 
-    /// A job of `job_type` that states `params`, and of which the record says
-    /// `metadata`, handed over by a real claim, and the claiming it is held
-    /// by.
+    /// The dispatcher has `job`, for the next claim that accepts it.
+    pub fn queue(&self, job: Value) {
+        self.queued(job, false);
+    }
+
+    /// The dispatcher hands `job` to the next claim, whatever it accepts.
+    pub fn queue_for_whoever_claims(&self, job: Value) {
+        self.queued(job, true);
+    }
+
+    fn queued(&self, job: Value, whatever: bool) {
+        let mut queue = self.parties.queue.lock().expect("the queue");
+        queue.push_back(Queued { job, whatever });
+    }
+
+    /// The dispatcher announces `job` to every worker.
+    pub fn announce(&self, job: &Value) {
+        let announced = json!({
+            "jobId": job["metadata"]["id"],
+            "jobType": job["metadata"]["type"],
+            "resourceId": job["params"]["resourceId"],
+            "userId": job["metadata"]["userId"],
+            "params": job["params"],
+        });
+        self.deliver("job:queued", announced, None);
+    }
+
+    /// Every claim from now on is refused with `refusal`, or none is.
+    pub fn refuse_claims(&self, refusal: Option<Value>) {
+        *self.parties.claims_refused.lock().expect("the refusal") = refusal;
+    }
+
+    /// `payload` arrives on `channel`, as the request `correlation_id` names
+    /// where it is one.
+    pub fn deliver(&self, channel: &str, payload: Value, correlation_id: Option<&str>) {
+        self.transport
+            .deliver(frame(channel, payload, correlation_id));
+    }
+
+    /// The job of `job_type` that states `params`, and of which the record
+    /// says `metadata`, handed over by a real claim, and the claiming it is
+    /// held by.
     pub async fn handed_over(
         &self,
         job_type: &str,
         params: Value,
         metadata: Value,
     ) -> (Claims, HeldJob) {
-        let mut job = json!({
-            "status": "running",
-            "metadata": {
-                "id": JOB,
-                "type": job_type,
-                "userId": "did:web:test.local:users:requester",
-                "created": "2026-01-01T00:00:00.000Z",
-                "retryCount": 0,
-                "maxRetries": 1,
-            },
-            "params": { "resourceId": SOURCE },
-            "startedAt": "2026-01-01T00:00:01.000Z",
-            "progress": {},
-        });
-        for (part, more) in [("metadata", metadata), ("params", params)] {
-            let Value::Object(more) = more else {
-                panic!("{part} is an object")
-            };
-            job[part].as_object_mut().expect("an object").extend(more);
-        }
-        self.parties.queue.lock().expect("the queue").push_back(job);
+        self.queue(job(JOB, job_type, params, metadata));
         let everything = serde_json::from_value(json!([
             { "jobType": "yield" },
             { "jobType": "mark", "params": { "motivation": "highlighting" } },

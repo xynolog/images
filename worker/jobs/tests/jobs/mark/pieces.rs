@@ -12,9 +12,9 @@ use xynolog_worker_jobs::failure::{CallError, WorkError};
 
 use super::kinds::{HIGHLIGHT, KINDS, Kind, REFERENCE, TAG, long_text};
 use super::model::{Model, budget_of, cuts_of, room_beside};
-use super::ran::cursor;
+use super::ran::{DoesMarkJobs, cursor};
 use crate::recorded::{calls_counted, recorded_kb};
-use crate::rig::{Rig, quoted, report};
+use xynolog_worker_jobs::testing::{Rig, quoted, report};
 
 /// The pieces `kind`'s job cuts of `text` with `room` for its prompt, and the
 /// size it cuts them at.
@@ -383,7 +383,7 @@ async fn a_reply_that_was_cut_off_is_refused_in_words_that_say_whose_it_was_and_
 async fn a_window_that_leaves_a_text_no_room_fails_the_job_before_anything_is_asked() {
     // S3: nothing of the text is sent to a model that cannot take the prompt's own words.
     let mut model = Model::finding_nothing();
-    model.window = crate::rig::window(60);
+    model.window = xynolog_worker_jobs::testing::window(60);
     let rig = Rig::of("content");
 
     let ran = rig.ran((HIGHLIGHT.params)(), &model).await;

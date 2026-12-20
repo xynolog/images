@@ -7,9 +7,9 @@ use serde_json::json;
 use tokio::time::{sleep, timeout};
 
 use super::compiler::Compiler;
-use super::made::{NEW, generating, job, pdf_job};
+use super::made::{DoesYieldJobs, NEW, generating, job, pdf_job};
 use super::writer::Writer;
-use crate::rig::{Rig, SOURCE};
+use xynolog_worker_jobs::testing::{Rig, SOURCE};
 
 const BROKEN: &str = "#let broken = [unclosed";
 

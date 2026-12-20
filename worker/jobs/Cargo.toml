@@ -6,6 +6,15 @@ publish = false
 license = "Apache-2.0"
 description = "What the Worker does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates. No provider's driver, no network crate and no exporter."
 
+[features]
+# What the tests of a job and of the worker that claims it run it with: a
+# client over the SDK's doubles, and the parties that answer it.
+testing = ["xynolog/testing"]
+
+[[test]]
+name = "jobs"
+required-features = ["testing"]
+
 [dependencies]
 # As many entity types with a model at once as its provider has room for, and the first failure ends them all.
 futures.workspace = true

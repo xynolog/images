@@ -11,9 +11,9 @@ use xynolog::testing::ContentCall;
 use xynolog::types::FailureClass;
 
 use super::model::Model;
-use super::ran::Ran;
+use super::ran::{DoesMarkJobs, Ran};
 use crate::recorded::{recorded_kb, spans_of};
-use crate::rig::{Rig, SOURCE, position, selector};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, position, selector};
 
 fn highlighting() -> Value {
     json!({ "motivation": "highlighting" })

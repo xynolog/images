@@ -11,9 +11,9 @@ use xynolog_logging::testing::{logged_by, logging};
 use xynolog_worker_typst::Landed;
 
 use super::compiler::{Compiler, landing_of};
-use super::made::{NEW, cited, complete, context, creating, generating, pdf_job};
+use super::made::{DoesYieldJobs, NEW, cited, complete, context, creating, generating, pdf_job};
 use super::writer::Writer;
-use crate::rig::{JOB, Rig, SOURCE, generator, quoted, selector};
+use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, quoted, selector};
 
 /// What a model writes, what is compiled of it, and its claims.
 struct Written {

@@ -14,9 +14,11 @@ use xynolog_worker_jobs::generation::prompt::{Repair, generation_prompt};
 use xynolog_worker_typst::TypstCompiler;
 
 use super::compiler::{Compiler, landing_of, pdf_of, refusal_of};
-use super::made::{budget, complete, creating, generating, over_budget, params_of, pdf_job};
+use super::made::{
+    DoesYieldJobs, budget, complete, creating, generating, over_budget, params_of, pdf_job,
+};
 use super::writer::Writer;
-use crate::rig::{Rig, SOURCE};
+use xynolog_worker_jobs::testing::{Rig, SOURCE};
 
 /// A source that cites once, by a bare mark.
 const CITING: &str = "= Answer\nParis is the capital of France, says [[ctx-9]].";

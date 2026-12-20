@@ -19,10 +19,10 @@ use xynolog_worker_jobs::failure::{CallError, WorkError};
 use xynolog_worker_jobs::generation::prompt::generation_prompt;
 
 use super::compiler::Compiler;
-use super::made::{context, generating, job, params_of, pdf_job};
+use super::made::{DoesYieldJobs, context, generating, job, params_of, pdf_job};
 use super::writer::{Asked, Writer};
 use crate::recorded::{recorded_kb, spans_of};
-use crate::rig::{Rig, window};
+use xynolog_worker_jobs::testing::{Rig, window};
 
 fn prompt_of(job: &Value, written_as: SupportedMediaType) -> String {
     generation_prompt(&params_of(job), written_as, None).expect("the context names resources")

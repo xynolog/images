@@ -6,9 +6,11 @@ use xynolog::service_texts::worker_messages_errors_unsupported_output;
 use xynolog::types::{FailureClass, OneOrMoreAgents};
 use xynolog_logging::testing::{logged_by, logging};
 
-use super::made::{NEW, budget, cited, complete, context, creating, generating, job, over_budget};
+use super::made::{
+    DoesYieldJobs, NEW, budget, cited, complete, context, creating, generating, job, over_budget,
+};
 use super::writer::Writer;
-use crate::rig::{JOB, Rig, SOURCE, generator, position};
+use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, position};
 
 // ── what is uploaded, and what it answers ───────────────────────────────
 

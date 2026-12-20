@@ -32,6 +32,8 @@ mod reports;
 mod said;
 mod source;
 pub mod telemetry;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod work;
 
 #[cfg(test)]
