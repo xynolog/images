@@ -25,9 +25,8 @@ use xynolog::service_texts::{
     worker_messages_boot_cannot_listen, worker_messages_boot_domain_twice,
     worker_messages_boot_key_not_rsa, worker_messages_boot_key_unreadable,
     worker_messages_boot_key_unset, worker_messages_boot_none_admits,
-    worker_messages_reasons_missing,
 };
-use xynolog::types::CommandErrorCode;
+use xynolog::types::{CommandErrorCode, Fault, FrameRefusalReason};
 use xynolog_service::knowledge_base::confirming_channels;
 use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
 use xynolog_service::testing::stand_in::{KnowledgeBase, StoodIn, Store};
@@ -201,12 +200,17 @@ impl Refusing {
             .await
     }
 
+    /// What is said of a document that lacks `member`.
     fn lacking(&self, member: &str) -> String {
+        let fault = Fault {
+            member: member.to_owned(),
+            reason: FrameRefusalReason::Lacks,
+        };
         said(&service_environment_boot_refusals_refusals_invalid(
             self.path(),
             "worker",
             "WorkerConfig",
-            &worker_messages_reasons_missing(member),
+            &fault.to_string(),
         ))
     }
 }

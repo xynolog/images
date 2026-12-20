@@ -163,8 +163,7 @@ fn client_of(
 fn started() -> Result<Started, String> {
     let path =
         config::path_from_args(std::env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
-    let document: LibrarianConfig =
-        config::read_held(&path, &DOCUMENT).map_err(|e| e.to_string())?;
+    let document: LibrarianConfig = config::read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     let (graph_kind, password_env) = match &document.graph {
         GraphConfig::Neo4jGraphConfig(neo4j) => (neo4j.r#type.as_str(), Some(&neo4j.password_env)),
         GraphConfig::JanusGraphConfig(janusgraph) => (janusgraph.r#type.as_str(), None),

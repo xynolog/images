@@ -50,7 +50,7 @@ use xynolog::service_texts::{
 use xynolog::timing::{ClientTiming, TransportTiming};
 use xynolog::transport::Transport;
 use xynolog::types::{KbDid, WorkerConfig, WorkerHealth, WorkerKnowledgeBaseConfig};
-use xynolog_core::config::{Document, path_from_args, read_held};
+use xynolog_core::config::{Document, path_from_args, read};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::content::HttpContentTransport;
 use xynolog_http_transport::service_account::ServiceToken;
@@ -115,7 +115,7 @@ fn set(read: Result<String, VarError>) -> Option<String> {
 /// settled: the document, the key, and each engine's client.
 fn started() -> Result<Started, String> {
     let path = path_from_args(env::args().skip(1), &DOCUMENT).map_err(|e| e.to_string())?;
-    let document: WorkerConfig = read_held(&path, &DOCUMENT).map_err(|e| e.to_string())?;
+    let document: WorkerConfig = read(&path, &DOCUMENT).map_err(|e| e.to_string())?;
     config::each_served_once(&document)?;
     let key = env::var(xynolog::service_environment::XYNOLOG_OIDC_CLIENT_KEY);
     let key = SigningKey::of(set(key))?;
