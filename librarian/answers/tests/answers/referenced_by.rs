@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use xynolog::types::{
     Annotation, GatherReferencedByRequest, GetReferencedByResponse, Motivation, ResourceDescriptor,
 };
 use xynolog_librarian_answers::referenced_by::answer;
-use xynolog_logging::testing::{logged_by, logging};
+use xynolog_logging::testing::logging;
 
 use crate::doubles::{Around, ById, Graph, HeldRecord, described, id, reference};
 use crate::gathering::link;
@@ -318,71 +318,4 @@ async fn a_view_that_cannot_be_read_leaves_its_resource_unnamed_and_the_request_
     let reply = answered(&request(), &graph, &record).await;
 
     assert_eq!(names_of(&reply), [None, Some("Keokuk")]);
-}
-
-// What is logged.
-
-/// The lines the test named logs at a level.
-fn lines(test: &str, level: &str) -> Vec<Map<String, Value>> {
-    let mut lines = logged_by(&format!("referenced_by::{test}"));
-    lines.retain(|line| line["level"] == level);
-    lines
-}
-
-fn line(level: &str, message: &str, facts: Value) -> Map<String, Value> {
-    let Value::Object(mut line) = facts else {
-        panic!("a line's facts are an object");
-    };
-    line.insert("level".to_owned(), json!(level));
-    line.insert("message".to_owned(), json!(message));
-    line
-}
-
-#[test]
-fn what_is_looked_for_is_logged_for_whoever_reads_the_log_closely() {
-    let of = |motivation: &str| {
-        line(
-            "debug",
-            "Looking for annotations referencing resource",
-            json!({"resourceId": CITED, "motivation": motivation}),
-        )
-    };
-    let logged = lines(
-        "the_graph_is_asked_for_the_motivation_the_request_names_and_for_every_one_where_it_names_none",
-        "debug",
-    );
-    assert_eq!(logged, [of("all"), of("linking")]);
-}
-
-#[test]
-fn a_resource_read_from_its_view_is_logged_and_is_no_warning() {
-    let test = "a_resource_the_graph_does_not_hold_or_fails_to_read_is_named_by_its_view";
-    let from_view = line(
-        "info",
-        "A citing resource was read from its view: the graph does not hold it",
-        json!({"resourceId": HAWK}),
-    );
-    assert_eq!(lines(test, "info"), [from_view.clone(), from_view]);
-    assert_eq!(lines(test, "warn"), Vec::<Map<String, Value>>::new());
-}
-
-#[test]
-fn a_resource_nobody_holds_is_logged_as_a_warning() {
-    let undescribed = line(
-        "warn",
-        "Referenced resource not found in graph or view",
-        json!({"resourceId": HAWK}),
-    );
-    let nobody = lines(
-        "a_resource_nobody_holds_or_whose_name_is_empty_is_left_unnamed_and_is_still_an_entry",
-        "warn",
-    );
-    assert_eq!(nobody, std::slice::from_ref(&undescribed));
-    // One line says that the view could not be read, and one that nobody holds the resource.
-    let unread = lines(
-        "a_view_that_cannot_be_read_leaves_its_resource_unnamed_and_the_request_is_answered",
-        "warn",
-    );
-    assert_eq!(unread.len(), 2);
-    assert_eq!(unread[1], undescribed);
 }

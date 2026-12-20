@@ -3,6 +3,7 @@
 
 use serde_json::json;
 use xynolog_librarian_answers::grace::{Graced, described_if_readable, resource_with_view_grace};
+use xynolog_logging::testing::logging;
 
 use crate::doubles::{ById, Graph, HeldRecord, described, id};
 
@@ -48,6 +49,7 @@ async fn a_resource_the_graph_does_not_hold_or_fails_to_read_is_the_record_s() {
 
 #[tokio::test]
 async fn a_record_that_cannot_be_read_is_a_resource_that_is_not_read() {
+    logging();
     let record = HeldRecord {
         unread: vec![id(ROCK)],
         ..HeldRecord::of([(described(ROCK, json!({})), 1)])

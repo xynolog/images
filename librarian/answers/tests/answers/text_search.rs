@@ -8,8 +8,9 @@ use xynolog_graph::store::{GraphDatabase, ResourceListing, ResourceQuery};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_librarian_answers::searching::Sources;
 use xynolog_librarian_answers::text_search::{Unsearched, answer, search_resources, with_previews};
+use xynolog_logging::testing::logging;
 use xynolog_service::content::Content;
-use xynolog_vectors::store::{EmbeddingChunk, VectorStore};
+use xynolog_vectors::store::{EmbeddingChunk, VectorSearchResult, VectorStore};
 use xynolog_vectors_drivers::memory::MemoryVectorStore;
 
 use crate::doubles::{
@@ -181,6 +182,57 @@ async fn an_index_with_no_such_collection_fails_the_search() {
     .await;
 
     assert!(matches!(failed, Err(Unsearched::Index(_))), "{failed:?}");
+}
+
+/// A search for `a war leader`, which no resource's name answers, of an index
+/// that answers `hits`, to a floor of 0.5.
+async fn by_meaning(hits: Option<Vec<VectorSearchResult>>) -> Vec<String> {
+    let rock = described("res-rock", json!({}));
+    let nothing = ResourceListing {
+        resources: Vec::new(),
+        total: 0,
+    };
+    let graph = Graph {
+        by_name: Some(Ok(nothing)),
+        by_id: BTreeMap::from([(rock.id.clone(), ById::HoldsNone)]),
+        ..Graph::default()
+    };
+    let index = Index {
+        answer: Some(hits.ok_or(IndexFailure::Unreached)),
+        ..Index::default()
+    };
+    let page = search_resources(
+        &request("a war leader", None),
+        &graph,
+        &HeldRecord::of([(rock, 1)]),
+        &index,
+        &Embedding::of(Some(vec![1.0])),
+        0.5,
+    )
+    .await
+    .expect("the search is answered");
+    page.resources
+        .iter()
+        .map(|resource| resource.id.to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_search_by_meaning_keeps_what_scores_the_floor_and_reads_it_from_its_view() {
+    logging();
+    let found = by_meaning(Some(vec![
+        hit("res-rock", 0.75, "the rock"),
+        hit("res-rock", 0.625, "the rock again"),
+        hit("res-fort", 0.25, "the fort"),
+    ]));
+    assert_eq!(found.await, ["res-rock"]);
+    assert_eq!(by_meaning(Some(Vec::new())).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_index_that_fails_is_a_search_by_meaning_that_found_nothing() {
+    logging();
+    assert_eq!(by_meaning(None).await, Vec::<String>::new());
 }
 
 #[tokio::test]
