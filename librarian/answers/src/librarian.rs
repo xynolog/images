@@ -24,9 +24,9 @@ use serde_json::json;
 use tokio::task::JoinHandle;
 use xynolog::bus::{Bus, HandlerError, heard, reply_channels_for};
 use xynolog::channels::{
-    Channel, GatherLimitsRequested, GatherRequested, GatherResourceRequested,
-    GatherSummaryRequested, MatchLimitsRequested, MatchResourcesRequested, MatchSearchRequested,
-    Request, Response, SmeltSettled, WeaveApplied,
+    Channel, GatherLimitsRequested, GatherReferencedByRequested, GatherRequested,
+    GatherResourceRequested, GatherSummaryRequested, MatchLimitsRequested, MatchResourcesRequested,
+    MatchSearchRequested, Request, Response, SmeltSettled, WeaveApplied,
 };
 use xynolog::event_bus::EventBus;
 use xynolog::service_texts::archivist_messages_unsent_not_sent;
@@ -35,9 +35,10 @@ use xynolog::trace::continuing;
 use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
     CommandError, ContextualSummaryResponse, Delivered, Fault, FrameRefusal,
-    GatherAnnotationComplete, GatherAnnotationRequest, GatherResourceComplete,
-    GatherResourceRequest, GatherSummaryRequest, MatchResourcesRequest, MatchResourcesResult,
-    MatchSearchRequest, MatchSearchResult, TraceCarrier,
+    GatherAnnotationComplete, GatherAnnotationRequest, GatherReferencedByRequest,
+    GatherReferencedByResult, GatherResourceComplete, GatherResourceRequest, GatherSummaryRequest,
+    MatchResourcesRequest, MatchResourcesResult, MatchSearchRequest, MatchSearchResult,
+    TraceCarrier,
 };
 use xynolog_graph::store::GraphReader;
 use xynolog_inference::client::InferenceClient;
@@ -55,7 +56,7 @@ use crate::reference_search::{self, Unmatched};
 use crate::searching;
 use crate::telemetry::GatherDegraded;
 use crate::text_search::{self, Unsearched};
-use crate::{annotation_gather, resource_gather, summary};
+use crate::{annotation_gather, referenced_by, resource_gather, summary};
 
 /// What a Librarian is handed. The graph and the index are connected, and
 /// the transport's stream names what a Librarian reads (`channels`), before
@@ -85,12 +86,13 @@ pub struct Parts<G, V, E, M, C, A> {
 
 /// The channels whose frames a Librarian takes as one stream: the requests
 /// it answers itself, and the signals it follows.
-const TAKEN: [&str; 7] = [
+const TAKEN: [&str; 8] = [
     MatchSearchRequested::NAME,
     MatchResourcesRequested::NAME,
     GatherRequested::NAME,
     GatherResourceRequested::NAME,
     GatherSummaryRequested::NAME,
+    GatherReferencedByRequested::NAME,
     WeaveApplied::NAME,
     SmeltSettled::NAME,
 ];
@@ -226,6 +228,11 @@ where
             GatherSummaryRequested::NAME => {
                 self.put::<GatherSummaryRequested, _, _>(carried, |_| None, Self::summarized);
             }
+            GatherReferencedByRequested::NAME => self.put::<GatherReferencedByRequested, _, _>(
+                carried,
+                |_| None,
+                Self::referring_found,
+            ),
             MatchSearchRequested::NAME => self.put::<MatchSearchRequested, _, _>(
                 carried,
                 |_| Some("every search"),
@@ -379,6 +386,14 @@ where
         )
         .await?;
         Ok(Response { response })
+    }
+
+    async fn referring_found(
+        self: Arc<Self>,
+        request: GatherReferencedByRequest,
+    ) -> Result<GatherReferencedByResult, Ungathered> {
+        let response = referenced_by::answer(&request, &*self.graph, &self.record).await?;
+        Ok(GatherReferencedByResult { response })
     }
 
     async fn references_found(

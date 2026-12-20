@@ -9,6 +9,12 @@
 //! and for what cites it. Only the resource the graph is built around has
 //! its annotations as nodes.
 //!
+//! Each thing is taken whole or not at all, in that order. One there is no
+//! room for is left out and the next is taken where there is room for it, and
+//! the graph then says that it is truncated. What bounds it is how many nodes
+//! and how many edges its schema allows, and `RESOURCE_CEILING` from the
+//! second link out on.
+//!
 //! The graph database is written after the record, by the Weaver. A resource
 //! the record holds and the graph database does not is waited for, and one
 //! the graph database never comes to hold is the graph behind the views, and
@@ -29,6 +35,7 @@ use xynolog::types::{
 use xynolog_graph::store::{GraphError, GraphReader};
 use xynolog_service::follower::RecordUnread;
 
+use crate::bounds::most_items;
 use crate::grace::described_if_readable;
 use crate::reads::{Degraded, Projection, Record, Unsignalled, WeaveWaits};
 
@@ -179,7 +186,7 @@ impl Named {
 /// edges between them and what the graph has.
 struct Thing {
     /// The resource it reaches, which may be a node already.
-    resource: Option<ResourceId>,
+    resource: ResourceId,
     annotation: Option<Annotation>,
     edges: Vec<KnowledgeGraphEdgesItem>,
     /// Whether it was found beyond the first link out.
@@ -204,8 +211,9 @@ type Ends = (String, String);
 /// A knowledge graph as it is built: a thing is a node once, and keeps the
 /// name it was first given. What bounds it is decided in `has_room_for`, and
 /// nothing is added but by `take`.
-#[derive(Default)]
 struct Built {
+    most_nodes: usize,
+    most_edges: usize,
     nodes: Vec<KnowledgeGraphNodesItem>,
     edges: Vec<KnowledgeGraphEdgesItem>,
     /// Each resource that is a node, in the order it became one.
@@ -221,7 +229,17 @@ struct Built {
 impl Built {
     /// A graph that has the resource it is built around, and nothing else.
     fn around(main: &ResourceDescriptor) -> Built {
-        let mut built = Built::default();
+        let mut built = Built {
+            most_nodes: most_items::<KnowledgeGraph>("nodes"),
+            most_edges: most_items::<KnowledgeGraph>("edges"),
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            resources: Vec::new(),
+            truncated: false,
+            seen: HashSet::new(),
+            linked: HashSet::new(),
+            both_ways: HashSet::new(),
+        };
         built.resource(main.id.clone(), Named::of(main));
         built
     }
@@ -233,11 +251,13 @@ impl Built {
     /// Whether the graph may take a thing whole. A resource that is a node
     /// already takes no room.
     fn has_room_for(&self, thing: &Thing) -> bool {
-        let adds_a_resource = thing
-            .resource
-            .as_ref()
-            .is_some_and(|resource| !self.holds(resource.as_str()));
-        !(thing.further && adds_a_resource && self.resources.len() >= RESOURCE_CEILING)
+        let adds_a_resource = !self.holds(thing.resource.as_str());
+        if thing.further && adds_a_resource && self.resources.len() >= RESOURCE_CEILING {
+            return false;
+        }
+        let nodes = usize::from(adds_a_resource) + usize::from(thing.annotation.is_some());
+        self.nodes.len() + nodes <= self.most_nodes
+            && self.edges.len() + thing.edges.len() <= self.most_edges
     }
 
     /// Take a thing whole: the resource it reaches, its annotation, and then
@@ -257,10 +277,8 @@ impl Built {
             self.truncated = true;
             return;
         }
-        if let Some(resource) = thing.resource
-            && !self.holds(resource.as_str())
-        {
-            self.resource(resource, naming.await);
+        if !self.holds(thing.resource.as_str()) {
+            self.resource(thing.resource, naming.await);
         }
         if let Some(annotation) = thing.annotation {
             self.annotation(annotation);
@@ -330,7 +348,7 @@ impl Built {
             || self.both_ways.contains(&(to, from));
         let own = (!had).then(|| edge(source.as_str(), target.as_str(), LINK, bidirectional));
         Thing {
-            resource: Some(reached.clone()),
+            resource: reached.clone(),
             annotation: None,
             edges: own.into_iter().collect(),
             further: true,
@@ -457,7 +475,7 @@ pub async fn build_knowledge_graph(
     for connection in connections {
         let peer = &connection.target_resource;
         let thing = Thing {
-            resource: Some(peer.id.clone()),
+            resource: peer.id.clone(),
             annotation: None,
             edges: vec![edge(
                 resource_id.as_str(),
@@ -483,7 +501,7 @@ pub async fn build_knowledge_graph(
             edge(id, resource_id.as_str(), CITES, None),
         ];
         let thing = Thing {
-            resource: Some(source.clone()),
+            resource: source.clone(),
             annotation: Some(annotation),
             edges,
             further: false,
@@ -499,7 +517,7 @@ pub async fn build_knowledge_graph(
             None,
         );
         let thing = Thing {
-            resource: Some(resource_id.clone()),
+            resource: resource_id.clone(),
             annotation: Some(annotation),
             edges: vec![own],
             further: false,

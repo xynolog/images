@@ -117,7 +117,8 @@ async fn a_gather_answers_the_selection_the_graph_the_frequencies_the_relationsh
         json!({
             "resourceType": "document",
             "entityTypes": ["Deity"],
-            "entityTypeFrequencies": {"Deity": 3, "Place": 1},
+            // Of the annotation's own entity types, and of no other the graph counts.
+            "entityTypeFrequencies": {"Deity": 3},
         })
     );
     assert_eq!(
@@ -291,8 +292,38 @@ async fn without_the_source_context_no_text_is_read_and_no_model_and_no_provider
     assert_eq!(nodes(&said), [MYTHS, ZEUS]);
     assert_eq!(
         said["metadata"]["entityTypeFrequencies"],
-        json!({"Deity": 3, "Place": 1})
+        json!({"Deity": 3})
     );
+}
+
+#[tokio::test]
+async fn an_annotation_of_more_than_100_entity_types_is_stated_by_its_first_100_and_how_many_resources_have_each()
+ {
+    let kinds: Vec<String> = (0..101).map(|number| format!("Kind {number:03}")).collect();
+    let tags: Vec<Value> = kinds.iter().map(|kind| tag(kind)).collect();
+    let mut world = world(&tags);
+    // The graph counts the one that is left out, the last that is stated and the first.
+    world.counts(&[(&kinds[100], 2), (&kinds[99], 2), (&kinds[0], 2)]);
+
+    let said = gathered(&world).await;
+
+    assert_eq!(
+        said["metadata"],
+        json!({
+            "resourceType": "document",
+            "entityTypes": kinds[..100],
+            "entityTypeFrequencies": {"Kind 000": 2, "Kind 099": 2},
+        })
+    );
+    // The prompt names every one the annotation has.
+    let relating = Relationship {
+        passage: "Zeus",
+        connected: &[],
+        cited_by: &[],
+        sibling_entity_types: &[],
+        entity_types: &kinds,
+    };
+    assert_eq!(world.model.asked.all(), [for_a_text(&relating.prompt())]);
 }
 
 #[tokio::test]
@@ -503,7 +534,7 @@ async fn the_language_of_a_context_is_the_one_the_resource_s_representation_stat
             "resourceType": "document",
             "language": "de",
             "entityTypes": [],
-            "entityTypeFrequencies": {"Deity": 3, "Place": 1},
+            "entityTypeFrequencies": {},
         })
     );
 }

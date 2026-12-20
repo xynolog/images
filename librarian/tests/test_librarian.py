@@ -376,7 +376,7 @@ def test_what_refers_to_a_resource_is_answered_and_fails_with_a_message() -> Non
 
             (result,) = world.answered("gather:referenced-by-result")
             assert result.correlation_id == "c-1"
-            assert dict(result.payload) == {"response": {"referencedBy": []}}
+            assert dict(result.payload) == {"response": {"referencedBy": [], "total": 0, "offset": 0, "limit": 50}}
 
             (failed,) = world.answered("gather:referenced-by-failed")
             assert failed.correlation_id == "c-2"

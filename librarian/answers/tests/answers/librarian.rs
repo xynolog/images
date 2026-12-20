@@ -487,8 +487,8 @@ impl Transport for Refusing {
 
 // What its stream names.
 
-/// Every operation of the Librarian's two actors but the one nothing here
-/// answers yet, the signals Protocol lists, and the replies of what it asks.
+/// Every operation of the Librarian's two actors, the signals Protocol
+/// lists, and the replies of what it asks.
 #[test]
 fn its_stream_names_what_it_answers_what_it_follows_and_the_replies_of_what_it_asks() {
     let followed = librarian_followed(&protocol()).expect("the table is read as its type");
@@ -496,7 +496,6 @@ fn its_stream_names_what_it_answers_what_it_follows_and_the_replies_of_what_it_a
         .iter()
         .map(|operation| operation.request)
         .filter(|request| request.starts_with("match:") || request.starts_with("gather:"))
-        .filter(|request| *request != "gather:referenced-by-requested")
         .collect();
     named.extend(followed.signals.iter().map(String::as_str));
     named.extend(reply_channels_for(&AWAITED));
@@ -691,6 +690,21 @@ async fn a_summary_is_answered_by_the_gatherers_model_and_fails_with_a_message()
 
 /// The requests come as the Librarian has only just begun: it is listening
 /// for them by then.
+#[tokio::test]
+async fn what_refers_to_a_resource_is_answered_with_a_page_and_fails_with_a_message() {
+    let world = quay().await.start().await;
+    let of = |resource: &str| json!({"resourceId": resource});
+    world.ask("gather:referenced-by-requested", of(QUAY), "c-1");
+    world.ask("gather:referenced-by-requested", of(NOWHERE), "c-2");
+
+    let [result] = world.answered("gather:referenced-by-result").await;
+    let page = json!({"response": {"referencedBy": [], "total": 0, "offset": 0, "limit": 50}});
+    assert_eq!(said(&result), ("c-1".to_owned(), page));
+    let [failed] = world.answered("gather:referenced-by-failed").await;
+    let message = json!({"message": "Resource not found"});
+    assert_eq!(said(&failed), ("c-2".to_owned(), message));
+}
+
 #[tokio::test]
 async fn each_limits_request_is_answered_with_the_limits_of_its_own_actors_engine() {
     let model = |named: &'static str| Model {
