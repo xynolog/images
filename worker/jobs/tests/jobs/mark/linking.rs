@@ -9,8 +9,8 @@ use xynolog_inference::error::{InferenceError, ProviderStatusError};
 use xynolog_logging::testing::{logged_by, logging};
 
 use super::model::{Model, count_of};
-use super::ran::{cursor, textual, words_of};
-use crate::rig::{Rig, SOURCE, position, report};
+use super::ran::{DoesMarkJobs, cursor, textual, words_of};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, position, report};
 
 fn linking(entity_types: &[&str]) -> Value {
     json!({ "motivation": "linking", "entityTypes": entity_types })

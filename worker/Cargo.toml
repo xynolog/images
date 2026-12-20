@@ -1,0 +1,42 @@
+[package]
+name = "xynolog-worker"
+workspace = "../packages/rust"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The Xynolog Worker: it claims the annotation and generation jobs of the knowledge bases its document names and does each with a model, as protocol/contract/WORKER-SERVICE.md states it. The binary: it reads its configuration, makes its models' clients, works at each knowledge base apart from the others, and serves its health."
+
+[[bin]]
+name = "xynolog-worker"
+path = "src/main.rs"
+
+[dependencies]
+futures.workspace = true
+# The counts of the jobs held, and their spans' attributes.
+opentelemetry = { workspace = true, features = ["metrics", "trace"] }
+reqwest = { workspace = true, features = ["rustls-no-provider"] }
+rustls = { workspace = true, features = ["ring", "std"] }
+serde_json.workspace = true
+tikv-jemallocator.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util.workspace = true
+xynolog.workspace = true
+xynolog-core.workspace = true
+xynolog-http-transport.workspace = true
+xynolog-inference.workspace = true
+# Every provider's driver: an image serves whichever its document names.
+xynolog-inference-drivers = { workspace = true, features = ["anthropic", "ollama"] }
+xynolog-logging.workspace = true
+xynolog-observability.workspace = true
+xynolog-service.workspace = true
+xynolog-worker-jobs.workspace = true
+xynolog-worker-typst.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "process", "rt", "test-util", "time"] }
+xynolog = { workspace = true, features = ["testing"] }
+# What a test logs, read back.
+xynolog-logging = { workspace = true, features = ["testing"] }
+xynolog-service = { workspace = true, features = ["testing"] }
+# A client over the SDK's doubles, and the parties that answer it.
+xynolog-worker-jobs = { workspace = true, features = ["testing"] }

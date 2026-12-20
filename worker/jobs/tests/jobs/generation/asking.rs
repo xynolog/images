@@ -19,10 +19,10 @@ use xynolog_worker_jobs::failure::{CallError, WorkError};
 use xynolog_worker_jobs::generation::prompt::generation_prompt;
 
 use super::compiler::Compiler;
-use super::made::{context, generating, job, params_of, pdf_job};
+use super::made::{DoesYieldJobs, context, generating, job, params_of, pdf_job};
 use super::writer::{Asked, Writer};
-use crate::recorded::{recorded_kb, spans_of};
-use crate::rig::{Rig, window};
+use xynolog_worker_jobs::testing::recorded::{recorded_kb, spans_of};
+use xynolog_worker_jobs::testing::{Rig, window};
 
 fn prompt_of(job: &Value, written_as: SupportedMediaType) -> String {
     generation_prompt(&params_of(job), written_as, None).expect("the context names resources")
@@ -39,7 +39,7 @@ async fn a_generation_is_one_call_for_text_with_the_job_s_length_and_temperature
         // Nought is a temperature a job can state, and is not taken for none stated.
         (json!({ "temperature": 0 }), assumed, 0.0),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let writer = Writer::writing(&["# Engines\n\nThey were never built."]);
         let job = job(stated);
 
@@ -70,7 +70,7 @@ async fn the_prompt_sent_is_the_one_of_the_format_the_job_writes() {
         ),
         (pdf_job(json!({})), SupportedMediaType::ApplicationPdf),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let writer = Writer::writing(&["= T"]);
         rig.compiled(job.clone(), &writer, &Compiler::recording())
             .await
@@ -88,7 +88,7 @@ async fn only_a_model_cut_off_at_its_length_makes_a_document_that_is_not_whole()
         ("stop_sequence", false),
         ("unknown", false),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         let writer = Writer::stopped_for(stop_reason, "They were never");
         let made = rig.written(job(json!({})), &writer).await;
         assert_eq!(made.result()["truncated"], truncated, "{stop_reason}");
@@ -130,7 +130,7 @@ async fn the_document_is_the_answer_less_its_fence_and_the_white_space_at_its_en
         ("\u{feff}Body.\u{feff}", "\u{feff}Body.\u{feff}"),
         ("\u{1f}Body.\u{1f}", "\u{1f}Body.\u{1f}"),
     ] {
-        let rig = Rig::new();
+        let rig = Rig::for_a_job();
         rig.written(job(json!({})), &Writer::writing(&[answer]))
             .await
             .result();
@@ -156,7 +156,7 @@ async fn a_job_one_token_over_a_shared_window_is_refused_as_deterministic_and_th
     let (prompt_tokens, context_tokens) = over_the_window_by(1, &job);
     let writer =
         Writer::writing(&["Body."]).with(|writer| writer.limits = Ok(window(context_tokens)));
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
 
     let made = rig.written(job, &writer).await;
 
@@ -180,7 +180,7 @@ async fn a_job_that_exactly_fills_a_shared_window_is_asked_for() {
     let (_, context_tokens) = over_the_window_by(0, &job);
     let writer =
         Writer::writing(&["Body."]).with(|writer| writer.limits = Ok(window(context_tokens)));
-    Rig::new().written(job, &writer).await.result();
+    Rig::for_a_job().written(job, &writer).await.result();
     assert_eq!(writer.asked().len(), 1);
 }
 
@@ -195,7 +195,7 @@ async fn a_job_over_the_window_of_a_model_with_a_ceiling_of_its_own_is_left_to_t
         output_tokens_per_hour: None,
     };
     let writer = Writer::writing(&["Body."]).with(|writer| writer.limits = Ok(of_its_own));
-    Rig::new().written(job, &writer).await.result();
+    Rig::for_a_job().written(job, &writer).await.result();
     assert_eq!(writer.asked().len(), 1);
 }
 
@@ -206,7 +206,7 @@ async fn a_model_whose_limits_cannot_be_learned_is_not_asked_and_the_failure_is_
         worker_messages_errors_anthropic_limits_refused("stand-in", "401", "invalid x-api-key");
     let failure = InferenceError::ProviderStatus(ProviderStatusError::new(refused.clone(), 401));
     let writer = Writer::writing(&["Body."]).with(|writer| writer.limits = Err(failure));
-    let made = Rig::new().written(job(json!({})), &writer).await;
+    let made = Rig::for_a_job().written(job(json!({})), &writer).await;
     assert_eq!(made.failure().words(), refused);
     assert_eq!(writer.asked(), []);
 }
@@ -217,7 +217,7 @@ async fn a_model_whose_limits_cannot_be_learned_is_not_asked_and_the_failure_is_
 async fn a_generation_is_ended_at_the_ten_minutes_every_call_to_a_model_has() {
     // F9.
     let writer = Writer::writing(&["Body."]).with(|writer| writer.takes = Duration::from_hours(1));
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let (_claims, held) = rig.yielding(job(json!({}))).await;
     let began = Instant::now();
 
@@ -241,7 +241,7 @@ async fn a_generation_is_ended_at_the_ten_minutes_every_call_to_a_model_has() {
 #[tokio::test(start_paused = true)]
 async fn a_job_that_is_dropped_ends_its_generation() {
     let writer = Writer::writing(&["Body."]).with(|writer| writer.takes = Duration::from_mins(1));
-    let rig = Rig::new();
+    let rig = Rig::for_a_job();
     let (_claims, held) = rig.yielding(job(json!({}))).await;
     let compiler = Compiler::recording();
     let generating = rig.generated(&held, &writer, &compiler);
@@ -252,7 +252,7 @@ async fn a_job_that_is_dropped_ends_its_generation() {
 
 #[tokio::test(start_paused = true)]
 async fn a_generation_is_a_span_that_names_the_knowledge_base_the_job_is_of() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::for_a_job();
     rig.kb = recorded_kb("a-generation");
     rig.written(
         job(json!({ "maxTokens": 300 })),
@@ -275,7 +275,7 @@ async fn a_graph_that_names_no_resource_where_it_should_fails_the_job_for_good()
     context["graph"]["edges"] =
         json!([{ "source": "res-source", "target": "not an id", "type": "related" }]);
     let writer = Writer::writing(&["Body."]);
-    let made = Rig::new()
+    let made = Rig::for_a_job()
         .written(job(json!({ "context": context })), &writer)
         .await;
     assert!(

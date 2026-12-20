@@ -10,7 +10,7 @@ use xynolog::types::InferenceProvider;
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
-use crate::rig::{A_MOMENT, window};
+use xynolog_worker_jobs::testing::{A_MOMENT, window};
 
 /// A generation a model was asked for.
 #[derive(Debug, Clone, PartialEq)]

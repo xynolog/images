@@ -7,8 +7,8 @@ use xynolog_worker_jobs::failure::WorkError;
 use xynolog_worker_jobs::prompts::highlight_prompt;
 
 use super::model::{Model, budget_of, cuts_of, room_beside};
-use super::ran::{cursor, textual, words_of};
-use crate::rig::{Rig, SOURCE, generator, position, report, selector};
+use super::ran::{DoesMarkJobs, cursor, textual, words_of};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, position, report, selector};
 
 fn highlighting() -> Value {
     json!({ "motivation": "highlighting" })

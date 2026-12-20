@@ -13,7 +13,8 @@ use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMete
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use xynolog::types::KbDid;
 
-type Attributes = BTreeMap<String, String>;
+/// What a span or a count is filed under, as text.
+pub type Attributes = BTreeMap<String, String>;
 
 struct Installed {
     tracing: SdkTracerProvider,
@@ -84,9 +85,10 @@ pub fn spans_of(kb: &KbDid) -> Vec<(SpanData, Attributes)> {
         .collect()
 }
 
-/// How many generations of a mark job for `kb` were counted, by what each is
-/// filed under beside the knowledge base.
-pub fn calls_counted(kb: &KbDid) -> Vec<(Attributes, u64)> {
+/// What the metric `named` counted for `kb`, by what each count is filed
+/// under beside the knowledge base: a counter's value, or how many values a
+/// histogram took.
+pub fn counted(kb: &KbDid, named: &str) -> Vec<(Attributes, u64)> {
     let installed = installed();
     installed
         .metering
@@ -102,13 +104,17 @@ pub fn calls_counted(kb: &KbDid) -> Vec<(Attributes, u64)> {
     latest
         .scope_metrics()
         .flat_map(|scope| scope.metrics())
-        .filter(|metric| metric.name() == "xynolog.detection.calls")
+        .filter(|metric| metric.name() == named)
         .flat_map(|metric| match metric.data() {
             AggregatedMetrics::U64(MetricData::Sum(sum)) => sum
                 .data_points()
                 .map(|point| (said(point.attributes()), point.value()))
                 .collect::<Vec<_>>(),
-            _ => panic!("the calls are counted"),
+            AggregatedMetrics::F64(MetricData::Histogram(histogram)) => histogram
+                .data_points()
+                .map(|point| (said(point.attributes()), point.count()))
+                .collect(),
+            _ => panic!("{named} is a counter of whole numbers or a histogram of others"),
         })
         .filter(|(attributes, _)| names(attributes, kb))
         .map(|(mut attributes, count)| {

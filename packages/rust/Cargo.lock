@@ -3780,6 +3780,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-worker"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "opentelemetry",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "xynolog",
+ "xynolog-core",
+ "xynolog-http-transport",
+ "xynolog-inference",
+ "xynolog-inference-drivers",
+ "xynolog-logging",
+ "xynolog-observability",
+ "xynolog-service",
+ "xynolog-worker-jobs",
+ "xynolog-worker-typst",
+]
+
+[[package]]
 name = "xynolog-worker-jobs"
 version = "0.0.0"
 dependencies = [

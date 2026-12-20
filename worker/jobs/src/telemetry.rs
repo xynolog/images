@@ -56,7 +56,7 @@ pub(crate) async fn generating<Answer, Failure: std::error::Error + 'static>(
             i64::try_from(max_tokens).expect("a length a job states is a count a span can carry"),
         ),
     ];
-    spanning(generation.span(), attributes, work).await
+    spanning(generation.span(), SpanKind::Internal, attributes, work).await
 }
 
 /// The reading of what a detection works from, in a span for as long as
@@ -72,13 +72,14 @@ pub(crate) fn reading<Answer, Failure: std::error::Error + 'static>(
         KeyValue::new("resource.id", resource_id.as_str().to_owned()),
         KeyValue::new("media.type", media_type.to_owned()),
     ];
-    spanning("detection:prepare", attributes, work)
+    spanning("detection:prepare", SpanKind::Internal, attributes, work)
 }
 
-/// `work` in a span named `name`, a child of whatever span is current, with
-/// the failure it ends with recorded on it.
-async fn spanning<Answer, Failure: std::error::Error + 'static>(
+/// `work` in a span of `kind` named `name`, a child of whatever span is
+/// current, with the failure it ends with recorded on it.
+pub async fn spanning<Answer, Failure: std::error::Error + 'static>(
     name: &str,
+    kind: SpanKind,
     attributes: Vec<KeyValue>,
     work: impl Future<Output = Result<Answer, Failure>>,
 ) -> Result<Answer, Failure> {
@@ -94,7 +95,7 @@ async fn spanning<Answer, Failure: std::error::Error + 'static>(
     };
     in_span(
         name.to_owned(),
-        SpanKind::Internal,
+        kind,
         attributes,
         Context::current(),
         recorded,
@@ -259,7 +260,7 @@ pub(crate) fn record_anchor(kb: &KbDid, label: DetectionLabel, method: AnchorMet
         );
 }
 
-/// What names the knowledge base a data point is of.
-fn of_kb(kb: &KbDid) -> KeyValue {
+/// What names the knowledge base a span or a data point is of.
+pub fn of_kb(kb: &KbDid) -> KeyValue {
     KeyValue::new("xynolog.kb", kb.as_str().to_owned())
 }

@@ -72,6 +72,8 @@ COPY weaver/Cargo.toml weaver/
 COPY weaver/src weaver/src
 COPY weaver/follow/Cargo.toml weaver/follow/
 COPY weaver/follow/src weaver/follow/src
+COPY worker/Cargo.toml worker/
+COPY worker/src worker/src
 COPY worker/jobs/Cargo.toml worker/jobs/
 COPY worker/jobs/src worker/jobs/src
 COPY worker/typst/Cargo.toml worker/typst/
