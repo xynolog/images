@@ -14,10 +14,11 @@
 //! delivers.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::task::yield_now;
+use tokio::time::Instant;
 use xynolog::bus::{OPERATIONS, reply_channels_for};
 use xynolog::errors::{BusRequestError, TransportError, TransportErrorCode};
 use xynolog::event_bus::EventBus;
@@ -65,7 +66,8 @@ const REFERENCE: &str = "ann-ref";
 /// A bound no test waits out.
 const LONG: Duration = Duration::from_secs(1000);
 
-/// How long a test waits for what is to come before it fails.
+/// How long a test waits for what is to come before it fails, by its
+/// stopped clock.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What a Librarian is handed, where a test states it. The Archivist answers
@@ -106,7 +108,10 @@ impl<G: GraphReader + 'static> Given<G> {
         }
     }
 
+    /// Start a Librarian of it, with the clock stopped: it moves only where
+    /// nothing is left to do but wait.
     async fn start(self) -> World<G> {
+        tokio::time::pause();
         let Given {
             held,
             annotations,
