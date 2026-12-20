@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use xynolog::types::{MatchSearchRequest, MatchSearchResult};
 use xynolog_graph::store::{ResourceListing, ResourceQuery};
+use xynolog_librarian_answers::reads::SearchSource;
 use xynolog_librarian_answers::reference_search::{Unmatched, search};
 use xynolog_librarian_answers::replies::SCORE_ELEMENT;
 use xynolog_librarian_answers::score::{Score, Sought, rounded};
@@ -13,8 +14,8 @@ use xynolog_librarian_answers::searching::Sources;
 use xynolog_logging::testing::logging;
 
 use crate::doubles::{
-    ADA, ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, described,
-    hit, id,
+    ADA, ById, Counted, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model,
+    described, hit, id,
 };
 use crate::table::{read, wire};
 
@@ -75,6 +76,7 @@ struct World {
     embedding: Embedding,
     profiles: HeldProfiles,
     model: Model,
+    degraded: Counted<SearchSource>,
 }
 
 /// Sources in which the graph holds the rock and the fort, and nothing
@@ -102,6 +104,7 @@ fn world() -> World {
         embedding: Embedding::of(Some(vec![1.0])),
         profiles: HeldProfiles::default(),
         model: Model::of(Some(Vec::new())),
+        degraded: Counted::default(),
     }
 }
 
@@ -114,7 +117,7 @@ impl World {
             embedding: &self.embedding,
             profiles: &self.profiles,
         };
-        search(request, &sources, &self.model, now()).await
+        search(request, &sources, &self.model, &self.degraded, now()).await
     }
 
     async fn searched(
@@ -270,6 +273,7 @@ async fn an_index_with_no_such_collection_fails_the_search() {
 
 #[tokio::test]
 async fn an_embedding_that_fails_has_answered_no_hits_and_the_other_sources_are_read() {
+    logging();
     let mut world = world();
     world.embedding = Embedding::of(None);
     world.index.answer = Some(Ok(vec![hit(ROCK, 0.9, "")]));
@@ -281,6 +285,22 @@ async fn an_embedding_that_fails_has_answered_no_hits_and_the_other_sources_are_
         [connected(ROCK), connected(FORT)]
     );
     assert_eq!(world.index.asked.all(), []);
+    assert_eq!(world.degraded.all(), [SearchSource::Vectors]);
+}
+
+#[tokio::test]
+async fn an_index_that_fails_has_answered_no_hits_and_the_other_sources_are_read() {
+    logging();
+    let mut world = world();
+    world.index.answer = Some(Err(IndexFailure::Unreached));
+
+    let answered = world.searched(&request(json!({}), json!({}))).await;
+
+    assert_eq!(
+        answered.expect("the search answers"),
+        [connected(ROCK), connected(FORT)]
+    );
+    assert_eq!(world.degraded.all(), [SearchSource::Vectors]);
 }
 
 #[tokio::test]
@@ -328,6 +348,7 @@ async fn a_term_is_blank_when_it_is_unicode_s_white_space_alone_and_the_index_is
 #[tokio::test]
 async fn the_scores_are_asked_for_as_elements_and_a_reply_that_is_no_array_leaves_them_as_they_were()
  {
+    logging();
     let mut world = world();
     world.model = Model::of(None);
 
@@ -342,6 +363,7 @@ async fn the_scores_are_asked_for_as_elements_and_a_reply_that_is_no_array_leave
     let asked = world.model.asked.all();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].element, Some(SCORE_ELEMENT.clone()));
+    assert_eq!(world.degraded.all(), [SearchSource::Scores]);
 }
 
 #[tokio::test]

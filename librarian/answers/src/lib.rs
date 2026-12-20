@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod annotation_gather;
+pub mod asked;
 mod bounds;
 mod cut;
 pub mod gathering;
@@ -19,6 +20,7 @@ pub mod knowledge_graph;
 pub mod librarian;
 pub mod limit;
 pub mod naming;
+pub mod places;
 pub mod progress;
 pub mod prompts;
 #[cfg(test)]

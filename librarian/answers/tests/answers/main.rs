@@ -8,6 +8,8 @@
 //! a double that answers what its case states and nothing else.
 
 mod annotation_gather;
+mod asked;
+mod degraded;
 mod derive_views_cases;
 mod doubles;
 mod gathering;
@@ -17,8 +19,8 @@ mod knowledge_graph_cases;
 mod librarian;
 mod messages;
 mod naming;
+mod places;
 mod progress;
-mod projections;
 mod prompt_cases;
 mod record;
 mod reference_search;

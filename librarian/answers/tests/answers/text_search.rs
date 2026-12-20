@@ -272,6 +272,34 @@ async fn a_preview_is_decoded_as_it_was_served_and_cut_by_code_points() {
     assert_eq!(previews, [&json!("😀".repeat(200)), &json!("café")]);
 }
 
+#[tokio::test]
+async fn a_resource_whose_text_cannot_be_read_has_no_preview_and_the_others_have_theirs() {
+    logging();
+    let world = listing(vec!["res-lost", "res-hawk"], 2);
+
+    let reply = world
+        .answers(&request("hawk", None))
+        .await
+        .expect("the search answers");
+
+    let said = wire(&reply.response);
+    let found = said["resources"].as_array().expect("a page of resources");
+    let previews: Vec<(&Value, Option<&Value>)> = found
+        .iter()
+        .map(|resource| (&resource["@id"], resource.get("content")))
+        .collect();
+    assert_eq!(
+        previews,
+        [
+            (&json!("res-lost"), None),
+            (
+                &json!("res-hawk"),
+                Some(&json!("Black Hawk was a Sauk leader."))
+            ),
+        ]
+    );
+}
+
 /// What a whole search is handed, Ada having a profile.
 struct World {
     graph: Graph,

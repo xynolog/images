@@ -19,7 +19,7 @@ use xynolog_librarian_answers::searching::Sources;
 use xynolog_vectors::store::{SearchFilter, SearchOptions};
 
 use crate::doubles::{
-    ById, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, hit, id,
+    ById, Counted, Embedding, Graph, HeldProfiles, HeldRecord, Index, IndexFailure, Model, hit, id,
 };
 use crate::table::{Verdicts, differs, holds, protocol, read, wire};
 
@@ -125,6 +125,7 @@ impl World {
                 profiles: &HeldProfiles::default(),
             },
             &self.model,
+            &Counted::default(),
             now,
         )
         .await

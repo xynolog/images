@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use serde_json::{Map, Value};
 use xynolog::service_tables::librarian_answer_formats;
-use xynolog_inference::client::InferenceClient;
+use xynolog_inference::client::{InferenceClient, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 
 use crate::prompts::Prompt;
@@ -86,6 +86,11 @@ pub async fn ask_for_text(
     Ok(reply.text)
 }
 
+/// Whether a model stopped at its token limit before its array was whole.
+pub(crate) fn cut_off(reply: &StructuredResponse) -> bool {
+    reply.stop_reason == "max_tokens"
+}
+
 /// The elements a model answers a prompt with, each held by its provider to
 /// `element`.
 pub async fn ask_for_elements(
@@ -97,7 +102,7 @@ pub async fn ask_for_elements(
         .generate_structured(&prompt.text, prompt.max_tokens, prompt.temperature, element)
         .await
         .map_err(Unanswered::Inference)?;
-    if reply.stop_reason == "max_tokens" {
+    if cut_off(&reply) {
         return Err(Unanswered::CutOff {
             max_tokens: prompt.max_tokens,
         });

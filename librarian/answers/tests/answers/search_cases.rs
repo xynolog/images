@@ -267,7 +267,10 @@ async fn previewed(case: &Previewed) -> Vec<String> {
         .zip(&case.previews)
         .map(|(resource, preview)| {
             let mut resource = resource.clone();
-            resource["content"] = Value::String(preview.clone());
+            // A preview that is null is a resource with no `content` at all.
+            if let Some(preview) = preview {
+                resource["content"] = Value::String(preview.clone());
+            }
             resource
         })
         .collect();

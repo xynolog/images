@@ -23,6 +23,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 use xynolog::bus::Bus;
 use xynolog::errors::TransportError;
 use xynolog::identity::kb_did;
@@ -46,6 +47,7 @@ use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::content::HttpContentTransport;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
 use xynolog_inference_drivers::factory::{FactoryError, InferenceDriver, create_inference_client};
+use xynolog_librarian_answers::asked::LastAsked;
 use xynolog_librarian_answers::knowledge_graph::LONGEST_WAIT;
 use xynolog_librarian_answers::librarian::{Librarian, Parts, channels};
 use xynolog_librarian_answers::progress::{SmeltProgress, WeaveProgress};
@@ -362,7 +364,8 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
         Some(opened) => {
             opened.expect("the transport is held");
             xynolog_logging::info("Taking requests", taking);
-            answering_for_health(document.port, kb).map(Some)
+            answering_for_health(document.port, kb, transport.state(), librarian.last_asked())
+                .map(Some)
         }
         None => Ok(None),
     };
@@ -390,17 +393,27 @@ async fn serve(started: Started, kb: KbDid) -> Result<(), String> {
     health.and(let_go)
 }
 
-/// Answer at `port` that the Librarian of `kb` is up, with its two actors.
-fn answering_for_health(port: u16, kb: KbDid) -> Result<Serving, String> {
-    let actors = vec![
-        LibrarianHealthActorsItem::Matcher,
-        LibrarianHealthActorsItem::Gatherer,
-    ];
-    let health = LibrarianHealth::new(kb, actors);
-    let health = serde_json::to_value(health).expect("a health reply is written");
+/// Answer at `port` that the Librarian of `kb` is up, with its two actors,
+/// the state its stream is in, and how the last thing it asked of each of
+/// its stores and its models ended. Nothing is asked to answer it.
+fn answering_for_health(
+    port: u16,
+    kb: KbDid,
+    stream: watch::Receiver<ConnectionState>,
+    last: Arc<LastAsked>,
+) -> Result<Serving, String> {
+    let health = move || {
+        let actors = vec![
+            LibrarianHealthActorsItem::Matcher,
+            LibrarianHealthActorsItem::Gatherer,
+        ];
+        let stream = *stream.borrow();
+        let health = LibrarianHealth::new(kb.clone(), actors, stream, last.stores(), last.models());
+        serde_json::to_value(health).expect("a health reply is written")
+    };
     let cannot_listen =
         |e: io::Error| worker_messages_boot_cannot_listen(&port.to_string(), &e.to_string());
-    let serving = bind_health(port, move || health.clone())
+    let serving = bind_health(port, health)
         .and_then(|bound| bound.serve())
         .map_err(cannot_listen)?;
     xynolog_logging::info("Health endpoint ready", json!({ "port": port }));

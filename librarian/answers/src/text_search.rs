@@ -262,16 +262,18 @@ async fn page_of(
 }
 
 /// Each resource with a preview of its text as its `content`, in the order
-/// given. The resources are read together, and one whose read fails does not
-/// cost the others theirs.
+/// given. The resources are read together, and one whose read fails has no
+/// `content`, and does not cost the others theirs.
 pub async fn with_previews(
     resources: Vec<ResourceDescriptor>,
     content: &impl ContentReads,
 ) -> Vec<ResourceDescriptor> {
-    join_all(resources.into_iter().map(async |resource| {
-        let preview = preview_of(&resource, content).await;
-        with_content(resource, preview)
-    }))
+    join_all(resources.into_iter().map(
+        async |resource| match preview_of(&resource, content).await {
+            Some(preview) => with_content(resource, preview),
+            None => resource,
+        },
+    ))
     .await
 }
 

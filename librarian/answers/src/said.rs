@@ -16,10 +16,13 @@ use xynolog::service_texts::{
     librarian_messages_logged_citations_sought_fields_resource_id,
     librarian_messages_logged_citing_from_view_fields_resource_id,
     librarian_messages_logged_citing_undescribed_fields_resource_id,
+    librarian_messages_logged_failure_unsent_fields_channel,
     librarian_messages_logged_graph_behind_fields_last_sequence,
     librarian_messages_logged_graph_behind_fields_resource_id,
     librarian_messages_logged_index_unsettled_fields_resource_id,
     librarian_messages_logged_neighbours_from_views_fields_count,
+    librarian_messages_logged_preview_unread_fields_resource_id,
+    librarian_messages_logged_reply_unsent_fields_channel,
     librarian_messages_logged_request_malformed_fields_channel,
     librarian_messages_logged_request_malformed_fields_fault,
     librarian_messages_logged_signal_malformed_fields_channel,
@@ -37,6 +40,7 @@ use xynolog_logging::Line;
 use xynolog_service::follower::RecordUnread;
 
 use crate::reads::ProfilesUnread;
+use crate::resource_text::TextUnread;
 
 /// The line of the row named `name`, with `fields`.
 fn line<const N: usize>(name: &str, fields: [(&str, Value); N]) -> Line {
@@ -235,4 +239,53 @@ pub(crate) fn citing_undescribed(resource_id: &ResourceId) -> Line {
     let resource =
         librarian_messages_logged_citing_undescribed_fields_resource_id(resource_id.as_str());
     line("citing-undescribed", [("resourceId", json!(resource))])
+}
+
+/// A resource of a lexical page whose text could not be read.
+pub(crate) fn preview_unread(resource_id: &ResourceId, unread: &TextUnread) -> Line {
+    let resource =
+        librarian_messages_logged_preview_unread_fields_resource_id(resource_id.as_str());
+    line(
+        "preview-unread",
+        [
+            ("resourceId", json!(resource)),
+            ("error", json!(unread.to_string())),
+        ],
+    )
+}
+
+/// A reply to a request of `channel` that could not be sent, and why.
+pub(crate) fn reply_unsent(channel: &str, correlation_id: Option<&str>, error: &str) -> Line {
+    let channel = librarian_messages_logged_reply_unsent_fields_channel(channel);
+    line(
+        "reply-unsent",
+        [
+            ("channel", json!(channel)),
+            ("correlationId", json!(correlation_id)),
+            ("error", json!(error)),
+        ],
+    )
+}
+
+/// The failure that says so, that could not be sent either, and why.
+pub(crate) fn failure_unsent(channel: &str, correlation_id: Option<&str>, error: &str) -> Line {
+    let channel = librarian_messages_logged_failure_unsent_fields_channel(channel);
+    line(
+        "failure-unsent",
+        [
+            ("channel", json!(channel)),
+            ("correlationId", json!(correlation_id)),
+            ("error", json!(error)),
+        ],
+    )
+}
+
+/// A reference search that went without the vector index, and why.
+pub(crate) fn search_without_vectors(error: &str) -> Line {
+    line("search-without-vectors", [("error", json!(error))])
+}
+
+/// A reference search that went without its model's scores, and why.
+pub(crate) fn search_without_scores(error: &str) -> Line {
+    line("search-without-scores", [("error", json!(error))])
 }

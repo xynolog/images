@@ -37,7 +37,7 @@ use crate::grace::{Graced, resource_with_view_grace};
 use crate::limit::{LimitRefused, refuse_limit_below_least};
 use crate::naming::named;
 use crate::prompts::{self, CANDIDATES, passage};
-use crate::reads::{Profiles, Record};
+use crate::reads::{Profiles, Record, SearchSource, SearchesDegraded};
 use crate::replies::{SCORE_ELEMENT, Unanswered, ask_for_elements, read_scores};
 use crate::said;
 use crate::score::{Score, Sought};
@@ -179,12 +179,13 @@ async fn listed(
 
 /// The vector index's hits for the term, of chunks of any resource but
 /// `own`. None for a blank term, which is not asked of it, and none where
-/// the provider or the index fails, which is logged.
+/// the provider or the index fails, which is counted and logged.
 async fn hits_for(
     term: &str,
     own: &ResourceId,
     vectors: &impl VectorReader,
     embedding: &impl EmbeddingProvider,
+    degraded: &impl SearchesDegraded,
 ) -> Result<Vec<VectorSearchResult>, Unmatched> {
     if term.trim().is_empty() {
         return Ok(Vec::new());
@@ -209,10 +210,8 @@ async fn hits_for(
         }
         Err(failed) => failed.to_string(),
     };
-    xynolog_logging::warn(
-        "Vector search failed, falling back to structural search",
-        json!({ "error": failure }),
-    );
+    degraded.note(SearchSource::Vectors);
+    said::search_without_vectors(&failure).write();
     Ok(Vec::new())
 }
 
@@ -399,8 +398,8 @@ fn scored(resource: ResourceDescriptor, score: &Score) -> ScoredResource {
 /// named.
 ///
 /// A listing of the graph that fails fails the search. A vector index or a
-/// model that fails does not: it is logged, and the search is answered
-/// without it. `now` is the moment the search is made.
+/// model that fails does not: it is counted and logged, and the search is
+/// answered without it. `now` is the moment the search is made.
 pub async fn search(
     request: &MatchSearchRequest,
     sources: &Sources<
@@ -412,6 +411,7 @@ pub async fn search(
         impl Profiles,
     >,
     inference: &impl InferenceClient,
+    degraded: &impl SearchesDegraded,
     now: Timestamp,
 ) -> Result<MatchSearchResult, Unmatched> {
     let Sources {
@@ -453,7 +453,7 @@ pub async fn search(
     let (by_name, typed, hits) = try_join!(
         listed(graph, Vec::new(), Some(term.clone()), MOST_BY_NAME),
         by_entity_type(graph, entity_types),
-        hits_for(&term, own, vectors, embedding),
+        hits_for(&term, own, vectors, embedding, degraded),
     )?;
     let vector_scores = best_scores(&hits);
 
@@ -530,10 +530,10 @@ pub async fn search(
                 }
                 candidates.sort_by(highest_first);
             }
-            Err(failure) => xynolog_logging::warn(
-                "Inference semantic scoring failed, using structural scores only",
-                json!({ "error": failure.to_string() }),
-            ),
+            Err(failure) => {
+                degraded.note(SearchSource::Scores);
+                said::search_without_scores(&failure.to_string()).write();
+            }
         }
     }
     xynolog_logging::debug(

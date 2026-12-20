@@ -123,7 +123,7 @@ pub trait SmeltWaits: Send + Sync {
 
 /// What a gather went without: the values of `projection`, the attribute of
 /// `xynolog.gather.degraded` in Protocol's telemetry table, which
-/// `tests/answers/projections.rs` holds these to.
+/// `tests/answers/degraded.rs` holds these to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Projection {
     /// The graph did not come to hold the resource.
@@ -162,4 +162,32 @@ impl Projection {
 pub trait Degraded: Send + Sync {
     /// Count one gather that went without `projection`.
     fn note(&self, projection: Projection);
+}
+
+/// What a reference search went without: the values of `source`, the
+/// attribute of `xynolog.search.degraded` in Protocol's telemetry table,
+/// which `tests/answers/degraded.rs` holds these to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSource {
+    /// The vector index, or the embedding its search is made with, failed.
+    Vectors,
+    /// A model gave no scores.
+    Scores,
+}
+
+impl SearchSource {
+    pub const ALL: [SearchSource; 2] = [SearchSource::Vectors, SearchSource::Scores];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SearchSource::Vectors => "vectors",
+            SearchSource::Scores => "scores",
+        }
+    }
+}
+
+/// What counts a reference search that went without something.
+pub trait SearchesDegraded: Send + Sync {
+    /// Count one search that went without `source`.
+    fn note(&self, source: SearchSource);
 }
