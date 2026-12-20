@@ -173,11 +173,14 @@ broker could not read or write is a 503.
 ## The stream
 
 `POST /bus/subscribe` ([routes/stream.rs](../src/routes/stream.rs)) subscribes
-first, then replays each watermarked scope's events from the Archivist and the
-replies named in `pendingReplies`, buffering live frames meanwhile, and only
-then drains the buffer and goes live, with a ping every `heartbeatSeconds`. Its
-frames wait in a queue the response body drains; the bytes not yet taken are
-what `pendingWriteBytes` bounds. Past it, or past `replayBufferEvents` during a
+first, and answers once the signal plane holds the subscription: a client sends
+its requests as soon as it is answered, and their replies reach it. A
+subscription the plane refuses is a 500. The stream then replays each
+watermarked scope's events from the Archivist and the replies named in
+`pendingReplies`, buffering live frames meanwhile, and only then drains the
+buffer and goes live, with a ping every `heartbeatSeconds`. Its frames wait in
+a queue the response body drains; the bytes not yet taken are what
+`pendingWriteBytes` bounds. Past it, or past `replayBufferEvents` during a
 replay, the connection is closed from the gateway's side and its queue freed.
 Opening and closing are presence: `session:joined`, `session:left`.
 
