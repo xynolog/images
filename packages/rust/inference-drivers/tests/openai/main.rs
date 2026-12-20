@@ -1,8 +1,8 @@
-//! The OpenAI driver, against a Responses API these tests play over HTTP
-//! (`test_openai.py`): what Protocol's `inference/driver-cases` does not
-//! state of it. The table's own cases, which hold each request and what is
-//! made of each answer, are run by `tests/driver_cases`, and so is what is so of
-//! every provider a model catalogue tells of.
+//! The OpenAI driver, against a Responses API these tests play over HTTP:
+//! what Protocol's `inference/driver-cases` does not state of it. The table's
+//! own cases, which hold each request and what is made of each answer, are
+//! run by `tests/driver_cases`, and so is what is so of every provider a
+//! model catalogue tells of.
 //!
 //! No test reaches a provider or holds a key of one.
 

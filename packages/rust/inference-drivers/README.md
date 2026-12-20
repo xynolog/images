@@ -46,8 +46,6 @@ driver against an Ollama it plays over HTTP: each request
 `worker/messages`, and what it counts against `service-telemetry/telemetry`.
 `tests/unready.rs` asks for a client where none can be made, and
 `tests/unreached.rs` asks a provider that takes no connection.
-`src/python_census.rs` holds the numbers the Ollama driver restates from
-Python's `xynolog_inference` equal to Python's, while both stand.
 
 The live leg, `examples/ollama_live.rs`, holds the Ollama driver against a real
 Ollama, to what only one shows: its `/api/show`, its hold on an answer's

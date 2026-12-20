@@ -1,6 +1,5 @@
 //! The counts of each generation, against the `xynolog.inference.*` rows of
-//! Protocol's `service-telemetry/telemetry.json`, as Python's
-//! `test_telemetry.py` holds its drivers' to them: what is recorded is what
+//! Protocol's `service-telemetry/telemetry.json`: what is recorded is what
 //! the table lists, each generation is counted once by how it ended, the
 //! tokens are the provider's, and every generation is timed in milliseconds.
 //!

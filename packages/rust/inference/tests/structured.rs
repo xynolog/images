@@ -1,6 +1,5 @@
-//! Reading a model's reply as the array it was asked for, as Python's drivers
-//! and mock read one (`test_ollama.py`, `test_anthropic_structured.py`,
-//! `test_mock.py`): an array is its elements, and anything else fails in
+//! Reading a model's reply as the array it was asked for: an array is its
+//! elements, and anything else fails in
 //! Protocol's words, carrying why the model stopped, and keeping the parser's
 //! failure as its source where there was one.
 

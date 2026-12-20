@@ -22,8 +22,6 @@ mod guarded;
 pub mod health;
 pub mod knowledge_base;
 pub mod lanes;
-#[cfg(test)]
-mod python_census;
 pub mod stopping;
 pub mod stream;
 #[cfg(feature = "testing")]

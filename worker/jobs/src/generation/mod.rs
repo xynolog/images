@@ -46,7 +46,7 @@ use prompt::Repair;
 ///
 /// It is the largest PDF the Smelter reads, so a PDF within it is one whose
 /// text can be had.
-pub(crate) const MAX_OUTPUT_BYTES: usize = 200 * 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 200 * 1024 * 1024;
 
 /// Does `job`, and answers how its work ended: with the resource it made, or
 /// stopped by a cancellation. `compiler` makes the PDF of a job for one.

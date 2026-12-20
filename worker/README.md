@@ -3,7 +3,7 @@
 [![codecov](https://codecov.io/gh/xynolog/images/graph/badge.svg?component=image-worker)](https://app.codecov.io/gh/xynolog/images/components)
 
 **The worker claims queued jobs and runs them against a model**: the detection passes, the
-generation and the other long-running work that a request cannot wait on. It is a Python
+generation and the other long-running work that a request cannot wait on. It is a Rust
 service, answers for its health on port 24100, and is started by the
 [launcher](https://github.com/xynolog/cli/blob/main/README.md) (`xynolog start`) as a shared service: one worker
 serves every knowledge base on its list at once, each apart from the others.
@@ -12,8 +12,8 @@ serves every knowledge base on its list at once, each apart from the others.
 | --- | --- |
 | Image | `ghcr.io/xynolog/xynolog-worker` |
 | Port | 24100 (`/health`, and nothing else) |
-| Command | `python -P -m xynolog_worker --config /etc/xynolog/worker.json` |
-| Code | Python, in this directory: [`src/xynolog_worker`](src/xynolog_worker) |
+| Command | `/usr/local/bin/xynolog-worker --config /etc/xynolog/worker.json` |
+| Code | Rust, in this directory: [src](src), and its crates [jobs](jobs) and [typst](typst) |
 | Specification | [protocol/contract/WORKER-SERVICE.md](https://github.com/xynolog/protocol/blob/main/contract/WORKER-SERVICE.md) |
 | Judged by | [protocol/conformance/ocaml/worker_service](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/worker_service/README.md) |
 | Published | to no package index: the image only |
@@ -171,76 +171,64 @@ the `jobs` it claims, and what its claims say of themselves: `lastQueuedEventAt`
 
 ## What the image carries
 
-The service, and the three Python packages of this repository it runs on: the SDK
-([the Xynolog SDK](https://github.com/xynolog/sdk)), its client of the gateway; the
-inference drivers ([`shared/python/inference`](../shared/python/inference/)), which
-ask a model provider; and what every Python service is built on
-([`shared/python/service`](../shared/python/service/)), which reads its configuration,
-answers for its health, writes its log and exports its telemetry. All four are built into
-the image from the commit it is published from, and carry
-[`version.json`](../version.json)'s version. Everything else in its environment is what
-[`uv.lock`](uv.lock) pins. Nothing is built, installed or fetched when the container
-starts.
+The binary, at `/usr/local/bin/xynolog-worker`, on Alpine, with `tini` and the shared
+`boot.sh` and supervisor. It runs as the user `xynolog`, carries no source and no Node, and
+builds, installs or fetches nothing at start. The image also carries the model catalogue, at
+`/usr/share/xynolog/model-catalogue.json`, the path the launcher writes into `modelCatalogue`.
 
-**Every provider's library is in it.** The drivers ask each provider through that provider's
-own library, which their package brings as an extra named for the provider
-([what an install has](../shared/python/inference/README.md#what-an-install-has)). The
-image is built with every extra, so it is not rebuilt to be pointed at another provider.
+**Every provider's driver is in the binary**
+([`xynolog-inference-drivers`](../packages/rust/inference-drivers/README.md)), so the image is
+not rebuilt to be pointed at another provider. An engine of its document
+([`WorkerEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/worker/worker_engine_config.ml))
+names one of `anthropic`, `google`, `ollama`, `openai` and `together`. The protocol also names
+`llamacpp` and `vllm`, which this worker does not serve: a document that names either is
+refused when the service starts. A model of `google`, `openai` or `together` is asked with
+what the model catalogue says of it.
 
-**The service can be configured for any of the seven providers the protocol names:**
-`anthropic`, `google`, `llamacpp`, `ollama`, `openai`, `together` and `vllm`. An engine of its
-document ([`WorkerEngineConfig`](https://github.com/xynolog/protocol/blob/main/definitions/schemas/worker/worker_engine_config.ml))
-names one of them, and a document that names another is refused when the service starts. A
-model of `google`, `openai` or `together` is asked with what the model catalogue says of it,
-which the image carries at `/usr/share/xynolog/model-catalogue.json` and the document names
-(`modelCatalogue`). Only `anthropic` and `ollama` have been run against the real provider.
-
-**Typst ships in the image** (pinned) so generation can produce PDFs with real page geometry
-rather than recovered coordinates.
-
-It runs on the oldest Python the repository's Python packages support, on Alpine, as the
-user `xynolog`. It carries no installer (`pip`, `uv`) and no Node.
-
-### A slimmer image
-
-The one line that decides which providers' libraries an image has is the builder stage's
-`uv sync` in the [Dockerfile](Dockerfile). `--all-extras` asks for every extra of
-`xynolog-worker`, each of which brings the drivers' extra of the same name. An image for one
-provider names that provider's in its place:
-
-```dockerfile
-RUN uv sync --project worker --locked --no-dev --no-editable --extra anthropic
-```
-
-An image for Ollama alone names none: Ollama is asked with what every install has. A
-service whose document names a provider its image has no library for refuses to start, and
-names the drivers' extra that brings it.
+**Typst ships in the image** (pinned), at `/usr/local/bin/typst`, so generation can produce
+PDFs with real page geometry rather than recovered coordinates. The worker runs it as a
+program, and links no library of Typst's.
 
 ## Working on it
 
-In this directory:
+Its three crates are members of the Rust workspace in
+[packages/rust](../packages/rust/README.md):
 
-```sh
-uv sync --locked
-uv run pytest        # needs the `typst` program on PATH
-```
+| Crate | What it is |
+| --- | --- |
+| `xynolog-worker`, [src](src) | The process: what it is started with, what it refuses to start on, the clients it makes, its agent at each knowledge base, its health |
+| `xynolog-worker-jobs`, [jobs](jobs) | What it does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates |
+| `xynolog-worker-typst`, [typst](typst) | Its PDFs: the `typst` program, run to compile a source, and to say where each cited claim of it ended |
 
-The tests of the Typst compiler fail without it rather than skip; CI takes `typst` from the
-image the [Dockerfile](Dockerfile) copies it from. The checkers are `uv run mypy`,
-`uv run pyright`, `uv run ruff check` and `uv run ruff format --check`.
+[`make test-rust`](../Makefile) runs every crate's tests. They ask no model: a job's work, and
+what the binary's parts do around it, run over the SDK's doubles, with the dispatcher, the
+record and the gateway played by the test; and the process runs against an issuer and a
+gateway stood in for over HTTP, at each knowledge base its document names. The typst
+crate's tests run the `typst` program, which `make test-rust` takes from the image the
+[Dockerfile](Dockerfile) copies it from. The
+[worker-service conformance suite](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/worker_service/README.md)
+holds a built worker to
+[WORKER-SERVICE.md](https://github.com/xynolog/protocol/blob/main/contract/WORKER-SERVICE.md)
+(`make test-service-suites`).
 
 ## Building it
 
-After staging the pinned SDK artifacts, run the Python floor helper:
+From the repository root, with the toolchain
+[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
 
 ```bash
-docker build --build-arg PYTHON_FLOOR=$(shared/python/python-floor.sh .local/sdk-artifacts/current) \
+docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
   --file worker/Dockerfile --tag ghcr.io/xynolog/xynolog-worker:local .
 ```
 
-[`make build`](../Makefile) builds it so with the other
-images, and [`scripts/check-python-image.sh`](../scripts/check-python-image.sh)
-checks what a built one promises.
+[`make build`](../Makefile) and the publish workflow pass
+the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
+the Archivist's, the dispatcher's, the Weaver's and the Librarian's too, and build all six
+binaries; its toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A
+built image is held to
+[`scripts/check-document-image.sh`](../scripts/check-document-image.sh):
+no source and no Node in it, and, with no configuration document mounted, a prompt refusal
+that names the document it cannot read.
 
 ## Related
 

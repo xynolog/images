@@ -1,6 +1,5 @@
 //! OpenAI's Responses API, played: enough of it to answer what the driver
-//! asks with what a test scripted, and to keep what it was sent
-//! (`provider.py`).
+//! asks with what a test scripted, and to keep what it was sent.
 //!
 //! It plays a generation answered whole, in the JSON the API writes, whose
 //! headers name the request. It has nothing to ask of a model: what the API

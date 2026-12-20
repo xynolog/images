@@ -41,7 +41,7 @@ pub(crate) const DETECTION_TEMPERATURE: f64 = 0.0;
 
 /// The most a count may answer: one element of one number, with the white
 /// space a model may lay it out in.
-pub(crate) const COUNT_MAX_TOKENS: u64 = 32;
+const COUNT_MAX_TOKENS: u64 = 32;
 
 /// What a unit asks of each piece of its text.
 pub(super) enum Asks<'a> {

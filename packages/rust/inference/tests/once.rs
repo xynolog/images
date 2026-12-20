@@ -1,6 +1,5 @@
-//! What a driver learns once for every caller, as Python's drivers hold it
-//! of their limits (`test_ollama.py`, `test_anthropic.py`): learned at the
-//! first call and kept; shared by the callers that ask while it is being
+//! What a driver learns once for every caller, as a driver learns its
+//! limits: learned at the first call and kept; shared by the callers that ask while it is being
 //! learned; not ended by a caller that leaves; and not kept when it fails.
 
 use std::error::Error;

@@ -49,9 +49,4 @@ lines of `worker/messages.json`,
 `tests/telemetry.rs` the telemetry table's inference rows.
 
 `tests/schema.rs` runs `tests/schema-cases.json`, which states what the
-rewriting does, case by case. Python's `xynolog_inference` runs the same
-table while it stands, and the element schemas of a detection in it are held
-to Protocol's `worker/answer-formats.json`.
-
-`tests/python_census.rs` holds the order of the reasoning efforts equal to
-Python's, while both stand.
+rewriting does, case by case.

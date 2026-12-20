@@ -1,5 +1,5 @@
 //! The Anthropic driver, against an Anthropic API these tests play over
-//! HTTP (`test_anthropic.py`, `test_anthropic_structured.py`).
+//! HTTP.
 //!
 //! The driver sends real requests to the stand-in, which answers the Models
 //! API and each generation, whole or as a stream. What arrives is held

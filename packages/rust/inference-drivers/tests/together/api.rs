@@ -1,6 +1,5 @@
 //! Together's API, played: enough of it to answer what the driver asks with
-//! what a test scripted, and to keep what it was sent
-//! (`provider_openai_compatible.py`).
+//! what a test scripted, and to keep what it was sent.
 //!
 //! It plays the list of models, and a generation answered whole by the Chat
 //! Completions API, in the JSON the API writes.

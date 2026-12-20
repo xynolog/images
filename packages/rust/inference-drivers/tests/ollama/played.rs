@@ -1,6 +1,6 @@
 //! An Ollama, played: the two calls the driver makes of one (`POST
 //! /api/show`, `POST /api/generate`), answered with what a test scripted,
-//! and everything it was sent, kept (`provider.py`'s `Ollama`).
+//! and everything it was sent, kept.
 //!
 //! A generation no test scripted an answer for, and a request of any other
 //! path, fails the test as the stand-in is dropped.

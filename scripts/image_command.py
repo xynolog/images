@@ -6,9 +6,9 @@
     python3 scripts/image_command.py base <service>
 
 `command` prints the command, its words separated by spaces, for a shell to
-split: the image checks run it (check-document-image.sh,
-check-python-image.sh), and run-service-suites.sh copies each Rust service's
-binary to the program it names. `document` prints the path the command passes
+split: the image check runs it (check-document-image.sh), and
+run-service-suites.sh copies each Rust service's binary to the program it
+names. `document` prints the path the command passes
 to `--config`, the two words a service that reads a configuration document
 ends its command with (check-gateway-image.sh). `base` prints the image the
 service's own is built FROM, its build arguments as the Dockerfile writes them

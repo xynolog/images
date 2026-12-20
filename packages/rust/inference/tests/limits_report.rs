@@ -129,7 +129,7 @@ impl Played {
 
 /// Where a client's limits come from.
 enum Source {
-    /// What it states, as Python's mock does.
+    /// What it states, as the mock does.
     Stated(Limits),
     /// A provider a test plays, learned once for every caller as a driver
     /// learns them.

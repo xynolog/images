@@ -1,7 +1,6 @@
 //! Each generation counted once, by how it ended, with the tokens the
 //! provider counted of it (T3), against the `xynolog.inference.*` rows of
-//! Protocol's `service-telemetry/telemetry.json`, as `test_telemetry.py`
-//! holds Python's driver to them.
+//! Protocol's `service-telemetry/telemetry.json`.
 
 use std::collections::BTreeMap;
 

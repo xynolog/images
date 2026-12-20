@@ -1,5 +1,5 @@
-//! The client the factory makes of an engine that names Anthropic
-//! (`test_factory.py`), and what it says of itself (`test_interface.py`).
+//! The client the factory makes of an engine that names Anthropic, and what
+//! it says of itself.
 
 use std::path::Path;
 

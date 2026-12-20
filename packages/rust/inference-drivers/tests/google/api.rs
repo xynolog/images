@@ -1,6 +1,5 @@
 //! Google's Gemini API, played: enough of it to answer what the driver asks
-//! with what a test scripted, and to keep what it was sent
-//! (`provider_google.py`).
+//! with what a test scripted, and to keep what it was sent.
 //!
 //! It plays `models.get`, and a generation answered whole by
 //! `generateContent`, in the JSON the API writes: camel case, a count left

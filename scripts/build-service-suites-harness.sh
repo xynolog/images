@@ -29,9 +29,8 @@ if (($# == 0)); then
   set -- "${every[@]}"
 fi
 
-bundle="$(bash build-tools/prepare-sdk-artifacts.sh python)"
-bundle_id="$(SDK_ARTIFACTS="$bundle" bash scripts/stage-sdk-artifacts.sh python)"
-python_floor="$(shared/python/python-floor.sh ".local/sdk-artifacts/$bundle_id")"
+bundle="$(bash build-tools/prepare-sdk-artifacts.sh rust)"
+bash build-tools/checkout-protocol.sh "$bundle" protocol
 
 work=.local/service-suites
 rm -rf "$work"
@@ -39,7 +38,7 @@ mkdir -p "$work"
 releases=()
 for suite in "$@"; do
   base="$(python3 scripts/image_command.py base "$suite")"
-  release="$(scripts/alpine-release.sh "${base//'${PYTHON_FLOOR}'/$python_floor}")"
+  release="$(scripts/alpine-release.sh "$base")"
   echo "The $suite image is built on $base, on Alpine $release"
   releases+=("$release")
 done

@@ -29,10 +29,3 @@
 # entry of the first kind alone. Use it only where the package name is not
 # stable by construction — a generator that embeds a content hash in its output
 # name — never to blanket a family of third-party packages.
-
-# PyPI, required by Together's library (the worker image has every provider's).
-# Its metadata names a license file and no license. That file, in the wheel as
-# detect_agent-<version>.dist-info/licenses/LICENSE, is the Apache License 2.0
-# text; the project is Together's, github.com/togethercomputer/detect_agent.
-# Read at 0.6.0, 2026-10-10.
-detect_agent Apache-2.0

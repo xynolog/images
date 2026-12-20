@@ -22,16 +22,15 @@ A root Makefile is the primary build interface. Install Docker, Podman, or Apple
 ```sh
 make help
 make build
-make shared
 make gateway
 make clean
 ```
 
-`make shared` builds the two private Python distributions in `shared/python/` (`inference` and `service`) into `${XDG_CACHE_HOME:-~/.cache}/xynolog-images/local/python/packages/`. Builds are local and are not pushed. `CONTAINER_RUNTIME` can select an installed runtime explicitly, for example `CONTAINER_RUNTIME=docker make build`.
+Builds are local and are not pushed. `CONTAINER_RUNTIME` can select an installed runtime explicitly, for example `CONTAINER_RUNTIME=docker make build`.
 
 ## Repository layout
 
-Each top-level service directory contains its image source and Dockerfile. `shared/` contains runtime files copied into images; `shared/python/` contains the Python inference and service libraries the Python image is built on. `e2e/`, `tests/`, and `scripts/` hold image integration coverage and tooling.
+Each top-level service directory contains its image source and Dockerfile. `shared/` contains runtime files copied into images. `e2e/`, `tests/`, and `scripts/` hold image integration coverage and tooling.
 
 `packages/` holds the Rust workspace the Rust images build from. `protocol/` is not part of the repository: a build checks Protocol out there, at the commit the SDK bundle of `upstream.lock.json` records (`build-tools/checkout-protocol.sh`).
 

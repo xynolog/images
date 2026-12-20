@@ -38,7 +38,7 @@ jobs:
   sdk:
     uses: xynolog/sdk/.github/workflows/upstream.yml@d94e6859300b3ed529bc9fd92f63812b780b1a6c
     with:
-      languages: typescript python rust
+      languages: typescript rust
       release: false
 
   checks:
@@ -422,9 +422,9 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make test-ollama-live
 
-  # Each Python project's type checks, lints, format and tests (`make
-  # test-python`, scripts/test-python.sh), against the SDK's wheel from the
-  # bundle.
+  # The repository's Python tooling type-checks, lints, is formatted and passes
+  # its tests (`make test-python`, scripts/test-python.sh), against Protocol from
+  # the SDK bundle.
   python:
     name: The Python projects type-check, are lint-free and formatted, and pass their tests
     needs: sdk

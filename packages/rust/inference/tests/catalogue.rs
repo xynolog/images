@@ -1,6 +1,5 @@
 //! Reading the model catalogue: the one file the repository keeps, entry by
-//! entry against its own JSON, and what no catalogue is
-//! (`test_catalogue.py`).
+//! entry against its own JSON, and what no catalogue is.
 //!
 //! A file that is refused here is the repository's own with one thing wrong
 //! in it, so each refusal is one a bad bump of the pin would meet.

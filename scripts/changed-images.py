@@ -41,7 +41,6 @@ EVERY_BUILD = ["Makefile", "scripts", "build-tools", "upstream.lock.json", ".doc
 
 SHARED_ROOT = {
     "RUST_IMAGES": ["packages/rust"],
-    "PYTHON_IMAGES": ["shared/python"],
     "TYPESCRIPT_IMAGES": [],
 }
 
@@ -50,7 +49,6 @@ SHARED_ROOT = {
 STAGED = {
     ".local/sdk-artifacts/": ["upstream.lock.json"],
     "protocol/": ["upstream.lock.json"],
-    ".local/shared-python-packages/": ["shared/python"],
     "${BROWSER_PACKAGE_DIR}": ["browser", "brand"],
 }
 

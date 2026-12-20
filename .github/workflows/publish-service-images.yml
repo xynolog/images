@@ -4,20 +4,15 @@ run-name: "Service Images @ ${{ github.ref_name }}${{ inputs.dry_run && ' (dry-r
 
 # Builds and publishes the Xynolog service images
 # (gateway · worker · smelter · weaver · archivist · librarian · dispatcher).
-# All seven are built from this checkout and report version.json's version:
-# the gateway, the dispatcher, the archivist, the smelter, the weaver and the
-# librarian compiled from the directories of those names, and the worker, the
-# Python service of worker, installed with what its uv.lock pins.
+# All seven are compiled from this checkout, each from the directory of its
+# name, and report version.json's version.
 # Each is scanned, pushed for both platforms, and attested with its SBOM, and
 # passes a license-policy gate.
 # Config is runtime (bind-mount); the images ship config-free.
 #
-# Every one but the worker compiles Rust, and the gateway's arm64 half takes
-# over an hour under emulation, so each of their platforms builds on a runner
-# of its own architecture and pushes by digest, and the manifest job joins the
-# two under the tags. The worker compiles nothing in its image: it installs
-# wheels its lockfile names for both platforms. Emulation handles that in
-# minutes, so it publishes both platforms from one leg.
+# Each compiles Rust, and the gateway's arm64 half takes over an hour under
+# emulation, so each platform builds on a runner of its own architecture and
+# pushes by digest, and the manifest job joins the two under the tags.
 #
 # Application publishing (versioning R17, R18, R19): a person dispatches this
 # at a release tag, once release.yml has passed on it, and approves it in the
@@ -71,7 +66,7 @@ jobs:
       contents: read
     uses: xynolog/sdk/.github/workflows/upstream.yml@d94e6859300b3ed529bc9fd92f63812b780b1a6c
     with:
-      languages: python rust
+      languages: rust
       release: true
 
   publish:
@@ -89,99 +84,93 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # `runner`: the machine the leg runs on. `scan`: the platform its gates
-          # build and run, the runner's own. `platforms`: what it publishes.
-          # `arch`: a leg that publishes one architecture by digest, for
-          # the manifest job to join; a leg without one publishes tagged.
+          # `runner`: the machine the leg runs on. `platforms`: the one platform
+          # it builds, gates and publishes, the runner's own. `arch`: that
+          # platform's architecture; the leg publishes it by digest, for the
+          # manifest job to join.
           # `refusal`: what the image says, run bare, when it reaches its own
           # configuration.
           - service: gateway
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: gateway/Dockerfile
             refusal: "Cannot read the gateway's configuration document"
           - service: gateway
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: gateway/Dockerfile
             refusal: "Cannot read the gateway's configuration document"
           - service: worker
+            arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
-            platforms: linux/amd64,linux/arm64
+            platforms: linux/amd64
+            dockerfile: worker/Dockerfile
+            refusal: "Cannot read the worker's configuration document"
+          - service: worker
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            platforms: linux/arm64
             dockerfile: worker/Dockerfile
             refusal: "Cannot read the worker's configuration document"
           - service: smelter
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: smelter/Dockerfile
             refusal: "Cannot read the smelter's configuration document"
           - service: smelter
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: smelter/Dockerfile
             refusal: "Cannot read the smelter's configuration document"
           - service: weaver
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: weaver/Dockerfile
             refusal: "Cannot read the weaver's configuration document"
           - service: weaver
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: weaver/Dockerfile
             refusal: "Cannot read the weaver's configuration document"
           - service: archivist
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: archivist/Dockerfile
             refusal: "Cannot read the archivist's configuration document"
           - service: archivist
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: archivist/Dockerfile
             refusal: "Cannot read the archivist's configuration document"
           - service: librarian
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: librarian/Dockerfile
             refusal: "Cannot read the librarian's configuration document"
           - service: librarian
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: librarian/Dockerfile
             refusal: "Cannot read the librarian's configuration document"
           - service: dispatcher
             arch: amd64
             runner: ubuntu-latest
-            scan: linux/amd64
             platforms: linux/amd64
             dockerfile: dispatcher/Dockerfile
             refusal: "Cannot read the dispatcher's configuration document"
           - service: dispatcher
             arch: arm64
             runner: ubuntu-24.04-arm
-            scan: linux/arm64
             platforms: linux/arm64
             dockerfile: dispatcher/Dockerfile
             refusal: "Cannot read the dispatcher's configuration document"
@@ -202,7 +191,7 @@ jobs:
         id: sdk-stage
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: echo "id=$(bash scripts/stage-sdk-artifacts.sh python rust)" >> "$GITHUB_OUTPUT"
+        run: echo "id=$(bash scripts/stage-sdk-artifacts.sh rust)" >> "$GITHUB_OUTPUT"
 
       # The license gate runs node; an arm64 runner's image need not carry it.
       - name: Set up Node
@@ -210,30 +199,16 @@ jobs:
         with:
           node-version: 26
 
-      # Every service but the worker compiles with the toolchain
-      # rust-toolchain.toml pins; the worker runs on the Python version the
-      # pinned SDK wheel supports as the oldest supported, and installs the
-      # shared Python distributions, which this step builds and stages where its
-      # Dockerfile copies them from. The toolchain, or the Python, is read before anything is written,
-      # so a file that names none fails this step, and so does a service that
-      # is neither.
-      - name: Build arguments, and a Python image's shared distributions
+      # Every service compiles with the toolchain rust-toolchain.toml pins. It
+      # is read before anything is written, so a file that names none fails
+      # this step.
+      - name: Build arguments
         id: args
         run: |
-          if [ "${{ matrix.service }}" = gateway ] || [ "${{ matrix.service }}" = dispatcher ] || [ "${{ matrix.service }}" = archivist ] || [ "${{ matrix.service }}" = smelter ] || [ "${{ matrix.service }}" = weaver ] || [ "${{ matrix.service }}" = librarian ]; then
-            toolchain=$(packages/rust/scripts/rust-toolchain.sh)
-            argument="RUST_TOOLCHAIN=$toolchain"
-          elif [ "${{ matrix.service }}" = worker ]; then
-            floor=$(shared/python/python-floor.sh ".local/sdk-artifacts/${{ steps.sdk-stage.outputs.id }}")
-            argument="PYTHON_FLOOR=$floor"
-            bash scripts/build-shared-python.sh
-          else
-            echo "::error::${{ matrix.service }} is neither a Rust service nor a Python one: this step knows no build argument for it."
-            exit 1
-          fi
+          toolchain=$(packages/rust/scripts/rust-toolchain.sh)
           {
             echo "args<<EOF"
-            echo "$argument"
+            echo "RUST_TOOLCHAIN=$toolchain"
             echo "SDK_ARTIFACT_BUNDLE=${{ steps.sdk-stage.outputs.id }}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -263,18 +238,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: scripts/image-tags.sh "${{ matrix.service }}" "$VERSION" >> "$GITHUB_OUTPUT"
 
-      # Single-platform build for scanning + SBOM, on the runner's own platform.
-      # For an emulated multi-arch leg, amd64 OS-package CVEs cover arm64 too
-      # since base layers share package versions, and OS/library licenses are
-      # platform-independent, so one build feeds both gates. Both builds share
-      # the leg's GHA cache scope; the publishing build below is a near-instant
-      # cache hit on the scanned platform.
-      - name: Build image (${{ matrix.scan }}, for scan + SBOM)
+      # The leg's platform, built and loaded for the scan and the SBOM. Both
+      # builds share the leg's GHA cache scope, so the publishing build below
+      # is a near-instant cache hit.
+      - name: Build image (${{ matrix.platforms }}, for scan + SBOM)
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./${{ matrix.dockerfile }}
-          platforms: ${{ matrix.scan }}
+          platforms: ${{ matrix.platforms }}
           load: true
           tags: xynolog-${{ matrix.service }}:scan
           build-args: ${{ steps.args.outputs.args }}
@@ -283,9 +255,6 @@ jobs:
 
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
-        env:
-          TRIVY_SECRET_CONFIG: .github/trivy-secret.yaml
-          TRIVY_IGNOREFILE: .github/trivyignore.yaml
         with:
           image-ref: xynolog-${{ matrix.service }}:scan
           severity: HIGH,CRITICAL
@@ -303,8 +272,9 @@ jobs:
           output: sbom.spdx.json
 
       # License-policy gate: the license of every package the image installs
-      # from PyPI must be on the permissive allowlist, else the publish fails
-      # for a human review.
+      # from npm or PyPI must be on the permissive allowlist, else the publish
+      # fails for a human review. A Rust image installs none; the crates its
+      # binaries link are held to the same policy by CI's crates job.
       - name: License policy gate
         run: node .github/scripts/check-licenses.mjs sbom.spdx.json .github/licenses/allowlist.txt .github/licenses/exceptions.txt
 
@@ -320,9 +290,7 @@ jobs:
       # here would restate a contract the launcher owns (its args builders) in
       # a place nothing keeps in sync. Reaching the service's own refusal is
       # proof the entry point resolved and everything it imports to get there
-      # did — without standing up a single dependency. It is not proof for
-      # what a service imports later: the worker imports a provider's library
-      # when an agent is made for that provider.
+      # did — without standing up a single dependency.
       # The smelter's binary names PDFium as a library it needs, so the loader
       # finds PDFium, and the GCC runtime, before the binary reaches its
       # refusal; it runs the `tesseract` program once it has read its
@@ -337,11 +305,6 @@ jobs:
           out=$(docker run --rm xynolog-${{ matrix.service }}:scan 2>&1)
           set -e
           echo "$out"
-          # What Python says of a module it cannot load.
-          if echo "$out" | grep -qE "ModuleNotFoundError|ImportError|No module named"; then
-            echo "::error::${{ matrix.service }} image died at module load — the entry point or a dependency is missing from the image."
-            exit 1
-          fi
           # The refusal each service raises when it has no document. A change
           # to the message should fail here loudly rather than pass silently.
           if ! echo "$out" | grep -qF "${{ matrix.refusal }}"; then
@@ -355,44 +318,21 @@ jobs:
         if: matrix.service == 'gateway'
         run: scripts/check-gateway-image.sh xynolog-${{ matrix.service }}:scan docker
 
-      # The dispatcher's, the archivist's, the smelter's, the weaver's and the
-      # librarian's images carry no source and no Node, and refuse at once
-      # without their document. The smelter's has the `tesseract` program with its English
-      # data.
+      # The dispatcher's, the archivist's, the smelter's, the weaver's, the
+      # librarian's and the worker's images carry no source and no Node, and
+      # refuse at once without their document. The smelter's has the
+      # `tesseract` program with its English data.
       - name: Check the image of a service that only reads its document
-        if: matrix.service == 'dispatcher' || matrix.service == 'archivist' || matrix.service == 'smelter' || matrix.service == 'weaver' || matrix.service == 'librarian'
+        if: matrix.service != 'gateway'
         run: scripts/check-document-image.sh ${{ matrix.service }} xynolog-${{ matrix.service }}:scan docker
 
-      # The image of a Python service carries every library it can be
-      # configured for, no installer and no Node, and refuses by name without
-      # its document.
-      - name: Check the image of a Python service
-        if: matrix.service == 'worker'
-        run: scripts/check-python-image.sh ${{ matrix.service }} xynolog-${{ matrix.service }}:scan docker
-
-      - name: Build and push Docker image
-        id: build-push
-        if: ${{ !matrix.arch }}
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platforms }}
-          # `dry_run` is a boolean input. Comparing it to the STRING 'true' coerces
-          # both sides to numbers (true → 1, 'true' → NaN), so `!= 'true'` is true
-          # for every value and a dry run pushes, unattested. Negate the boolean,
-          # as the attest steps do.
-          push: ${{ !inputs.dry_run }}
-          tags: ${{ steps.tags.outputs.tags }}
-          build-args: ${{ steps.args.outputs.args }}
-          cache-from: type=gha,scope=${{ steps.cache.outputs.scope }}
-          cache-to: type=gha,scope=${{ steps.cache.outputs.scope }},mode=max
-
-      # One architecture, untagged: the manifest job names it. The push rides
-      # the same negated boolean as the tagged build above.
+      # One architecture, untagged: the manifest job names it. `dry_run` is a
+      # boolean input. Comparing it to the STRING 'true' coerces both sides to
+      # numbers (true → 1, 'true' → NaN), so `!= 'true'` is true for every value
+      # and a dry run pushes, unattested. The push negates the boolean, as the
+      # attest steps do.
       - name: Build and push this architecture by digest
         id: push-digest
-        if: ${{ matrix.arch }}
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -404,14 +344,14 @@ jobs:
           cache-to: type=gha,scope=${{ steps.cache.outputs.scope }},mode=max
 
       - name: Record this architecture's digest
-        if: ${{ matrix.arch && !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         run: |
           mkdir -p digests
           digest="${{ steps.push-digest.outputs.digest }}"
           touch "digests/${digest#sha256:}"
 
       - name: Hand the digest to the manifest job
-        if: ${{ matrix.arch && !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.service }}-digest-${{ matrix.arch }}
@@ -419,8 +359,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      # The joined image is attested with the amd64 SBOM, as a tagged multi-arch
-      # build is below.
+      # The joined image is attested with the amd64 SBOM.
       - name: Hand the SBOM to the manifest job
         if: ${{ matrix.arch == 'amd64' && !inputs.dry_run }}
         uses: actions/upload-artifact@v7
@@ -429,28 +368,6 @@ jobs:
           path: sbom.spdx.json
           if-no-files-found: error
           retention-days: 1
-
-      # SLSA build provenance via GitHub's OIDC + Sigstore, stored as an OCI
-      # attestation alongside the image in GHCR, signed by this workflow at
-      # the ref it runs at; the launcher runs the image only when that ref is
-      # a release tag. The Summary step prints the command that verifies it.
-      # A leg with an `arch` is attested once joined, by the manifest job.
-      - name: Attest build provenance
-        if: ${{ !inputs.dry_run && !matrix.arch }}
-        uses: actions/attest-build-provenance@v4.2.2
-        with:
-          subject-name: ${{ steps.tags.outputs.image }}
-          subject-digest: ${{ steps.build-push.outputs.digest }}
-          push-to-registry: true
-
-      - name: Attest SBOM
-        if: ${{ !inputs.dry_run && !matrix.arch }}
-        uses: actions/attest-sbom@v4
-        with:
-          subject-name: ${{ steps.tags.outputs.image }}
-          subject-digest: ${{ steps.build-push.outputs.digest }}
-          sbom-path: sbom.spdx.json
-          push-to-registry: true
 
       - name: Summary
         env:
@@ -495,7 +412,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [gateway, dispatcher, archivist, smelter, weaver, librarian]
+        service: [gateway, dispatcher, archivist, smelter, weaver, librarian, worker]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -549,6 +466,11 @@ jobs:
           docker buildx imagetools inspect "$IMAGE:$VERSION"
           echo "digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
 
+      # SLSA build provenance via GitHub's OIDC + Sigstore, stored as an OCI
+      # attestation alongside the image in GHCR, signed by this workflow at
+      # the ref it runs at; the launcher runs the image only when that ref is
+      # a release tag. Each publish leg's Summary prints the command that
+      # verifies it.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4.2.2
         with:

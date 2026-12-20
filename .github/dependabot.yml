@@ -106,9 +106,6 @@ updates:
     labels: ["dependencies"]
     directories:
       - /
-      - /shared/python/inference
-      - /shared/python/service
-      - /worker
     schedule:
       interval: cron
       cronjob: "0 6 1,15 * *"
@@ -136,6 +133,7 @@ updates:
       - /smelter
       - /weaver
       - /worker
+      - /scripts
     schedule:
       interval: cron
       cronjob: "0 6 1,15 * *"

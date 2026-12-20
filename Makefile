@@ -2,14 +2,12 @@
 
 # Each image by the language of the SDK it builds against: the one place the
 # groups are written (scripts/image-groups.sh reads them). The Rust images share
-# the Rust workspace's toolchain and recipe; the Python images, the shared Python
-# packages.
-RUST_IMAGES := gateway archivist dispatcher smelter weaver librarian
+# the Rust workspace's toolchain and recipe.
+RUST_IMAGES := gateway archivist dispatcher smelter weaver librarian worker
 TYPESCRIPT_IMAGES := browser
-PYTHON_IMAGES := worker
-IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES) $(PYTHON_IMAGES)
+IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES)
 
-.PHONY: help build shared clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
+.PHONY: help build clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -36,25 +34,19 @@ help:
 
 ##@ Build locally (images are not pushed)
 ## build: Every image
-build: shared
+build:
 	@./scripts/build-session.sh all
-
-## shared: The shared Python distributions the Python images install, built under the XDG cache's xynolog-images/local/python/packages and staged at .local/shared-python-packages
-shared:
-	@./scripts/build-shared-python.sh
 
 ## <image>: One image: <list>
 $(IMAGE_NAMES):
 	@./scripts/build-session.sh "$@"
-
-$(PYTHON_IMAGES): shared
 
 ##@ Test
 ## test-rust: The Rust workspace's format, lints, tests and dependency boundaries, in its toolchain's container
 test-rust:
 	@./scripts/test-rust.sh
 
-## test-python: Each Python project's type checks, lints, format and tests, in a container of the SDK wheel's oldest Python
+## test-python: Each Python project's type checks, lints, format and tests, in a container of the oldest Python the root project supports
 test-python:
 	@./scripts/test-python.sh
 

@@ -1,5 +1,5 @@
 //! An element schema rewritten for a provider, and the provider's answer read
-//! back: every case of `schema-cases.json` (`test_schema.py`).
+//! back: every case of `schema-cases.json`.
 //!
 //! The table is the statement of what the rewriting does. Each case is a
 //! schema and a dialect, with either the schema a provider is then sent, an

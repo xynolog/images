@@ -1,8 +1,8 @@
-//! The Ollama driver, against an Ollama these tests play over HTTP
-//! (`test_ollama.py`): a model's limits (`limits`), what a generation sends
-//! (`requests`) and how its answer is read (`answers`), how long a call lasts
-//! and what ends it (`waits`), what is logged (`logged`) and counted
-//! (`counted`), and the client the factory makes (`made`).
+//! The Ollama driver, against an Ollama these tests play over HTTP: a model's
+//! limits (`limits`), what a generation sends (`requests`) and how its answer
+//! is read (`answers`), how long a call lasts and what ends it (`waits`),
+//! what is logged (`logged`) and counted (`counted`), and the client the
+//! factory makes (`made`).
 //!
 //! Protocol's tables are run where they state it: `worker/prompt-cases` for
 //! the requests, the `ollama-*` lines of `worker/messages`, and the
