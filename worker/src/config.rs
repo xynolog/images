@@ -12,9 +12,9 @@ use std::sync::Arc;
 
 use xynolog::service_texts::{
     worker_messages_boot_api_key_unnamed, worker_messages_boot_api_key_unset,
-    worker_messages_boot_domain_twice, worker_messages_boot_key_not_rsa,
-    worker_messages_boot_key_unreadable, worker_messages_boot_key_unset,
-    worker_messages_boot_provider_unmade,
+    worker_messages_boot_catalogue_refused, worker_messages_boot_domain_twice,
+    worker_messages_boot_key_not_rsa, worker_messages_boot_key_unreadable,
+    worker_messages_boot_key_unset, worker_messages_boot_provider_unmade,
 };
 use xynolog::types::{WorkerConfig, WorkerEngineConfig, WorkerKnowledgeBaseConfigIdentity};
 use xynolog_http_transport::service_account::{
@@ -127,7 +127,7 @@ fn model_of(
         &stated.engine,
         &stated.base_url,
         api_key.as_deref(),
-        Some(catalogue),
+        catalogue,
     )
     .map_err(|refused| {
         let provider = stated.engine.provider.as_str();
@@ -136,6 +136,12 @@ fn model_of(
             FactoryError::KeyRequired(_) => {
                 worker_messages_boot_api_key_unnamed(knowledge_base, engine, provider, &why)
             }
+            FactoryError::CatalogueRequired { .. } => worker_messages_boot_catalogue_refused(
+                &catalogue.display().to_string(),
+                knowledge_base,
+                engine,
+                &why,
+            ),
             FactoryError::FeatureOff(_)
             | FactoryError::NotMade(_)
             | FactoryError::Unready { .. } => {

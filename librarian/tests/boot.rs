@@ -13,7 +13,7 @@
 
 use serde_json::{Value, json};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 use tokio::process::{Child, Command};
@@ -21,14 +21,16 @@ use xynolog::channels::{Channel, GatherRequested};
 use xynolog::identity::kb_did;
 use xynolog::read_as;
 use xynolog::service_texts::{
-    librarian_messages_boot_api_key_unnamed, librarian_messages_boot_graph_in_memory,
-    librarian_messages_boot_provider_unmade, librarian_messages_boot_secret_unset,
-    librarian_messages_boot_service_account_unset, librarian_messages_boot_settle_too_long,
-    librarian_messages_boot_vectors_in_memory, service_environment_boot_refusals_refusals_invalid,
+    librarian_messages_boot_api_key_unnamed, librarian_messages_boot_catalogue_refused,
+    librarian_messages_boot_graph_in_memory, librarian_messages_boot_provider_unmade,
+    librarian_messages_boot_secret_unset, librarian_messages_boot_service_account_unset,
+    librarian_messages_boot_settle_too_long, librarian_messages_boot_vectors_in_memory,
+    service_environment_boot_refusals_refusals_invalid,
     service_environment_boot_refusals_refusals_not_json,
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable, worker_messages_boot_cannot_listen,
-    worker_messages_factory_key_required, worker_messages_factory_not_made,
+    worker_messages_factory_catalogue_lacks_model, worker_messages_factory_key_required,
+    worker_messages_factory_not_made,
 };
 use xynolog::types::{Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem};
 use xynolog_librarian_answers::librarian::channels;
@@ -424,6 +426,34 @@ async fn an_actor_whose_provider_takes_a_key_and_names_no_variable_for_one_is_re
                 actor,
                 "anthropic",
                 &worker_messages_factory_key_required("Anthropic")
+            ))
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_actor_whose_model_the_catalogue_does_not_list_is_refused_by_the_catalogue_and_the_actor()
+ {
+    const KEY: (&str, &str) = ("GOOGLE_KEY", "played");
+    let carried = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../packages/rust/inference/catalogue/model-catalogue.json");
+    let read = std::fs::read(&carried).expect("the catalogue an image carries");
+    let read: Value = serde_json::from_slice(&read).expect("the catalogue is JSON");
+    let generated_at = read["generatedAt"].as_str().expect("when it was made");
+    let carried = carried.to_str().expect("a path");
+    let refusing = Refusing::new("unlisted");
+    for actor in ["matcher", "gatherer"] {
+        let unlisted = with(engine("google"), "apiKeyEnv", json!(KEY.0));
+        let document = with(refusing.document(), actor, unlisted);
+        let document = with(document, "modelCatalogue", json!(carried));
+        assert_eq!(
+            refusing
+                .refused(&document, &[ID, SECRET, PASSWORD, TOKEN, KEY])
+                .await,
+            said(&librarian_messages_boot_catalogue_refused(
+                carried,
+                actor,
+                &worker_messages_factory_catalogue_lacks_model(generated_at, "a-model", "google")
             ))
         );
     }

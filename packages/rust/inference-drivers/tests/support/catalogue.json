@@ -1,0 +1,56 @@
+{
+  "package": "played",
+  "version": "0.0.0",
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "license": "MIT",
+  "providers": {
+    "google": {
+      "models": {
+        "m-of-google": {
+          "limit": {
+            "context": 1000000,
+            "input": null,
+            "output": 10000
+          },
+          "reasoning": false,
+          "reasoning_options": null,
+          "status": null,
+          "structured_output": null,
+          "temperature": null
+        }
+      }
+    },
+    "openai": {
+      "models": {
+        "m-of-openai": {
+          "limit": {
+            "context": 1000000,
+            "input": null,
+            "output": 10000
+          },
+          "reasoning": false,
+          "reasoning_options": null,
+          "status": null,
+          "structured_output": null,
+          "temperature": null
+        }
+      }
+    },
+    "togetherai": {
+      "models": {
+        "m-of-together": {
+          "limit": {
+            "context": 1000000,
+            "input": null,
+            "output": 10000
+          },
+          "reasoning": false,
+          "reasoning_options": null,
+          "status": null,
+          "structured_output": null,
+          "temperature": null
+        }
+      }
+    }
+  }
+}

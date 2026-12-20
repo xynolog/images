@@ -1,20 +1,28 @@
 //! The client an engine names (`test_factory.py`): each provider of
 //! Protocol's vocabulary, made or refused by its name, refused in a build
 //! made without the feature of its name, and, where Protocol says it always
-//! takes a key, refused without one by what Protocol calls it. Each refusal
-//! is worded by Protocol's `factory` row.
+//! takes a key, refused without one by what Protocol calls it. One whose API
+//! does not say how a model is asked is made with what a model catalogue
+//! says, and refused where it does not say. Each refusal is worded by
+//! Protocol's `factory` row.
+
+#[cfg(feature = "catalogued")]
+#[path = "support/catalogue.rs"]
+mod catalogue;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use xynolog::protocol_data::{inference_provider_keys, schema};
 use xynolog::service_texts::{
-    worker_messages_factory_key_required, worker_messages_factory_not_made,
+    worker_messages_factory_catalogue_unreadable, worker_messages_factory_key_required,
+    worker_messages_factory_not_made,
 };
 use xynolog::types::{
     Engine, InferenceProvider, InferenceProviderKeys, InferenceProviderKeysProvidersValue,
     InferenceProviderKeysProvidersValueKey,
 };
+use xynolog_inference::catalogue::read_catalogue;
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 
@@ -57,17 +65,34 @@ fn takes(
         .unwrap_or_else(|| panic!("Protocol's provider-keys table has no {provider:?}"))
 }
 
-/// What the factory does with an engine of `provider` that is given a key:
-/// the provider of the client it makes, or its refusal. Matched with no
-/// wildcard: a provider Protocol adds is one this decides.
+/// A catalogue's file that is not there.
+const MISSING: &str = "/no/such/catalogue.json";
+
+/// Why the catalogue that is not there cannot be read.
+fn unread() -> String {
+    let unread = read_catalogue(Path::new(MISSING)).expect_err("no such file");
+    worker_messages_factory_catalogue_unreadable(&xynolog_logging::chain(&unread))
+}
+
+/// What the factory does with an engine of `provider` that is given a key,
+/// and a catalogue that is not there: the provider of the client it makes,
+/// or its refusal. Matched with no wildcard: a provider Protocol adds is one
+/// this decides.
 fn decided(provider: InferenceProvider) -> Result<InferenceProvider, FactoryError> {
     match provider {
         InferenceProvider::Anthropic if cfg!(feature = "anthropic") => Ok(provider),
         InferenceProvider::Anthropic => Err(FactoryError::FeatureOff(provider)),
         InferenceProvider::Ollama if cfg!(feature = "ollama") => Ok(provider),
         InferenceProvider::Ollama => Err(FactoryError::FeatureOff(provider)),
-        // Each comes through Protocol first, and is made once its driver is built.
-        InferenceProvider::Google | InferenceProvider::Openai | InferenceProvider::Together => {
+        InferenceProvider::Google if cfg!(feature = "google") => {
+            Err(FactoryError::CatalogueRequired {
+                provider,
+                refusal: unread(),
+            })
+        }
+        InferenceProvider::Google => Err(FactoryError::FeatureOff(provider)),
+        // Each is made once its driver is built.
+        InferenceProvider::Openai | InferenceProvider::Together => {
             Err(FactoryError::NotMade(provider))
         }
         // Dropped for now.
@@ -87,32 +112,41 @@ fn is(
         (Ok(made), Ok(decided))
         | (Err(FactoryError::KeyRequired(made)), Err(FactoryError::KeyRequired(decided)))
         | (Err(FactoryError::FeatureOff(made)), Err(FactoryError::FeatureOff(decided)))
-        | (Err(FactoryError::NotMade(made)), Err(FactoryError::NotMade(decided))) => {
-            made == decided
-        }
+        | (Err(FactoryError::NotMade(made)), Err(FactoryError::NotMade(decided)))
+        | (
+            Err(FactoryError::CatalogueRequired { provider: made, .. }),
+            Err(FactoryError::CatalogueRequired {
+                provider: decided, ..
+            }),
+        ) => made == decided,
         _ => false,
     }
 }
 
 /// The provider of the client made of an engine of `provider`, given
-/// `api_key`, or its refusal.
+/// `api_key` and a catalogue that is not there, or its refusal.
 fn asked(
     provider: InferenceProvider,
     api_key: Option<&str>,
+) -> Result<InferenceProvider, FactoryError> {
+    made(provider, "m", api_key, Path::new(MISSING))
+}
+
+/// The provider of the client made of `provider`'s `model`, or its refusal.
+fn made(
+    provider: InferenceProvider,
+    model: &str,
+    api_key: Option<&str>,
+    catalogue: &Path,
 ) -> Result<InferenceProvider, FactoryError> {
     // What a binary that links a driver installs at its start.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let engine = Engine {
         provider,
-        model: "m".to_owned(),
+        model: model.to_owned(),
     };
-    create_inference_client(
-        &engine,
-        "http://127.0.0.1:1",
-        api_key,
-        Some(Path::new("/no/such/catalogue.json")),
-    )
-    .map(|client| client.provider())
+    create_inference_client(&engine, "http://127.0.0.1:1", api_key, catalogue)
+        .map(|client| client.provider())
 }
 
 /// Each way a key is not given, by what a failure calls it: a failure prints no key.
@@ -133,11 +167,11 @@ fn every_provider_the_protocol_names_is_made_or_refused_by_its_name_or_by_its_fe
         let made = asked(provider, Some("k"));
         assert!(is(&made, &decided(provider)), "{provider:?}: {made:?}");
         if let Err(refusal) = made {
-            assert_eq!(
-                refusal.to_string(),
-                worker_messages_factory_not_made(provider.as_str()),
-                "{provider:?}"
-            );
+            let words = match refusal {
+                FactoryError::CatalogueRequired { .. } => unread(),
+                _ => worker_messages_factory_not_made(provider.as_str()),
+            };
+            assert_eq!(refusal.to_string(), words, "{provider:?}");
         }
     }
 }
@@ -190,6 +224,55 @@ fn a_provider_that_does_not_always_take_a_key_is_decided_without_one_as_with_one
             assert!(
                 is(&made, &decided(provider)),
                 "{provider:?} given {given}: {made:?}"
+            );
+        }
+    }
+}
+
+/// Each provider this build asks by what a model catalogue says.
+#[cfg(feature = "catalogued")]
+const CATALOGUED: &[InferenceProvider] = &[
+    #[cfg(feature = "google")]
+    InferenceProvider::Google,
+];
+
+#[cfg(feature = "catalogued")]
+#[test]
+fn a_provider_asked_by_a_catalogue_is_made_for_a_model_it_lists_of_that_provider_and_refused_for_another_s()
+ {
+    use xynolog::service_texts::worker_messages_factory_catalogue_lacks_model;
+
+    let catalogue = catalogue::catalogue();
+    let generated_at = read_catalogue(&catalogue)
+        .expect("the catalogue")
+        .generated_at;
+    for &provider in CATALOGUED {
+        for listed_of in [
+            InferenceProvider::Google,
+            InferenceProvider::Openai,
+            InferenceProvider::Together,
+        ] {
+            let model = catalogue::listed(listed_of);
+            let made = made(provider, &model, Some("k"), &catalogue);
+            if listed_of == provider {
+                assert!(
+                    matches!(made, Ok(made) if made == provider),
+                    "{model}: {made:?}"
+                );
+                continue;
+            }
+            let refusal = made.expect_err("no client");
+            assert!(
+                matches!(refusal, FactoryError::CatalogueRequired { provider: refused, .. } if refused == provider),
+                "{model}: {refusal:?}"
+            );
+            assert_eq!(
+                refusal.to_string(),
+                worker_messages_factory_catalogue_lacks_model(
+                    &generated_at,
+                    &model,
+                    provider.as_str()
+                )
             );
         }
     }

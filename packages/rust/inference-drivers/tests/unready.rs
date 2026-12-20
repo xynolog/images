@@ -6,7 +6,10 @@
 //! here: no test of this program installs a crypto provider, but for the one
 //! that runs alone.
 
-#![cfg(any(feature = "ollama", feature = "anthropic"))]
+#![cfg(feature = "requests")]
+
+#[path = "support/catalogue.rs"]
+mod catalogue;
 
 use std::error::Error;
 use std::path::Path;
@@ -20,6 +23,8 @@ use xynolog_inference_drivers::factory::{FactoryError, create_inference_client};
 const MADE: &[InferenceProvider] = &[
     #[cfg(feature = "anthropic")]
     InferenceProvider::Anthropic,
+    #[cfg(feature = "google")]
+    InferenceProvider::Google,
     #[cfg(feature = "ollama")]
     InferenceProvider::Ollama,
 ];
@@ -29,11 +34,16 @@ const MADE: &[InferenceProvider] = &[
 fn refused(provider: InferenceProvider) -> String {
     let engine = Engine {
         provider,
-        model: "m".to_owned(),
+        model: catalogue::listed(provider),
     };
-    let refusal = create_inference_client(&engine, "http://127.0.0.1:1", Some("k"), None)
-        .err()
-        .expect("no client is made");
+    let refusal = create_inference_client(
+        &engine,
+        "http://127.0.0.1:1",
+        Some("k"),
+        &catalogue::catalogue(),
+    )
+    .err()
+    .expect("no client is made");
     // A log line that follows the causes says each once: why is in the words, and nothing is beneath them.
     assert!(refusal.source().is_none(), "{refusal:?}");
     let said = refusal.to_string();

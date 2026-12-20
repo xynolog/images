@@ -7,9 +7,7 @@ use reqwest::Response;
 use serde_json::Value;
 use xynolog_inference::tokens::Counts;
 
-/// Why the model stopped, and why a generation failed, where the provider
-/// does not say.
-pub(super) const UNKNOWN: &str = "unknown";
+use crate::hosted::{UNKNOWN, object};
 
 /// What the provider answers a generation with.
 pub(super) enum Answer {
@@ -191,8 +189,7 @@ fn request_id(response: &Response) -> Option<String> {
 /// What `response` answers, whole.
 pub(super) async fn whole(response: Response) -> Result<Answer, reqwest::Error> {
     let request_id = request_id(&response);
-    let body = response.bytes().await?;
-    Ok(match serde_json::from_slice(&body).map(Value::Object) {
+    Ok(match object(response).await? {
         Ok(message) => Answer::Reply(Reply {
             request_id,
             ..Reply::of(&message)

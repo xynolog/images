@@ -4,9 +4,10 @@
 //! A failure's words are Protocol's (`worker/messages`), through the SDK's
 //! texts, where Protocol states them. Which class a worker reports a failure
 //! as is the worker's to decide, by Protocol's `worker/failure-class-cases`:
-//! here are the failures that table names of a driver, the three it names of
+//! here are the failures that table names of a driver, the four it names of
 //! none (a request that went unanswered, a generation its provider says
-//! failed, and limits a provider did not state), and what each carries.
+//! failed, limits a provider did not state, and a caller's schema that a
+//! provider would not hold a reply to), and what each carries.
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use xynolog::service_texts::{
 };
 
 use crate::estimate::OverWindow;
+use crate::schema::ElementSchemaError;
 
 /// A reply that could not be read as the array asked for, or that came
 /// back empty.
@@ -302,6 +304,7 @@ pub enum InferenceError {
     ProviderFailed(ProviderFailedError),
     LimitsUnstated(LimitsUnstatedError),
     OverWindow(OverWindowError),
+    ElementSchema(ElementSchemaError),
 }
 
 impl fmt::Display for InferenceError {
@@ -315,6 +318,7 @@ impl fmt::Display for InferenceError {
             InferenceError::ProviderFailed(failure) => failure.fmt(f),
             InferenceError::LimitsUnstated(failure) => failure.fmt(f),
             InferenceError::OverWindow(failure) => failure.fmt(f),
+            InferenceError::ElementSchema(failure) => failure.fmt(f),
         }
     }
 }
@@ -330,6 +334,7 @@ impl std::error::Error for InferenceError {
             InferenceError::ProviderFailed(failure) => failure.source(),
             InferenceError::LimitsUnstated(failure) => failure.source(),
             InferenceError::OverWindow(failure) => failure.source(),
+            InferenceError::ElementSchema(failure) => failure.source(),
         }
     }
 }
@@ -379,5 +384,11 @@ impl From<LimitsUnstatedError> for InferenceError {
 impl From<OverWindowError> for InferenceError {
     fn from(failure: OverWindowError) -> InferenceError {
         InferenceError::OverWindow(failure)
+    }
+}
+
+impl From<ElementSchemaError> for InferenceError {
+    fn from(failure: ElementSchemaError) -> InferenceError {
+        InferenceError::ElementSchema(failure)
     }
 }
