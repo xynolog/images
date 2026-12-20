@@ -170,7 +170,9 @@ fn a_provider_that_takes_a_key_is_refused_where_its_engine_names_no_variable_for
     able_to_ask();
     let document = document(&[at("a.example", &[engine("anthropic", "claude-test")])]);
     let keys = inference_provider_keys().expect("Protocol's table of them");
-    let called = &keys.providers["anthropic"].called;
+    let mut providers = keys.providers.iter();
+    let anthropic = providers.find(|(named, _)| named.as_str() == "anthropic");
+    let called = &anthropic.expect("its row").1.called;
     assert_eq!(
         models(&document, holding(&[])).map(|_| ()),
         Err(worker_messages_boot_api_key_unnamed(
@@ -188,7 +190,7 @@ fn a_provider_that_takes_a_key_is_refused_where_its_engine_names_no_variable_for
 fn a_provider_no_client_is_made_of_is_refused_by_its_name() {
     able_to_ask();
     let keys = inference_provider_keys().expect("Protocol's table of them");
-    let mut unmade: Vec<&str> = keys.providers.keys().map(String::as_str).collect();
+    let mut unmade: Vec<&str> = keys.providers.keys().map(|named| named.as_str()).collect();
     unmade.retain(|provider| !["anthropic", "ollama"].contains(provider));
     assert!(!unmade.is_empty());
     for provider in unmade {

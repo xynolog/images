@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::process::{Child, Command};
+use xynolog::service_tables::service_telemetry_messages;
 use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_invalid,
     service_environment_boot_refusals_refusals_not_json,
@@ -38,9 +39,6 @@ static PEM: LazyLock<String> = LazyLock::new(|| made(&["RSA", "-pkeyopt", "rsa_k
 
 /// How long a Worker that is getting somewhere is waited for.
 const GETS_THERE_WITHIN: Duration = Duration::from_secs(20);
-
-/// How long a Worker is watched for what it must not do.
-const WATCHED_FOR: Duration = Duration::from_millis(500);
 
 /// A private key of `algorithm`.
 fn made(algorithm: &[&str]) -> String {
@@ -539,17 +537,10 @@ fn assert_worked(done: Vec<String>) {
 async fn it_confirms_the_knowledge_base_then_answers_for_its_health_says_what_it_is_called_and_claims()
  {
     let there = stood_in(KnowledgeBase::as_domain("a.example")).await;
-    there.hold_the_stream_naming(confirming_channels()[0]);
     let port = free_port();
     let document = document(&[served_at("a.example", &there)], port);
     let running = there.start(started_on("works", &document));
 
-    // Until a knowledge base is confirmed its health is not answered for.
-    there.held_stream_asked_for().await;
-    tokio::time::sleep(WATCHED_FOR).await;
-    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
-
-    there.open_the_held_stream();
     let health = health_once(port, |_| true).await;
     assert_eq!(
         health,
@@ -561,6 +552,13 @@ async fn it_confirms_the_knowledge_base_then_answers_for_its_health_says_what_it
     assert_worked(there.done().await);
     let messages: Vec<&Value> = log.iter().map(|line| &line["message"]).collect();
     assert_eq!(messages[0], "Starting the agent");
+    // Until a knowledge base is confirmed its health is not answered for.
+    let logged = service_telemetry_messages().expect("the table of what a service logs");
+    let confirmed = logged.logged.iter().find(|row| row.name == "confirmed");
+    let confirmed = &confirmed.expect("a row").message;
+    let at = |message: &str| messages.iter().position(|said| *said == message);
+    let (confirmed, healthy) = (at(confirmed), at("Health endpoint ready"));
+    assert!(confirmed.is_some() && confirmed < healthy, "{messages:?}");
     assert_eq!(
         of(&log, "Starting the agent"),
         [json!({

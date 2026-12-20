@@ -245,8 +245,7 @@ impl StoodIn {
         port
     }
 
-    /// Have the stream that names `channel` asked for and not opened, until
-    /// `open_the_held_stream`.
+    /// Have the stream that names `channel` asked for and never opened.
     pub fn hold_the_stream_naming(&self, channel: &'static str) {
         self.shared.held.send_replace(Some(Held {
             naming: channel,
@@ -262,10 +261,6 @@ impl StoodIn {
             .await
             .expect("it is asked for within the time given")
             .expect("the stand-in holds the sender");
-    }
-
-    pub fn open_the_held_stream(&self) {
-        self.shared.held.send_replace(None);
     }
 
     /// Return once the service has asked the knowledge base `request`.
@@ -514,19 +509,14 @@ async fn answer(mut connection: TcpStream, shared: Arc<Shared>) {
     }
 }
 
-/// Wait while the stream of `channels` is the one that is held.
-async fn while_held(channels: &[String], shared: &Shared) {
-    let names = |held: &Option<Held>| {
-        held.is_some_and(|held| channels.iter().any(|channel| channel == held.naming))
-    };
+/// Whether the stream of `channels` is the one that is held, which is noted
+/// as asked for.
+fn held(channels: &[String], shared: &Shared) -> bool {
     shared.held.send_if_modified(|held| {
-        let held = held.as_mut().filter(|held| names(&Some(**held)));
+        let names = |held: &&mut Held| channels.iter().any(|channel| channel == held.naming);
+        let held = held.as_mut().filter(names);
         held.map(|held| held.asked_for = true).is_some()
-    });
-    let mut held = shared.held.subscribe();
-    held.wait_for(|held| !names(held))
-        .await
-        .expect("the stand-in holds the sender");
+    })
 }
 
 /// A stream, held open until the service closes it: each frame sent on it
@@ -544,7 +534,9 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
         seen.stream = Some(frames.clone());
     }
     shared.open.send_modify(|open| *open += 1);
-    while_held(&channels, &shared).await;
+    if held(&channels, &shared) {
+        std::future::pending::<()>().await;
+    }
     let media = SUBSCRIBE_TO_BUS.answers.expect("a stream's media");
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
