@@ -17,7 +17,7 @@ use xynolog::protocol_data::{
 use xynolog::types::{
     GenerationJobParams, MarkJobParams, SupportedMediaType, TagCategory, TagSchema,
 };
-use xynolog_worker_jobs::generation::prompt::generation_prompt;
+use xynolog_worker_jobs::generation::prompt::{Repair, generation_prompt};
 use xynolog_worker_jobs::prompts::{
     assessment_prompt, comment_prompt, count_prompt, highlight_prompt, mention_prompt, tag_prompt,
 };
@@ -142,6 +142,7 @@ fn a_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to() {
 #[test]
 fn a_generation_s_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to() {
     let mut read = 0;
+    let mut repaired = 0;
     for case in cases() {
         let Case::Yield(case) = case else { continue };
         let params: GenerationJobParams =
@@ -150,12 +151,18 @@ fn a_generation_s_prompt_is_word_for_word_the_one_the_suite_holds_a_worker_to() 
         let written_as = params
             .output_media_type
             .unwrap_or(SupportedMediaType::TextMarkdown);
-        let prompt =
-            generation_prompt(&params, written_as, None).expect("the context names resources");
+        let repair = case.repair.map(|refused| Repair {
+            source: refused.source,
+            error: refused.error,
+        });
+        repaired += usize::from(repair.is_some());
+        let prompt = generation_prompt(&params, written_as, repair.as_ref())
+            .expect("the context names resources");
         assert_eq!(prompt, case.prompt, "{} ({})", case.name, case.why);
         read += 1;
     }
-    assert!(read >= 4, "{read}");
+    assert!(read >= 5, "{read}");
+    assert!(repaired >= 1, "{repaired}");
 }
 
 // ── what no case states of a mark job's ─────────────────────────────────

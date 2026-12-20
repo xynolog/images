@@ -16,9 +16,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pydantic import JsonValue
-from xynolog import service_texts
+from xynolog import required, service_texts
 from xynolog.http import SecretCredential
-from xynolog.types import WeaverConfig, WorkerConfig
+from xynolog.types import Fault, FrameRefusalReason, WeaverConfig, WorkerConfig
 
 from xynolog_service.config import Refused, config_path_of, key_account_of, read_config, service_account_of, set_in
 
@@ -82,6 +82,14 @@ def refusal_of(tmp_path: Path, document: object) -> str:
     with pytest.raises(Refused) as refused:
         read(written(tmp_path, document))
     return str(refused.value)
+
+
+def refused_for(tmp_path: Path, member: str, reason: FrameRefusalReason) -> str:
+    """The whole of what the worker's document is refused with, where its first fault is `reason` at `member`."""
+    fault = required.said(Fault(member=member, reason=reason))
+    return service_texts.service_environment_boot_refusals_refusals_invalid(
+        path=str(tmp_path / "worker.json"), service="worker", schema="WorkerConfig", fault=fault
+    )
 
 
 def why_unread(path: str) -> str:
@@ -161,41 +169,37 @@ def test_bytes_that_are_no_text_are_refused_as_not_json(tmp_path: Path) -> None:
     [
         ("knowledgeBases", {name: value for name, value in DOCUMENT.items() if name != "knowledgeBases"}),
         ("port", {name: value for name, value in DOCUMENT.items() if name != "port"}),
-        ("domain", without_at_the_knowledge_base("domain")),
-        ("gatewayUrl", without_at_the_knowledge_base("gatewayUrl")),
-        ("issuer", changed_at_the_knowledge_base(identity={"clientId": "xynolog-worker"})),
-        ("clientId", changed_at_the_knowledge_base(identity={"issuer": "http://issuer:8080/realms/xynolog"})),
-        ("jobs", changed_at_the_knowledge_base(engines=[{"engine": {"provider": "ollama", "model": "m"}, "baseUrl": "http://ollama"}])),
+        ("knowledgeBases.domain", without_at_the_knowledge_base("domain")),
+        ("knowledgeBases.gatewayUrl", without_at_the_knowledge_base("gatewayUrl")),
+        ("knowledgeBases.identity.issuer", changed_at_the_knowledge_base(identity={"clientId": "xynolog-worker"})),
+        ("knowledgeBases.identity.clientId", changed_at_the_knowledge_base(identity={"issuer": "http://issuer:8080/realms/xynolog"})),
         (
-            "model",
+            "knowledgeBases.engines.jobs",
+            changed_at_the_knowledge_base(engines=[{"engine": {"provider": "ollama", "model": "m"}, "baseUrl": "http://ollama"}]),
+        ),
+        (
+            "knowledgeBases.engines.engine.model",
             changed_at_the_knowledge_base(
                 engines=[{"engine": {"provider": "ollama"}, "jobs": [{"jobType": "yield"}], "baseUrl": "http://ollama"}]
             ),
         ),
     ],
 )
-def test_a_member_the_document_lacks_is_named_on_a_line_of_its_own(tmp_path: Path, member: str, document: dict[str, JsonValue]) -> None:
-    said = refusal_of(tmp_path, document)
-    assert said == service_texts.worker_messages_boot_invalid(
-        path=str(tmp_path / "worker.json"), reasons=service_texts.worker_messages_reasons_missing(member=member)
-    )
+def test_a_member_the_document_lacks_is_named_by_the_way_to_it(tmp_path: Path, member: str, document: dict[str, JsonValue]) -> None:
+    assert refusal_of(tmp_path, document) == refused_for(tmp_path, member, "lacks")
 
 
-def test_the_first_fault_every_sdk_finds_is_the_reason_said(tmp_path: Path) -> None:
+def test_the_first_fault_every_sdk_finds_is_the_one_said(tmp_path: Path) -> None:
     # The members the schema requires, in the order it states them; then what each holds; then a member it does not name.
     lacking = {name: value for name, value in DOCUMENT.items() if name not in ("port", "logLevel")}
-    reasons = refusal_of(tmp_path, {**lacking, "dispatcherUrl": "http://dispatcher"}).split("\n")[1:]
-    assert reasons == [service_texts.worker_messages_reasons_missing(member="port")]
+    assert refusal_of(tmp_path, {**lacking, "dispatcherUrl": "http://dispatcher"}) == refused_for(tmp_path, "port", "lacks")
 
 
 def test_a_member_is_known_by_the_name_the_document_gives_it_and_by_no_other(tmp_path: Path) -> None:
     # The SDK's shapes are built in Python by Python's names. A document is held to the wire's.
     renamed = {("knowledge_bases" if name == "knowledgeBases" else name): value for name, value in DOCUMENT.items()}
-    reasons = refusal_of(tmp_path, renamed).split("\n")[1:]
-    assert reasons == [service_texts.worker_messages_reasons_missing(member="knowledgeBases")]
-    assert refusal_of(tmp_path, {**DOCUMENT, "knowledge_bases": []}).split("\n")[1:] == [
-        service_texts.worker_messages_reasons_other(member="knowledge_bases")
-    ]
+    assert refusal_of(tmp_path, renamed) == refused_for(tmp_path, "knowledgeBases", "lacks")
+    assert refusal_of(tmp_path, {**DOCUMENT, "knowledge_bases": []}) == refused_for(tmp_path, "knowledge_bases", "malformed")
 
 
 @pytest.mark.parametrize(
@@ -222,21 +226,16 @@ def test_a_member_is_known_by_the_name_the_document_gives_it_and_by_no_other(tmp
 def test_a_value_that_is_not_the_kind_the_schema_states_is_refused_naming_its_member(
     tmp_path: Path, document: dict[str, JsonValue], member: str
 ) -> None:
-    reasons = refusal_of(tmp_path, document).split("\n")[1:]
-    assert reasons == [service_texts.worker_messages_reasons_other(member=member)]
+    assert refusal_of(tmp_path, document) == refused_for(tmp_path, member, "malformed")
 
 
 def test_a_member_inside_an_engine_is_named_by_the_way_to_it(tmp_path: Path) -> None:
     # The way every SDK names a member: the members it is within, and not which of an array's items.
     second: dict[str, JsonValue] = {**DOCUMENT_ENGINE, "jobs": [], "apiKey": "hunter2-not-a-name"}
     document = changed(knowledgeBases=[KNOWLEDGE_BASE, {**KNOWLEDGE_BASE, "domain": "other.example", "engines": [DOCUMENT_ENGINE, second]}])
-    assert refusal_of(tmp_path, document).split("\n")[1:] == [
-        service_texts.worker_messages_reasons_other(member="knowledgeBases.engines.jobs")
-    ]
+    assert refusal_of(tmp_path, document) == refused_for(tmp_path, "knowledgeBases.engines.jobs", "malformed")
     unnamed = changed(knowledgeBases=[KNOWLEDGE_BASE, {**KNOWLEDGE_BASE, "engines": [{**DOCUMENT_ENGINE, "apiKey": "hunter2-not-a-name"}]}])
-    assert refusal_of(tmp_path, unnamed).split("\n")[1:] == [
-        service_texts.worker_messages_reasons_other(member="knowledgeBases.engines.apiKey")
-    ]
+    assert refusal_of(tmp_path, unnamed) == refused_for(tmp_path, "knowledgeBases.engines.apiKey", "malformed")
 
 
 SECRET: Final = "sk-conformance-0123456789abcdef"
@@ -277,16 +276,16 @@ SECRET: Final = "sk-conformance-0123456789abcdef"
     ],
 )
 def test_no_refusal_repeats_a_value_the_document_held(tmp_path: Path, document: dict[str, JsonValue]) -> None:
-    said = refusal_of(tmp_path, document)
-    held_only_as_a_members_name = said.replace(f"  {SECRET}: ", "")
-    assert SECRET not in held_only_as_a_members_name
+    # A member's name is said, and one named by the secret is the one place it may be.
+    named = required.said(Fault(member=SECRET, reason="malformed"))
+    assert SECRET not in refusal_of(tmp_path, document).removesuffix(named)
 
 
 def test_a_filter_that_states_no_job_type_the_protocol_has_is_refused_as_the_first_filter_it_could_be(tmp_path: Path) -> None:
     # No filter's job type is the one it states, so it is read as the first filter, which has parameters it lacks.
     engine: dict[str, JsonValue] = {**DOCUMENT_ENGINE, "jobs": [{"jobType": "smelt"}]}
-    (reason,) = refusal_of(tmp_path, changed_at_the_knowledge_base(engines=[engine])).split("\n")[1:]
-    assert reason == service_texts.worker_messages_reasons_missing(member="params")
+    document = changed_at_the_knowledge_base(engines=[engine])
+    assert refusal_of(tmp_path, document) == refused_for(tmp_path, "knowledgeBases.engines.jobs.params", "lacks")
 
 
 # ── read for another service, and as another shape ──────────────────────
@@ -308,8 +307,8 @@ def test_a_refusal_is_worded_for_the_service_and_the_shape_the_document_was_read
     path = written(tmp_path, DOCUMENT)
     with pytest.raises(Refused) as refused:
         read_config("weaver", WeaverConfig, path)
-    assert str(refused.value).startswith(
-        service_texts.service_environment_boot_refusals_refusals_invalid(path=path, service="weaver", schema="WeaverConfig", members="")
+    assert str(refused.value) == service_texts.service_environment_boot_refusals_refusals_invalid(
+        path=path, service="weaver", schema="WeaverConfig", fault=required.said(Fault(member="kb", reason="lacks"))
     )
 
 

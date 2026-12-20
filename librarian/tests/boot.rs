@@ -29,9 +29,8 @@ use xynolog::service_texts::{
     service_environment_boot_refusals_refusals_unnamed,
     service_environment_boot_refusals_refusals_unreadable, worker_messages_boot_cannot_listen,
     worker_messages_factory_key_required, worker_messages_factory_not_made,
-    worker_messages_reasons_missing, worker_messages_reasons_other,
 };
-use xynolog::types::{LibrarianHealth, LibrarianHealthActorsItem};
+use xynolog::types::{Fault, FrameRefusalReason, LibrarianHealth, LibrarianHealthActorsItem};
 use xynolog_librarian_answers::librarian::channels;
 use xynolog_service::knowledge_base::confirming_channels;
 use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
@@ -190,18 +189,22 @@ impl Refusing {
             .await
     }
 
-    /// What is said of a document that is not the schema's, for `reason`.
-    fn not_the_schemas(&self, reason: &str) -> String {
+    /// What is said of a document whose first fault is `reason` at `member`.
+    fn faulty(&self, member: &str, reason: FrameRefusalReason) -> String {
+        let fault = Fault {
+            member: member.to_owned(),
+            reason,
+        };
         said(&service_environment_boot_refusals_refusals_invalid(
             self.path(),
             "librarian",
             "LibrarianConfig",
-            reason,
+            &fault.to_string(),
         ))
     }
 
     fn lacking(&self, member: &str) -> String {
-        self.not_the_schemas(&worker_messages_reasons_missing(member))
+        self.faulty(member, FrameRefusalReason::Lacks)
     }
 }
 
@@ -301,7 +304,7 @@ async fn a_document_that_is_not_the_schemas_is_refused_for_its_first_fault_and_s
     faulty["graph"] = json!({"type": "neo4j", "uri": "bolt://127.0.0.1:1", "username": "neo4j", "password": "hunter2", "database": "neo4j"});
     assert_eq!(
         refusing.refused(&faulty, &EVERYTHING).await,
-        refusing.lacking("passwordEnv")
+        refusing.lacking("graph.passwordEnv")
     );
 }
 
@@ -349,8 +352,7 @@ async fn a_settle_bound_that_with_the_wait_for_the_graph_is_not_under_the_stall_
         no_account()
     );
 
-    let no_bound =
-        refusing.not_the_schemas(&worker_messages_reasons_other("gather.settleTimeoutMs"));
+    let no_bound = refusing.faulty("gather.settleTimeoutMs", FrameRefusalReason::Malformed);
     assert_eq!(refusing.refused(&bounded_by(0), &[]).await, no_bound);
 }
 
