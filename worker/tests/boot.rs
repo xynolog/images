@@ -548,22 +548,19 @@ fn done_at(done: Vec<String>) -> Vec<String> {
 }
 
 /// Hold a Worker to what it does at a knowledge base it works at: it asks
-/// which that is, opens the agent's stream and says what the agent is called,
-/// and then claims. The stream and the saying are side by side, and when a
-/// stream is seen closed is its connection's, so neither is held in turn.
+/// which that is on a stream it closes, and only then opens the agent's, says
+/// what the agent is called, and claims. The stream and the saying are side by
+/// side, so which of the two is first is not held.
 fn assert_worked(done: Vec<String>) {
-    let (closed, mut done): (Vec<_>, Vec<_>) =
-        done_at(done).into_iter().partition(|did| did == "closed");
-    assert_eq!(closed.len(), 2, "{done:?}");
-    let mut asked = having_asked();
-    asked.retain(|did| did != "closed");
-    let working = done.split_off(asked.len().min(done.len()));
-    assert_eq!(done, asked);
+    let done = done_at(done);
+    let (asking, working) = done.split_at(having_asked().len().min(done.len()));
+    assert_eq!(asking, having_asked());
     let called = "called itself xynolog-worker";
     let opened = "opened the agent's stream";
     let claimed = "asked job:claim";
     assert!(
-        working == [called, opened, claimed] || working == [opened, called, claimed],
+        working == [called, opened, claimed, "closed"]
+            || working == [opened, called, claimed, "closed"],
         "{working:?}"
     );
 }
