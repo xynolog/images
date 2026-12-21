@@ -51,8 +51,9 @@ pub struct StructuredResponse {
 /// rate.
 ///
 /// `wire` is what the wire carries of them (Protocol's `InferenceLimits`),
-/// and a limits report sends it as it is. `context_tokens` is the context
-/// window, and `max_output_tokens` the most the model writes. A provider
+/// and a limits report sends it as it is. `context_tokens` is the most the
+/// model reads, which is its context window where nothing says it reads
+/// less, and `max_output_tokens` the most it writes. A provider
 /// that states one window shared by what is read and what is written (Ollama)
 /// gives it as both: `max_output_tokens == context_tokens` says the window is
 /// shared. `accepts_temperature` is `None` where the driver makes no claim:

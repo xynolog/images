@@ -146,6 +146,7 @@ fn facts_in(entry: &Value) -> ModelFacts {
     let of = |kind: &'static str| options.iter().filter(move |option| option["type"] == kind);
     ModelFacts {
         context_tokens: entry["limit"]["context"].as_u64().expect("a window"),
+        max_input_tokens: entry["limit"]["input"].as_u64(),
         max_output_tokens: entry["limit"]["output"].as_u64().expect("a ceiling"),
         accepts_temperature: entry["temperature"].as_bool(),
         structured_output: entry["structured_output"].as_bool(),
@@ -206,6 +207,7 @@ fn what_an_entry_states_is_read_as_it_is_and_what_it_does_not_is_none() {
         facts_of(&scratch, &stated()),
         ModelFacts {
             context_tokens: 400_000,
+            max_input_tokens: Some(272_000),
             max_output_tokens: 128_000,
             accepts_temperature: Some(false),
             structured_output: Some(true),
@@ -229,6 +231,7 @@ fn what_an_entry_states_is_read_as_it_is_and_what_it_does_not_is_none() {
         ),
         ModelFacts {
             context_tokens: 128_000,
+            max_input_tokens: None,
             max_output_tokens: 16_384,
             accepts_temperature: None,
             structured_output: None,
@@ -292,7 +295,6 @@ fn the_efforts_are_ordered_from_least_to_most() {
 fn a_member_no_caller_reads_is_held_to_be_there_and_to_nothing_more() {
     let scratch = Scratch::new("unread");
     for (member, value) in [
-        ("/limit/input", json!(0)),
         ("/status", json!("retired")),
         ("/reasoning", json!(null)),
         ("/reasoning_options/2/max", json!("no end")),
@@ -343,6 +345,11 @@ fn an_entry_that_is_not_one_is_refused_by_the_line_its_model_is_on() {
         (
             "a window that is not a whole number",
             with(stated(), "/limit/context", json!(400_000.5)),
+            "expected a nonzero u64",
+        ),
+        (
+            "an input ceiling of nothing, where null says none is stated",
+            with(stated(), "/limit/input", json!(0)),
             "expected a nonzero u64",
         ),
         (

@@ -33,6 +33,7 @@ const PLAYED_KEY: &str = "played";
 fn facts() -> ModelFacts {
     ModelFacts {
         context_tokens: 128_000,
+        max_input_tokens: None,
         max_output_tokens: 16_384,
         accepts_temperature: Some(true),
         structured_output: Some(true),

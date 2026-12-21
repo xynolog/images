@@ -4,12 +4,14 @@ use serde_json::{Value, json};
 use xynolog::service_texts::{
     worker_messages_errors_limits_unstated, worker_messages_said_limits_from_together,
 };
+use xynolog_inference::catalogue::ModelFacts;
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference::error::InferenceError;
+use xynolog_inference_drivers::together::TogetherInferenceClient;
 
 use crate::api::{LISTED, Together, listed};
-use crate::driver;
 use crate::stand_in::saying;
+use crate::{PLAYED_KEY, driver, facts};
 
 /// The window learned of a list of these `models`.
 async fn window(models: Value) -> Result<u64, InferenceError> {
@@ -42,6 +44,23 @@ async fn a_window_that_is_no_number_of_tokens_is_the_catalogues() {
     // One the entry leaves out, as null is.
     let learned = window(json!([{"id": LISTED}])).await;
     assert_eq!(learned.expect("a window"), 262_144);
+}
+
+#[tokio::test]
+async fn a_window_over_the_most_the_model_reads_is_that_most() {
+    // Under the catalogue's window and the one listed, so that either is seen where it is stated instead.
+    let facts = ModelFacts {
+        max_input_tokens: Some(200_000),
+        ..facts()
+    };
+    for stated in [json!(262_144), json!(null)] {
+        let played = Together::stood_in().await;
+        played.set_model(saying(200, &json!([listed(LISTED, stated.clone())])));
+        let client = TogetherInferenceClient::new(LISTED, &played.origin, PLAYED_KEY, &facts)
+            .expect("a client is made");
+        let learned = client.limits().await.expect("limits");
+        assert_eq!(learned.wire.context_tokens, 200_000, "{stated}");
+    }
 }
 
 #[tokio::test]
