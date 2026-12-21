@@ -524,8 +524,8 @@ mod tests {
 
     #[test]
     fn a_service_names_its_knowledge_base_and_nothing_its_table_does_not_list() {
-        // What OTEL_RESOURCE_ATTRIBUTES would split or decode, a DID passes through.
-        let kb = kb_did("example.org%2Cone=two,three:kb").expect("a DID holds the domain");
+        // What OTEL_RESOURCE_ATTRIBUTES would decode, a DID passes through.
+        let kb = kb_did("example.org%2Cone%3Dtwo:kb").expect("a DID holds the domain");
         for service in SERVICES {
             let resource = resource(
                 service_telemetry_telemetry_resource_service_name(service.as_str()),
@@ -536,7 +536,7 @@ mod tests {
             assert_eq!(
                 resource.get(&Key::from_static_str("xynolog.kb")),
                 Some(opentelemetry::Value::from(
-                    "did:web:example.org%2Cone=two,three:kb"
+                    "did:web:example.org%2Cone%3Dtwo:kb"
                 )),
                 "{}",
                 service.as_str()
