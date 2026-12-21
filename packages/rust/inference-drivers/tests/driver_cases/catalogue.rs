@@ -45,6 +45,7 @@ fn entry(stated: &InferenceDriverCasesModelsValue) -> Value {
     }
     let mut said = silent();
     said["limit"]["context"] = json!(stated.context_tokens);
+    said["limit"]["input"] = json!(stated.max_input_tokens);
     said["limit"]["output"] = json!(stated.max_output_tokens);
     said["reasoning"] = json!(!options.is_empty());
     said["reasoning_options"] = json!(options);

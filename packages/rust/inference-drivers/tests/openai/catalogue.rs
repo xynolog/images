@@ -52,11 +52,16 @@ async fn each_of_openais_models_in_the_catalogue_an_image_carries_is_asked_as_it
             Some(true) => Some(matches!(least, None | Some("none"))),
             said => said,
         };
-        let ceiling = |named: &str| entry["limit"][named].as_u64().expect("a ceiling");
+        let limit = &entry["limit"];
+        let ceiling = |named: &str| limit[named].as_u64().expect("a ceiling");
+        // The most it reads, which is its window where the catalogue states no less (M7).
+        let reads = limit["input"]
+            .as_u64()
+            .unwrap_or_else(|| ceiling("context"));
         let stated = Limits {
             wire: InferenceLimits {
                 accepts_temperature: takes_temperature,
-                ..InferenceLimits::new(ceiling("context"), ceiling("output"))
+                ..InferenceLimits::new(reads, ceiling("output"))
             },
             output_tokens_per_hour: None,
         };
