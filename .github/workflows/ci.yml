@@ -431,9 +431,10 @@ jobs:
   # The Ollama driver held against a real Ollama (`make test-ollama-live`,
   # scripts/test-ollama-live.sh): inference-drivers' examples/ollama_live.rs,
   # built in the toolchain's container against the SDK's crates from the
-  # bundle, against an Ollama of the run's own, the image and the model the
-  # cli submodule's ollama-image.sh and ollama-model.sh print. It ends by
-  # saying what it spent.
+  # bundle, against an Ollama of the run's own: the program of the image the cli
+  # submodule's ollama-image.sh prints, without the GPUs' libraries
+  # (scripts/ollama.Dockerfile), and the model its ollama-model.sh prints. It
+  # ends by saying what it spent.
   ollama-live:
     name: The Ollama driver holds against the launcher's Ollama
     needs: sdk

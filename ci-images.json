@@ -2,6 +2,7 @@
   "package": "ci-images",
   "pulls": {
     "alpine": "alpine:3.25",
+    "debian": "debian:trixie-slim",
     "rust-alpine": {"command": ["sh", "packages/rust/scripts/rust-toolchain.sh"], "image": "rust:{}-alpine"},
     "rust": {"command": ["sh", "packages/rust/scripts/rust-toolchain.sh"], "image": "rust:{}-bookworm"},
     "typst": "ghcr.io/typst/typst:0.15.1",
@@ -42,6 +43,12 @@
       "dockerfile": "scripts/rust-checks-alpine.Dockerfile",
       "inputs": [],
       "images": {"RUST_ALPINE_IMAGE": "rust-alpine"}
+    },
+    "ollama": {
+      "dockerfile": "scripts/ollama.Dockerfile",
+      "inputs": [],
+      "images": {"DEBIAN_IMAGE": "debian"},
+      "values": {"OLLAMA_IMAGE": {"command": ["sh", "cli/internal/launcher/scripts/ollama-image.sh"], "value": "{}"}}
     },
     "harness-toolchain": {
       "dockerfile": "tests/service-suites/harness-toolchain.Dockerfile",

@@ -78,7 +78,7 @@ test-neo4j-live:
 test-janusgraph-live:
 	@./scripts/test-janusgraph-live.sh
 
-## test-ollama-live: The Ollama driver's live leg (inference-drivers' examples/ollama_live.rs), in its toolchain's container, against an Ollama of the run's own, the image and the model the launcher runs; it pulls about 3.5 GB (Docker)
+## test-ollama-live: The Ollama driver's live leg (inference-drivers' examples/ollama_live.rs), in its toolchain's container, against an Ollama of the run's own, the program of the launcher's image, without the GPUs' libraries, and the launcher's model (Docker)
 test-ollama-live:
 	@./scripts/test-ollama-live.sh
 

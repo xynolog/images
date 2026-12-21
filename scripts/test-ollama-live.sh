@@ -9,8 +9,9 @@
 #    crates from the SDK artifact bundle and the Protocol it was built from,
 #    with cargo's registry and target directory under the XDG cache's
 #    xynolog-images/rust, as scripts/test-rust.sh builds the workspace.
-# 2. The Ollama: the image cli's ollama-image.sh prints at the commit the cli
-#    submodule pins, on a network of the run's own, ready when it answers
+# 2. The Ollama: the program of the image cli's ollama-image.sh prints at the
+#    commit the cli submodule pins, without the GPUs' libraries
+#    (scripts/ollama.Dockerfile), on a network of the run's own, ready when it answers
 #    /api/version, as the launcher waits for one: within two minutes, or the
 #    run fails. It is given no limit of memory: the launcher's is more than
 #    a CI runner has, and would bound nothing.
@@ -20,7 +21,7 @@
 # 4. The example, in the toolchain's container on that network. If the run
 #    fails once the Ollama has started, its log is printed.
 # 5. What the run spent: how long each step took, the image's size unpacked,
-#    and the free disk before the image was pulled and after the checks.
+#    and the free disk before the image was fetched and after the checks.
 #
 # The containers, the model in the Ollama's, and the network are removed by
 # name when the run ends, however it ends.
@@ -35,14 +36,11 @@ RT="$(detect_container_runtime)"
   echo "test-ollama-live.sh runs on Docker, as CI does, and reaches its Ollama by name on a network of the run's own; the runtime here is $RT" >&2
   exit 2
 }
-ollama_image_script=cli/internal/launcher/scripts/ollama-image.sh
 ollama_model_script=cli/internal/launcher/scripts/ollama-model.sh
-for script in "$ollama_image_script" "$ollama_model_script"; do
-  [[ -f "$script" ]] || {
-    echo "$script is not checked out: git submodule update --init cli" >&2
-    exit 2
-  }
-done
+[[ -f "$ollama_model_script" ]] || {
+  echo "$ollama_model_script is not checked out: git submodule update --init cli" >&2
+  exit 2
+}
 toolchain_image="$(ci_image copy rust)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
@@ -109,6 +107,12 @@ ask() {
     curl --silent --show-error --fail-with-body "$@" "http://$ollama:11434$path"
 }
 
+# fetched: the Ollama's image, in Docker's store: pulled, or built where
+# ghcr.io has none of this version yet.
+fetched() {
+  ollama_image="$(ci_image built ollama)"
+}
+
 # pulled: the model, pulled into the Ollama, which says so in its answer.
 pulled() {
   local answer status=0
@@ -130,11 +134,10 @@ echo "==> The example, built"
 timed "building the example" \
   toolchain 'cargo build -p xynolog-inference-drivers --example ollama_live --locked'
 
-ollama_image="$(sh "$ollama_image_script")"
 model="$(sh "$ollama_model_script")"
-echo "==> The Ollama: $ollama_image"
 free_before="$(free_disk)"
-timed "pulling the image" docker pull --quiet "$ollama_image"
+timed "fetching the image" fetched
+echo "==> The Ollama: $ollama_image"
 docker run --detach --name "$ollama" --network "$network" "$ollama_image" >/dev/null
 ask /api/version --retry 120 --retry-delay 1 --retry-max-time 120 --retry-all-errors || {
   echo "The Ollama did not answer /api/version within two minutes" >&2
@@ -160,6 +163,6 @@ timed "the checks, with their container's start and each loading of the model fo
 echo "==> What the run spent"
 printf '%s\n' "${spent[@]}"
 echo "The image is $unpacked unpacked"
-echo "Free disk: $free_before before the image was pulled, $(free_disk) after the checks"
+echo "Free disk: $free_before before the image was fetched, $(free_disk) after the checks"
 
 exit "$status"

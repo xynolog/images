@@ -8,7 +8,7 @@ import image_arguments
 import pytest
 
 DECLARED: dict[str, dict[str, Any]] = {
-    "pulls": {"alpine": "alpine:3.25", "rust": {"command": ["true"], "image": "rust:{}-alpine"}, "typst": "ghcr.io/typst/typst:0.15.1"},
+    "pulls": {"alpine": "upstream-alpine", "rust": {"command": ["true"], "image": "{}-rust"}, "typst": "upstream-typst"},
     "builds": {"runtime": {"dockerfile": "shared/runtime/Dockerfile", "inputs": [], "images": {"ALPINE_IMAGE": "alpine"}}},
 }
 SERVICE = "FROM ${RUST_IMAGE} AS chef\nFROM chef AS builder\nFROM ${TYPST_IMAGE} AS typst\nFROM ${RUNTIME_IMAGE}\n"
@@ -19,7 +19,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(image_arguments, "ROOT", tmp_path)
     (tmp_path / "ci-images.json").write_text(json.dumps(DECLARED))
     (tmp_path / "shared/runtime").mkdir(parents=True)
-    (tmp_path / "shared/runtime/Dockerfile").write_text("ARG ALPINE_IMAGE\nFROM ${ALPINE_IMAGE}\nRUN apk add tini\n")
+    (tmp_path / "shared/runtime/Dockerfile").write_text("ARG ALPINE_IMAGE\nFROM ${ALPINE_IMAGE}\nRUN true\n")
     (tmp_path / "service").mkdir()
     (tmp_path / "service/Dockerfile").write_text(SERVICE)
     return tmp_path
@@ -28,8 +28,8 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_the_recipe_follows_the_last_stage_to_the_upstream_image_under_it(root: Path) -> None:
     assert image_arguments.recipe("service") == {
         "installs": ["service/Dockerfile", "shared/runtime/Dockerfile"],
-        "base": "alpine:3.25",
-        "stages": {"chef": "rust:{}-alpine", "typst": "ghcr.io/typst/typst:0.15.1"},
+        "base": "upstream-alpine",
+        "stages": {"chef": "{}-rust", "typst": "upstream-typst"},
     }
 
 
