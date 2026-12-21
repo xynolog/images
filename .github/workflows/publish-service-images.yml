@@ -199,22 +199,26 @@ jobs:
         with:
           node-version: 26
 
-      # Every service compiles with the toolchain rust-toolchain.toml pins. It
-      # is read before anything is written, so a file that names none fails
-      # this step.
+      # The images the service's is built from, each by the reference main
+      # published it under (ci-images.yml), on this runner's architecture. The
+      # suites ran on those, so the release builds none: it stops where
+      # ghcr.io lacks one.
       - name: Build arguments
         id: args
         run: |
-          toolchain=$(packages/rust/scripts/rust-toolchain.sh)
+          images=$(python3 scripts/image_arguments.py named "${{ matrix.service }}")
           {
             echo "args<<EOF"
-            echo "RUST_TOOLCHAIN=$toolchain"
+            echo "$images"
             echo "SDK_ARTIFACT_BUNDLE=${{ steps.sdk-stage.outputs.id }}"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Sign in to GitHub Container Registry
+        uses: ./.github/actions/sign-in-to-ghcr
+
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
+        uses: ./.github/actions/set-up-buildx
 
       # Each leg keeps its layers in GitHub's cache under a scope of its own:
       # the service and the runner's architecture, which tell a Rust service's
@@ -224,13 +228,6 @@ jobs:
       - name: Cache scope
         id: cache
         run: echo "scope=publish-${{ matrix.service }}-${{ runner.arch }}" >> "$GITHUB_OUTPUT"
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Determine tags
         id: tags
@@ -442,15 +439,11 @@ jobs:
         with:
           name: ${{ matrix.service }}-sbom
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
+      - name: Sign in to GitHub Container Registry
+        uses: ./.github/actions/sign-in-to-ghcr
 
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: ./.github/actions/set-up-buildx
 
       - name: Join the architectures under the tags
         id: join

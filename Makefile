@@ -74,7 +74,7 @@ test-bolt-live:
 test-neo4j-live:
 	@./scripts/test-neo4j-live.sh
 
-## test-janusgraph-live: The graph's JanusGraph store's live leg (graph-drivers' examples/janusgraph_live.rs), against two JanusGraphs of its own, the image the script pins by its digest, serving Gremlin over HTTP (Docker)
+## test-janusgraph-live: The graph's JanusGraph store's live leg (graph-drivers' examples/janusgraph_live.rs), against two JanusGraphs of its own, the image ci-images.json pins by its digest, serving Gremlin over HTTP (Docker)
 test-janusgraph-live:
 	@./scripts/test-janusgraph-live.sh
 

@@ -12,5 +12,5 @@ cd "$ROOT"
 read -r -a images < <(scripts/run-service-suites.sh --images "$@" | paste -sd ' ' -)
 ((${#images[@]})) || exit 2
 bash scripts/build-session.sh "${images[@]}"
-bash scripts/build-service-suites-harness.sh "$@"
+bash scripts/build-service-suites-harness.sh
 bash scripts/run-service-suites.sh "$@"

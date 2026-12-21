@@ -4,14 +4,15 @@
  * workspace's recipe and the supervisor, and each builder builds what its
  * images copy.
  *
- * A Rust service's image is the <service>/Dockerfile with a `FROM rust:`
- * stage. Its stages are read by name (`FROM … AS <name>`), and its last stage
- * is the runtime stage, which is where the image states its facts (its port,
- * health route, user, environment and command). A stage's text is its FROM
- * line, the comments directly above it, and every line up to the next
- * stage's.
+ * A Rust service's image is the <service>/Dockerfile with a stage FROM the
+ * Rust builders' toolchain, `FROM ${RUST_BUILDER_IMAGE}`
+ * (packages/rust/builder.Dockerfile). Its stages are read by name
+ * (`FROM … AS <name>`), and its last stage is the runtime stage, which is where
+ * the image states its facts (its port, health route, user, environment and
+ * command). A stage's text is its FROM line, the comments directly above it,
+ * and every line up to the next stage's.
  *
- * 1. `chef` (the `FROM rust:` stage: the toolchain and the build tools),
+ * 1. `chef` (the stage FROM that toolchain, which every other one is built on),
  *    `planner` (the workspace's source, and cargo-chef's recipe of it) and
  *    `supervisor` (the supervisor's binary, which boot.sh runs the service
  *    under) are the same text in every one. An image built after, or beside,
@@ -36,6 +37,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** The workspace's root, which names its members. */
 const WORKSPACE = 'packages/rust';
+/** The stage that is FROM the Rust builders' toolchain. */
+const TOOLCHAIN = /^FROM \$\{RUST_BUILDER_IMAGE\} /;
 /** The stages every Rust image shares, word for word. */
 const SHARED = ['chef', 'planner', 'supervisor'];
 const failures = [];
@@ -67,15 +70,15 @@ const images = readdirSync(ROOT)
   .map((app) => `${app}/Dockerfile`)
   .filter((path) => existsSync(join(ROOT, path)))
   .map((path) => ({ path, lines: readFileSync(join(ROOT, path), 'utf8').split('\n') }))
-  .filter(({ lines }) => lines.some((l) => /^FROM rust:/.test(l)))
+  .filter(({ lines }) => lines.some((l) => TOOLCHAIN.test(l)))
   .map(({ path, lines }) => {
     const stages = stagesOf(lines);
     const runtime = stages[stages.length - 1];
     const named = new Map(stages.filter((s) => s !== runtime && s.name).map((s) => [s.name, s]));
     if ([...SHARED, 'builder'].includes(runtime.name)) fail(`${path}: its last stage is ${runtime.name}, and not a runtime stage`);
     for (const name of [...SHARED, 'builder']) if (!named.has(name)) fail(`${path} has no ${name} stage`);
-    const rust = stages.find((s) => /^FROM rust:/.test(s.from));
-    if (rust.name !== 'chef') fail(`${path}: its \`FROM rust:\` stage is ${rust.name ?? 'unnamed'}, not chef`);
+    const rust = stages.find((s) => TOOLCHAIN.test(s.from));
+    if (rust.name !== 'chef') fail(`${path}: the stage FROM the Rust builders' toolchain is ${rust.name ?? 'unnamed'}, not chef`);
     const copiedFrom = (stage) => [...runtime.text.matchAll(new RegExp(`^COPY --from=${stage} \\/([a-z][a-z0-9-]*) `, 'gm'))].map((m) => m[1]);
     const copied = copiedFrom('builder');
     const builder = named.get('builder')?.text ?? '';
@@ -83,7 +86,7 @@ const images = readdirSync(ROOT)
     return { path, named, copied, builder, built, kept, supervised: copiedFrom('supervisor') };
   });
 
-if (images.length === 0) fail('no <service>/Dockerfile has a `FROM rust:` stage');
+if (images.length === 0) fail("no <service>/Dockerfile has a stage FROM the Rust builders' toolchain");
 
 // 1. The shared stages.
 const [first, ...rest] = images;

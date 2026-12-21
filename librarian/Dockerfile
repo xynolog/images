@@ -4,14 +4,12 @@
 # is built, installed or fetched when the container starts: the entrypoint
 # execs the binary.
 #
-# Built from the repository root, with the toolchain
-# rust-toolchain.toml names — the one place it is written:
-#
-#   --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh)
-#
-# There is no default: without it the first FROM names no image and the build
-# stops, rather than building with a toolchain nothing pinned.
-ARG RUST_TOOLCHAIN
+# Built from the repository root. Each image it is built from is an argument
+# named for its entry in ci-images.json, and scripts/image_arguments.py prints
+# them all. There is no default: without one a FROM names no image and the
+# build stops, rather than building on an image nothing pinned.
+ARG RUST_BUILDER_IMAGE
+ARG RUNTIME_IMAGE
 ARG SDK_ARTIFACT_BUNDLE
 
 # The toolchain (chef), the workspace's source with cargo-chef's recipe of it
@@ -22,15 +20,9 @@ ARG SDK_ARTIFACT_BUNDLE
 # binaries in one compile, and the Smelter's builds its own.
 # An image built after, or beside, another reuses what they share instead of
 # compiling it again.
-FROM rust:${RUST_TOOLCHAIN}-alpine AS chef
-# make builds jemalloc, the allocator tikv-jemalloc-sys compiles into the binary.
-RUN apk add --no-cache make
-# cargo-auditable writes the crates the binary links into the binary itself,
-# which is how the image scan (Trivy) sees them in an image with no Cargo.lock.
-RUN cargo install cargo-auditable --locked --version 0.7.6
-# cargo-chef compiles the workspace's dependencies without its source, in a
-# layer whose only inputs are the manifests, the lockfile and the SDK's crates.
-RUN cargo install cargo-chef --locked --version 0.1.78
+# The toolchain is packages/rust/builder.Dockerfile's, at the channel
+# rust-toolchain.toml names.
+FROM ${RUST_BUILDER_IMAGE} AS chef
 WORKDIR /build
 
 # The workspace's source, and the recipe cargo-chef reads from it: its members'
@@ -150,10 +142,9 @@ RUN cargo auditable build --release --locked -p xynolog-archivist -p xynolog-dis
     cp target/release/xynolog-archivist target/release/xynolog-dispatcher target/release/xynolog-gateway target/release/xynolog-librarian target/release/xynolog-weaver target/release/xynolog-worker / && \
     rm -rf target
 
-FROM alpine:3.25
-# Patch base-image OS packages so Alpine's security fixes apply even when the
-# base's snapshot has not been rebuilt against them yet.
-RUN apk upgrade --no-cache && apk add --no-cache tini
+FROM ${RUNTIME_IMAGE}
+# Alpine, with its fixes, and the packages the image has of it
+# (shared/runtime/Dockerfile).
 
 # The uid every service image runs as. The Librarian mounts nothing: what it
 # reads of the record and of its principals' profiles it asks the Archivist

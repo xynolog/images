@@ -8,13 +8,15 @@ always built: they run on every change. Any other is built when the change
 affects it, which is when a changed path is one of its inputs:
 - its Dockerfile, and every path the Dockerfile copies from the build context
   (the repository root);
+- what the images it is built FROM are made from, of those ci-images.json
+  builds once;
 - its language's shared root, the Makefile group it belongs to naming the
   language;
 - what scripts/build-session.sh stages into .local/ for it, and the Protocol
   build-tools/checkout-protocol.sh checks out at protocol/, by where each is built
   from;
-- what every build reads: the Makefile, scripts/, build-tools/, upstream.lock.json,
-  .dockerignore and this workflow.
+- what every build reads: the Makefile, scripts/, build-tools/, ci-images.json,
+  upstream.lock.json, .dockerignore and this workflow.
 
 With no base (a new branch, or a base this clone does not have), every image
 is affected. A Dockerfile that copies a path which neither exists nor is
@@ -35,9 +37,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import image_arguments
+
 ROOT = Path(__file__).resolve().parents[1]
 
-EVERY_BUILD = ["Makefile", "scripts", "build-tools", "upstream.lock.json", ".dockerignore", ".github/workflows/ci.yml"]
+EVERY_BUILD = ["Makefile", "scripts", "build-tools", "ci-images.json", "upstream.lock.json", ".dockerignore", ".github/workflows/ci.yml"]
 
 SHARED_ROOT = {
     "RUST_IMAGES": ["packages/rust"],
@@ -128,7 +132,8 @@ def main() -> None:
     suites = lines("scripts/run-service-suites.sh", "--images")
     built: list[str] = []
     for image in every:
-        inputs = copied_paths(image, tracked, submodules) + SHARED_ROOT[language_of[image]] + EVERY_BUILD
+        made_from = image_arguments.inputs(image) if language_of[image] == "RUST_IMAGES" else []
+        inputs = copied_paths(image, tracked, submodules) + made_from + SHARED_ROOT[language_of[image]] + EVERY_BUILD
         hits = sorted({path for path in changed for each in inputs if touches(path, each)})
         if not known_base or hits or image in suites:
             built.append(image)

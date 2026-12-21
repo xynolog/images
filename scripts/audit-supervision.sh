@@ -14,7 +14,8 @@ set -euo pipefail
 #
 # The supervisor is at one path in every image, /usr/local/bin/supervise,
 # which boot.sh execs. Which program is there is read from the Dockerfile: an
-# image with a `FROM rust:` stage copies the Rust supervisor there from its
+# image with a stage FROM the Rust builders' toolchain
+# (`FROM ${RUST_BUILDER_IMAGE}`) copies the Rust supervisor there from its
 # `supervisor` stage (packages/rust/supervisor, built alike in every Rust
 # image: lint:rust-images), and not the script; every other image copies
 # shared/supervise.sh there.
@@ -63,7 +64,7 @@ checked=0
 for df in */Dockerfile; do
   checked=$((checked + 1))
 
-  if grep -q '^FROM rust:' "$df"; then
+  if grep -q '^FROM ${RUST_BUILDER_IMAGE} ' "$df"; then
     grep -qxF "$BINARY_COPY" "$df" || { echo "❌ supervision: $df builds Rust and does not $BINARY_COPY"; FAIL=1; }
     if grep -qF "$SHARED" "$df"; then
       echo "❌ supervision: $df builds Rust and copies $SHARED; a Rust image carries the Rust supervisor alone"
@@ -73,7 +74,10 @@ for df in */Dockerfile; do
     grep -qxF "$SCRIPT_COPY" "$df" || { echo "❌ supervision: $df does not $SCRIPT_COPY"; FAIL=1; }
   fi
   grep -qxF "COPY $BOOT /usr/local/bin/boot.sh" "$df" || { echo "❌ supervision: $df does not COPY $BOOT /usr/local/bin/boot.sh"; FAIL=1; }
-  grep -qE 'apk add [^&|;]*tini' "$df" || { echo "❌ supervision: $df does not install tini"; FAIL=1; }
+  # Its own Dockerfile installs tini, or the one its last stage is FROM does.
+  installs=$(python3 scripts/image_arguments.py recipe "$(dirname "$df")" | jq -r '.installs[]')
+  # shellcheck disable=SC2086 # a path a word
+  grep -qE '^RUN .*apk add [^&|;]*tini' $installs || { echo "❌ supervision: neither $df nor what it is FROM installs tini"; FAIL=1; }
 
   # PID 1 is tini, exec'ing the shared boot script.
   if ! grep -qE '^ENTRYPOINT \["/sbin/tini", "--", "/usr/local/bin/boot\.sh"\]$' "$df"; then

@@ -16,12 +16,14 @@ COMMANDS="${2:?Usage: browser-container.sh <verified-sdk-bundle-directory> <comm
 }
 
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RUNTIME="$(detect_container_runtime)"
+node_image="$(ci_image copy node)"
 "$RUNTIME" run --rm --memory 6g \
   --volume "$ROOT:/source" \
   --volume "$SDK_BUNDLE_DIR:/sdk-bundle:ro" \
   --workdir /tmp \
-  node:26-bookworm bash -euc '
+  "$node_image" bash -euc '
     mkdir -p /tmp/browser
     cp -a /source/browser/. /tmp/browser/
     # Beside the app, as in the repository: scripts/copy-favicons.js and the

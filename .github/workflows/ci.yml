@@ -132,6 +132,9 @@ jobs:
     name: Build ${{ matrix.group.name }}
     needs: [checks, sdk]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -141,15 +144,15 @@ jobs:
         with:
           submodules: recursive
 
+      - uses: ./.github/actions/sign-in-to-ghcr
+
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
         with:
           name: sdk-artifacts
           path: ${{ runner.temp }}/sdk-artifacts
 
-      - uses: docker/setup-buildx-action@v4.4.1
-        with:
-          driver-opts: default-load=true
+      - uses: ./.github/actions/set-up-buildx
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for build-session.sh's buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
@@ -188,10 +191,15 @@ jobs:
     name: No dependency has an advisory nobody judged
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -265,6 +273,9 @@ jobs:
     name: The Rust checks pass (${{ matrix.part }})
     needs: [checks, sdk]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -273,6 +284,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -295,11 +308,16 @@ jobs:
     name: The Rust Qdrant store holds against the launcher's Qdrant
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -323,11 +341,16 @@ jobs:
     name: The Bolt client holds against the launcher's Neo4j
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -351,11 +374,16 @@ jobs:
     name: The graph's Neo4j stores hold against the launcher's Neo4j
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -372,17 +400,22 @@ jobs:
   # test-janusgraph-live`, scripts/test-janusgraph-live.sh): graph-drivers'
   # examples/janusgraph_live.rs, built in the toolchain's container against
   # the SDK's crates from the bundle, with the store and a reader, against
-  # two JanusGraphs of its own, the image the script pins by its digest,
+  # two JanusGraphs of its own, the image ci-images.json pins by its digest,
   # serving Gremlin over HTTP.
   janusgraph-live:
     name: The graph's JanusGraph store holds against a JanusGraph
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -405,11 +438,16 @@ jobs:
     name: The Ollama driver holds against the launcher's Ollama
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -472,10 +510,15 @@ jobs:
     name: The Browser passes its tests, its sources and tests type-check, and its CSS lints
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -492,10 +535,15 @@ jobs:
     name: E2E's type check and format
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -509,7 +557,7 @@ jobs:
         run: make check-e2e
 
   # Protocol's conformance harness, which every service suite runs, built on
-  # each Alpine release the suites' images are built on
+  # the Alpine release the suites' images are built on
   # (scripts/build-service-suites-harness.sh). It needs none of those images,
   # so it is built beside them. Its layers come from GitHub's cache, which a
   # run on main writes; a change of Protocol's builds it again.
@@ -517,11 +565,16 @@ jobs:
     name: Protocol's conformance harness builds
     needs: sdk
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8
@@ -529,7 +582,7 @@ jobs:
           name: sdk-artifacts
           path: ${{ runner.temp }}/sdk-artifacts
 
-      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: ./.github/actions/set-up-buildx
       # A run step has no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL; this
       # exports them, for buildx to reach GitHub's cache.
       - uses: crazy-max/ghaction-github-runtime@v4.1.0
@@ -560,6 +613,9 @@ jobs:
     name: The ${{ matrix.suite }} image passes Protocol's suite for it
     needs: [checks, sdk, images, service-suites-harness]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -569,6 +625,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
 
       - name: Download the SDK bundle
         uses: actions/download-artifact@v8

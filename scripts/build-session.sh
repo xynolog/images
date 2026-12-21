@@ -31,7 +31,6 @@ fi
 
 source "$REPO_ROOT/build-tools/container-runtime.sh"
 RT="$(detect_container_runtime)"
-RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
 VERSION="$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')"
 
 languages=()
@@ -49,7 +48,12 @@ for service in "$@"; do
   language="$(language_of "$service")"
   case "$language" in
     rust)
-      args=(--build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" --build-arg "SDK_ARTIFACT_BUNDLE=$bundle_id")
+      # The images the Dockerfile is built from, each an argument of it.
+      printed="$(python3 scripts/image_arguments.py built "$service")"
+      images=()
+      while IFS= read -r argument; do images+=("$argument"); done <<< "$printed"
+      args=(--build-arg "SDK_ARTIFACT_BUNDLE=$bundle_id")
+      for argument in "${images[@]}"; do args+=(--build-arg "$argument"); done
       # A runner starts with an empty build cache, so on GitHub Actions the Rust
       # images' layers, the compiled dependencies among them, come from
       # GitHub's cache, and a run on main puts them there (gha-cache.sh;
@@ -57,11 +61,14 @@ for service in "$@"; do
       # the runtime token buildx's gha cache needs. The images whose builder
       # stage is the same text (lint:rust-images) share a scope, named for that
       # text: an export replaces its scope's index, so two builders in one
-      # scope would each drop the other's layers.
+      # scope would each drop the other's layers. The builder there reads the
+      # images built once from what engine-image-contexts.sh hands it.
       if [[ "${GITHUB_ACTIONS:-}" == true && "$RT" == docker ]]; then
         scope="$(scripts/rust-builder.sh "$service")"
         read -r -a cache <<< "$(scripts/gha-cache.sh "$scope")"
-        args+=("${cache[@]}")
+        printed="$(scripts/engine-image-contexts.sh "${images[@]}")"
+        read -r -a contexts <<< "$printed"
+        args+=("${cache[@]}" "${contexts[@]}")
       fi
       ;;
     typescript)

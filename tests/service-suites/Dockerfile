@@ -8,9 +8,9 @@
 # Nothing publishes it.
 #
 # Each service's image is the tag build-session.sh gives it
-# (scripts/local-image.sh), and the broker's is the image the launcher runs
-# (cli's nats-image.sh). There is no default: without one a FROM names no
-# image.
+# (scripts/local-image.sh), the broker's is the image the launcher runs
+# (cli's nats-image.sh), and the packages' is built once (packages.Dockerfile,
+# beside this one). There is no default: without one a FROM names no image.
 #
 # A suite's image is the stage `suite`, or, where the suite starts the services
 # that write the stores its service reads, `with-writers`, which adds them.
@@ -21,18 +21,24 @@ ARG DISPATCHER_IMAGE
 ARG WEAVER_IMAGE
 ARG SMELTER_IMAGE
 ARG NATS_IMAGE
+ARG PACKAGES_IMAGE
 FROM ${GATEWAY_IMAGE} AS gateway
 FROM ${ARCHIVIST_IMAGE} AS archivist
 FROM ${DISPATCHER_IMAGE} AS dispatcher
 FROM ${WEAVER_IMAGE} AS weaver
 FROM ${SMELTER_IMAGE} AS smelter
 FROM ${NATS_IMAGE} AS nats
+FROM ${PACKAGES_IMAGE} AS packages
 
 FROM ${SERVICE_IMAGE} AS suite
 USER root
 # git, which the Archivist's staging driver runs and the suites' knowledge
-# bases are checkouts of; GMP, which the harness links.
-RUN apk add --no-cache git gmp
+# bases are checkouts of; GMP, which the harness links. They come from the
+# package files packages.Dockerfile, beside this one, holds, with no network,
+# and what the service's image has already stays as it is. The files' index is
+# our own, so no key of Alpine's signs it.
+RUN --network=none --mount=type=bind,from=packages,source=/packages,target=/packages \
+    apk add --no-cache --no-network --allow-untrusted --repositories-file /dev/null --repository /packages git gmp
 # Each Rust service's binary is static, so it runs here as in its own image,
 # and is where its own image keeps it: the program its image's CMD names
 # (scripts/image_command.py), from which the implementations file names it
@@ -71,9 +77,10 @@ COPY --from=weaver ${WEAVER_PROGRAM} ${WEAVER_PROGRAM}
 # library and those packages are its Alpine release's, so it runs on an image
 # of that release alone.
 COPY --from=smelter /etc/alpine-release /etc/apk/world /tmp/smelter/
-RUN smelter="$(cut -d. -f1,2 /tmp/smelter/alpine-release)"; here="$(cut -d. -f1,2 /etc/alpine-release)"; \
+RUN --network=none --mount=type=bind,from=packages,source=/packages,target=/packages \
+    smelter="$(cut -d. -f1,2 /tmp/smelter/alpine-release)"; here="$(cut -d. -f1,2 /etc/alpine-release)"; \
     [ "$smelter" = "$here" ] || { echo "The Smelter's image is on Alpine $smelter and this one on $here" >&2; exit 1; }; \
-    xargs apk add --no-cache < /tmp/smelter/world && rm -r /tmp/smelter
+    xargs apk add --no-cache --no-network --allow-untrusted --repositories-file /dev/null --repository /packages < /tmp/smelter/world && rm -r /tmp/smelter
 COPY --from=smelter /opt/pdfium /opt/pdfium
 # A link, as in the Smelter's image: the Smelter reads PDFium's VERSION beside
 # the library the link leads to, and COPY would copy that library in its place.

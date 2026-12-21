@@ -176,16 +176,17 @@ server by `make test-neo4j-live` and `make test-janusgraph-live`. The
 
 ## Building it
 
-From the repository root, with the toolchain
-[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
+From the repository root:
 
 ```bash
-docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
-  --file weaver/Dockerfile --tag ghcr.io/xynolog/xynolog-weaver:local .
+make weaver
 ```
 
-[`make build`](../Makefile) and the publish workflow pass
-the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
+It is tagged `ghcr.io/xynolog/xynolog-weaver:local`. The images it is built from, the Rust
+toolchain's and the one it runs on, are arguments of the Dockerfile, each named for its entry in
+[`ci-images.json`](../ci-images.json), and the publish workflow takes the same ones
+([`scripts/image_arguments.py`](../scripts/image_arguments.py)). The
+[Dockerfile](Dockerfile)'s build stages are the gateway's,
 the Archivist's, the dispatcher's, the Librarian's and the Worker's too, and build all
 six binaries; its toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A built image is
 held to

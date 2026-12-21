@@ -29,6 +29,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "test-ollama-live.sh runs on Docker, as CI does, and reaches its Ollama by name on a network of the run's own; the runtime here is $RT" >&2
@@ -42,7 +43,7 @@ for script in "$ollama_image_script" "$ollama_model_script"; do
     exit 2
   }
 done
-toolchain_image="rust:$(packages/rust/scripts/rust-toolchain.sh)-bookworm"
+toolchain_image="$(ci_image copy rust)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
 bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"

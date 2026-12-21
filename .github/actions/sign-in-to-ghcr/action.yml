@@ -1,0 +1,13 @@
+name: Sign in to ghcr.io
+description: >-
+  Sign the job's container engine in to ghcr.io, which CI's images come from
+  (ci-images.json), as the run's own token. The job grants it packages: read,
+  or packages: write where it pushes one.
+runs:
+  using: composite
+  steps:
+    - uses: docker/login-action@v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
