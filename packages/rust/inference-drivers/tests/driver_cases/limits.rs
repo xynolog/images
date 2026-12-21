@@ -6,7 +6,7 @@ use xynolog::protocol_data::worker_messages;
 use xynolog::types::InferenceProvider;
 use xynolog_logging::testing::{line_of, logged_by, logging};
 
-use crate::{cases, catalogued, hosted, played_on, protocol, provider_of};
+use crate::{cases, catalogued, facts_of, hosted, played_on, protocol, provider_of};
 
 /// What this test logs is read by the next one.
 #[tokio::test(start_paused = true)]
@@ -28,7 +28,8 @@ fn what_is_logged_of_a_models_limits_is_what_each_case_says() {
             assert_eq!(provider_of(&case.model), <P as hosted::Provider>::PROVIDER);
             for name in &case.logged {
                 let row = rows.iter().find(|row| row.name == *name).expect("the table's row");
-                let window = case.limits.as_ref().expect("limits")["contextTokens"].to_string();
+                // The catalogue's, whatever less of it the model reads (M8).
+                let window = facts_of(&case.model).context_tokens.to_string();
                 let facts = [("model", &*case.model), ("contextTokens", &*window)];
                 stated.push(line_of(row, &facts, Map::new()));
             }

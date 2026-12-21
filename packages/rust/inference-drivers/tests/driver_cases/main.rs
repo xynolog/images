@@ -52,7 +52,7 @@ use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMete
 use serde_json::json;
 use xynolog::protocol_data::{
     InferenceDriverCases, InferenceDriverCasesCountedItem, InferenceDriverCasesInferenceProvider,
-    inference_driver_cases,
+    InferenceDriverCasesModelsValue, inference_driver_cases,
 };
 use xynolog::service_texts::{
     worker_messages_details_empty, worker_messages_details_no_elements,
@@ -137,13 +137,17 @@ macro_rules! played_on {
 #[cfg(feature = "catalogued")]
 use played_on;
 
+/// What the model catalogue says of a model the cases ask.
+fn facts_of(model: &str) -> InferenceDriverCasesModelsValue {
+    cases()
+        .models
+        .remove(model)
+        .unwrap_or_else(|| panic!("the table states no model {model}"))
+}
+
 /// The provider of a model the cases ask.
 fn provider_of(model: &str) -> InferenceProvider {
-    let models = cases().models;
-    let stated = models
-        .get(model)
-        .unwrap_or_else(|| panic!("the table states no model {model}"));
-    named(stated.provider)
+    named(facts_of(model).provider)
 }
 
 #[test]
