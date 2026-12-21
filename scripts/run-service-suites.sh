@@ -87,6 +87,7 @@ if [[ "$asked" == images ]]; then
 fi
 
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "run-service-suites.sh runs on Docker, as CI does: it builds its test images from the ones Docker's store holds; the runtime here is $RT" >&2
@@ -137,7 +138,7 @@ for suite in "${suites[@]}"; do
   release="$(scripts/alpine-release.sh "$(scripts/local-image.sh "$suite")")"
   echo "The $suite image is on Alpine $release"
   [[ -f "$work/harness-$release/xynolog-conformance" ]] || {
-    echo "No harness is built on Alpine $release: scripts/build-service-suites-harness.sh $suite" >&2
+    echo "No harness is built on Alpine $release: scripts/build-service-suites-harness.sh" >&2
     exit 1
   }
   releases+=("$release")
@@ -160,7 +161,8 @@ dispatcher_program="$(program dispatcher)"
 weaver_program="$(program weaver)"
 smelter_program="$(program smelter)"
 
-nats_image="$(sh "$cli_scripts/nats-image.sh")"
+nats_image="$(ci_image copy nats)"
+packages_image="$(ci_image built suite-packages)"
 echo "NATS: $nats_image"
 
 # test_image <suite>: the tag of the image its suite runs in.
@@ -182,6 +184,7 @@ for index in "${!suites[@]}"; do
     --build-arg "WEAVER_IMAGE=$(scripts/local-image.sh weaver)" \
     --build-arg "SMELTER_IMAGE=$(scripts/local-image.sh smelter)" \
     --build-arg "NATS_IMAGE=$nats_image" \
+    --build-arg "PACKAGES_IMAGE=$packages_image" \
     --build-arg "GATEWAY_PROGRAM=$gateway_program" \
     --build-arg "ARCHIVIST_PROGRAM=$archivist_program" \
     --build-arg "DISPATCHER_PROGRAM=$dispatcher_program" \
@@ -208,7 +211,7 @@ docker network create "$network" >/dev/null
 
 needed=" $(for suite in "${suites[@]}"; do stores "$suite"; done | sort -u | paste -sd ' ' -) "
 if [[ "$needed" == *" qdrant "* ]]; then
-  qdrant_image="$(sh "$cli_scripts/qdrant-image.sh")"
+  qdrant_image="$(ci_image copy qdrant)"
   qdrant_memory="$(scripts/launcher-memory.sh vectors qdrant)"
   echo "Qdrant: $qdrant_image, in $qdrant_memory"
   docker run --detach --name "$qdrant" --network "$network" --memory "$qdrant_memory" \
@@ -216,7 +219,7 @@ if [[ "$needed" == *" qdrant "* ]]; then
     "$qdrant_image" >/dev/null
 fi
 if [[ "$needed" == *" neo4j "* ]]; then
-  neo4j_image="$(sh "$cli_scripts/neo4j-image.sh")"
+  neo4j_image="$(ci_image copy neo4j)"
   neo4j_memory="$(scripts/launcher-memory.sh graph neo4j)"
   # The database the suites keep their graph in, which their Neo4j must
   # already hold: the harness prints it, from Protocol's tables, and every

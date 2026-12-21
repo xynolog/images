@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# build-service-suites-harness.sh [suite ...] — builds Protocol's conformance
-# harness for the service suites (run-service-suites.sh), every suite's with
-# none named: on each Alpine release the suites' images are built on
-# (tests/service-suites/harness.Dockerfile), into
+# build-service-suites-harness.sh — builds Protocol's conformance harness for
+# the service suites (run-service-suites.sh), on the Alpine release the
+# services' images are built on (tests/service-suites/harness.Dockerfile), into
 # .local/service-suites/harness-<release>. Protocol is the commit the SDK
 # bundle was built from.
 #
-# The release is read from the image a service's Dockerfile builds its own
-# FROM, so the harness needs none of the services' images and CI builds it
+# The release is the toolchain's (harness-toolchain.Dockerfile), which
+# ci-images.json builds from the Alpine it builds the services' runtime images
+# from. So the harness needs none of the services' images, and CI builds it
 # beside them. run-service-suites.sh reads the release from the built image,
 # and refuses a harness for another.
 #
@@ -18,37 +18,30 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "build-service-suites-harness.sh runs on Docker, as CI does: it exports a build's files; the runtime here is $RT" >&2
   exit 2
 }
-
-if (($# == 0)); then
-  read -r -a every < <(scripts/run-service-suites.sh --list | paste -sd ' ' -)
-  set -- "${every[@]}"
-fi
+(($# == 0)) || { echo "Usage: $0" >&2; exit 2; }
 
 bundle="$(bash build-tools/prepare-sdk-artifacts.sh rust)"
 bash build-tools/checkout-protocol.sh "$bundle" protocol
 
+toolchain="HARNESS_TOOLCHAIN_IMAGE=$(ci_image built harness-toolchain)"
+release="$(scripts/alpine-release.sh "${toolchain#*=}")"
+echo "The harness is built on Alpine $release"
+
 work=.local/service-suites
 rm -rf "$work"
 mkdir -p "$work"
-releases=()
-for suite in "$@"; do
-  base="$(python3 scripts/image_command.py base "$suite")"
-  release="$(scripts/alpine-release.sh "$base")"
-  echo "The $suite image is built on $base, on Alpine $release"
-  releases+=("$release")
-done
-
-for release in $(printf '%s\n' "${releases[@]}" | sort -u); do
-  harness_cache=()
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    read -r -a harness_cache <<< "$(scripts/gha-cache.sh "service-suites-harness-$release")"
-  fi
-  docker build ${harness_cache[@]+"${harness_cache[@]}"} --output "type=local,dest=$work/harness-$release" \
-    --build-arg "ALPINE_RELEASE=$release" \
-    --file tests/service-suites/harness.Dockerfile .
-done
+on_actions=()
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  cache="$(scripts/gha-cache.sh "service-suites-harness-$release")"
+  contexts="$(scripts/engine-image-contexts.sh "$toolchain")"
+  read -r -a on_actions <<< "$cache $contexts"
+fi
+docker build ${on_actions[@]+"${on_actions[@]}"} --output "type=local,dest=$work/harness-$release" \
+  --build-arg "$toolchain" \
+  --file tests/service-suites/harness.Dockerfile .

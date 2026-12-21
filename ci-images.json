@@ -1,0 +1,70 @@
+{
+  "package": "ci-images",
+  "pulls": {
+    "alpine": "alpine:3.25",
+    "debian": "debian:trixie-slim",
+    "rust-alpine": {"command": ["sh", "packages/rust/scripts/rust-toolchain.sh"], "image": "rust:{}-alpine"},
+    "rust": {"command": ["sh", "packages/rust/scripts/rust-toolchain.sh"], "image": "rust:{}-bookworm"},
+    "typst": "ghcr.io/typst/typst:0.15.1",
+    "node": "node:26-bookworm",
+    "buildkit": "moby/buildkit:buildx-stable-1",
+    "nats": {"command": ["sh", "cli/internal/launcher/scripts/nats-image.sh"], "image": "{}"},
+    "qdrant": {"command": ["sh", "cli/internal/launcher/scripts/qdrant-image.sh"], "image": "{}"},
+    "neo4j": {"command": ["sh", "cli/internal/launcher/scripts/neo4j-image.sh"], "image": "{}"},
+    "janusgraph": "janusgraph/janusgraph:1.2.0@sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65"
+  },
+  "builds": {
+    "runtime": {
+      "dockerfile": "shared/runtime/Dockerfile",
+      "inputs": ["shared/runtime/alpine-packages.date"],
+      "images": {"ALPINE_IMAGE": "alpine"}
+    },
+    "runtime-archivist": {
+      "dockerfile": "archivist/runtime.Dockerfile",
+      "inputs": ["shared/runtime/alpine-packages.date"],
+      "images": {"ALPINE_IMAGE": "alpine"}
+    },
+    "runtime-smelter": {
+      "dockerfile": "smelter/runtime.Dockerfile",
+      "inputs": ["shared/runtime/alpine-packages.date"],
+      "images": {"ALPINE_IMAGE": "alpine"}
+    },
+    "rust-builder": {
+      "dockerfile": "packages/rust/builder.Dockerfile",
+      "inputs": [],
+      "images": {"RUST_ALPINE_IMAGE": "rust-alpine"}
+    },
+    "rust-checks": {
+      "dockerfile": "scripts/rust-checks.Dockerfile",
+      "inputs": [],
+      "images": {"RUST_IMAGE": "rust", "TYPST_IMAGE": "typst"}
+    },
+    "rust-checks-alpine": {
+      "dockerfile": "scripts/rust-checks-alpine.Dockerfile",
+      "inputs": [],
+      "images": {"RUST_ALPINE_IMAGE": "rust-alpine"}
+    },
+    "ollama": {
+      "dockerfile": "scripts/ollama.Dockerfile",
+      "inputs": [],
+      "images": {"DEBIAN_IMAGE": "debian"},
+      "values": {"OLLAMA_IMAGE": {"command": ["sh", "cli/internal/launcher/scripts/ollama-image.sh"], "value": "{}"}}
+    },
+    "harness-toolchain": {
+      "dockerfile": "tests/service-suites/harness-toolchain.Dockerfile",
+      "inputs": ["build-tools/ocaml/toolchain.json"],
+      "images": {"ALPINE_IMAGE": "alpine"}
+    },
+    "suite-packages": {
+      "dockerfile": "tests/service-suites/packages.Dockerfile",
+      "inputs": ["shared/runtime/alpine-packages.date"],
+      "images": {"ALPINE_IMAGE": "alpine"}
+    }
+  },
+  "elsewhere": {
+    "gateway/bench/load.sh": "A benchmark a person runs, on a machine of 12 CPUs. CI does not.",
+    "smelter/tools/fixtures/scripts/make-legible-scan.py": "Its description says how a person makes the fixture again. CI reads the fixture.",
+    "tests/service-suites/Dockerfile": "It installs packages from the files of tests/service-suites/packages.Dockerfile, with no network.",
+    "tests/stack/smoke-stack.sh": "It runs the end-to-end suite against a stack a person starts. CI does not."
+  }
+}

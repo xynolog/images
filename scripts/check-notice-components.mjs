@@ -11,11 +11,15 @@
  * unmet; attribution of one that is absent misdescribes the image.
  *
  * What an image ships is read from its Dockerfile's LAST stage — earlier
- * stages build and are discarded:
+ * stages build and are discarded — and from the last stage of the Dockerfile
+ * that one is FROM, where it is FROM an image of our own, built once
+ * (scripts/image_arguments.py says which, from ci-images.json):
  *
- *   - the base image: `FROM node:<tag>-alpine` ships Node.js and Alpine Linux;
+ *   - the upstream image under them: `node:<tag>-alpine` ships Node.js and
+ *     Alpine Linux;
  *   - every package named by `apk add`;
- *   - every binary copied out of another image, `COPY --from=<registry/image:tag>`;
+ *   - every binary copied out of another image, `COPY --from=<stage>` where the
+ *     stage is an upstream image and nothing else;
  *   - what a stage of the Dockerfile fetches, by a `fetch.sh` it runs, and the
  *     last stage copies from it (`COPY --from=<stage>`), named for that stage:
  *     the Smelter's `pdfium` stage fetches PDFium (smelter/pdfium/fetch.sh).
@@ -25,6 +29,7 @@
  * Names match on their first word, case-insensitively, with a `.js` suffix
  * dropped: `Node.js` is `node`, `Typst (typesetting compiler, …)` is `typst`.
  */
+import { execFileSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -34,34 +39,42 @@ const IMAGES = ROOT;
 
 const key = (name) => name.trim().toLowerCase().split(/[\s(]/)[0].replace(/\.js$/, '');
 
-function shipped(dockerfile) {
-  const source = dockerfile.replace(/\\\r?\n/g, ' ');
-  const stages = source.split(/^FROM\s+/m).slice(1);
-  const last = stages[stages.length - 1];
-  if (!last) return null;
-  const fetching = new Set(stages.flatMap((stage) => {
-    const name = /^\S+\s+AS\s+([a-z][a-z0-9-]*)\s*$/m.exec(stage)?.[1];
-    return name && /^RUN\b.*\bfetch\.sh\b/m.test(stage) ? [name] : [];
-  }));
-  const out = new Set();
+/** A Dockerfile's stages, each its text after FROM, in one line for each command. */
+const stagesOf = (path) => readFileSync(join(ROOT, path), 'utf-8').replace(/\\\r?\n/g, ' ').split(/^FROM\s+/m).slice(1);
 
-  const [image] = last.split(/\s/);
+/** The names an upstream image is credited under: its own, and Alpine's where it is built on Alpine. */
+function creditedAs(image) {
   const [repo, tag = ''] = image.split(':');
-  out.add(key(repo.split('/').pop()));
-  if (tag.includes('alpine')) out.add('alpine');
+  const name = key(repo.split('/').pop());
+  return tag.includes('alpine') ? [name, 'alpine'] : [name];
+}
 
-  for (const [, args] of last.matchAll(/\bapk\s+add\b([^&;\n]*)/g)) {
-    const tokens = args.trim().split(/\s+/).filter(Boolean);
-    for (let i = 0; i < tokens.length; i++) {
-      if (tokens[i] === '--virtual' || tokens[i] === '-t') { i++; continue; }
-      if (!tokens[i].startsWith('-')) out.add(key(tokens[i].split('=')[0]));
+function shipped(service) {
+  const { installs, base, stages: upstream } = JSON.parse(
+    execFileSync('python3', ['-B', join(ROOT, 'scripts/image_arguments.py'), 'recipe', service], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'] }),
+  );
+  const out = new Set(creditedAs(base));
+  for (const dockerfile of installs) {
+    const stages = stagesOf(dockerfile);
+    const last = stages[stages.length - 1];
+    const fetching = new Set(stages.flatMap((stage) => {
+      const name = /^\S+\s+AS\s+([a-z][a-z0-9-]*)\s*$/m.exec(stage)?.[1];
+      return name && /^RUN\b.*\bfetch\.sh\b/m.test(stage) ? [name] : [];
+    }));
+
+    for (const [, args] of last.matchAll(/\bapk\s+add\b([^&;\n]*)/g)) {
+      const tokens = args.trim().split(/\s+/).filter(Boolean);
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i] === '--virtual' || tokens[i] === '-t') { i++; continue; }
+        if (!tokens[i].startsWith('-')) out.add(key(tokens[i].split('=')[0]));
+      }
     }
-  }
 
-  for (const [, ref] of last.matchAll(/\bCOPY\s+--from=(\S+)/g)) {
-    if (fetching.has(ref)) out.add(key(ref));
-    if (!ref.includes('/') && !ref.includes(':')) continue;
-    out.add(key(ref.split(':')[0].split('/').pop()));
+    for (const [, ref] of last.matchAll(/\bCOPY\s+--from=(\S+)/g)) {
+      if (fetching.has(ref)) out.add(key(ref));
+      if (ref in upstream) for (const name of creditedAs(upstream[ref])) out.add(name);
+      if (ref.includes('/') || ref.includes(':')) for (const name of creditedAs(ref)) out.add(name);
+    }
   }
   return out;
 }
@@ -79,10 +92,10 @@ for (const image of readdirSync(IMAGES).sort()) {
   const notice = join(IMAGES, image, 'NOTICE');
   if (!existsSync(dockerfile) || !existsSync(notice)) continue;
 
-  const ships = shipped(readFileSync(dockerfile, 'utf-8'));
+  const ships = shipped(image);
   const credits = credited(readFileSync(notice, 'utf-8'));
-  if (!ships || credits.size === 0) {
-    problems.push(`${image}: could not read ${!ships ? 'a final stage from its Dockerfile' : 'any component from its NOTICE'}`);
+  if (credits.size === 0) {
+    problems.push(`${image}: could not read any component from its NOTICE`);
     continue;
   }
   checked++;
@@ -98,7 +111,7 @@ if (checked === 0) {
 if (problems.length > 0) {
   console.error('✗ lint:notice — a NOTICE disagrees with what its image ships:');
   for (const p of problems) console.error(`    ${p}`);
-  console.error("  Credit what the Dockerfile's last stage installs, and nothing else.");
+  console.error("  Credit what the last stages of the Dockerfile, and of the one it is FROM, install, and nothing else.");
   process.exit(1);
 }
 console.log(`✓ lint:notice — ${checked} service images credit exactly what they ship`);

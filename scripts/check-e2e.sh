@@ -11,12 +11,14 @@ cd "$ROOT"
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" typescript)"
 
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RUNTIME="$(detect_container_runtime)"
+node_image="$(ci_image copy node)"
 "$RUNTIME" run --rm --memory 6g \
   --volume "$ROOT:/source:ro" \
   --volume "$bundle:/sdk-bundle:ro" \
   --workdir /tmp \
-  node:26-bookworm bash -euc '
+  "$node_image" bash -euc '
     cp -a /source/e2e /tmp/e2e
     rm -rf /tmp/e2e/node_modules
     python3 /source/build-tools/prepare-sdk-package.py /sdk-bundle /tmp/e2e/package.json

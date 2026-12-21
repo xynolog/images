@@ -10,7 +10,8 @@
 #    under the XDG cache's xynolog-images/rust, as scripts/test-rust.sh
 #    builds the workspace. It is built before any JanusGraph starts, so the
 #    build and the servers never take memory at once.
-# 2. Two JanusGraphs, each the image pinned below by its digest, as shipped
+# 2. Two JanusGraphs, each the image ci-images.json pins by its digest, the one
+#    JanusGraph images runs (JanusGraph 1.2.0, with TinkerPop 3.8), as shipped
 #    but for its channelizer, which serves Gremlin over HTTP, as Protocol's
 #    JanusGraphConfig says the server must: one the checks write to, and one
 #    that holds nothing until the check of a JanusGraph that holds data
@@ -25,19 +26,17 @@
 #    name when the run ends, however it ends.
 set -euo pipefail
 
-# The one JanusGraph images runs, by its digest: JanusGraph 1.2.0, with
-# TinkerPop 3.8.
-JANUSGRAPH_IMAGE=janusgraph/janusgraph:1.2.0@sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "test-janusgraph-live.sh runs on Docker, as CI does, and reaches its JanusGraphs by name on a network of the run's own; the runtime here is $RT" >&2
   exit 2
 }
-RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
+toolchain_image="$(ci_image copy rust)"
+janusgraph_image="$(ci_image copy janusgraph)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
 bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
@@ -68,7 +67,7 @@ toolchain() {
     --volume "$rust_cache/target:/target" \
     --env CARGO_TARGET_DIR=/target \
     --env CARGO_INCREMENTAL=0 \
-    "rust:$RUST_TOOLCHAIN-bookworm" \
+    "$toolchain_image" \
     bash -euc '
       mkdir /tmp/images
       tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
@@ -83,12 +82,12 @@ docker network create "$network" >/dev/null
 echo "==> The example, built"
 toolchain 'cargo build -p xynolog-graph-drivers --example janusgraph_live --locked'
 
-echo "==> Two JanusGraphs: $JANUSGRAPH_IMAGE"
+echo "==> Two JanusGraphs: $janusgraph_image"
 for name in "$janusgraph" "$holding"; do
   docker run --detach --name "$name" --network "$network" \
     --env gremlinserver.channelizer=org.apache.tinkerpop.gremlin.server.channel.HttpChannelizer \
     --env JAVA_OPTIONS="-Xms256m -Xmx1g" \
-    "$JANUSGRAPH_IMAGE" >/dev/null
+    "$janusgraph_image" >/dev/null
 done
 
 echo "==> The JanusGraph store and reader"

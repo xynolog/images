@@ -16,7 +16,7 @@
 #   alpine     the tests of the crates that are tested where the Smelter's
 #              image and the supervisor's run
 #
-# The first two run in the container scripts/rust-checks.Dockerfile builds, on a
+# The first two run in the container scripts/rust-checks.Dockerfile makes, on a
 # copy of the checkout, against the SDK's crates from the SDK artifact bundle, staged
 # as the crates job and the Rust images stage them. The container is the
 # toolchain's (rust:<channel>-bookworm, the channel rust-toolchain.toml names)
@@ -29,8 +29,9 @@
 # and takes a runner about as long to restore as it saves. Incremental
 # compilation is off, as it costs a build from nothing time and disk.
 #
-# The Smelter's drivers are tested in a second container, rust:<channel>-alpine,
-# where what they drive is installed: Alpine's `tesseract` program and its
+# The Smelter's drivers are tested in a second container, that of
+# scripts/rust-checks-alpine.Dockerfile (rust:<channel>-alpine), where what they
+# drive is installed: Alpine's `tesseract` program and its
 # English data, `make`, which the Smelter's allocator (jemalloc) is built
 # with as the images' builders build it, and the PDFium
 # smelter/pdfium/pdfium.json pins, fetched and unpacked at /opt/pdfium by
@@ -62,8 +63,8 @@ for part in "$@"; do
 done
 
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
-RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
 bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
@@ -81,13 +82,8 @@ alpine_only=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract xy
 # toolchain's container, at packages/rust in a copy of the checkout, with the
 # arguments theirs.
 in_toolchain() {
-  local typst_image
-  typst_image="$(scripts/tool-image.sh typst)" || return
-  "$RT" build \
-    --build-arg "RUST_TOOLCHAIN=$RUST_TOOLCHAIN" \
-    --build-arg "TYPST_IMAGE=$typst_image" \
-    --tag xynolog-images-rust-checks \
-    --file scripts/rust-checks.Dockerfile scripts || return
+  local image
+  image="$(ci_image built rust-checks)" || return
   "$RT" run --rm --memory 6g \
     --volume "$ROOT:/source:ro" \
     --volume "$cargo_local:/sdk/cargo-local:ro" \
@@ -95,7 +91,7 @@ in_toolchain() {
     --volume "$cache/target:/target" \
     --env CARGO_TARGET_DIR=/target \
     --env CARGO_INCREMENTAL=0 \
-    xynolog-images-rust-checks \
+    "$image" \
     bash -euc '
       mkdir /tmp/images
       tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
@@ -137,6 +133,8 @@ drivers() {
 }
 
 alpine() {
+  local image
+  image="$(ci_image built rust-checks-alpine)" || return
   "$RT" run --rm --memory 6g \
     --volume "$ROOT:/source:ro" \
     --volume "$cargo_local:/sdk/cargo-local:ro" \
@@ -145,9 +143,8 @@ alpine() {
     --volume "$cache/pdfium:/pdfium" \
     --env CARGO_TARGET_DIR=/target \
     --env CARGO_INCREMENTAL=0 \
-    "rust:$RUST_TOOLCHAIN-alpine" \
+    "$image" \
     sh -euc '
-      apk add --no-cache --quiet curl jq make tesseract-ocr tesseract-ocr-data-eng
       mkdir /tmp/images
       tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
         | tar -C /tmp/images -xf -

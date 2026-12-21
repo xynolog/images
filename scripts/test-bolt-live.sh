@@ -31,6 +31,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "test-bolt-live.sh runs on Docker, as CI does, and reaches its Neo4j by name on a network of the run's own; the runtime here is $RT" >&2
@@ -41,7 +42,7 @@ neo4j_image_script=cli/internal/launcher/scripts/neo4j-image.sh
   echo "$neo4j_image_script is not checked out: git submodule update --init cli" >&2
   exit 2
 }
-RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
+toolchain_image="$(ci_image copy rust)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
 bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
@@ -69,7 +70,7 @@ python3 "$ROOT/scripts/prepare-rust-sdk-artifacts.py" "$bundle" "$cargo_local"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target"
 
-neo4j_image="$(sh "$neo4j_image_script")"
+neo4j_image="$(ci_image copy neo4j)"
 neo4j_memory="$(scripts/launcher-memory.sh graph neo4j)"
 echo "Neo4j: $neo4j_image, in $neo4j_memory"
 password="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
@@ -84,7 +85,7 @@ docker volume create "$certificates" >/dev/null
 # presents a certificate. Every file is readable by any user, so by the one
 # the Neo4j image runs Neo4j as.
 docker run --rm --volume "$certificates:/certificates" \
-  "rust:$RUST_TOOLCHAIN-bookworm" \
+  "$toolchain_image" \
   bash -euc '
     host="$1"
     cd /certificates
@@ -144,7 +145,7 @@ docker run --rm --name "$cargo" --network "$network" --memory 6g \
   --volume "$cache/target:/target" \
   --env CARGO_TARGET_DIR=/target \
   --env CARGO_INCREMENTAL=0 \
-  "rust:$RUST_TOOLCHAIN-bookworm" \
+  "$toolchain_image" \
   bash -euc '
     host="$1" password="$2" database="$3"
     mkdir /tmp/images

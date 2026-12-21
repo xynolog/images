@@ -213,16 +213,17 @@ holds a built worker to
 
 ## Building it
 
-From the repository root, with the toolchain
-[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
+From the repository root:
 
 ```bash
-docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
-  --file worker/Dockerfile --tag ghcr.io/xynolog/xynolog-worker:local .
+make worker
 ```
 
-[`make build`](../Makefile) and the publish workflow pass
-the toolchain the same way. The [Dockerfile](Dockerfile)'s build stages are the gateway's,
+It is tagged `ghcr.io/xynolog/xynolog-worker:local`. The images it is built from, the Rust
+toolchain's and the one it runs on, are arguments of the Dockerfile, each named for its entry in
+[`ci-images.json`](../ci-images.json), and the publish workflow takes the same ones
+([`scripts/image_arguments.py`](../scripts/image_arguments.py)). The
+[Dockerfile](Dockerfile)'s build stages are the gateway's,
 the Archivist's, the dispatcher's, the Weaver's and the Librarian's too, and build all six
 binaries; its toolchain and recipe stages are the Smelter's as well (`lint:rust-images`). A
 built image is held to

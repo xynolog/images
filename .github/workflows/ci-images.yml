@@ -1,0 +1,40 @@
+name: CI's images
+
+# The images ci-images.json builds once, written to ghcr.io/xynolog/ci-images:
+# what CI's jobs run in, and what each service's image is built from. A push
+# to main writes what the package lacks, so one that changes no image asks
+# ghcr.io alone. Until it has, a job of CI's that needs a changed image builds
+# it, and a release, which builds none, stops. Nothing is deleted: a release's
+# tag names the images of its own commit.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A run that has started is never cancelled. One that waits for it gives way to
+# a newer one, which writes what both would.
+concurrency:
+  group: ci-images
+
+jobs:
+  # On each platform somebody runs them on: CI's and the releases', and a
+  # laptop's.
+  built:
+    name: The images built once, on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: ./.github/actions/sign-in-to-ghcr
+      - run: python3 -B build-tools/ci-images.py --root . publish

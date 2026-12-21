@@ -220,15 +220,16 @@ The [conformance suite](https://github.com/xynolog/protocol/blob/main/conformanc
 
 ## Building it
 
-From the repository root, with the toolchain
-[`packages/rust/scripts/rust-toolchain.sh`](../packages/rust/scripts/rust-toolchain.sh) prints:
+From the repository root:
 
 ```bash
-docker build --build-arg RUST_TOOLCHAIN=$(packages/rust/scripts/rust-toolchain.sh) \
-  --file smelter/Dockerfile --tag ghcr.io/xynolog/xynolog-smelter:local .
+make smelter
 ```
 
-[`make build`](../Makefile) and the publish workflow pass the toolchain the same way. The
+It is tagged `ghcr.io/xynolog/xynolog-smelter:local`. The images it is built from, the Rust
+toolchain's and the one it runs on, are arguments of the Dockerfile, each named for its entry in
+[`ci-images.json`](../ci-images.json), and the publish workflow takes the same ones
+([`scripts/image_arguments.py`](../scripts/image_arguments.py)). The
 [Dockerfile](Dockerfile)'s toolchain and recipe stages are the other Rust images', and its
 builder builds the Smelter's binary alone (`lint:rust-images`). Its `pdfium` stage fetches the
 archive the pin names, with [`pdfium/fetch.sh`](pdfium/fetch.sh), which checks it against the

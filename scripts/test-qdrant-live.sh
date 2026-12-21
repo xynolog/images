@@ -19,6 +19,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 source "$ROOT/build-tools/container-runtime.sh"
+source "$ROOT/scripts/ci-image.sh"
 RT="$(detect_container_runtime)"
 [[ "$RT" == docker ]] || {
   echo "test-qdrant-live.sh runs on Docker, as CI does, and reaches its Qdrant by name on a network of the run's own; the runtime here is $RT" >&2
@@ -29,7 +30,7 @@ qdrant_image_script=cli/internal/launcher/scripts/qdrant-image.sh
   echo "$qdrant_image_script is not checked out: git submodule update --init cli" >&2
   exit 2
 }
-RUST_TOOLCHAIN="$(packages/rust/scripts/rust-toolchain.sh)"
+toolchain_image="$(ci_image copy rust)"
 
 bundle="$(bash "$ROOT/build-tools/prepare-sdk-artifacts.sh" rust)"
 bash "$ROOT/build-tools/checkout-protocol.sh" "$bundle" "$ROOT/protocol"
@@ -50,7 +51,7 @@ python3 "$ROOT/scripts/prepare-rust-sdk-artifacts.py" "$bundle" "$cargo_local"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target"
 
-qdrant_image="$(sh "$qdrant_image_script")"
+qdrant_image="$(ci_image copy qdrant)"
 echo "Qdrant: $qdrant_image"
 key="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 docker network create "$network" >/dev/null
@@ -68,7 +69,7 @@ docker run --rm --name "$cargo" --network "$network" --memory 6g \
   --volume "$cache/target:/target" \
   --env CARGO_TARGET_DIR=/target \
   --env CARGO_INCREMENTAL=0 \
-  "rust:$RUST_TOOLCHAIN-bookworm" \
+  "$toolchain_image" \
   bash -euc '
     host="$1" key="$2"
     mkdir /tmp/images
