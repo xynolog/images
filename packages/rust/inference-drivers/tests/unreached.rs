@@ -132,6 +132,7 @@ async fn each_asking_of_a_google_api_waits_ten_seconds_for_a_connection() {
 
     let facts = ModelFacts {
         context_tokens: 1_048_576,
+        max_input_tokens: None,
         max_output_tokens: 65_536,
         accepts_temperature: None,
         structured_output: None,
@@ -158,6 +159,7 @@ async fn each_asking_of_an_openai_api_waits_ten_seconds_for_a_connection() {
 
     let facts = ModelFacts {
         context_tokens: 400_000,
+        max_input_tokens: None,
         max_output_tokens: 128_000,
         accepts_temperature: None,
         structured_output: None,
@@ -183,6 +185,7 @@ async fn each_asking_of_a_together_api_waits_ten_seconds_for_a_connection() {
 
     let facts = ModelFacts {
         context_tokens: 262_144,
+        max_input_tokens: None,
         max_output_tokens: 16_384,
         accepts_temperature: None,
         structured_output: None,

@@ -70,7 +70,11 @@ impl OpenAiInferenceClient {
             limits: Limits {
                 wire: InferenceLimits {
                     accepts_temperature,
-                    ..InferenceLimits::new(facts.context_tokens, facts.max_output_tokens)
+                    // The most it reads, where the catalogue says it reads less than its window (M7).
+                    ..InferenceLimits::new(
+                        facts.max_input_tokens.unwrap_or(facts.context_tokens),
+                        facts.max_output_tokens,
+                    )
                 },
                 output_tokens_per_hour: None,
             },

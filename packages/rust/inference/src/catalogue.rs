@@ -46,6 +46,9 @@ pub type Models = BTreeMap<String, ModelFacts>;
 pub struct ModelFacts {
     /// The whole window, shared by what the model reads and what it writes.
     pub context_tokens: u64,
+    /// The most it reads, where the catalogue states it: some read less than
+    /// their window.
+    pub max_input_tokens: Option<u64>,
     /// The most it writes. It is not held to be less than the window.
     pub max_output_tokens: u64,
     /// Whether it takes a temperature.
@@ -145,8 +148,7 @@ pub fn read_catalogue(path: &Path) -> Result<Catalogue, CatalogueError> {
 }
 
 // The file, member by member. One no caller reads is an `IgnoredAny`: it has to be there, and may say anything.
-// The package, its version and its licence are the record of where the data came from. `input` is the most a model
-// reads, which some state below their window. `reasoning`, `status` and a budget's `max` no reader reads.
+// The package, its version and its licence are the record of where the data came from.
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -179,12 +181,8 @@ struct Listed {
 #[serde(deny_unknown_fields)]
 struct Entry {
     limit: Limit,
-    #[serde(rename = "reasoning")]
-    _reasoning: IgnoredAny,
     #[serde(deserialize_with = "or_null")]
     reasoning_options: Option<Vec<ReasoningOption>>,
-    #[serde(rename = "status")]
-    _status: IgnoredAny,
     #[serde(deserialize_with = "or_null")]
     structured_output: Option<bool>,
     #[serde(deserialize_with = "or_null")]
@@ -195,8 +193,8 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct Limit {
     context: NonZeroU64,
-    #[serde(rename = "input")]
-    _input: IgnoredAny,
+    #[serde(deserialize_with = "or_null")]
+    input: Option<NonZeroU64>,
     output: NonZeroU64,
 }
 
@@ -212,8 +210,6 @@ enum ReasoningOption {
         // -1 is the catalogue's word for a budget the model sets itself.
         #[serde(deserialize_with = "or_null")]
         min: Option<i64>,
-        #[serde(rename = "max")]
-        _max: IgnoredAny,
     },
 }
 
@@ -230,6 +226,7 @@ impl<'de> Deserialize<'de> for ModelFacts {
         let entry = Entry::deserialize(deserializer)?;
         let mut facts = ModelFacts {
             context_tokens: entry.limit.context.get(),
+            max_input_tokens: entry.limit.input.map(NonZeroU64::get),
             max_output_tokens: entry.limit.output.get(),
             accepts_temperature: entry.temperature,
             structured_output: entry.structured_output,
@@ -241,7 +238,7 @@ impl<'de> Deserialize<'de> for ModelFacts {
             match option {
                 ReasoningOption::Toggle {} => facts.thinking_off = true,
                 ReasoningOption::Effort { values } => facts.efforts.extend(values),
-                ReasoningOption::BudgetTokens { min, .. } => {
+                ReasoningOption::BudgetTokens { min } => {
                     let least = min.and_then(|min| u64::try_from(min).ok());
                     facts.least_budget = facts.least_budget.into_iter().chain(least).min();
                 }

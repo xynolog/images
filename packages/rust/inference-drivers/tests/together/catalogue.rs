@@ -42,10 +42,13 @@ async fn each_of_togethers_models_in_the_catalogue_an_image_carries_is_asked_as_
     let models: &Map<String, Value> = read["providers"]["togetherai"]["models"]
         .as_object()
         .expect("Together's models");
-    // A window under any the catalogue states, so that whose word it is can be told.
-    const WINDOW: u64 = 2048;
+    let limit = |entry: &Value, named: &str| entry["limit"][named].as_u64();
+    // A window over the one the catalogue states, so that whose word it is can be told.
+    let window = |entry: &Value| limit(entry, "context").expect("a window") + 1;
     let played = Together::stood_in().await;
-    let each = models.keys().map(|model| listed(model, json!(WINDOW)));
+    let each = models
+        .iter()
+        .map(|(model, entry)| listed(model, json!(window(entry))));
     played.set_model(saying(200, &each.collect()));
     let mut asked_for = BTreeSet::new();
     for (model, entry) in models {
@@ -56,11 +59,13 @@ async fn each_of_togethers_models_in_the_catalogue_an_image_carries_is_asked_as_
         let client = create_inference_client(&engine, &played.origin, Some(PLAYED_KEY), &carried)
             .unwrap_or_else(|refusal| panic!("{model}: {refusal}"));
 
-        let writes = entry["limit"]["output"].as_u64().expect("a ceiling");
+        let writes = limit(entry, "output").expect("a ceiling");
+        // The most it reads, where the catalogue states less than the window (M8).
+        let reads = limit(entry, "input").map_or(window(entry), |input| input.min(window(entry)));
         let stated = Limits {
             wire: InferenceLimits {
                 accepts_temperature: entry["temperature"].as_bool(),
-                ..InferenceLimits::new(WINDOW, writes.min(WINDOW))
+                ..InferenceLimits::new(reads, writes.min(reads))
             },
             output_tokens_per_hour: None,
         };

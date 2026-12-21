@@ -55,13 +55,11 @@ impl Drop for Scratch {
 fn stated() -> Value {
     json!({
         "limit": {"context": 400_000, "input": 272_000, "output": 128_000},
-        "reasoning": true,
         "reasoning_options": [
             {"type": "effort", "values": ["medium", "minimal", "high", "low"]},
             {"type": "toggle"},
-            {"type": "budget_tokens", "min": 0, "max": 24_576},
+            {"type": "budget_tokens", "min": 0},
         ],
-        "status": "deprecated",
         "structured_output": true,
         "temperature": false,
     })
@@ -146,6 +144,7 @@ fn facts_in(entry: &Value) -> ModelFacts {
     let of = |kind: &'static str| options.iter().filter(move |option| option["type"] == kind);
     ModelFacts {
         context_tokens: entry["limit"]["context"].as_u64().expect("a window"),
+        max_input_tokens: entry["limit"]["input"].as_u64(),
         max_output_tokens: entry["limit"]["output"].as_u64().expect("a ceiling"),
         accepts_temperature: entry["temperature"].as_bool(),
         structured_output: entry["structured_output"].as_bool(),
@@ -206,6 +205,7 @@ fn what_an_entry_states_is_read_as_it_is_and_what_it_does_not_is_none() {
         facts_of(&scratch, &stated()),
         ModelFacts {
             context_tokens: 400_000,
+            max_input_tokens: Some(272_000),
             max_output_tokens: 128_000,
             accepts_temperature: Some(false),
             structured_output: Some(true),
@@ -220,15 +220,14 @@ fn what_an_entry_states_is_read_as_it_is_and_what_it_does_not_is_none() {
             &scratch,
             &json!({
                 "limit": {"context": 128_000, "input": null, "output": 16_384},
-                "reasoning": false,
                 "reasoning_options": null,
-                "status": null,
                 "structured_output": null,
                 "temperature": null,
             })
         ),
         ModelFacts {
             context_tokens: 128_000,
+            max_input_tokens: None,
             max_output_tokens: 16_384,
             accepts_temperature: None,
             structured_output: None,
@@ -243,25 +242,16 @@ fn what_an_entry_states_is_read_as_it_is_and_what_it_does_not_is_none() {
 fn the_least_budget_is_the_least_number_of_tokens_stated() {
     let scratch = Scratch::new("budgets");
     for (options, least) in [
-        (
-            json!([{"type": "budget_tokens", "min": 512, "max": 24_576}]),
-            Some(512),
-        ),
-        (
-            json!([{"type": "budget_tokens", "min": null, "max": 24_576}]),
-            None,
-        ),
+        (json!([{"type": "budget_tokens", "min": 512}]), Some(512)),
+        (json!([{"type": "budget_tokens", "min": null}]), None),
         // The catalogue writes -1 for a budget the model sets itself, which is no number of tokens.
-        (
-            json!([{"type": "budget_tokens", "min": -1, "max": 24_576}]),
-            None,
-        ),
+        (json!([{"type": "budget_tokens", "min": -1}]), None),
         (
             json!([
-                {"type": "budget_tokens", "min": 1024, "max": null},
-                {"type": "budget_tokens", "min": 128, "max": null},
-                {"type": "budget_tokens", "min": 512, "max": null},
-                {"type": "budget_tokens", "min": -1, "max": null},
+                {"type": "budget_tokens", "min": 1024},
+                {"type": "budget_tokens", "min": 128},
+                {"type": "budget_tokens", "min": 512},
+                {"type": "budget_tokens", "min": -1},
             ]),
             Some(128),
         ),
@@ -286,23 +276,6 @@ fn the_efforts_are_ordered_from_least_to_most() {
         ]
         .is_sorted_by(|less, more| less < more)
     );
-}
-
-#[test]
-fn a_member_no_caller_reads_is_held_to_be_there_and_to_nothing_more() {
-    let scratch = Scratch::new("unread");
-    for (member, value) in [
-        ("/limit/input", json!(0)),
-        ("/status", json!("retired")),
-        ("/reasoning", json!(null)),
-        ("/reasoning_options/2/max", json!("no end")),
-    ] {
-        assert_eq!(
-            facts_of(&scratch, &with(stated(), member, value)),
-            facts_in(&stated()),
-            "{member}"
-        );
-    }
 }
 
 /// What `read_catalogue` says of `text`, which is no catalogue: the failure,
@@ -346,14 +319,14 @@ fn an_entry_that_is_not_one_is_refused_by_the_line_its_model_is_on() {
             "expected a nonzero u64",
         ),
         (
+            "an input ceiling of nothing, where null says none is stated",
+            with(stated(), "/limit/input", json!(0)),
+            "expected a nonzero u64",
+        ),
+        (
             "no input ceiling at all, where null says none is stated",
             without(stated(), "/limit", "input"),
             "missing field `input`",
-        ),
-        (
-            "no `reasoning` at all",
-            without(stated(), "", "reasoning"),
-            "missing field `reasoning`",
         ),
         (
             "no `structured_output` at all",
@@ -364,11 +337,6 @@ fn an_entry_that_is_not_one_is_refused_by_the_line_its_model_is_on() {
             "no `temperature` at all",
             without(stated(), "", "temperature"),
             "missing field `temperature`",
-        ),
-        (
-            "no `status` at all",
-            without(stated(), "", "status"),
-            "missing field `status`",
         ),
         (
             "no `reasoning_options` at all",
@@ -407,13 +375,8 @@ fn an_entry_that_is_not_one_is_refused_by_the_line_its_model_is_on() {
         ),
         (
             "a budget with no `min` member",
-            options(json!([{"type": "budget_tokens", "max": 0}])),
+            options(json!([{"type": "budget_tokens"}])),
             "missing field `min`",
-        ),
-        (
-            "a budget with no `max` member",
-            options(json!([{"type": "budget_tokens", "min": 0}])),
-            "missing field `max`",
         ),
         (
             "a toggle with a member of its own",

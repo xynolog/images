@@ -12,9 +12,7 @@
             "input": null,
             "output": 10000
           },
-          "reasoning": false,
           "reasoning_options": null,
-          "status": null,
           "structured_output": null,
           "temperature": null
         }
@@ -28,9 +26,7 @@
             "input": null,
             "output": 10000
           },
-          "reasoning": false,
           "reasoning_options": null,
-          "status": null,
           "structured_output": null,
           "temperature": null
         }
@@ -44,9 +40,7 @@
             "input": null,
             "output": 10000
           },
-          "reasoning": false,
           "reasoning_options": null,
-          "status": null,
           "structured_output": null,
           "temperature": null
         }

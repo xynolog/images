@@ -94,6 +94,7 @@ async fn generations_are_written_to_the_log() {
     logging();
     let facts = ModelFacts {
         context_tokens: 1_048_576,
+        max_input_tokens: None,
         max_output_tokens: 65_536,
         accepts_temperature: None,
         structured_output: None,

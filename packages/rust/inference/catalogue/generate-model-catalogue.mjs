@@ -40,16 +40,15 @@
 //     names `text`) and gives a context window and an output ceiling above
 //     zero. The catalogue writes zero where a limit does not apply;
 //   - of each model, `limit` (`context`, `input`, `output`),
-//     `structured_output`, `temperature`, `reasoning`, `reasoning_options`
-//     and `status`.
+//     `structured_output`, `temperature` and `reasoning_options`.
 //
 // Every one of those is written for every model. One the catalogue does not
 // state is null, and so is a `limit.input` of zero: no value is put in its
-// place. A reasoning option has the members of its kind, each null where the
-// catalogue leaves it out; a kind this script does not know is refused. What
-// the words of a fact may be (a status, a reasoning effort) is a reader's to
-// say: each refuses a word it does not know of a fact its drivers use, and its
-// tests read every entry of the fixture.
+// place. A reasoning option has the members of its kind a reader reads, each
+// null where the catalogue leaves it out; a kind or a member this script does
+// not know is refused. What the words of a fact may be (a reasoning effort) is
+// a reader's to say: each refuses a word it does not know of a fact its
+// drivers use, and its tests read every entry of the fixture.
 //
 // The notice is the npm package's own LICENSE, which MIT asks to go with a
 // copy.
@@ -73,8 +72,12 @@ const NOTICE = resolve(directory, 'model-catalogue.LICENSE');
 
 /** The providers copied, by the catalogue's names for them, in the order they are written. */
 const PROVIDERS = ['google', 'openai', 'togetherai'];
-/** What each kind of reasoning option has beside its `type`. */
-const REASONING_OPTIONS = { effort: ['values'], toggle: [], budget_tokens: ['min', 'max'] };
+/** What each kind of reasoning option has beside its `type`: what is copied of it, and what no reader reads. */
+const REASONING_OPTIONS = {
+  effort: { copied: ['values'], unread: [] },
+  toggle: { copied: [], unread: [] },
+  budget_tokens: { copied: ['min'], unread: ['max'] },
+};
 
 function refuse(message) {
   console.error(`✗ ${PACKAGE}: ${message}`);
@@ -115,15 +118,16 @@ if (typeof generatedAt !== 'string') refuse('its snapshot does not say when it w
 
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
-/** A reasoning option with every member of its kind, null where the catalogue leaves one out. */
+/** A reasoning option with every member of its kind that is copied, null where the catalogue leaves one out. */
 function reasoningOption(where, stated) {
   if (stated === null || typeof stated !== 'object' || !Object.hasOwn(REASONING_OPTIONS, stated.type)) {
     refuse(`${where} has a reasoning option of a kind this script does not know: ${JSON.stringify(stated)}`);
   }
-  const members = REASONING_OPTIONS[stated.type];
-  const unknown = Object.keys(stated).filter((member) => member !== 'type' && !members.includes(member));
+  const { copied, unread } = REASONING_OPTIONS[stated.type];
+  const known = ['type', ...copied, ...unread];
+  const unknown = Object.keys(stated).filter((member) => !known.includes(member));
   if (unknown.length > 0) refuse(`the ${stated.type} reasoning option of ${where} has a member this script does not know: ${unknown.join(', ')}`);
-  return { type: stated.type, ...Object.fromEntries(members.map((member) => [member, stated[member] ?? null])) };
+  return { type: stated.type, ...Object.fromEntries(copied.map((member) => [member, stated[member] ?? null])) };
 }
 
 /** What is copied of one model, or null for a model that is left out. */
@@ -139,9 +143,7 @@ function copied(where, model) {
   }
   return {
     limit: { context, input: input === undefined || input === 0 ? null : input, output },
-    reasoning: model.reasoning ?? null,
     reasoning_options: model.reasoning_options?.map((stated) => reasoningOption(where, stated)) ?? null,
-    status: model.status ?? null,
     structured_output: model.structured_output ?? null,
     temperature: model.temperature ?? null,
   };

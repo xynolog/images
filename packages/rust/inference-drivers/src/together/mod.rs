@@ -203,7 +203,7 @@ impl Api {
         let Some(listed) = models.find(|listed| listed["id"] == self.hosted.model) else {
             return Err(self.hosted.unstated(&source));
         };
-        let context_tokens = self.window(listed);
+        let context_tokens = self.most_input(listed);
         Ok(Limits {
             wire: InferenceLimits {
                 accepts_temperature: self.facts.accepts_temperature,
@@ -216,15 +216,19 @@ impl Api {
         })
     }
 
-    /// The window of the model `listed` so, which is the catalogue's where
-    /// the list states none.
-    fn window(&self, listed: &Value) -> u64 {
+    /// The most the model `listed` so reads: its window, which is the
+    /// catalogue's where the list states none, or less where the catalogue
+    /// says it reads less (M8).
+    fn most_input(&self, listed: &Value) -> u64 {
         let stated = listed["context_length"].as_u64();
-        stated.filter(|window| *window > 0).unwrap_or_else(|| {
+        let window = stated.filter(|window| *window > 0).unwrap_or_else(|| {
             let window = self.facts.context_tokens;
             said::window(&self.hosted.model, window).write();
             window
-        })
+        });
+        self.facts
+            .max_input_tokens
+            .map_or(window, |input| input.min(window))
     }
 
     /// What the generation `request` is answered with.

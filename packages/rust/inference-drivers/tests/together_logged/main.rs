@@ -131,6 +131,7 @@ async fn generations_are_written_to_the_log() {
     for (model, thinking_off, answer, _) in expected() {
         let facts = ModelFacts {
             context_tokens: 262_144,
+            max_input_tokens: None,
             max_output_tokens: 16_384,
             accepts_temperature: None,
             structured_output: None,
