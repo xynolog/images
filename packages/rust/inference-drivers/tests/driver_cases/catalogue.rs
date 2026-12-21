@@ -23,9 +23,7 @@ pub fn answered_model(case: &InferenceDriverCasesAnswersItem) -> String {
 fn silent() -> Value {
     json!({
         "limit": {"context": 1_000_000, "input": null, "output": 10_000},
-        "reasoning": false,
         "reasoning_options": null,
-        "status": null,
         "structured_output": null,
         "temperature": null,
     })
@@ -41,13 +39,12 @@ fn entry(stated: &InferenceDriverCasesModelsValue) -> Value {
         options.push(json!({"type": "effort", "values": efforts}));
     }
     if let Some(least) = stated.least_budget {
-        options.push(json!({"type": "budget_tokens", "min": least, "max": null}));
+        options.push(json!({"type": "budget_tokens", "min": least}));
     }
     let mut said = silent();
     said["limit"]["context"] = json!(stated.context_tokens);
     said["limit"]["input"] = json!(stated.max_input_tokens);
     said["limit"]["output"] = json!(stated.max_output_tokens);
-    said["reasoning"] = json!(!options.is_empty());
     said["reasoning_options"] = json!(options);
     said["structured_output"] = json!(stated.holds_to_schema);
     said["temperature"] = json!(stated.accepts_temperature);

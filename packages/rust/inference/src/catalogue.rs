@@ -148,8 +148,7 @@ pub fn read_catalogue(path: &Path) -> Result<Catalogue, CatalogueError> {
 }
 
 // The file, member by member. One no caller reads is an `IgnoredAny`: it has to be there, and may say anything.
-// The package, its version and its licence are the record of where the data came from. `reasoning`, `status` and a
-// budget's `max` no reader reads.
+// The package, its version and its licence are the record of where the data came from.
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -182,12 +181,8 @@ struct Listed {
 #[serde(deny_unknown_fields)]
 struct Entry {
     limit: Limit,
-    #[serde(rename = "reasoning")]
-    _reasoning: IgnoredAny,
     #[serde(deserialize_with = "or_null")]
     reasoning_options: Option<Vec<ReasoningOption>>,
-    #[serde(rename = "status")]
-    _status: IgnoredAny,
     #[serde(deserialize_with = "or_null")]
     structured_output: Option<bool>,
     #[serde(deserialize_with = "or_null")]
@@ -215,8 +210,6 @@ enum ReasoningOption {
         // -1 is the catalogue's word for a budget the model sets itself.
         #[serde(deserialize_with = "or_null")]
         min: Option<i64>,
-        #[serde(rename = "max")]
-        _max: IgnoredAny,
     },
 }
 
@@ -245,7 +238,7 @@ impl<'de> Deserialize<'de> for ModelFacts {
             match option {
                 ReasoningOption::Toggle {} => facts.thinking_off = true,
                 ReasoningOption::Effort { values } => facts.efforts.extend(values),
-                ReasoningOption::BudgetTokens { min, .. } => {
+                ReasoningOption::BudgetTokens { min } => {
                     let least = min.and_then(|min| u64::try_from(min).ok());
                     facts.least_budget = facts.least_budget.into_iter().chain(least).min();
                 }
