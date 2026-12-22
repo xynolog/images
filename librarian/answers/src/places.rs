@@ -10,7 +10,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::FutureExt;
@@ -124,8 +123,7 @@ impl Places {
         of_kind.taken.extend(turn.clone());
         let places = self.clone();
         state.doing.spawn(async move {
-            // Work that panics gives its place back as any other does: what it panicked at is already told.
-            let _ = AssertUnwindSafe(work).catch_unwind().await;
+            work.await;
             places.done(kind, turn.as_deref());
         });
     }
