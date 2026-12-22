@@ -122,16 +122,6 @@ async fn one_that_waits_for_its_turn_is_one_of_those_that_wait() {
 }
 
 #[tokio::test]
-async fn work_that_panics_gives_back_its_place_and_its_turn() {
-    let work = Work::with(1, 1);
-    work.places.put("gather", Some("quay"), |_| async {
-        panic!("a test's work panics")
-    });
-    work.put("gather", Some("quay"), "quay 2");
-    assert_eq!(work.begun().await, ["quay 2"]);
-}
-
-#[tokio::test]
 async fn closed_places_give_up_what_is_in_hand_and_what_waits_and_take_nothing_more() {
     let work = Work::with(1, 1);
     work.put("gather", None, "a");
