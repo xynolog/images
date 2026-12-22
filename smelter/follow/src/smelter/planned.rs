@@ -238,7 +238,10 @@ impl<K: Kit> Inner<K> {
 /// indexed, and those whose entity types are rewritten: each of the two is
 /// one piece, where the first of them was planned. The quotes are then
 /// embedded in one batch, and the Archivist is asked once.
-pub(super) fn pieces_of(work: &[Work], points: &BTreeMap<AnnotationId, AnnotationStamp>) -> Vec<Piece> {
+pub(super) fn pieces_of(
+    work: &[Work],
+    points: &BTreeMap<AnnotationId, AnnotationStamp>,
+) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut indexing: BTreeMap<ResourceId, usize> = BTreeMap::new();
     let mut restamping: BTreeMap<ResourceId, usize> = BTreeMap::new();

@@ -52,7 +52,10 @@ impl<K: Kit> Inner<K> {
     /// points. A read of its description that fails is a failure: points
     /// written with no entity types would be found by a search that was to
     /// leave the resource out.
-    pub(super) async fn index_resource(&self, resource: &ResourceId) -> Result<Option<Concluded>, Failed> {
+    pub(super) async fn index_resource(
+        &self,
+        resource: &ResourceId,
+    ) -> Result<Option<Concluded>, Failed> {
         let described = self.reads.described(resource).await?;
         if a_pdf(&described) {
             let _turn = self.pdf_turn().await?;

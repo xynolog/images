@@ -21,10 +21,7 @@ impl<K: Kit> Inner<K> {
     /// lost nothing. One that could not do every resource answers that it
     /// failed, and says how many of how many: the ones that could be done
     /// are done.
-    pub(super) async fn answer_rebuild(
-        self: &Arc<Self>,
-        carried: Result<Frame, FrameRefusal>,
-    ) {
+    pub(super) async fn answer_rebuild(self: &Arc<Self>, carried: Result<Frame, FrameRefusal>) {
         let asked = match heard::<SmeltRebuildAnchors>(carried) {
             Ok(asked) => asked,
             Err(misread) => {
