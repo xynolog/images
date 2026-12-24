@@ -17,15 +17,16 @@
 
 #![forbid(unsafe_code)]
 
-use async_nats::header::NATS_MESSAGE_ID;
+use async_nats::HeaderMap;
 use async_nats::jetstream::context::{PublishError, PublishErrorKind};
-use async_nats::jetstream::message::PublishMessage;
+use async_nats::jetstream::message::{PublishMessage, StreamMessage};
 use async_nats::jetstream::{self, AckKind, consumer::pull, kv, stream};
 use bytes::Bytes;
 use futures::StreamExt;
 use jiff::Timestamp;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -51,6 +52,53 @@ use xynolog_dispatcher_handlers::transitions::{self, Transition};
 
 /// Past this many revision conflicts on one transition, something is wrong.
 const MAX_CAS_ATTEMPTS: usize = 20;
+
+/// The header the broker keeps with a job's record: the ids of the last
+/// writes to it, spaces between them and the latest last.
+const WRITES: &str = "Xynolog-Writes";
+
+/// How many ids `WRITES` holds. A call whose write went unanswered reads the
+/// record again some 5 seconds later: when this many writes have followed by
+/// then, its own is taken for one that never arrived.
+const WRITES_KEPT: usize = 32;
+
+/// `WRITES` for a write that follows those `earlier` has.
+fn with_write(earlier: &str, write: &str) -> String {
+    let mut writes: Vec<&str> = earlier.split_whitespace().collect();
+    writes.push(write);
+    let dropped = writes.len().saturating_sub(WRITES_KEPT);
+    writes[dropped..].join(" ")
+}
+
+/// Whether the record kept with `headers` has `write` among the last writes
+/// to it.
+fn has_write(headers: &HeaderMap, write: &str) -> bool {
+    headers
+        .get(WRITES)
+        .is_some_and(|writes| writes.as_str().split_whitespace().any(|id| id == write))
+}
+
+/// What became of a write to a job's record.
+enum Written {
+    Stored,
+    /// Something wrote in between, so the broker did not store it.
+    Overtaken,
+    /// The broker did not say: it may have stored it, or may yet.
+    Unanswered,
+}
+
+/// Whether the broker refused a write because something wrote in between. It
+/// has a code of its own for that where the bucket is replicated, which the
+/// client does not count as `WrongLastSequence`.
+fn overtaken(error: &PublishError) -> bool {
+    error.kind() == PublishErrorKind::WrongLastSequence
+        || error
+            .source()
+            .and_then(|source| source.downcast_ref::<jetstream::Error>())
+            .is_some_and(|refusal| {
+                refusal.error_code() == jetstream::ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT
+            })
+}
 
 /// The broker, and the queue's clocks (the dispatcher's document's `queue` and `timing`).
 pub struct Settings {
@@ -323,23 +371,25 @@ impl Inner {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// What the bucket holds under `id`: the value, its revision, and when it
-    /// was written.
-    async fn stored(&self, id: &str) -> Result<Option<kv::Entry>, QueueError> {
+    /// The message the broker holds under `id`: the value, its revision (the
+    /// message's sequence), when it was written, and `WRITES`. The client's
+    /// own read of a key, `kv::Store::entry`, answers no headers.
+    async fn stored(&self, id: &str) -> Result<Option<StreamMessage>, QueueError> {
         self.connected()?;
-        Ok(self
-            .kv
-            .entry(id)
-            .await
-            .map_err(|e| failed("reading a job", e))?
-            .filter(|entry| entry.operation == kv::Operation::Put))
+        let subject = format!("{}{id}", self.kv.prefix);
+        match self.kv.stream.direct_get_last_for_subject(subject).await {
+            // A deleted key's message has nothing in it, and a record has.
+            Ok(message) => Ok(Some(message).filter(|message| !message.payload.is_empty())),
+            Err(error) if error.kind() == stream::DirectGetErrorKind::NotFound => Ok(None),
+            Err(error) => Err(failed("reading a job", error)),
+        }
     }
 
     /// A named job's record. One that does not decode is the failure.
     async fn read(&self, id: &str) -> Result<Option<JobRecord>, QueueError> {
         self.stored(id)
             .await?
-            .map(|entry| decode(id, &entry.value))
+            .map(|stored| decode(id, &stored.payload))
             .transpose()
     }
 
@@ -349,55 +399,83 @@ impl Inner {
         Ok(self
             .stored(id)
             .await?
-            .and_then(|entry| scanned(id, &entry.value)))
+            .and_then(|stored| scanned(id, &stored.payload)))
     }
 
     fn encode(record: &JobRecord) -> Bytes {
         Bytes::from(serde_json::to_vec(record).expect("a job record serializes"))
     }
 
-    /// Write a job's record over the one of `revision`, if nothing wrote in
-    /// between. The write goes under an id of its own, `write`.
+    /// Write a job's record over the one `stored` holds, or its first where
+    /// there is none, unless something wrote in between. The write goes under
+    /// an id of its own, `write`.
     async fn write(
         &self,
         id: &str,
         record: &JobRecord,
-        revision: u64,
+        stored: Option<&StreamMessage>,
         write: &str,
-    ) -> Result<(), PublishError> {
+    ) -> Result<Written, QueueError> {
+        let earlier = stored
+            .and_then(|stored| stored.headers.get(WRITES))
+            .map_or("", |writes| writes.as_str());
         let message = PublishMessage::build()
             .payload(Self::encode(record))
-            .message_id(write)
-            .expected_last_subject_sequence(revision);
-        self.context
-            .send_publish(format!("{}{id}", self.kv.prefix), message)
-            .await?
-            .await?;
-        Ok(())
+            .header(WRITES, with_write(earlier, write).as_str())
+            .expected_last_subject_sequence(stored.map_or(0, |stored| stored.sequence));
+        let subject = format!("{}{id}", self.kv.prefix);
+        let answered = match self.context.send_publish(subject, message).await {
+            Ok(sent) => sent.await,
+            Err(error) => Err(error),
+        };
+        match answered {
+            Ok(_) => Ok(Written::Stored),
+            Err(error) if overtaken(&error) => Ok(Written::Overtaken),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    PublishErrorKind::TimedOut | PublishErrorKind::BrokenPipe
+                ) =>
+            {
+                xynolog_logging::warn(
+                    "The broker did not answer a write to a job's record",
+                    json!({ "component": "job-queue", "jobId": id, "error": error.to_string() }),
+                );
+                Ok(Written::Unanswered)
+            }
+            Err(error) => Err(failed("writing a job's record", error)),
+        }
     }
 
-    /// The id that the write of `revision` went under; none where another has
-    /// taken its place since, or it went under none.
-    async fn written_as(&self, revision: u64) -> Result<Option<String>, QueueError> {
-        match self.kv.stream.get_raw_message(revision).await {
-            Ok(message) => Ok(message
-                .headers
-                .get(NATS_MESSAGE_ID)
-                .map(|write| write.as_str().to_owned())),
-            Err(error) if error.kind() == stream::RawMessageErrorKind::NoMessageFound => Ok(None),
-            Err(error) => Err(failed("reading which write a job's record is", error)),
-        }
+    /// Write the first record of a job. Fails if its id has one.
+    async fn admit(&self, id: &str, record: &JobRecord) -> Result<(), QueueError> {
+        let write = Uuid::new_v4().simple().to_string();
+        let why = match self.write(id, record, None, &write).await? {
+            Written::Stored => return Ok(()),
+            Written::Overtaken => "its id has a record",
+            Written::Unanswered => {
+                if let Some(stored) = self.stored(id).await?
+                    && has_write(&stored.headers, &write)
+                {
+                    return Ok(());
+                }
+                "the broker did not answer"
+            }
+        };
+        Err(QueueError(format!("admitting job {id}: {why}")))
     }
 
     /// Read, transform, and write only if nothing wrote in between; read again
     /// on a conflict. `missing` answers for a job with no record.
     ///
     /// The broker can store a write and its word of that be late or lost. Such
-    /// a write is known by its id when the record is read again, and its
-    /// answer is the call's: taken for somebody else's, a job would be
-    /// cancelled and nobody told, or claimed and nobody given it. What it
-    /// wrote does not tell, since two claims of one job made in the same
-    /// millisecond write the same.
+    /// a write is known by its id when the record is read again, though others
+    /// have followed it, and its answer is the call's. Taken for one that never
+    /// arrived, a job would be cancelled and nobody told, or claimed and nobody
+    /// given it, or one failure counted against two attempts. What it wrote
+    /// does not tell, since two claims of one job made in the same millisecond
+    /// write the same. A broker that is still away then cannot be asked: the
+    /// call fails, and its write may be stored all the same.
     async fn cas<T>(
         &self,
         id: &str,
@@ -406,31 +484,25 @@ impl Inner {
     ) -> Result<T, QueueError> {
         let mut unanswered: Vec<(String, T)> = Vec::new();
         for _ in 0..MAX_CAS_ATTEMPTS {
-            let Some(entry) = self.stored(id).await? else {
+            let Some(stored) = self.stored(id).await? else {
                 return Ok(missing);
             };
-            if !unanswered.is_empty()
-                && let Some(stored) = self.written_as(entry.revision).await?
-                && let Some(own) = unanswered.iter().position(|(write, _)| *write == stored)
+            if let Some(own) = unanswered
+                .iter()
+                .position(|(write, _)| has_write(&stored.headers, write))
             {
                 return Ok(unanswered.swap_remove(own).1);
             }
-            let record = decode(id, &entry.value)?;
+            let record = decode(id, &stored.payload)?;
             let (written, answer) = transform(&record).over(record);
             let Some(written) = written else {
                 return Ok(answer);
             };
             let write = Uuid::new_v4().simple().to_string();
-            match self.write(id, &written, entry.revision, &write).await {
-                Ok(()) => return Ok(answer),
-                Err(error) if error.kind() == PublishErrorKind::WrongLastSequence => {}
-                Err(error) => {
-                    xynolog_logging::warn(
-                        "The broker did not answer a write to a job's record",
-                        json!({ "component": "job-queue", "jobId": id, "error": error.to_string() }),
-                    );
-                    unanswered.push((write, answer));
-                }
+            match self.write(id, &written, Some(&stored), &write).await? {
+                Written::Stored => return Ok(answer),
+                Written::Overtaken => {}
+                Written::Unanswered => unanswered.push((write, answer)),
             }
         }
         Err(QueueError(format!(
@@ -439,13 +511,14 @@ impl Inner {
     }
 
     /// Every key in the bucket, each once and in no order, gathered before any
-    /// is read: the subjects of the bucket's stream, which the broker answers
-    /// as they stand at one moment. `kv::Store::keys` walks the records, so one
-    /// written meanwhile can come twice or not at all. It also leaves the
-    /// broker a consumer for 30 seconds each time, and a stream has 1,000 at
-    /// most by default: a client that lists the jobs often would stop every
-    /// pass here.
-    async fn all_keys(&self) -> Result<Vec<String>, QueueError> {
+    /// is read: the subjects of the bucket's stream. The client asks for them
+    /// until an answer holds none, up to 100,000 at a time, and a key made
+    /// between two answers can have the second repeat one of the first, hence a
+    /// set. `kv::Store::keys` walks the records, so one written meanwhile can
+    /// come twice or not at all. It also leaves the broker a consumer for 30
+    /// seconds each time, and a stream has 1,000 at most by default: a client
+    /// that lists the jobs often would stop every pass here.
+    async fn all_keys(&self) -> Result<HashSet<String>, QueueError> {
         self.connected()?;
         let prefix = &self.kv.prefix;
         let mut subjects = self
@@ -454,13 +527,13 @@ impl Inner {
             .info_with_subjects(format!("{prefix}>"))
             .await
             .map_err(|e| failed("listing jobs", e))?;
-        let mut all = Vec::new();
+        let mut all = HashSet::new();
         while let Some(subject) = subjects.next().await {
             let (subject, _) = subject.map_err(|e| failed("listing jobs", e))?;
             let key = subject
                 .strip_prefix(prefix)
                 .expect("the broker answers only subjects under the prefix asked for");
-            all.push(key.to_owned());
+            all.insert(key.to_owned());
         }
         Ok(all)
     }
@@ -611,12 +684,12 @@ impl Inner {
             .await
             .map_err(|e| failed("opening the job bucket's stream", e))?;
         for id in self.all_keys().await? {
-            let Some(entry) = self.stored(&id).await? else {
+            let Some(stored) = self.stored(&id).await? else {
                 continue;
             };
-            let written = Timestamp::from_nanosecond(entry.created.unix_timestamp_nanos())
+            let written = Timestamp::from_nanosecond(stored.time.unix_timestamp_nanos())
                 .map_err(|e| failed("reading when a job was last written", e))?;
-            if !expired(&id, &entry.value, written, retention) {
+            if !expired(&id, &stored.payload, written, retention) {
                 continue;
             }
             bucket
@@ -702,11 +775,7 @@ impl JobQueue for JetStreamQueue {
             job: Job::JobPending(job),
             last_progress_at: now(),
         };
-        self.inner
-            .kv
-            .create(&id, Inner::encode(&admitted))
-            .await
-            .map_err(|e| failed("admitting a job", e))?;
+        self.inner.admit(id.as_str(), &admitted).await?;
         self.inner.publish(job_type, id.as_str()).await
     }
 
@@ -1054,6 +1123,35 @@ mod tests {
             assert!(!deleted(undecodable, recent));
             assert!(deleted(undecodable, old));
         }
+    }
+
+    #[test]
+    fn a_record_is_kept_with_the_last_writes_to_it_the_latest_last() {
+        let writes: Vec<String> = (0..=WRITES_KEPT).map(|n| format!("write-{n}")).collect();
+        let kept = writes
+            .iter()
+            .fold(String::new(), |earlier, write| with_write(&earlier, write));
+        assert_eq!(kept, writes[1..].join(" "));
+
+        let mut headers = HeaderMap::new();
+        assert!(!has_write(&headers, &writes[1]));
+        headers.insert(WRITES, kept.as_str());
+        assert!(!has_write(&headers, &writes[0]));
+        assert!(writes[1..].iter().all(|write| has_write(&headers, write)));
+        assert!(!has_write(&headers, "write"));
+    }
+
+    #[test]
+    fn a_conflict_is_known_by_either_of_the_brokers_codes_and_no_other_refusal_is_one() {
+        let refused = |kind: PublishErrorKind, code: u64| {
+            let refusal: jetstream::Error =
+                serde_json::from_value(json!({ "code": 400, "err_code": code })).expect("an error");
+            overtaken(&PublishError::with_source(kind, refusal))
+        };
+        assert!(refused(PublishErrorKind::WrongLastSequence, 10071));
+        assert!(refused(PublishErrorKind::Other, 10164));
+        assert!(!refused(PublishErrorKind::Other, 10077));
+        assert!(!overtaken(&PublishError::new(PublishErrorKind::TimedOut)));
     }
 
     #[test]
