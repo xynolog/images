@@ -199,6 +199,16 @@ struct Held {
     announced: JobQueuedEvent,
 }
 
+impl Held {
+    /// Its place among the deliveries made to the dispatcher, the first first.
+    fn received(&self) -> u64 {
+        self.message
+            .info()
+            .expect("a consumer's delivery says which of them it is")
+            .consumer_sequence
+    }
+}
+
 struct Inner {
     client: async_nats::Client,
     context: jetstream::Context,
@@ -784,30 +794,34 @@ impl JobQueue for JetStreamQueue {
     }
 
     async fn claim_next_job(&self, accepts: &[JobFilter]) -> Result<Claim, QueueError> {
-        let held: Vec<String> = self
+        // First come, first served, in both passes. Neither the map nor the
+        // bucket's keys are in that order, and in theirs new jobs go ahead of
+        // old ones for as long as a backlog lasts.
+        let mut held: Vec<(u64, String)> = self
             .inner
             .held()
             .iter()
             .filter(|(_, held)| taken_by(accepts, &held.announced))
-            .map(|(id, _)| id.clone())
+            .map(|(id, held)| (held.received(), id.clone()))
             .collect();
-        for id in held {
+        held.sort_unstable();
+        for (_, id) in held {
             if let Some(job) = self.inner.try_claim(&id).await? {
                 return Ok(Claim::Claimed(Box::new(job)));
             }
         }
+        let mut waiting = Vec::new();
         for id in self.inner.all_keys().await? {
-            let Some(record) = self.inner.scan(&id).await? else {
-                continue;
-            };
-            let Job::JobPending(job) = &record.job else {
-                continue;
-            };
-            if !announced(&job.metadata, &job.params)
-                .is_some_and(|announced| taken_by(accepts, &announced))
+            if let Some(record) = self.inner.scan(&id).await?
+                && let Job::JobPending(job) = record.job
+                && announced(&job.metadata, &job.params)
+                    .is_some_and(|announced| taken_by(accepts, &announced))
             {
-                continue;
+                waiting.push((job.metadata.created, id));
             }
+        }
+        waiting.sort_unstable();
+        for (_, id) in waiting {
             if let Some(job) = self.inner.try_claim(&id).await? {
                 return Ok(Claim::Claimed(Box::new(job)));
             }
