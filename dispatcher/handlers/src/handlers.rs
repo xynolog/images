@@ -60,15 +60,22 @@ pub struct Reply {
     pub channel: &'static str,
     pub payload: Map<String, Value>,
     pub correlation_id: Option<String>,
+    /// The job it is about, for the log to name when it cannot be sent.
+    pub job_id: Option<JobId>,
 }
 
 impl Reply {
     /// The dispatcher's word that it concluded a job, which answers nobody.
     pub fn concluding(conclusion: &JobConclusion) -> Reply {
+        let job_id = match conclusion {
+            JobConclusion::CancelledJobConclusion(cancelled) => &cancelled.job_id,
+            JobConclusion::FailedJobConclusion(failed) => &failed.job_id,
+        };
         Reply {
             channel: JobConclude::NAME,
             payload: object(conclusion),
             correlation_id: None,
+            job_id: Some(job_id.clone()),
         }
     }
 
@@ -80,6 +87,7 @@ impl Reply {
             channel: <<JobListRequested as Request>::Failure as Channel>::NAME,
             payload: failure(dispatcher_messages_refusals_list_not_sent(why), None),
             correlation_id: self.correlation_id.clone(),
+            job_id: None,
         })
     }
 }
@@ -203,6 +211,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                 channel: <<JobCreate as Request>::Failure as Channel>::NAME,
                 payload: failure(refusal.message, refusal.code),
                 correlation_id: correlation_id.clone(),
+                job_id: None,
             }]
         };
         let job = match admit(payload, self.reads.as_ref()).await {
@@ -223,9 +232,10 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         vec![Reply {
             channel: <<JobCreate as Request>::Result as Channel>::NAME,
             payload: object(&JobCreatedResult {
-                response: JobCreatedResultResponse { job_id: id },
+                response: JobCreatedResultResponse { job_id: id.clone() },
             }),
             correlation_id,
+            job_id: Some(id),
         }]
     }
 
@@ -235,6 +245,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                 channel: <<JobClaim as Request>::Failure as Channel>::NAME,
                 payload: failure(message, code),
                 correlation_id: correlation_id.clone(),
+                job_id: None,
             }]
         };
         let command: JobClaimCommand = match serde_json::from_value(payload) {
@@ -277,16 +288,19 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             holder,
             requester: job.metadata.user_id.clone(),
         };
+        let job_id = Some(job.metadata.id.clone());
         vec![
             Reply {
                 channel: <<JobClaim as Request>::Result as Channel>::NAME,
                 payload: object(&JobClaimedResult { response: *job }),
                 correlation_id,
+                job_id: job_id.clone(),
             },
             Reply {
                 channel: JobAssign::NAME,
                 payload: object(&assignment),
                 correlation_id: None,
+                job_id,
             },
         ]
     }
@@ -423,7 +437,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     /// now, and announced; a running one is its worker's to stop, which is
     /// accepted and not stopped.
     async fn cancel_requested(&self, payload: Value, correlation_id: Option<String>) -> Vec<Reply> {
-        let answer = |cancelled: Result<bool, String>| {
+        let answer = |job_id: Option<&JobId>, cancelled: Result<bool, String>| {
             let (channel, payload) = match cancelled {
                 Ok(cancelled) => (
                     <<JobCancelRequested as Request>::Result as Channel>::NAME,
@@ -440,22 +454,27 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                 channel,
                 payload,
                 correlation_id: correlation_id.clone(),
+                job_id: job_id.cloned(),
             }
         };
         let request: JobCancelRequest = match serde_json::from_value(payload) {
             Ok(request) => request,
             Err(error) => {
-                return vec![answer(Err(format!(
-                    "a job:cancel-requested that is not a JobCancelRequest: {error}"
-                )))];
+                return vec![answer(
+                    None,
+                    Err(format!(
+                        "a job:cancel-requested that is not a JobCancelRequest: {error}"
+                    )),
+                )];
             }
         };
-        let Some(by) = request._user_id else {
-            return vec![answer(Err(
-                dispatcher_messages_refusals_cancel_without_user(),
-            ))];
-        };
         let id = request.job_id;
+        let Some(by) = request._user_id else {
+            return vec![answer(
+                Some(&id),
+                Err(dispatcher_messages_refusals_cancel_without_user()),
+            )];
+        };
         let done = match self.queue.request_cancel(&id, &by).await {
             Ok(done) => done,
             Err(error) => {
@@ -463,7 +482,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                     "Failed to cancel the job a request named",
                     fields(json!({ "jobId": id, "error": error.0 })),
                 );
-                return vec![answer(Err(error.0))];
+                return vec![answer(Some(&id), Err(error.0))];
             }
         };
         if done == CancelRequest::Accepted {
@@ -477,7 +496,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             "Cancel requested",
             fields(json!({ "jobId": id, "cancelled": acted })),
         );
-        let mut replies = vec![answer(Ok(acted))];
+        let mut replies = vec![answer(Some(&id), Ok(acted))];
         if let CancelRequest::Cancelled(job) = done {
             replies.push(Reply::concluding(&conclusion::cancelled(&job)));
         }
@@ -485,40 +504,34 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
     }
 
     async fn status(&self, payload: Value, correlation_id: Option<String>) -> Vec<Reply> {
-        let reply = |channel: &'static str, payload: Map<String, Value>| {
+        let refused = |job_id: Option<JobId>, message: String| {
             vec![Reply {
-                channel,
-                payload,
+                channel: <<JobStatusRequested as Request>::Failure as Channel>::NAME,
+                payload: failure(message, None),
                 correlation_id: correlation_id.clone(),
+                job_id,
             }]
         };
-        let request: JobStatusRequest = match serde_json::from_value(payload) {
+        let JobStatusRequest { job_id, .. } = match serde_json::from_value(payload) {
             Ok(request) => request,
             Err(error) => {
-                return reply(
-                    <<JobStatusRequested as Request>::Failure as Channel>::NAME,
-                    failure(
-                        format!("a job:status-requested that is not a JobStatusRequest: {error}"),
-                        None,
-                    ),
+                return refused(
+                    None,
+                    format!("a job:status-requested that is not a JobStatusRequest: {error}"),
                 );
             }
         };
-        match self.queue.get_job(&request.job_id).await {
-            Ok(Some(job)) => reply(
-                <<JobStatusRequested as Request>::Result as Channel>::NAME,
-                object(&JobStatusResult {
+        match self.queue.get_job(&job_id).await {
+            Ok(Some(job)) => vec![Reply {
+                channel: <<JobStatusRequested as Request>::Result as Channel>::NAME,
+                payload: object(&JobStatusResult {
                     response: as_answered(job),
                 }),
-            ),
-            Ok(None) => reply(
-                <<JobStatusRequested as Request>::Failure as Channel>::NAME,
-                failure(dispatcher_messages_refusals_job_not_found(), None),
-            ),
-            Err(error) => reply(
-                <<JobStatusRequested as Request>::Failure as Channel>::NAME,
-                failure(error.0, None),
-            ),
+                correlation_id,
+                job_id: Some(job_id),
+            }],
+            Ok(None) => refused(Some(job_id), dispatcher_messages_refusals_job_not_found()),
+            Err(error) => refused(Some(job_id), error.0),
         }
     }
 
@@ -530,6 +543,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                 channel: <<JobListRequested as Request>::Failure as Channel>::NAME,
                 payload: failure(message, None),
                 correlation_id: correlation_id.clone(),
+                job_id: None,
             }]
         };
         // Read as the SDK reads a frame. A JobListRequest is closed, and the
@@ -598,6 +612,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             channel: <<JobListRequested as Request>::Result as Channel>::NAME,
             payload: page,
             correlation_id,
+            job_id: None,
         }]
     }
 }

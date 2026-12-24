@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use xynolog::transport::Frame;
 use xynolog::types::{
-    BusFrame, FailureClass, Job, JobCancelled, JobFilter, JobId, JobPending, JobStoredProgress,
-    JobStoredResult, TagSchema, UserId,
+    BusFrame, FailureClass, Job, JobCancelled, JobFilter, JobId, JobPending, JobRunning,
+    JobStoredProgress, JobStoredResult, TagSchema, UserId,
 };
 use xynolog_dispatcher_handlers::admission::{Refusal, Vocabulary};
+use xynolog_dispatcher_handlers::clock::now;
 use xynolog_dispatcher_handlers::handlers::{Handlers, Reply};
 use xynolog_dispatcher_handlers::queue::{
     CancelRequest, Checkpoint, Claim, FailOutcome, JobQueue, QueueError, Stats,
@@ -78,9 +79,22 @@ impl JobQueue for AskedQueue {
         self.job(id)
     }
 
+    /// Whatever a claim accepts, it is given the first pending job held.
     async fn claim_next_job(&self, accepts: &[JobFilter]) -> Result<Claim, QueueError> {
         self.note(format!("claim {}", json!(accepts)));
-        Ok(Claim::Declined)
+        let pending = self.held()?.into_iter().find_map(|job| match job {
+            Job::JobPending(job) => Some(job),
+            _ => None,
+        });
+        Ok(match pending {
+            Some(job) => Claim::Claimed(Box::new(JobRunning::new(
+                job.metadata,
+                job.params,
+                now(),
+                JobStoredProgress::Empty(Default::default()),
+            ))),
+            None => Claim::Declined,
+        })
     }
 
     async fn complete_job(&self, id: &JobId, result: JobStoredResult) -> Result<bool, QueueError> {

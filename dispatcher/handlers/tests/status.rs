@@ -11,7 +11,7 @@ use support::{Held, LARGEST_MESSAGE, handled};
 use xynolog::service_texts::{
     dispatcher_messages_refusals_list_not_sent, dispatcher_messages_refusals_list_too_large,
 };
-use xynolog::types::Job;
+use xynolog::types::{Job, JobId};
 use xynolog_dispatcher_handlers::handlers::Reply;
 
 const ALICE: &str = "did:web:example.org:users:alice";
@@ -284,6 +284,7 @@ async fn only_a_page_that_could_not_be_sent_has_a_failure_sent_in_its_place() {
             channel: "job:list-failed",
             payload,
             correlation_id: Some("c1".to_owned()),
+            job_id: None,
         })
     );
     assert_eq!(failure.expect("a failure").unsent("nor was this"), None);
@@ -306,4 +307,38 @@ async fn only_a_page_that_could_not_be_sent_has_a_failure_sent_in_its_place() {
             .iter()
             .all(|reply| reply.unsent("it was refused").is_none())
     );
+}
+
+/// The log names the job of a reply that cannot be sent. A claimed job's
+/// payload names it elsewhere than a conclusion's does, so the reply does.
+#[tokio::test]
+async fn a_reply_about_a_job_names_it() {
+    let claim = json!({
+        "accepts": [{ "jobType": "mark", "params": { "motivation": "highlighting" } }],
+        "_roles": ["xynolog-worker"],
+        "_userId": ALICE,
+    });
+    let asked = json!({ "jobId": "job-1", "_userId": ALICE });
+    let cases: [(&str, Value, &[&str]); 3] = [
+        ("job:claim", claim, &["job:claimed", "job:assign"]),
+        (
+            "job:status-requested",
+            asked.clone(),
+            &["job:status-result"],
+        ),
+        (
+            "job:cancel-requested",
+            asked,
+            &["job:cancel-ok", "job:conclude"],
+        ),
+    ];
+    for (channel, payload, answered) in cases {
+        let (replies, _) = handled(held([pending("job-1", "res-1", 0)]), channel, payload).await;
+        let named: Vec<_> = replies
+            .iter()
+            .map(|reply| (reply.channel, reply.job_id.as_ref().map(JobId::as_str)))
+            .collect();
+        let expected: Vec<_> = answered.iter().map(|name| (*name, Some("job-1"))).collect();
+        assert_eq!(named, expected);
+    }
 }
