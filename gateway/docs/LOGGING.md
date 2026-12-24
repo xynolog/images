@@ -40,9 +40,13 @@ written as `[withheld]`
 One line as a request arrives and one as its response leaves:
 
 ```json
-{ "level": "info", "message": "Incoming request", "type": "request_incoming", "method": "POST", "path": "/bus/emit", "requestId": "…", "timestamp": "…" }
-{ "level": "info", "message": "Outgoing response", "type": "request_outgoing", "method": "POST", "path": "/bus/emit", "status": 202, "durationMs": 4, "requestId": "…", "timestamp": "…" }
+{ "level": "info", "message": "Incoming request", "type": "request_incoming", "method": "POST", "path": "/bus/emit", "userAgent": "…", "requestId": "…", "timestamp": "…" }
+{ "level": "info", "message": "Outgoing response", "type": "request_outgoing", "method": "POST", "path": "/bus/emit", "status": 202, "duration": 4, "durationMs": 4, "requestId": "…", "timestamp": "…" }
 ```
+
+`userAgent` is `unknown` for a request that names none. No line holds a
+request's query, since a credential comes in one: the media token of
+`GET /api/resources/{id}?token=…` ([AUTHENTICATION.md](AUTHENTICATION.md)).
 
 ### Authentication failures (`warn`)
 
