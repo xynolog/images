@@ -9,11 +9,10 @@ import { byteSourceOf } from '@xynolog/core';
  * control cancels the job it names, says it was pressed until the job ends,
  * and the display ends in its cancelled form, which closes back to the form.
  *
- * Nothing announces a cancellation. A running `mark` job stops after the piece
- * it is working on, and the display learns that it did from the job's status,
- * which its follower asks for once the job has said nothing for `jobSilenceMs`.
- * So between the click and the cancelled ending there is one model call and
- * about fifteen seconds of silence and polling.
+ * A running `mark` job stops after the piece it is working on, and its worker
+ * then cancels it. The dispatcher announces that on `job:conclude`, which ends
+ * the display. So between the click and the cancelled ending there is one
+ * model call.
  *
  * ── DEFAULT OFF (@slow) ────────────────────────────────────────────────────
  *

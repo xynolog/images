@@ -17,7 +17,7 @@ const ALICE: &str = "did:web:example.org:users:alice";
 /// What the handlers answer to `payload` on `channel`, and what they asked a
 /// queue that holds nothing.
 async fn handled(channel: &str, payload: Value) -> (Vec<Reply>, Vec<String>) {
-    support::handled(None, channel, payload).await
+    support::handled(Ok(Vec::new()), channel, payload).await
 }
 
 /// The one reply, on `channel`, correlated; its message.
@@ -152,9 +152,10 @@ async fn a_cancel_request_that_names_no_job_is_refused_before_the_queue_is_asked
         assert_eq!(asked, [] as [&str; 0], "{unnamed}");
     }
 
-    let (replies, asked) = handled("job:cancel-requested", json!({ "jobId": "job-1" })).await;
+    let named = json!({ "jobId": "job-1", "_userId": ALICE });
+    let (replies, asked) = handled("job:cancel-requested", named).await;
     assert_eq!(replies[0].channel, "job:cancel-ok");
-    assert_eq!(asked, ["get job-1"]);
+    assert_eq!(asked, [format!("cancel job-1 for {ALICE}")]);
 }
 
 #[tokio::test]

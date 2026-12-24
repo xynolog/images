@@ -1,38 +1,46 @@
-//! The nine channels the dispatcher answers (JOBS.md § Channels): each frame
+//! The ten channels the dispatcher answers (JOBS.md § Channels): each frame
 //! decoded as its channel's command, acted on through the queue, and answered
 //! with the replies it owes — the operation's result or failure, carrying the
-//! request's correlation id, and for a claim the dispatcher's own record of it.
-//! Frames are not serialized: each is handled as it comes, and the queue's
-//! atomic transitions settle any race between two.
+//! request's correlation id, for a claim the dispatcher's own record of it,
+//! and for a job it cancels its word that it did. Frames are not serialized:
+//! each is handled as it comes, and the queue's atomic transitions settle any
+//! race between two.
 
 use crate::admission::{Refusal, Vocabulary, admit};
-use crate::queue::{Checkpoint, Claim, FailOutcome, JobQueue, QueueError};
+use crate::conclusion;
+use crate::queue::{CancelRequest, Checkpoint, Claim, FailOutcome, JobQueue, QueueError};
+use crate::record::{as_answered, metadata_of, params_of};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+use xynolog::bus::heard;
 use xynolog::channels::{
     Channel, JobAssign, JobCancel, JobCancelRequested, JobCheckpoint, JobClaim, JobComplete,
-    JobCreate, JobFail, JobReportProgress, JobStatusRequested, Request, Response,
+    JobConclude, JobCreate, JobFail, JobListRequested, JobReportProgress, JobStatusRequested,
+    Request, Response,
 };
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::service_texts::{
+    dispatcher_messages_refusals_cancel_without_user,
     dispatcher_messages_refusals_claim_without_user, dispatcher_messages_refusals_job_not_found,
+    dispatcher_messages_refusals_list_not_sent, dispatcher_messages_refusals_list_too_large,
     dispatcher_messages_refusals_none_pending, dispatcher_messages_refusals_not_a_worker,
 };
+use xynolog::transport::Frame;
 use xynolog::types::{
-    BusFrame, CommandError, CommandErrorCode, Job, JobAssignCommand, JobCancelCommand,
-    JobCancelRequest, JobCancelResult, JobCheckpointCommand, JobClaimCommand, JobClaimedResult,
-    JobCompleteCommand, JobCreatedResult, JobCreatedResultResponse, JobFailCommand, JobId,
-    JobProgress, JobReportProgressCommand, JobResult, JobStatusRequest, JobStatusResponse,
-    JobStatusResponseStatus, JobStatusResult, JobStoredProgress, JobStoredResult, MarkJobResult,
-    YieldJobResult,
+    BusFrame, CommandError, CommandErrorCode, Fault, FrameRefusal, Job, JobAssignCommand,
+    JobCancelCommand, JobCancelRequest, JobCancelResult, JobCheckpointCommand, JobClaimCommand,
+    JobClaimedResult, JobCompleteCommand, JobConclusion, JobCreatedResult,
+    JobCreatedResultResponse, JobFailCommand, JobId, JobListRequest, JobListResponse,
+    JobListResult, JobProgress, JobReportProgressCommand, JobResult, JobStatusRequest,
+    JobStatusResult, JobStoredProgress, JobStoredResult, MarkJobResult, YieldJobResult,
 };
 
 /// The channels the dispatcher subscribes to and answers. Each is named, here
 /// and in `handle`, by its type, which exists only for a channel the bus
 /// registry declares.
-pub const COMMANDS: [&str; 9] = [
+pub const COMMANDS: [&str; 10] = [
     JobCreate::NAME,
     JobClaim::NAME,
     JobComplete::NAME,
@@ -42,6 +50,7 @@ pub const COMMANDS: [&str; 9] = [
     JobCancelRequested::NAME,
     JobCancel::NAME,
     JobStatusRequested::NAME,
+    JobListRequested::NAME,
 ];
 
 /// A frame the dispatcher sends in answer: on `channel`, correlated when it
@@ -51,6 +60,28 @@ pub struct Reply {
     pub channel: &'static str,
     pub payload: Map<String, Value>,
     pub correlation_id: Option<String>,
+}
+
+impl Reply {
+    /// The dispatcher's word that it concluded a job, which answers nobody.
+    pub fn concluding(conclusion: &JobConclusion) -> Reply {
+        Reply {
+            channel: JobConclude::NAME,
+            payload: object(conclusion),
+            correlation_id: None,
+        }
+    }
+
+    /// What is sent in this reply's place when it could not be, for `why`: of
+    /// a page of jobs, the failure that says so (JOBS.md
+    /// § `job:list-requested`). Nothing is for any other.
+    pub fn unsent(&self, why: &str) -> Option<Reply> {
+        (self.channel == <<JobListRequested as Request>::Result as Channel>::NAME).then(|| Reply {
+            channel: <<JobListRequested as Request>::Failure as Channel>::NAME,
+            payload: failure(dispatcher_messages_refusals_list_not_sent(why), None),
+            correlation_id: self.correlation_id.clone(),
+        })
+    }
 }
 
 fn object(value: &impl Serialize) -> Map<String, Value> {
@@ -80,21 +111,49 @@ fn fields(extra: Value) -> Value {
     all
 }
 
+/// A one-way command, decoded. One that does not decode is dropped.
+fn command<C: DeserializeOwned>(payload: Value, channel: &str) -> Option<C> {
+    match serde_json::from_value(payload) {
+        Ok(command) => Some(command),
+        Err(error) => {
+            xynolog_logging::warn(
+                "A command that does not decode",
+                fields(json!({ "channel": channel, "error": error.to_string() })),
+            );
+            None
+        }
+    }
+}
+
 pub struct Handlers<Q: JobQueue, V: Vocabulary> {
     queue: Arc<Q>,
     reads: Arc<V>,
+    /// The most bytes a frame sent on the bus may be.
+    largest_message: usize,
 }
 
 impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
-    pub fn new(queue: Arc<Q>, reads: Arc<V>) -> Handlers<Q, V> {
-        Handlers { queue, reads }
+    pub fn new(queue: Arc<Q>, reads: Arc<V>, largest_message: usize) -> Handlers<Q, V> {
+        Handlers {
+            queue,
+            reads,
+            largest_message,
+        }
     }
 
     /// Handle one frame of a channel in `COMMANDS`; answer the replies it owes, in order.
-    pub async fn handle(&self, frame: BusFrame) -> Vec<Reply> {
-        let correlation_id = frame.correlation_id.clone();
-        let channel = frame.channel.as_str();
-        let payload = Value::Object(frame.payload);
+    pub async fn handle(&self, frame: Frame) -> Vec<Reply> {
+        if frame.bus_frame.channel == JobListRequested::NAME {
+            return self.list(frame).await;
+        }
+        let BusFrame {
+            channel,
+            payload,
+            correlation_id,
+            ..
+        } = frame.bus_frame;
+        let channel = channel.as_str();
+        let payload = Value::Object(payload);
         match channel {
             JobCreate::NAME => self.create(payload, correlation_id).await,
             JobClaim::NAME => self.claim(payload, correlation_id).await,
@@ -106,7 +165,10 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             }
             JobCheckpoint::NAME => self.signal(payload, channel, |c| self.checkpoint(c)).await,
             JobCancelRequested::NAME => self.cancel_requested(payload, correlation_id).await,
-            JobCancel::NAME => self.signal(payload, channel, |c| self.cancel(c)).await,
+            JobCancel::NAME => match command(payload, channel) {
+                Some(command) => self.cancel(command).await,
+                None => Vec::new(),
+            },
             JobStatusRequested::NAME => self.status(payload, correlation_id).await,
             other => {
                 xynolog_logging::warn(
@@ -118,19 +180,15 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         }
     }
 
-    /// A one-way command: decoded, acted on, never answered.
+    /// A one-way command that nothing is sent for: decoded and acted on.
     async fn signal<C: DeserializeOwned, F: Future<Output = ()>>(
         &self,
         payload: Value,
         channel: &str,
         act: impl FnOnce(C) -> F,
     ) -> Vec<Reply> {
-        match serde_json::from_value::<C>(payload) {
-            Ok(command) => act(command).await,
-            Err(error) => xynolog_logging::warn(
-                "A command that does not decode",
-                fields(json!({ "channel": channel, "error": error.to_string() })),
-            ),
+        if let Some(command) = command(payload, channel) {
+            act(command).await;
         }
         Vec::new()
     }
@@ -333,19 +391,37 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
         }
     }
 
-    async fn cancel(&self, command: JobCancelCommand) {
+    /// A worker's word that it stopped a job. It is not answered; the
+    /// cancellation is announced.
+    async fn cancel(&self, command: JobCancelCommand) -> Vec<Reply> {
         match self.queue.cancel_job(&command.job_id).await {
-            Ok(_) => xynolog_logging::info(
-                "Job cancelled by its worker",
-                fields(json!({ "jobId": command.job_id })),
-            ),
-            Err(error) => xynolog_logging::error(
-                "Failed to cancel job",
-                fields(json!({ "jobId": command.job_id, "error": error.0 })),
-            ),
+            Ok(Some(job)) => {
+                xynolog_logging::info(
+                    "Job cancelled by its worker",
+                    fields(json!({ "jobId": command.job_id })),
+                );
+                vec![Reply::concluding(&conclusion::cancelled(&job))]
+            }
+            Ok(None) => {
+                xynolog_logging::warn(
+                    "job:cancel for a job neither pending nor running",
+                    fields(json!({ "jobId": command.job_id })),
+                );
+                Vec::new()
+            }
+            Err(error) => {
+                xynolog_logging::error(
+                    "Failed to cancel job",
+                    fields(json!({ "jobId": command.job_id, "error": error.0 })),
+                );
+                Vec::new()
+            }
         }
     }
 
+    /// Answer whether the queue acted on the job: a pending job is cancelled
+    /// now, and announced; a running one is its worker's to stop, which is
+    /// accepted and not stopped.
     async fn cancel_requested(&self, payload: Value, correlation_id: Option<String>) -> Vec<Reply> {
         let answer = |cancelled: Result<bool, String>| {
             let (channel, payload) = match cancelled {
@@ -360,49 +436,52 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                     failure(message, None),
                 ),
             };
-            vec![Reply {
+            Reply {
                 channel,
                 payload,
                 correlation_id: correlation_id.clone(),
-            }]
+            }
         };
         let request: JobCancelRequest = match serde_json::from_value(payload) {
             Ok(request) => request,
             Err(error) => {
-                return answer(Err(format!(
+                return vec![answer(Err(format!(
                     "a job:cancel-requested that is not a JobCancelRequest: {error}"
-                )));
+                )))];
             }
         };
-        let cancelled = self.cancel_one(&request.job_id).await;
-        if let Err(message) = &cancelled {
-            xynolog_logging::error(
-                "Failed to cancel the job a request named",
-                fields(json!({ "jobId": request.job_id.as_str(), "error": message })),
+        let Some(by) = request._user_id else {
+            return vec![answer(Err(
+                dispatcher_messages_refusals_cancel_without_user(),
+            ))];
+        };
+        let id = request.job_id;
+        let done = match self.queue.request_cancel(&id, &by).await {
+            Ok(done) => done,
+            Err(error) => {
+                xynolog_logging::error(
+                    "Failed to cancel the job a request named",
+                    fields(json!({ "jobId": id, "error": error.0 })),
+                );
+                return vec![answer(Err(error.0))];
+            }
+        };
+        if done == CancelRequest::Accepted {
+            xynolog_logging::info(
+                "Cancel of running job delegated to its worker",
+                fields(json!({ "jobId": id })),
             );
         }
-        answer(cancelled)
-    }
-
-    /// Whether the queue acted on the job: a pending job is cancelled now; a
-    /// running one is its worker's to stop, which is accepted and not stopped.
-    async fn cancel_one(&self, id: &JobId) -> Result<bool, String> {
-        let cancelled = match self.queue.get_job(id).await.map_err(|e| e.0)? {
-            Some(Job::JobPending(_)) => self.queue.cancel_job(id).await.map_err(|e| e.0)?,
-            Some(Job::JobRunning(_)) => {
-                xynolog_logging::info(
-                    "Cancel of running job delegated to its worker",
-                    fields(json!({ "jobId": id.as_str() })),
-                );
-                true
-            }
-            Some(_) | None => false,
-        };
+        let acted = done != CancelRequest::NotOpen;
         xynolog_logging::info(
             "Cancel requested",
-            fields(json!({ "jobId": id.as_str(), "cancelled": cancelled })),
+            fields(json!({ "jobId": id, "cancelled": acted })),
         );
-        Ok(cancelled)
+        let mut replies = vec![answer(Ok(acted))];
+        if let CancelRequest::Cancelled(job) = done {
+            replies.push(Reply::concluding(&conclusion::cancelled(&job)));
+        }
+        replies
     }
 
     async fn status(&self, payload: Value, correlation_id: Option<String>) -> Vec<Reply> {
@@ -429,7 +508,7 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
             Ok(Some(job)) => reply(
                 <<JobStatusRequested as Request>::Result as Channel>::NAME,
                 object(&JobStatusResult {
-                    response: status_of(job),
+                    response: as_answered(job),
                 }),
             ),
             Ok(None) => reply(
@@ -441,6 +520,85 @@ impl<Q: JobQueue, V: Vocabulary> Handlers<Q, V> {
                 failure(error.0, None),
             ),
         }
+    }
+
+    /// One page of the open jobs, in the order they were asked for.
+    async fn list(&self, frame: Frame) -> Vec<Reply> {
+        let correlation_id = frame.bus_frame.correlation_id.clone();
+        let refused = |message: String| {
+            vec![Reply {
+                channel: <<JobListRequested as Request>::Failure as Channel>::NAME,
+                payload: failure(message, None),
+                correlation_id: correlation_id.clone(),
+            }]
+        };
+        // Read as the SDK reads a frame. A JobListRequest is closed, and the
+        // gateway writes who asks on every payload, which is no part of it.
+        let JobListRequest {
+            resource_id,
+            offset,
+            limit,
+        } = match heard::<JobListRequested>(Ok(frame)).expect("the frame is on job:list-requested")
+        {
+            Ok(request) => request.payload,
+            Err(FrameRefusal { member, reason, .. }) => {
+                return refused(format!(
+                    "a job:list-requested that is not a JobListRequest: {}",
+                    Fault { member, reason }
+                ));
+            }
+        };
+        let open = self
+            .queue
+            .open_jobs(|job| {
+                resource_id
+                    .as_ref()
+                    .is_none_or(|id| *id == params_of(&job).resource_id)
+                    .then(|| as_answered(job))
+            })
+            .await;
+        let mut open = match open {
+            Ok(open) => open,
+            Err(error) => {
+                xynolog_logging::error(
+                    "Failed to list the open jobs",
+                    fields(json!({ "error": error.0 })),
+                );
+                return refused(error.0);
+            }
+        };
+        open.sort_unstable_by(|a, b| {
+            let (a, b) = (metadata_of(a), metadata_of(b));
+            (&a.created, &a.id).cmp(&(&b.created, &b.id))
+        });
+        let total = open.len() as u64;
+        let passed_over = usize::try_from(offset).unwrap_or(usize::MAX);
+        let page = object(&JobListResult {
+            response: JobListResponse {
+                jobs: open
+                    .into_iter()
+                    .skip(passed_over)
+                    .take(limit.into())
+                    .collect(),
+                total,
+                offset,
+                limit,
+            },
+        });
+        let bytes = xynolog::json_number::to_string(&page)
+            .expect("a JSON value holds only finite numbers")
+            .len();
+        if bytes > self.largest_message {
+            return refused(dispatcher_messages_refusals_list_too_large(
+                &bytes.to_string(),
+                &self.largest_message.to_string(),
+            ));
+        }
+        vec![Reply {
+            channel: <<JobListRequested as Request>::Result as Channel>::NAME,
+            payload: page,
+            correlation_id,
+        }]
     }
 }
 
@@ -469,75 +627,5 @@ fn concluded(command: JobCompleteCommand) -> (JobId, &'static str, JobStoredResu
                 YieldJobResult::JobDeclined(declined) => declined.into(),
             })),
         ),
-    }
-}
-
-/// What a job's status says of it (JOBS.md § `job:status-requested`).
-fn status_of(job: Job) -> JobStatusResponse {
-    let (metadata, status, started_at, completed_at, error, failure_class, progress, result) =
-        match job {
-            Job::JobPending(j) => (
-                j.metadata,
-                JobStatusResponseStatus::Pending,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ),
-            Job::JobRunning(j) => (
-                j.metadata,
-                JobStatusResponseStatus::Running,
-                Some(j.started_at),
-                None,
-                None,
-                None,
-                Some(j.progress),
-                None,
-            ),
-            Job::JobComplete(j) => (
-                j.metadata,
-                JobStatusResponseStatus::Complete,
-                Some(j.started_at),
-                Some(j.completed_at),
-                None,
-                None,
-                None,
-                Some(j.result),
-            ),
-            Job::JobFailed(j) => (
-                j.metadata,
-                JobStatusResponseStatus::Failed,
-                None,
-                Some(j.completed_at),
-                Some(j.error),
-                j.failure_class,
-                None,
-                None,
-            ),
-            Job::JobCancelled(j) => (
-                j.metadata,
-                JobStatusResponseStatus::Cancelled,
-                None,
-                Some(j.completed_at),
-                None,
-                None,
-                None,
-                None,
-            ),
-        };
-    JobStatusResponse {
-        job_id: metadata.id,
-        r#type: metadata.r#type,
-        status,
-        user_id: metadata.user_id,
-        created: metadata.created,
-        started_at,
-        completed_at,
-        error,
-        failure_class,
-        progress,
-        result,
     }
 }

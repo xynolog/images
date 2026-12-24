@@ -38,7 +38,8 @@ fn completion(job_type: &str, result: Option<&Value>) -> Value {
 
 /// What the queue is asked when `completion` arrives for a running job of `held`.
 async fn asked(held: &str, completion: Value) -> Vec<String> {
-    let (replies, asked) = support::handled(Some(running(held)), "job:complete", completion).await;
+    let (replies, asked) =
+        support::handled(Ok(vec![running(held)]), "job:complete", completion).await;
     assert_eq!(replies, [], "job:complete is never answered");
     asked
 }
@@ -48,7 +49,13 @@ fn counts() -> Value {
 }
 
 fn made() -> Value {
-    json!({ "resourceId": "res-made", "resourceName": "Made", "truncated": false })
+    json!({
+        "resourceId": "res-made",
+        "resourceName": "Made",
+        "truncated": false,
+        "citations": 2,
+        "citationsDropped": 1,
+    })
 }
 
 fn declined() -> Value {

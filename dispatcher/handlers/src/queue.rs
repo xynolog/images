@@ -10,12 +10,18 @@
 //! - **Safe transitions.** Each transition reads the record, checks the state
 //!   it needs and writes only if nothing wrote in between; one of two racing
 //!   transitions wins and the other finds the job no longer in that state.
+//!   What a cancellation or a failure makes of the record is one rule for
+//!   every queue (`crate::transitions`).
 //! - **Redelivery of abandoned work.** A pending job the dispatcher was
 //!   holding when it stopped reaches the next dispatcher, which announces it.
 //! - **Announcements.** A pending job is announced (`job:queued`) when it is
-//!   delivered to the dispatcher, and again at every tick while it waits.
+//!   delivered to the dispatcher, and again at every tick while it waits. A
+//!   job the sweep concludes is announced (`job:conclude`) once that is
+//!   written, and before the job is redelivered.
 //! - **The periodic work.** The tick re-announces and sweeps running jobs a
-//!   worker abandoned; retention deletes concluded jobs past their window.
+//!   worker abandoned; retention deletes concluded jobs past their window,
+//!   and records that do not decode once that long has passed since each was
+//!   written.
 //!
 //! What is private to a queue: how it stores and revisions a record, how it
 //! delivers and leases a job, what it names things on its broker, and how it
@@ -26,8 +32,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use xynolog::types::{
-    FailureClass, Job, JobFilter, JobId, JobPending, JobRunning, JobStoredProgress,
-    JobStoredResult, UnitCursor,
+    FailureClass, Job, JobCancelled, JobConclusion, JobFilter, JobId, JobPending, JobQueuedEvent,
+    JobRunning, JobStoredProgress, JobStoredResult, UnitCursor, UserId,
 };
 
 /// A queue operation that failed: the queue's own message, which a refusal carries.
@@ -49,6 +55,27 @@ pub enum Claim {
     Claimed(Box<JobRunning>),
     /// No pending job matches.
     Declined,
+}
+
+/// What a request to cancel a job did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CancelRequest {
+    /// The job was pending, and is cancelled.
+    Cancelled(Box<JobCancelled>),
+    /// The job is running, which is its worker's to stop: its record keeps
+    /// who asked first.
+    Accepted,
+    /// The queue holds no such job, or the job had ended.
+    NotOpen,
+}
+
+/// What a queue has the dispatcher say on its own, in the order it says it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Announcement {
+    /// A job is pending (`job:queued`).
+    Queued(JobQueuedEvent),
+    /// The dead-worker sweep concluded a running job (`job:conclude`).
+    Concluded(JobConclusion),
 }
 
 /// What a failure did to a running job.
@@ -125,8 +152,30 @@ pub trait JobQueue: Send + Sync + 'static {
         progress: JobStoredProgress,
     ) -> impl Future<Output = Result<(), QueueError>> + Send;
 
-    /// Cancel a pending or running job; `false` when it was neither.
-    fn cancel_job(&self, id: &JobId) -> impl Future<Output = Result<bool, QueueError>> + Send;
+    /// `by` asks for the job to be cancelled: a pending job is, and a running
+    /// one's record keeps who asked first, which does not refresh its
+    /// liveness. The state decided by is the one written over, so a job that
+    /// is claimed as it is asked about is a running one.
+    fn request_cancel(
+        &self,
+        id: &JobId,
+        by: &UserId,
+    ) -> impl Future<Output = Result<CancelRequest, QueueError>> + Send;
+
+    /// Cancel a pending or running job, by whoever its record says asked, and
+    /// answer it; `None` when it was neither.
+    fn cancel_job(
+        &self,
+        id: &JobId,
+    ) -> impl Future<Output = Result<Option<Box<JobCancelled>>, QueueError>> + Send;
+
+    /// Every pending and running job, in one pass over the records and in no
+    /// particular order: each is given to `keep` as it is read, and what that
+    /// makes of it is what is held.
+    fn open_jobs<T: Send>(
+        &self,
+        keep: impl FnMut(Job) -> Option<T> + Send,
+    ) -> impl Future<Output = Result<Vec<T>, QueueError>> + Send;
 
     /// How many jobs the queue holds, by status.
     fn stats(&self) -> impl Future<Output = Result<Stats, QueueError>> + Send;
