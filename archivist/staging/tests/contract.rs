@@ -260,6 +260,29 @@ async fn removing_a_file_already_absent_is_not_an_error(case: Case) {
         .expect("remove");
 }
 
+// To git, a path with a `*` in it is a pattern unless it is told otherwise. Its
+// older versions take it for one only when no file has that name.
+async fn a_path_names_one_file_and_no_others(case: Case) {
+    let others = [
+        case.tree.write("a.txt", "x"),
+        case.tree.write(".hidden.txt", "x"),
+    ];
+    case.staging.stage(&case.tree.write("*.txt", "x"));
+    case.staging.flush().await;
+    case.expect_index(&["*.txt"]);
+
+    for other in &others {
+        case.staging.stage(other);
+    }
+    for _ in ["the file is there", "it is gone"] {
+        case.staging
+            .remove(&case.tree.at("*.txt"), false)
+            .await
+            .expect("remove");
+        case.expect_index(&[".hidden.txt", "a.txt"]);
+    }
+}
+
 async fn flush_and_dispose_finish_with_nothing_pending(case: Case) {
     case.staging.flush().await;
     case.staging.dispose().await;
@@ -329,6 +352,7 @@ contract!(
     relocate_of_a_file_that_is_not_there_fails,
     a_failed_relocate_leaves_the_driver_usable,
     removing_a_file_already_absent_is_not_an_error,
+    a_path_names_one_file_and_no_others,
     flush_and_dispose_finish_with_nothing_pending,
     dispose_drains_what_was_staged,
     staging_happens_on_its_own_within_the_bound,

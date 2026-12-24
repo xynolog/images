@@ -201,6 +201,8 @@ impl Inner {
 
     async fn run(&self, args: &[OsString]) -> Result<Vec<u8>, Failure> {
         let output = Command::new("git")
+            // A path is a name, and no pattern of other names.
+            .arg("--literal-pathspecs")
             .args(args)
             .current_dir(&self.root)
             .stdin(Stdio::null())

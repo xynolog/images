@@ -626,6 +626,10 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
     if capabilities_of(&base).is_none() {
         return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
+    let archivist = &surface.archivist;
+    if let Err(why) = archivist.content.resolve_sent(&fields["storageUri"]) {
+        return bad(why);
+    }
     let (is_clone, mut command) = match recording(&fields, &principal, roles) {
         Ok(recording) => recording,
         Err(why) => return bad(why),
@@ -635,7 +639,6 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
 
     // The key names the resource, so an upload sent again finds the one its
     // first attempt recorded, and is held to it before anything is stored.
-    let archivist = &surface.archivist;
     let resource_id = keyed_id(&principal, key);
     let _recording = surface.uploads.hold(&resource_id).await;
     let made_by_this_upload: Result<bool, Refusal> = async {
