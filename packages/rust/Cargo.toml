@@ -43,7 +43,7 @@ members = [
 # Every crate a member uses, by version, once: a member names the ones it uses
 # with `.workspace = true` and adds the features it needs.
 [workspace.dependencies]
-xynolog = "=0.8.5-dev.20261224133110.gda4fa5d"
+xynolog = "=0.8.5-dev.20261224161709.gc64b66d"
 xynolog-archivist-record = { path = "../../archivist/record" }
 xynolog-archivist-staging = { path = "../../archivist/staging" }
 xynolog-bolt = { path = "bolt" }
@@ -53,7 +53,7 @@ xynolog-core = { path = "core" }
 xynolog-graph = { path = "graph" }
 xynolog-graph-drivers = { path = "graph-drivers", default-features = false }
 xynolog-http-service = { path = "http-service" }
-xynolog-http-transport = "=0.8.5-dev.20261224133110.gda4fa5d"
+xynolog-http-transport = "=0.8.5-dev.20261224161709.gc64b66d"
 xynolog-inference = { path = "inference" }
 xynolog-inference-drivers = { path = "inference-drivers", default-features = false }
 xynolog-librarian-answers = { path = "../../librarian/answers" }
@@ -65,7 +65,7 @@ xynolog-smelter-extraction = { path = "../../smelter/extraction" }
 xynolog-smelter-follow = { path = "../../smelter/follow" }
 xynolog-smelter-pdfium = { path = "../../smelter/pdfium" }
 xynolog-smelter-tesseract = { path = "../../smelter/tesseract" }
-xynolog-telemetry = "=0.8.5-dev.20261224133110.gda4fa5d"
+xynolog-telemetry = "=0.8.5-dev.20261224161709.gc64b66d"
 xynolog-text = { path = "text" }
 xynolog-vectors = { path = "vectors" }
 xynolog-vectors-drivers = { path = "vectors-drivers", default-features = false }
