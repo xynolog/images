@@ -47,11 +47,12 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 Three things, and nothing else:
 
 - **The gateway's bus**, in and out. SSE (server-sent events) in for the ten `job:*` command
-  channels plus the two reply channels below; `POST /bus/emit` out for every reply, for the
+  channels and the four that answer the two reads below; `POST /bus/emit` out for every reply, for the
   `job:assign` that follows a claim (the Stower records it as `job:assigned` on the
   resource's stream), for `job:queued`, the queue's own broadcast that wakes parked workers,
-  and for `job:conclude`, which says that the dispatcher ended a job itself: one it cancelled, or
-  one whose worker went silent (the Stower records that as `job:cancelled` or `job:failed`).
+  and for `job:conclude`, which says that the dispatcher concluded a job itself: one it cancelled,
+  or one whose worker went silent, retried or not (the Stower records that as `job:cancelled` or
+  `job:failed`).
 - **The messaging broker (NATS JetStream), directly**, for the queue itself. Job state lives
   in JetStream, in the layout [protocol/specs/src/jobs/storage.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/jobs/storage.ml)
   states, so the dispatcher holds no state tree and mounts nothing.

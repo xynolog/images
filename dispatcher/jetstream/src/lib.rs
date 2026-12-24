@@ -331,13 +331,12 @@ impl Inner {
             .filter(|entry| entry.operation == kv::Operation::Put))
     }
 
-    /// A named job's record, and its revision. One that does not decode is
-    /// the failure.
-    async fn read(&self, id: &str) -> Result<Option<(JobRecord, u64)>, QueueError> {
-        let Some(entry) = self.stored(id).await? else {
-            return Ok(None);
-        };
-        Ok(Some((decode(id, &entry.value)?, entry.revision)))
+    /// A named job's record. One that does not decode is the failure.
+    async fn read(&self, id: &str) -> Result<Option<JobRecord>, QueueError> {
+        self.stored(id)
+            .await?
+            .map(|entry| decode(id, &entry.value))
+            .transpose()
     }
 
     /// One record of a pass over every job. One that does not decode is
@@ -355,23 +354,44 @@ impl Inner {
 
     /// Read, transform, and write only if nothing wrote in between; read again
     /// on a conflict. `missing` answers for a job with no record.
+    ///
+    /// The broker can store a write and its word of that be late or lost. The
+    /// record read again is then the one this call wrote, and that write's
+    /// answer is the call's: taken for somebody else's, a job would be
+    /// cancelled and nobody told, or claimed and nobody given it.
     async fn cas<T>(
         &self,
         id: &str,
         missing: T,
         mut transform: impl FnMut(&JobRecord) -> Transition<T>,
     ) -> Result<T, QueueError> {
+        let mut unanswered: Vec<(Bytes, T)> = Vec::new();
         for _ in 0..MAX_CAS_ATTEMPTS {
-            let Some((record, revision)) = self.read(id).await? else {
+            let Some(entry) = self.stored(id).await? else {
                 return Ok(missing);
             };
+            let own = unanswered
+                .iter()
+                .position(|(written, _)| *written == entry.value);
+            if let Some(own) = own {
+                return Ok(unanswered.swap_remove(own).1);
+            }
+            let record = decode(id, &entry.value)?;
             let (written, answer) = transform(&record).over(record);
             let Some(written) = written else {
                 return Ok(answer);
             };
             let written = Self::encode(&written);
-            if self.kv.update(id, written, revision).await.is_ok() {
-                return Ok(answer);
+            match self.kv.update(id, written.clone(), entry.revision).await {
+                Ok(_) => return Ok(answer),
+                Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {}
+                Err(error) => {
+                    xynolog_logging::warn(
+                        "The broker did not answer a write to a job's record",
+                        json!({ "component": "job-queue", "jobId": id, "error": error.to_string() }),
+                    );
+                    unanswered.push((written, answer));
+                }
             }
         }
         Err(QueueError(format!(
@@ -379,17 +399,29 @@ impl Inner {
         )))
     }
 
-    /// Every key in the bucket, gathered before any is read.
+    /// Every key in the bucket, each once, gathered before any is read: the
+    /// subjects of the bucket's stream, which the broker answers as they stand
+    /// at one moment. `kv::Store::keys` walks the records instead, so one
+    /// written meanwhile can come twice or not at all. It also leaves the
+    /// broker a consumer for 30 seconds each time, and a stream has 1,000 at
+    /// most by default: a client that lists the jobs often would stop every
+    /// pass here.
     async fn all_keys(&self) -> Result<Vec<String>, QueueError> {
         self.connected()?;
-        let mut keys = self
+        let prefix = &self.kv.prefix;
+        let mut subjects = self
             .kv
-            .keys()
+            .stream
+            .info_with_subjects(format!("{prefix}>"))
             .await
             .map_err(|e| failed("listing jobs", e))?;
         let mut all = Vec::new();
-        while let Some(key) = keys.next().await {
-            all.push(key.map_err(|e| failed("listing jobs", e))?);
+        while let Some(subject) = subjects.next().await {
+            let (subject, _) = subject.map_err(|e| failed("listing jobs", e))?;
+            let key = subject
+                .strip_prefix(prefix)
+                .expect("the broker answers only subjects under the prefix asked for");
+            all.push(key.to_owned());
         }
         Ok(all)
     }
@@ -415,7 +447,7 @@ impl Inner {
                 return;
             }
         };
-        let Some((record, _)) = record else {
+        let Some(record) = record else {
             let _ = message.ack_with(AckKind::Term).await;
             return;
         };
@@ -459,7 +491,7 @@ impl Inner {
             let Ok(record) = self.read(&id).await else {
                 continue;
             };
-            let concluded = record.as_ref().is_none_or(|(r, _)| is_terminal(&r.job));
+            let concluded = record.as_ref().is_none_or(|r| is_terminal(&r.job));
             let held = if concluded {
                 self.held().remove(&id)
             } else {
@@ -596,7 +628,7 @@ impl Inner {
                         let _ = held.message.ack_with(AckKind::Nak(None)).await;
                     }
                     None => {
-                        if let Some((record, _)) = self.read(id).await? {
+                        if let Some(record) = self.read(id).await? {
                             self.publish(metadata_of(&record.job).r#type, id).await?;
                         }
                     }
@@ -640,11 +672,7 @@ impl JobQueue for JetStreamQueue {
     }
 
     async fn get_job(&self, id: &JobId) -> Result<Option<Job>, QueueError> {
-        Ok(self
-            .inner
-            .read(id.as_str())
-            .await?
-            .map(|(record, _)| record.job))
+        Ok(self.inner.read(id.as_str()).await?.map(|record| record.job))
     }
 
     async fn claim_next_job(&self, accepts: &[JobFilter]) -> Result<Claim, QueueError> {

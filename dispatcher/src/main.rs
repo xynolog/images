@@ -260,6 +260,7 @@ async fn send(transport: &dyn Transport, reply: Reply) {
             scope: None,
         };
         let payload = std::mem::take(&mut reply.payload);
+        let job_id = payload.get("jobId").cloned();
         let Err(error) = transport.emit(reply.channel, payload, envelope).await else {
             return;
         };
@@ -270,6 +271,7 @@ async fn send(transport: &dyn Transport, reply: Reply) {
                 "component": "dispatcher",
                 "channel": reply.channel,
                 "correlationId": reply.correlation_id,
+                "jobId": job_id,
                 "error": why,
             }),
         );
