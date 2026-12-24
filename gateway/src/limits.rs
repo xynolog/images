@@ -39,6 +39,9 @@ pub struct Limits {
     pub emit_key_length: RangeInclusive<usize>,
     /// The characters `POST /resources`' `Idempotency-Key` may have.
     pub upload_key_length: RangeInclusive<usize>,
+    /// The characters `POST /resources/{id}/representations`'
+    /// `Idempotency-Key` may have.
+    pub representation_key_length: RangeInclusive<usize>,
     pub pending_replies_max: usize,
     pub scoped_max: usize,
     pub streams_per_principal: PrincipalLimit<u64>,
@@ -296,6 +299,7 @@ impl Limits {
             idempotency_seconds: limit("/bus/emit", "post", "idempotencySeconds")?,
             emit_key_length: key_length("/bus/emit")?,
             upload_key_length: key_length("/resources")?,
+            representation_key_length: key_length("/resources/{id}/representations")?,
             pending_replies_max: max_items("pendingReplies")?,
             scoped_max: max_items("scoped")?,
             streams_per_principal: PrincipalLimit::parse(

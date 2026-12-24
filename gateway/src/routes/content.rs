@@ -1,20 +1,25 @@
-//! Bytes in and out, through the Archivist: an upload is forwarded to it
-//! whole; the pipe serves a representation's bytes verbatim, never
-//! negotiated or transcoded; the JSON-LD description is its answer, and so
-//! is a resource's anchored text, passed through unread.
+//! Bytes in and out, through the Archivist: an upload, of a resource or of
+//! one more file for one, is forwarded to it whole; the pipe serves a
+//! representation's bytes verbatim, never negotiated or transcoded; the
+//! JSON-LD description is its answer, and so is a resource's anchored text,
+//! passed through unread.
 
 use crate::app::App;
+use crate::archivist::Upload;
 use crate::http::{
     ApiError, Authenticated, MediaOrBearer, ResourcePath, idempotency_key, json_response,
 };
+use crate::principal::Principal;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use futures::StreamExt;
 use opentelemetry::KeyValue;
 use opentelemetry::trace::SpanKind;
 use serde_json::json;
+use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use xynolog::bus_log::bus_log;
 use xynolog::service_texts::gateway_messages_messages_resource_not_found;
@@ -25,47 +30,97 @@ fn caller_trace(headers: &HeaderMap) -> opentelemetry::Context {
     xynolog::trace::continued(get("traceparent"), get("tracestate"))
 }
 
-/// `POST /resources`: the multipart body goes to the Archivist untouched,
-/// naming the uploader, with the upload's key, which the Archivist answers a
-/// repeat by; 202 with the id it recorded. A recorded upload is a write, so
-/// the principal making it is named on the record.
-pub async fn upload(
-    State(app): State<Arc<App>>,
-    Authenticated(principal): Authenticated,
-    headers: HeaderMap,
+/// Forward an upload of `principal`'s by `send`, under its key, which must be
+/// of one of `lengths`. An upload the Archivist took is a write, so the
+/// principal making it is named on the record.
+async fn forwarded<T>(
+    app: &App,
+    principal: &Principal,
+    headers: &HeaderMap,
+    lengths: &RangeInclusive<usize>,
     body: Body,
-) -> Result<Response, ApiError> {
-    let key = match idempotency_key(&headers, &crate::limits::limits().upload_key_length) {
+    send: impl AsyncFnOnce(Body, Upload<'_>) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let key = match idempotency_key(headers, lengths) {
         Ok(key) => key,
         Err(refusal) => return Err(once_sent(body, refusal).await),
     };
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_owned();
-    let roles = principal.roles.clone().unwrap_or_default();
-    let resource_id = xynolog_telemetry::in_span(
+    let upload = Upload {
+        content_type: headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+        principal: &principal.did,
+        roles: principal.roles.as_deref().unwrap_or_default(),
+        key,
+    };
+    let answer = xynolog_telemetry::in_span(
         "content.put.server".to_owned(),
         SpanKind::Server,
         Vec::new(),
-        caller_trace(&headers),
-        app.archivist
-            .record_upload(body, &content_type, &principal.did, &roles, key),
+        caller_trace(headers),
+        send(body, upload),
     )
     .await?;
     if let Err(unavailable) =
-        crate::routes::bus::publish_profile(app.bus.plane.as_ref(), &principal).await
+        crate::routes::bus::publish_profile(app.bus.plane.as_ref(), principal).await
     {
         xynolog_logging::warn(
             "[bus PROFILE-DROPPED] the signal plane could not carry an uploader's name",
             json!({ "component": "bus", "did": principal.did, "error": unavailable.to_string() }),
         );
     }
+    Ok(answer)
+}
+
+/// `POST /resources`: the multipart body goes to the Archivist untouched,
+/// naming the uploader, with the upload's key, which the Archivist answers a
+/// repeat by; 202 with the id it recorded.
+pub async fn upload(
+    State(app): State<Arc<App>>,
+    Authenticated(principal): Authenticated,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let resource_id = forwarded(
+        &app,
+        &principal,
+        &headers,
+        &crate::limits::limits().upload_key_length,
+        body,
+        async |body, upload| app.archivist.record_upload(body, upload).await,
+    )
+    .await?;
     Ok(json_response(
         StatusCode::ACCEPTED,
         &CreateResourceResponse { resource_id },
     ))
+}
+
+/// `POST /resources/{id}/representations`: the multipart body goes to the
+/// Archivist untouched, naming the uploader; 202 with the representation the
+/// resource holds of it.
+pub async fn add_representation(
+    State(app): State<Arc<App>>,
+    Authenticated(principal): Authenticated,
+    resource: Result<ResourcePath, ApiError>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let ResourcePath(id) = match resource {
+        Ok(resource) => resource,
+        Err(refusal) => return Err(once_sent(body, refusal).await),
+    };
+    let added = forwarded(
+        &app,
+        &principal,
+        &headers,
+        &crate::limits::limits().representation_key_length,
+        body,
+        async |body, upload| app.archivist.add_representation(&id, body, upload).await,
+    )
+    .await?;
+    Ok(json_response(StatusCode::ACCEPTED, &added))
 }
 
 /// `refusal`, answered once the whole upload has arrived. A client still
@@ -80,9 +135,11 @@ async fn once_sent(body: Body, refusal: ApiError) -> ApiError {
 async fn bytes_of(
     app: &App,
     id: &ResourceId,
+    query: &HashMap<String, String>,
     headers: &HeaderMap,
     cache_control: &'static str,
 ) -> Result<Response, ApiError> {
+    let checksum = query.get("checksum").map(String::as_str);
     let (body, media_type) = xynolog_telemetry::in_span(
         "content.get.server".to_owned(),
         SpanKind::Server,
@@ -92,12 +149,15 @@ async fn bytes_of(
             bus_log(
                 ServiceTelemetryLogLinesBusOpsItem::GET,
                 "content",
-                &json!({ "resourceId": id }),
+                &match checksum {
+                    Some(checksum) => json!({ "resourceId": id, "checksum": checksum }),
+                    None => json!({ "resourceId": id }),
+                },
                 None,
                 None,
                 xynolog::trace::active_trace().as_ref(),
             );
-            app.archivist.content(id).await
+            app.archivist.content(id, checksum).await
         },
     )
     .await?;
@@ -120,14 +180,24 @@ async fn bytes_of(
     Ok(response)
 }
 
-/// `GET /resources/{id}`: the stored bytes, private to the bearer's caches.
+/// `GET /resources/{id}`: the stored bytes, the display's or those of the
+/// representation the query's `checksum` names, private to the bearer's
+/// caches.
 pub async fn pipe(
     State(app): State<Arc<App>>,
     Authenticated(_): Authenticated,
     ResourcePath(id): ResourcePath,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    bytes_of(&app, &id, &headers, "private, max-age=31536000, immutable").await
+    bytes_of(
+        &app,
+        &id,
+        &query,
+        &headers,
+        "private, max-age=31536000, immutable",
+    )
+    .await
 }
 
 /// `GET /api/resources/{id}`: the same bytes, to a bearer or to the
@@ -136,9 +206,17 @@ pub async fn media_pipe(
     State(app): State<Arc<App>>,
     _access: MediaOrBearer,
     ResourcePath(id): ResourcePath,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    bytes_of(&app, &id, &headers, "public, max-age=31536000, immutable").await
+    bytes_of(
+        &app,
+        &id,
+        &query,
+        &headers,
+        "public, max-age=31536000, immutable",
+    )
+    .await
 }
 
 /// `GET /resources/{id}/jsonld`: the Archivist's JSON-LD description. Live data: never cached.
