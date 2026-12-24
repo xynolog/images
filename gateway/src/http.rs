@@ -71,7 +71,8 @@ fn secure(headers: &mut HeaderMap, request_id: &str) {
 }
 
 /// CORS, the security headers and a request id on every response, and a log
-/// line for every request and response.
+/// line for every request and response. No line holds a request's query, which
+/// a media token comes in.
 pub async fn edge(request: Request, next: Next) -> Response {
     let request_id = uuid::Uuid::new_v4().to_string();
     if request.method() == Method::OPTIONS {
@@ -110,7 +111,7 @@ pub async fn edge(request: Request, next: Next) -> Response {
         .scope(request_id.clone(), async move {
             xynolog_logging::info(
                 "Incoming request",
-                json!({ "type": "request_incoming", "method": method, "path": path, "query": request.uri().query(), "userAgent": user_agent }),
+                json!({ "type": "request_incoming", "method": method, "path": path, "userAgent": user_agent }),
             );
             let response = next.run(request).await;
             let duration = started.elapsed().as_millis() as u64;
@@ -634,6 +635,100 @@ pub async fn not_found(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signal::in_process::InProcessPlane;
+    use crate::testing::app;
+    use tower::ServiceExt;
+    use xynolog_logging::testing::{logged_by, logging};
+
+    const RESOURCE: &str = "res-1";
+
+    /// `RESOURCE`'s media token in each request it can arrive in, and what the
+    /// request is answered. A token that opens its resource is answered 503:
+    /// the Archivist, asked for the bytes, takes no connection.
+    fn carrying(token: &str) -> [(String, StatusCode); 5] {
+        [
+            (
+                format!("/api/resources/{RESOURCE}?token={token}"),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            // The parameter's name is read percent-decoded.
+            (
+                format!("/api/resources/{RESOURCE}?%74oken={token}"),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                format!("/api/resources/another?token={token}"),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                format!("/resources/{RESOURCE}?token={token}"),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (format!("/nowhere?token={token}"), StatusCode::NOT_FOUND),
+        ]
+    }
+
+    #[tokio::test]
+    async fn requests_carrying_a_media_token_are_answered() {
+        logging();
+        xynolog::bus_log::capture();
+        let app = app(Arc::new(InProcessPlane::new())).await;
+        let token = app.keys.media_token(RESOURCE).expect("a media token");
+        for (uri, status) in carrying(&token) {
+            let request = Request::get(&uri)
+                .header(header::USER_AGENT, "a-browser")
+                .body(Body::empty())
+                .expect("a request");
+            let Ok(response) = crate::routes::router(app.clone()).oneshot(request).await;
+            assert_eq!(response.status(), status, "{uri}");
+        }
+        let bus_log = xynolog::bus_log::captured();
+        assert!(
+            bus_log.iter().any(|line| line.contains(RESOURCE)),
+            "{bus_log:?}"
+        );
+        assert!(
+            !bus_log.iter().any(|line| line.contains(&token)),
+            "{bus_log:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_line_logged_holds_a_media_token() {
+        // The token those requests carried was another process's. Every media
+        // token begins with the same header, so that is what is looked for.
+        let app = app(Arc::new(InProcessPlane::new())).await;
+        let token = app.keys.media_token(RESOURCE).expect("a media token");
+        let (header, _) = token.split_once('.').expect("a JSON Web Token");
+
+        let lines = logged_by("http::tests::requests_carrying_a_media_token_are_answered");
+        for line in &lines {
+            let line = Value::Object(line.clone()).to_string();
+            assert!(!line.contains(header), "{line}");
+        }
+        let arrived: Vec<_> = lines
+            .iter()
+            .filter(|line| line.get("type") == Some(&json!("request_incoming")))
+            .collect();
+        let sent = carrying("");
+        assert_eq!(arrived.len(), sent.len());
+        for (line, (uri, _)) in arrived.into_iter().zip(sent) {
+            let (path, _) = uri.split_once('?').expect("a query");
+            let mut line = line.clone();
+            line.remove("requestId").expect("a line names its request");
+            assert_eq!(
+                Value::Object(line),
+                json!({
+                    "level": "info",
+                    "message": "Incoming request",
+                    "type": "request_incoming",
+                    "method": "GET",
+                    "path": path,
+                    "userAgent": "a-browser",
+                })
+            );
+        }
+    }
 
     #[test]
     fn the_challenge_names_the_origin_the_host_header_names() {

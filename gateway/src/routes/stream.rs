@@ -773,31 +773,22 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archivist::Archivist;
-    use crate::composition::compose;
-    use crate::limits::limits;
     use crate::principal::Principal;
-    use crate::rates::EmitRates;
-    use crate::refusals::Refusals;
     use crate::signal::in_process::InProcessPlane;
     use crate::signal::{IngestReceipt, Meta, SharedTable, SignalPlane, Unavailable};
-    use crate::tokens::KeyRing;
+    use crate::testing::{DOMAIN, app};
     use axum::Router;
     use axum::routing::post;
     use futures::FutureExt;
     use futures::future::BoxFuture;
     use std::net::SocketAddr;
-    use std::sync::atomic::AtomicUsize;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::Semaphore;
     use xynolog::channels::BeckonFocus;
-    use xynolog::identity::{kb_resource, person_did};
-    use xynolog_http_service::{IssuerVerifier, KeyTimings, serve};
-    use xynolog_http_transport::service_account::{Credential, SecretCredential};
+    use xynolog::identity::person_did;
+    use xynolog_http_service::serve;
 
-    const DOMAIN: &str = "example.org";
-    const ISSUER: &str = "http://issuer.test";
     /// Longer than anything here takes, so a wait for what never comes ends.
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -879,48 +870,7 @@ mod tests {
 
     /// `POST /bus/subscribe` served over `plane`, asked by one person.
     async fn served(plane: &Arc<Plane>) -> SocketAddr {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::new();
-        let app = Arc::new(App {
-            config: serde_json::from_value(json!({
-                "kb": { "name": "A knowledge base", "domain": DOMAIN },
-                "port": 4000,
-                "publicUrl": "http://localhost:4000",
-                "identity": { "issuer": ISSUER, "subjectClaim": "sub" },
-                "archivist": { "host": "archivist.test", "port": 4001 },
-                "signal": { "type": "in-process" },
-                "logLevel": "error",
-                "logFormat": "json",
-                "capacity": { "queuedBytes": 1_000_000, "connections": 10 },
-            }))
-            .expect("a GatewayConfig"),
-            keys: KeyRing::new(vec!["k".repeat(64)], DOMAIN.to_owned()).expect("a key that signs"),
-            issuer: IssuerVerifier::new(
-                ISSUER.to_owned(),
-                kb_resource(DOMAIN),
-                KeyTimings {
-                    max_age: Duration::from_secs(limits().key_set_max_age_seconds),
-                    refetch_cooldown: Duration::from_secs(limits().key_refetch_cooldown_seconds),
-                    fetch_deadline: Duration::from_secs(limits().key_fetch_deadline_seconds),
-                },
-                http.clone(),
-            ),
-            archivist: Archivist::new(
-                "archivist.test",
-                4001,
-                Credential::Secret(SecretCredential {
-                    issuer: ISSUER.to_owned(),
-                    client_id: "gateway".to_owned(),
-                    client_secret: "unused".to_owned(),
-                }),
-                http,
-            )
-            .expect("an Archivist client"),
-            bus: compose(plane.clone()).await.expect("the plane composes"),
-            emit_rates: EmitRates::default(),
-            refusals: Refusals::default(),
-            queued_bytes: AtomicUsize::new(0),
-        });
+        let app = app(plane.clone()).await;
         let asking = move |abort: Extension<ConnectionAbort>, body: Body| {
             let app = app.clone();
             async move {
