@@ -135,26 +135,30 @@ async fn an_annotation_is_the_one_the_archivist_holds_on_the_resource() {
     );
 }
 
-/// Asked of a resource the record holds, the Archivist's one refusal is that
-/// the annotation is not in it. It states no code.
 #[tokio::test]
-async fn an_annotation_the_archivist_refuses_is_none() {
-    let (record, _) = archivist(vec![], Some(json!({"message": "no annotation ann-note"})));
+async fn an_annotation_the_record_does_not_hold_is_none() {
+    let refusal = json!({"code": "not-found", "message": "no annotation ann-note"});
+    let (record, _) = archivist(vec![], Some(refusal));
     assert_eq!(record.annotation(&id(ROCK), &on_the_rock()).await, Ok(None));
 }
 
+/// A refusal that is not `not-found` does not say the annotation is gone: one
+/// with no code is an Archivist that could not read what it was asked for.
 #[tokio::test(start_paused = true)]
-async fn an_annotation_read_the_archivist_does_not_answer_is_unread() {
+async fn an_annotation_read_that_is_refused_otherwise_or_not_answered_is_unread() {
+    for refusal in [
+        json!({"message": "the Archivist could not read its view"}),
+        json!({"code": "peer-unavailable", "message": "nothing answers"}),
+    ] {
+        let (refused, _) = archivist(vec![], Some(refusal.clone()));
+        let read = refused.annotation(&id(ROCK), &on_the_rock()).await;
+        let unread = read.expect_err("refused");
+        let said = refusal["message"].as_str().expect("a message");
+        assert!(unread.0.contains(said), "{unread}");
+    }
+
     let (unanswered, _) = archivist(vec![FaultAction::DropReply], None);
     let read = unanswered.annotation(&id(ROCK), &on_the_rock()).await;
-    assert!(read.is_err(), "{read:?}");
-}
-
-#[tokio::test]
-async fn an_annotation_read_of_an_archivist_that_is_not_there_is_unread() {
-    let refusal = json!({"code": "peer-unavailable", "message": "nothing answers"});
-    let (absent, _) = archivist(vec![], Some(refusal));
-    let read = absent.annotation(&id(ROCK), &on_the_rock()).await;
     assert!(read.is_err(), "{read:?}");
 }
 

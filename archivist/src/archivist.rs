@@ -13,7 +13,11 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, Recorded};
-use xynolog::service_texts::archivist_messages_refusals_resource_not_found;
+use xynolog::service_texts::{
+    archivist_messages_refusals_annotated_resource_not_found,
+    archivist_messages_refusals_annotation_not_found,
+    archivist_messages_refusals_resource_not_found,
+};
 use xynolog::types::ArchivistConfig;
 use xynolog::types::{CommandErrorCode, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
@@ -52,11 +56,26 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    pub fn resource_not_found() -> Refusal {
+    fn not_found(message: String) -> Refusal {
         Refusal {
-            message: archivist_messages_refusals_resource_not_found(),
+            message,
             code: Some(CommandErrorCode::NotFound),
         }
+    }
+
+    pub fn resource_not_found() -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_resource_not_found())
+    }
+
+    /// An annotation asked for on a resource the Archivist holds no view of.
+    pub fn annotated_resource_not_found(resource_id: &str) -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_annotated_resource_not_found(
+            resource_id,
+        ))
+    }
+
+    pub fn annotation_not_found() -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_annotation_not_found())
     }
 }
 
@@ -210,6 +229,14 @@ impl Archivist {
         Ok(tokio::task::block_in_place(|| self.record().log.read(stream))?.events)
     }
 
+    /// Every event of a resource, oldest first: none for the knowledge
+    /// base's own stream, which is no resource's.
+    pub fn resource_events(&self, resource_id: &str) -> Result<Vec<Object>, Refusal> {
+        Ok(tokio::task::block_in_place(|| {
+            self.record().resource_events(resource_id)
+        })?)
+    }
+
     /// Every event of the knowledge base's own stream.
     pub fn system_events(&self) -> Result<Vec<Object>, Refusal> {
         self.events(SYSTEM)
@@ -266,4 +293,37 @@ pub fn primary_representation(view: &Object) -> Option<&Object> {
         .as_array()?
         .first()?
         .as_object()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Refusal;
+    use std::collections::BTreeMap;
+    use xynolog::service_tables::archivist_messages;
+
+    /// Each refusal that Protocol's table gives a code is made here, in the
+    /// table's words and with its code. A row that gains a code fails this
+    /// until its refusal carries one.
+    #[test]
+    fn the_refusals_that_carry_a_code_are_the_table_s() {
+        let made = BTreeMap::from([
+            ("resource-not-found", Refusal::resource_not_found()),
+            (
+                "annotated-resource-not-found",
+                Refusal::annotated_resource_not_found("{resourceId}"),
+            ),
+            ("annotation-not-found", Refusal::annotation_not_found()),
+        ])
+        .into_iter()
+        .map(|(name, refusal)| (name.to_owned(), (refusal.code, refusal.message)))
+        .collect::<BTreeMap<_, _>>();
+        let stated = archivist_messages()
+            .expect("the table reads")
+            .refusals
+            .into_iter()
+            .filter(|row| row.code.is_some())
+            .map(|row| (row.name, (row.code, row.message)))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(made, stated);
+    }
 }

@@ -43,8 +43,10 @@ Of the traits in `reads`, the anchored texts have no implementation here:
 the gateway is the binary's to ask.
 
 The replies to the two searches have their principals named. A gather's and
-a summary's do not: what is in them is as the Archivist answered it, which
-has named their principals already.
+a summary's do not. The annotation and the resources in them are as the
+Archivist answered them, which has named their principals already, and the
+annotations among a gather's graph's nodes are as the graph holds them, with
+no person named.
 
 ## Tests
 

@@ -483,7 +483,7 @@ fn recording(
     fields: &HashMap<String, String>,
     principal: &str,
     roles: Vec<String>,
-) -> Result<(bool, Object), &'static str> {
+) -> Result<(bool, Object), String> {
     let mut command = Object::new();
     for key in ["name", "storageUri", "format"] {
         command.insert(key.into(), json!(fields[key]));
@@ -506,24 +506,34 @@ fn recording(
     }
     if let Some(types) = fields.get("entityTypes") {
         let Ok(parsed) = serde_json::from_str::<Value>(types) else {
-            return Err("entityTypes is not JSON");
+            return Err("entityTypes is not JSON".into());
         };
         if !parsed
             .as_array()
             .is_some_and(|names| names.iter().all(Value::is_string))
         {
-            return Err("entityTypes is not a JSON array of names");
+            return Err("entityTypes is not a JSON array of names".into());
         }
         command.insert("entityTypes".into(), parsed);
     }
-    if let Some(generator) = fields.get("generator") {
-        let Ok(parsed) = serde_json::from_str::<Value>(generator) else {
-            return Err("generator is not JSON");
+    for (key, schema, unlike) in [
+        ("generator", "Agent", "is not an Agent"),
+        (
+            "originatedFrom",
+            "ResourceOrigin",
+            "is not a ResourceOrigin",
+        ),
+    ] {
+        let Some(sent) = fields.get(key) else {
+            continue;
         };
-        if xynolog_core::spec::problems("Agent", &parsed).is_some() {
-            return Err("generator is not an Agent");
+        let Ok(parsed) = serde_json::from_str::<Value>(sent) else {
+            return Err(format!("{key} is not JSON"));
+        };
+        if xynolog_core::spec::problems(schema, &parsed).is_some() {
+            return Err(format!("{key} {unlike}"));
         }
-        command.insert("generator".into(), parsed);
+        command.insert(key.into(), parsed);
     }
     let mut source = Object::new();
     for (field, key) in [
@@ -880,4 +890,89 @@ pub fn router(surface: Arc<Surface>) -> Router {
         .method_not_allowed_fallback(not_found)
         .layer(DefaultBodyLimit::disable())
         .with_state(surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recording;
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+    use xynolog_archivist_record::Object;
+
+    const PERSON: &str = "did:web:kb.example:users:ada%40kb.example";
+
+    /// The command made of an upload that sends what every upload does, and
+    /// `sent`.
+    fn recorded(sent: &[(&str, &str)]) -> Result<(bool, Object), String> {
+        let fields = [
+            ("name", "Kept"),
+            ("storageUri", "file://docs/kept.md"),
+            ("format", "text/markdown"),
+        ]
+        .iter()
+        .chain(sent)
+        .map(|(field, value)| ((*field).to_owned(), (*value).to_owned()))
+        .collect::<HashMap<_, _>>();
+        recording(&fields, PERSON, Vec::new())
+    }
+
+    #[test]
+    fn an_upload_s_origin_is_recorded_as_it_is_given() {
+        for origin in [
+            json!({ "address": "https://example.org/article?id=7#second", "learned": "given" }),
+            json!({ "address": "message:%3Ckept@example.org%3E", "learned": "read" }),
+            json!({ "address": "HTTPS://Example.org:443/a/../b", "learned": "stated" }),
+        ] {
+            let (copies, command) =
+                recorded(&[("originatedFrom", &origin.to_string())]).expect("an origin");
+            assert!(!copies);
+            assert_eq!(command.get("originatedFrom"), Some(&origin));
+        }
+        let (_, command) = recorded(&[]).expect("an upload");
+        assert_eq!(command.get("originatedFrom"), None);
+    }
+
+    /// A bad value of a field sent as JSON refuses the upload, in words that
+    /// begin with the field's name.
+    #[test]
+    fn a_field_that_is_not_what_it_should_be_is_refused_by_its_name() {
+        let address = "https://example.org/article";
+        let not_origins = [
+            json!(address),
+            json!({ "address": address }),
+            json!({ "learned": "given" }),
+            json!({ "address": address, "learned": "guessed" }),
+            json!({ "address": "example.org/article", "learned": "given" }),
+            json!({ "address": address, "learned": "given", "title": "An article" }),
+        ]
+        .map(|value| value.to_string());
+        let refused = not_origins
+            .iter()
+            .map(|value| ("originatedFrom", value.as_str()))
+            .chain([
+                ("originatedFrom", address),
+                ("generator", "not json"),
+                ("generator", r#"{"name":"x"}"#),
+                ("entityTypes", "not json"),
+                ("entityTypes", r#"[1]"#),
+            ]);
+        for (field, value) in refused {
+            let error = recorded(&[(field, value)]).expect_err(value);
+            assert!(error.starts_with(&format!("{field} is not")), "{error}");
+        }
+    }
+
+    /// A clone has no origin, so what an upload that makes one says of it is
+    /// not read, whatever it is.
+    #[test]
+    fn an_origin_sent_with_a_clone_token_is_not_read() {
+        let origin = json!({ "address": "https://example.org/article", "learned": "given" });
+        for sent in [origin.to_string(), "not json".to_owned()] {
+            let (copies, command) =
+                recorded(&[("cloneToken", "a-token"), ("originatedFrom", &sent)]).expect("a clone");
+            assert!(copies);
+            assert_eq!(command.get("token"), Some(&Value::from("a-token")));
+            assert_eq!(command.get("originatedFrom"), None);
+        }
+    }
 }

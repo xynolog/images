@@ -186,6 +186,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                         .and_then(|from| from.get("resourceId")),
                 );
                 place(resource, "generator", payload.get("generator"));
+                place(resource, "originatedFrom", payload.get("originatedFrom"));
             }
             YieldCloned::NAME => {
                 begin(resource, event, payload);
@@ -424,6 +425,7 @@ impl Views {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xynolog::channels::JobCancelled;
 
     fn link(source: &str, purpose: Option<&str>) -> Value {
         match purpose {
@@ -446,6 +448,56 @@ mod tests {
             "metadata": { "sequenceNumber": sequence },
         });
         event.as_object().expect("an event is an object").clone()
+    }
+
+    fn created(more: Value) -> Object {
+        let mut payload =
+            json!({ "name": "One", "format": "text/plain", "contentChecksum": "ab12" });
+        for (name, value) in more.as_object().expect("an object") {
+            payload[name] = value.clone();
+        }
+        event(1, YieldCreated::NAME, payload)
+    }
+
+    /// Where a resource came from is said when it is created, and new content
+    /// for it does not change that. One created with nothing said has nothing.
+    #[test]
+    fn a_resource_keeps_where_it_was_said_to_come_from() {
+        let origin = json!({ "address": "https://example.org/one", "learned": "read" });
+        let updated = event(
+            2,
+            YieldUpdated::NAME,
+            json!({ "contentChecksum": "cd34", "contentByteSize": 4 }),
+        );
+        let said = build(
+            "res-1",
+            &[created(json!({ "originatedFrom": origin })), updated],
+        )
+        .expect("a view");
+        assert_eq!(said["resource"]["originatedFrom"], origin);
+        assert_eq!(said["resource"]["representations"][0]["checksum"], "cd34");
+
+        let unsaid = build("res-1", &[created(json!({}))]).expect("a view");
+        assert_eq!(unsaid["resource"].get("originatedFrom"), None);
+    }
+
+    /// A job's end is in its resource's record, and changes nothing the
+    /// resource or its annotations are: only how far the view has read.
+    #[test]
+    fn a_job_that_ended_changes_only_how_far_the_view_has_read() {
+        let before = build("res-1", &[created(json!({}))]).expect("a view");
+        let cancelled = event(
+            2,
+            JobCancelled::NAME,
+            json!({ "jobId": "job-1", "jobType": "mark", "requester": "did:web:kb.example:users:alice" }),
+        );
+        let mut after = before.clone();
+        apply(&mut after, &cancelled);
+        let mut expected = before;
+        expected["annotations"]["version"] = json!(2);
+        expected["annotations"]["updatedAt"] = cancelled["timestamp"].clone();
+        expected["lastSequence"] = json!(2);
+        assert_eq!(after, expected);
     }
 
     /// The body of `ann-1` after it is added with `body` and then updated by

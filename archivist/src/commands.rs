@@ -10,12 +10,13 @@ use serde_json::{Value, json};
 use xynolog::Held;
 use xynolog::channels::{
     Channel, Empty, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded,
-    FrameTagSchemaAdded, JobAssign, JobAssigned, JobComplete, JobCompleted, JobFailed, JobStart,
-    JobStarted, MarkAdded, MarkArchive, MarkArchived, MarkBodyUpdated, MarkCommit,
-    MarkCreateRequest, MarkDelete, MarkEntityTagAdded, MarkEntityTagRemoved, MarkRemoved,
-    MarkUnarchive, MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfile, PrincipalProfiled,
-    Response, YieldCloneCreate, YieldClonePersist, YieldCloneResourceRequested,
-    YieldCloneTokenRequested, YieldCloned, YieldCreate, YieldCreated, YieldUpdate, YieldUpdated,
+    FrameTagSchemaAdded, JobAssign, JobAssigned, JobCancelled, JobComplete, JobCompleted,
+    JobConclude, JobFailed, JobStart, JobStarted, MarkAdded, MarkArchive, MarkArchived,
+    MarkBodyUpdated, MarkCommit, MarkCreateRequest, MarkDelete, MarkEntityTagAdded,
+    MarkEntityTagRemoved, MarkRemoved, MarkUnarchive, MarkUnarchived, MarkUpdateEntityTypes,
+    PrincipalProfile, PrincipalProfiled, Response, YieldCloneCreate, YieldClonePersist,
+    YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCloned, YieldCreate, YieldCreated,
+    YieldUpdate, YieldUpdated,
 };
 use xynolog::media_types::{AnchoringModel, capabilities_of};
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
@@ -35,9 +36,10 @@ use xynolog::service_texts::{
 };
 use xynolog::types::{
     Agent, Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
-    CloneResourceWithTokenResponse, CreateAnnotationRequest, GetResourceByTokenResponse, JobId,
-    MarkCommitOk, MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk,
-    MarkDeleteOkResponse, OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
+    CloneResourceWithTokenResponse, CreateAnnotationRequest, GetResourceByTokenResponse,
+    JobCancelledPayload, JobConclusion, JobFailedPayload, JobId, MarkCommitOk,
+    MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse,
+    OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
     ResourceCreatedPayloadGeneratedFrom, ResourceId, ResourceUpdatedPayload, YieldCloneCreated,
     YieldClonePersistOk, YieldCreateOk, YieldUpdateOk, YieldedResource,
 };
@@ -250,6 +252,7 @@ fn created(
         job_id: job_id.map(JobId::new).transpose()?,
         generated_from,
         generation_prompt: member(CHANNEL, command, "generationPrompt")?,
+        originated_from: member(CHANNEL, command, "originatedFrom")?,
         generator: derived.generator.map(OneOrMoreAgents::Agent),
         creator: Some(derived.creator),
         was_attributed_to: Some(OneOrMoreAgents::List(derived.was_attributed_to)),
@@ -783,6 +786,44 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
     Ok(())
 }
 
+/// What `user`'s `conclusion` of a job is recorded as, in the stream of the
+/// resource the job ran on: a cancellation as `job:cancelled`, by whoever it
+/// says asked for one, and the end of an attempt whose worker went silent as
+/// `job:failed`.
+fn concluded(user: &str, conclusion: JobConclusion) -> Object {
+    match conclusion {
+        JobConclusion::CancelledJobConclusion(job) => recorded::<JobCancelled>(
+            Some(&job.resource_id),
+            user,
+            &JobCancelledPayload {
+                cancelled_by: job.cancelled_by,
+                ..JobCancelledPayload::new(job.job_id, job.job_type, job.requester)
+            },
+        ),
+        JobConclusion::FailedJobConclusion(job) => recorded::<JobFailed>(
+            Some(&job.resource_id),
+            user,
+            &JobFailedPayload {
+                attempt: Some(job.attempt),
+                failure_class: Some(job.failure_class),
+                will_retry: Some(job.will_retry),
+                ..JobFailedPayload::new(job.job_id, job.job_type, job.error)
+            },
+        ),
+    }
+}
+
+/// `job:conclude`: record an end the dispatcher gave a job itself, which no
+/// worker's `job:complete` or `job:fail` says.
+pub async fn job_conclude(archivist: &Archivist, command: &Object) -> Result<(), Refusal> {
+    const CHANNEL: &str = JobConclude::NAME;
+    let user = sender(CHANNEL, command)?;
+    let conclusion = xynolog::read_as(Value::Object(command.clone()))
+        .map_err(|fault| Refusal::from(format!("{CHANNEL} is refused: {fault}")))?;
+    archivist.append(concluded(user, conclusion))?;
+    Ok(())
+}
+
 // ── Clone tokens ──────────────────────────────────────────────────────────
 
 /// How long a clone token lets its holder copy.
@@ -967,7 +1008,7 @@ pub fn repeats(
 
 #[cfg(test)]
 mod tests {
-    use super::{Creating, attributed, cloned, created};
+    use super::{Creating, attributed, cloned, concluded, created};
     use crate::archivist::event_payload;
     use serde_json::{Value, json};
     use xynolog::channels::{Channel, YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated};
@@ -1059,6 +1100,88 @@ mod tests {
                 "creator": alice,
                 "wasAttributedTo": [alice],
             })
+        );
+    }
+
+    /// Where new content came from is recorded as it was said. A copy's is
+    /// not said again: its parent's record says it.
+    #[test]
+    fn a_created_payload_says_where_its_content_came_from_and_a_cloned_one_does_not() {
+        let origin = json!({ "address": "https://example.org/overview", "learned": "given" });
+        let command = object(json!({
+            "_userId": PERSON,
+            "name": "Overview",
+            "format": "text/markdown",
+            "storageUri": "file://docs/overview.md",
+            "byteSize": 12,
+            "originatedFrom": origin,
+        }));
+        let creating = Creating {
+            user: PERSON,
+            uri: "file://docs/overview.md",
+            job_id: None,
+            source_resource: None,
+            source_annotation: None,
+            derived: attributed(YieldCreate::NAME, PERSON, PERSON, None).expect("attributed"),
+        };
+        let payload = created(&command, creating, "ab12").expect("created");
+        assert_eq!(
+            event_payload::<YieldCreated>(&payload).get("originatedFrom"),
+            Some(&origin)
+        );
+        let copy = cloned(YieldCloneCreate::NAME, &command, "res-1", vec![], "ab12");
+        assert_eq!(
+            event_payload::<YieldCloned>(&copy.expect("cloned")).get("originatedFrom"),
+            None
+        );
+    }
+
+    /// What the dispatcher says it concluded is recorded as an event of the
+    /// resource the job ran on, with what the word states and nothing else.
+    #[test]
+    fn a_conclusion_is_recorded_as_the_cancellation_or_the_failure_it_is() {
+        const DISPATCHER: &str = "did:web:kb.example:agents:xynolog-dispatcher";
+        let recorded = |more: Value| {
+            let mut conclusion = json!({
+                "_userId": DISPATCHER,
+                "jobId": "job-1",
+                "jobType": "mark",
+                "resourceId": "res-1",
+                "requester": PERSON,
+            });
+            for (name, value) in more.as_object().expect("an object") {
+                conclusion[name] = value.clone();
+            }
+            let conclusion = xynolog::read_as(conclusion).expect("a conclusion");
+            Value::Object(concluded(DISPATCHER, conclusion))
+        };
+        let event = |kind: &str, payload: Value| json!({ "type": kind, "resourceId": "res-1", "userId": DISPATCHER, "version": 1, "payload": payload });
+        assert_eq!(
+            recorded(json!({ "outcome": "cancelled", "cancelledBy": PERSON })),
+            event(
+                "job:cancelled",
+                json!({ "jobId": "job-1", "jobType": "mark", "requester": PERSON, "cancelledBy": PERSON })
+            )
+        );
+        assert_eq!(
+            recorded(json!({ "outcome": "cancelled" })),
+            event(
+                "job:cancelled",
+                json!({ "jobId": "job-1", "jobType": "mark", "requester": PERSON })
+            )
+        );
+        assert_eq!(
+            recorded(json!({
+                "outcome": "failed", "attempt": 2, "error": "its worker went silent",
+                "failureClass": "transient", "willRetry": false,
+            })),
+            event(
+                "job:failed",
+                json!({
+                    "jobId": "job-1", "jobType": "mark", "attempt": 2,
+                    "error": "its worker went silent", "failureClass": "transient", "willRetry": false,
+                })
+            )
         );
     }
 

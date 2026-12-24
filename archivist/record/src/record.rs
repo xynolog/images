@@ -76,14 +76,23 @@ impl Record {
         Ok(Recorded { event, changed })
     }
 
-    /// A resource's view: the one held, or else the one its stream adds up
+    /// Every event of a resource, oldest first: none for `SYSTEM`, whose
+    /// events are no resource's.
+    pub fn resource_events(&self, resource_id: &str) -> Result<Vec<Object>, RecordError> {
+        if resource_id == SYSTEM {
+            return Ok(Vec::new());
+        }
+        Ok(self.log.read(resource_id)?.events)
+    }
+
+    /// A resource's view: the one held, or else the one its events add up
     /// to. None for a resource with no events.
     pub fn view(&self, resource_id: &str) -> Result<Option<Object>, RecordError> {
         match self.views.get(resource_id)? {
             Some(view) => Ok(Some(view)),
             None => Ok(view::build(
                 resource_id,
-                &self.log.read(resource_id)?.events,
+                &self.resource_events(resource_id)?,
             )),
         }
     }
@@ -151,5 +160,60 @@ impl Record {
             }
         }
         Ok(rebuilt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use xynolog::channels::{Channel, FrameEntityTypeAdded, YieldCreated};
+
+    const ALICE: &str = "did:web:kb.example:users:alice";
+
+    fn event(kind: &str, resource_id: Option<&str>, payload: Value) -> Object {
+        let mut event = json!({ "type": kind, "userId": ALICE, "version": 1, "payload": payload });
+        if let Some(resource_id) = resource_id {
+            event["resourceId"] = json!(resource_id);
+        }
+        event.as_object().expect("an event is an object").clone()
+    }
+
+    /// The knowledge base's own stream has events and is no resource's:
+    /// nothing is read or viewed of it by a resource's id, before the views
+    /// are rebuilt and after.
+    #[test]
+    fn the_knowledge_bases_own_stream_is_no_resource() {
+        let root = std::env::temp_dir().join(format!("xynolog-record-{}", uuid::Uuid::new_v4()));
+        let mut record = Record::new(&root, &root.join("state"));
+        for event in [
+            event(
+                FrameEntityTypeAdded::NAME,
+                None,
+                json!({ "entityType": "Person" }),
+            ),
+            event(
+                YieldCreated::NAME,
+                Some("res-1"),
+                json!({ "name": "One", "format": "text/plain", "contentChecksum": "ab12" }),
+            ),
+        ] {
+            record.append(event).expect("appended");
+        }
+        let held = |record: &Record| {
+            for id in [SYSTEM, "res-2"] {
+                assert_eq!(record.resource_events(id).expect("read"), [], "{id}");
+                assert_eq!(record.view(id).expect("read"), None, "{id}");
+            }
+            assert_eq!(record.resource_events("res-1").expect("read").len(), 1);
+            let view = record.view("res-1").expect("read").expect("a view");
+            assert_eq!(view["resource"]["name"], "One");
+        };
+        held(&record);
+        let rebuilt = record.rebuild().expect("rebuilt");
+        assert_eq!((rebuilt.views, rebuilt.failed), (1, vec![]));
+        held(&record);
+        assert_eq!(record.log.read(SYSTEM).expect("read").events.len(), 1);
+        std::fs::remove_dir_all(&root).expect("the record is deleted");
     }
 }

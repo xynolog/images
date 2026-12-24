@@ -17,7 +17,7 @@ use xynolog::channels::{
     BrowseDirectoryRequested, BrowseEnginesRequested, BrowseEntityTypesRequested,
     BrowseEventsRequested, BrowseKbRequested, BrowseProfilesRequested, BrowseResourceRequested,
     BrowseResourcesRequested, BrowseTagSchemasRequested, Channel, FrameAddEntityType,
-    FrameAddTagSchema, JobAssign, JobComplete, JobFail, JobStart, MarkArchive,
+    FrameAddTagSchema, JobAssign, JobComplete, JobConclude, JobFail, JobStart, MarkArchive,
     MarkBodyUpdateFailed, MarkCommit, MarkCreateRequest, MarkDelete, MarkUnarchive, MarkUpdateBody,
     MarkUpdateEntityTypes, PrincipalProfile, SmeltSettled, YieldCloneCreate, YieldClonePersist,
     YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate, YieldUpdate,
@@ -33,7 +33,7 @@ use xynolog_archivist_record::{Object, ids};
 
 /// The commands: each channel's frames are handled one at a time, in the
 /// order they arrive.
-pub const COMMANDS: [&str; 19] = [
+pub const COMMANDS: [&str; 20] = [
     YieldCreate::NAME,
     YieldClonePersist::NAME,
     YieldUpdate::NAME,
@@ -53,6 +53,7 @@ pub const COMMANDS: [&str; 19] = [
     JobAssign::NAME,
     JobComplete::NAME,
     JobFail::NAME,
+    JobConclude::NAME,
 ];
 
 /// The reads, and the Smelter's signal: answered as they arrive, in no
@@ -123,9 +124,11 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
         | JobStart::NAME
         | JobAssign::NAME
         | JobComplete::NAME
-        | JobFail::NAME => {
+        | JobFail::NAME
+        | JobConclude::NAME => {
             let outcome = match channel {
                 PrincipalProfile::NAME => commands::principal_profile(archivist, payload).await,
+                JobConclude::NAME => commands::job_conclude(archivist, payload).await,
                 _ => commands::job(archivist, channel, payload).await,
             };
             if let Err(refusal) = outcome {
@@ -208,16 +211,6 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
             payload: refused(refusal),
         },
     })
-}
-
-/// The most a frame sent on the bus may be, as the gateway's API states it
-/// (`POST /bus/emit`'s `x-xynolog-limits.maxBodyBytes`). One it does not state
-/// is an API the Archivist was not built against, and it does not start.
-pub fn largest_message(document: &Value) -> Result<usize, String> {
-    document["paths"]["/bus/emit"]["post"]["x-xynolog-limits"]["maxBodyBytes"]
-        .as_u64()
-        .and_then(|bytes| usize::try_from(bytes).ok())
-        .ok_or_else(|| "the gateway's API states no maxBodyBytes for post /bus/emit".to_owned())
 }
 
 /// What a requester is told when the answer to its request, on `replied`,
