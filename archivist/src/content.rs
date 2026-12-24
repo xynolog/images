@@ -1,7 +1,10 @@
 //! The working tree: a resource's content is a file in it, named by a
 //! storage URI, `file://` and the file's path from the root.
 
+use icu_properties::CodePointSetData;
+use icu_properties::props::DefaultIgnorableCodePoint;
 use ring::digest::{Context, SHA256};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -20,6 +23,32 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The path from the working tree's root that a storage URI names. A URI that
+/// is not `file://`, or that names a place outside the working tree, names none.
+fn below_the_root(uri: &str) -> Result<&Path, String> {
+    let Some(path) = uri.strip_prefix("file://") else {
+        return Err(archivist_messages_refusals_storage_uri_scheme(uri));
+    };
+    let below = Path::new(path.trim_start_matches('/'));
+    if below
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(archivist_messages_refusals_storage_uri_outside(uri));
+    }
+    Ok(below)
+}
+
+/// Whether a file or a directory of this name is a hidden one, on some disk if
+/// not on this: there are disks that pass over what prints nothing in a name.
+fn is_hidden(name: &OsStr) -> bool {
+    let prints_nothing = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    name.to_string_lossy()
+        .chars()
+        .find(|c| !prints_nothing.contains(*c))
+        == Some('.')
+}
+
 /// The SHA-256 of `bytes`, in lowercase hex.
 pub fn checksum(bytes: &[u8]) -> String {
     let mut context = Context::new(&SHA256);
@@ -35,20 +64,23 @@ impl Content {
         }
     }
 
-    /// The file a storage URI names. A URI that is not `file://`, or that
-    /// names a place outside the working tree, names none.
+    /// The file a storage URI names.
     pub fn resolve(&self, uri: &str) -> Result<PathBuf, String> {
-        let Some(path) = uri.strip_prefix("file://") else {
-            return Err(archivist_messages_refusals_storage_uri_scheme(uri));
-        };
-        let relative = Path::new(path.trim_start_matches('/'));
-        if relative
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
-        {
+        Ok(self.root.join(below_the_root(uri)?))
+    }
+
+    /// The file a storage URI names that a caller sent, in an upload or a
+    /// command. A caller names no hidden place: the event log, the project file
+    /// and git's own files are in such places.
+    pub fn resolve_sent(&self, uri: &str) -> Result<PathBuf, String> {
+        let below = below_the_root(uri)?;
+        let hidden = |part| matches!(part, Component::Normal(name) if is_hidden(name));
+        if below.components().any(hidden) {
+            // The SDK has no words for a hidden place before it carries
+            // Protocol's `storage-uri-hidden`.
             return Err(archivist_messages_refusals_storage_uri_outside(uri));
         }
-        Ok(self.root.join(relative))
+        Ok(self.root.join(below))
     }
 
     /// The storage URI of a file of the working tree.
@@ -130,5 +162,91 @@ impl Content {
             .remove(&self.resolve(uri)?, keep_file)
             .await
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Content, checksum};
+    use std::path::PathBuf;
+    use std::time::Duration;
+    use xynolog::service_texts::archivist_messages_refusals_storage_uri_outside;
+    use xynolog_archivist_staging::{Bounds, staging_for};
+
+    /// The content of a temporary working tree, removed when the test ends.
+    struct Tree {
+        root: PathBuf,
+        content: Content,
+    }
+
+    impl Tree {
+        fn new() -> Tree {
+            let root =
+                std::env::temp_dir().join(format!("archivist-content-{}", uuid::Uuid::new_v4()));
+            let bounds = Bounds {
+                flush: Duration::ZERO,
+                max_wait: Duration::ZERO,
+            };
+            let content = Content::new(&root, staging_for(&root, false, bounds));
+            Tree { root, content }
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn a_caller_names_no_hidden_place() {
+        let tree = Tree::new();
+        for path in [
+            ".page.md",
+            "docs/.page.md",
+            "docs/.pages/page.md",
+            "docs/..page.md",
+            "docs/\u{feff}.pages/page.md",
+            "docs/\u{200c}\u{202a}.page.md",
+            ".xynolog/config.yaml",
+            ".git/config",
+        ] {
+            for uri in [format!("file://{path}"), format!("file:///./{path}")] {
+                assert_eq!(
+                    tree.content.resolve_sent(&uri),
+                    Err(archivist_messages_refusals_storage_uri_outside(&uri))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_a_dot_alone_or_has_one_further_on_hides_nothing() {
+        let tree = Tree::new();
+        for uri in [
+            "file://docs/v1.0/page..md",
+            "file:///docs/v1.0/page..md",
+            "file://./docs/./v1.0/page..md",
+        ] {
+            assert_eq!(
+                tree.content.resolve_sent(uri),
+                Ok(tree.root.join("docs/v1.0/page..md")),
+                "{uri}"
+            );
+        }
+        let joined = "docs/\u{feff}a\u{200d}.md";
+        assert_eq!(
+            tree.content.resolve_sent(&format!("file://{joined}")),
+            Ok(tree.root.join(joined))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_archivist_itself_puts_and_finds_a_file_in_a_hidden_place() {
+        let tree = Tree::new();
+        let (uri, bytes) = ("file://docs/.page.md", b"a page");
+        assert_eq!(tree.content.store(uri, bytes).await, Ok(()));
+        assert_eq!(tree.content.exists(uri).await, Ok(true));
+        assert_eq!(tree.content.register(uri, None).await, Ok(checksum(bytes)));
     }
 }

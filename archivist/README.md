@@ -28,7 +28,8 @@ The binary ([src](src)) composes two crates of its own and the crates the Rust s
 Its five jobs move together on purpose:
 
 - **It appends events** to the event log. It is the only process that does.
-- **It writes content** to the working tree.
+- **It writes content** to the working tree, and lets no caller name a hidden place there: the event
+  log, the project file and git's own files are in such places.
 - **It stages change** where a person can commit it.
 - **It keeps the materialized views** up to date with the log, and rebuilds them at startup. A
   resource's view is what the events of its stream add up to.

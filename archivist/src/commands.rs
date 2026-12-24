@@ -207,9 +207,11 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
         user,
         member(CHANNEL, command, "generator")?.as_ref(),
     )?;
+    let uri = required(CHANNEL, command, "storageUri")?;
+    archivist.content.resolve_sent(uri)?;
     Ok(Creating {
         user,
-        uri: required(CHANNEL, command, "storageUri")?,
+        uri,
         job_id,
         source_resource,
         source_annotation,
@@ -341,6 +343,7 @@ async fn clone_persist_as(
 ) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
     let uri = required(channel, command, "storageUri")?;
+    archivist.content.resolve_sent(uri)?;
     let checksum = archivist
         .content
         .register(uri, text(command, "contentChecksum"))
@@ -381,6 +384,7 @@ pub async fn yield_update(
     let user = sender(CHANNEL, command)?;
     let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
+    archivist.content.resolve_sent(uri)?;
     let checksum = archivist
         .content
         .register(uri, text(command, "contentChecksum"))
@@ -610,6 +614,7 @@ pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Result<Emp
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     if let Some(uri) = text(command, "storageUri") {
+        archivist.content.resolve_sent(uri)?;
         let keep = command
             .get("keepFile")
             .and_then(Value::as_bool)
@@ -630,10 +635,11 @@ pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Result<E
     const CHANNEL: &str = MarkUnarchive::NAME;
     let user = sender(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
-    if let Some(uri) = text(command, "storageUri")
-        && !archivist.content.exists(uri).await?
-    {
-        return Err(archivist_messages_refusals_unarchive_without_file(uri).into());
+    if let Some(uri) = text(command, "storageUri") {
+        archivist.content.resolve_sent(uri)?;
+        if !archivist.content.exists(uri).await? {
+            return Err(archivist_messages_refusals_unarchive_without_file(uri).into());
+        }
     }
     archivist.append(event(
         MarkUnarchived::NAME,
@@ -1008,11 +1014,19 @@ pub fn repeats(
 
 #[cfg(test)]
 mod tests {
-    use super::{Creating, attributed, cloned, concluded, created};
-    use crate::archivist::event_payload;
+    use super::{
+        Creating, attributed, clone_create, clone_token, cloned, concluded, created, mark_archive,
+        mark_unarchive, yield_clone_persist, yield_create, yield_update,
+    };
+    use crate::archivist::{Archivist, event_payload};
     use serde_json::{Value, json};
+    use std::time::Duration;
     use xynolog::channels::{Channel, YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated};
-    use xynolog_archivist_record::Object;
+    use xynolog::service_texts::archivist_messages_refusals_storage_uri_outside;
+    use xynolog_archivist_record::kb::Committed;
+    use xynolog_archivist_record::record::Record;
+    use xynolog_archivist_record::{Object, ids};
+    use xynolog_archivist_staging::{Bounds, staging_for};
 
     const PERSON: &str = "did:web:kb.example:users:alice%40kb.example";
     const SOFTWARE: &str = "did:web:kb.example:agents:xynolog-worker";
@@ -1205,5 +1219,88 @@ mod tests {
         };
         let refusal = created(&command, creating, "ab12").expect_err("refused");
         assert_eq!(refusal.message, "yield:create missing name");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_that_names_a_hidden_place_is_refused_and_changes_nothing() {
+        const SHOWN: &str = "file://docs/page.md";
+        const HIDDEN: &str = "file://.xynolog/config.yaml";
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (root, state) = (base.join("kb"), base.join("state"));
+        std::fs::create_dir_all(&state).expect("the directory is made");
+        let config = serde_json::from_value(json!({
+            "gatewayUrl": "http://gateway.test",
+            "identity": { "issuer": "http://issuer.test" },
+            "root": root,
+            "stateHome": state,
+            "anchoredTextDir": base.join("anchored-text"),
+            "engines": { "jobs": {}, "actors": {} },
+            "port": 1,
+            "skipRebuild": false,
+            "staging": { "flushMs": 1, "maxWaitMs": 1 },
+            "logLevel": "error",
+            "logFormat": "json",
+        }))
+        .expect("the document is an ArchivistConfig");
+        let committed = Committed {
+            name: "kb".to_owned(),
+            domain: Some("kb.example".to_owned()),
+            git_sync: false,
+        };
+        let bounds = Bounds {
+            flush: Duration::ZERO,
+            max_wait: Duration::ZERO,
+        };
+        let staging = staging_for(&root, false, bounds);
+        let record = Record::new(&root, &state);
+        let (facts, mut published) = tokio::sync::mpsc::unbounded_channel();
+        let archivist = Archivist::new(config, root, committed, record, staging, facts, usize::MAX);
+        for uri in [SHOWN, HIDDEN] {
+            let stored = archivist.content.store(uri, b"what is there").await;
+            assert_eq!(stored, Ok(()));
+        }
+
+        let sent = |uri: &str, more: Value| {
+            let mut command = object(json!({ "_userId": PERSON, "storageUri": uri }));
+            command.extend(object(more));
+            command
+        };
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let id = ids::mint();
+        let shown = yield_create(&archivist, &sent(SHOWN, new.clone()), &id).await;
+        assert!(shown.is_ok(), "{shown:?}");
+        published.try_recv().expect("the resource's creation");
+        let of_it = json!({ "resourceId": id });
+        let token = clone_token(&archivist, &object(of_it.clone())).await;
+        let token = token.expect("a token").response.token;
+
+        let mut copy = new.clone();
+        copy["parentResourceId"] = json!(id);
+        let mut by_token = new.clone();
+        by_token["token"] = json!(token);
+        let hidden = |more: &Value| sent(HIDDEN, more.clone());
+        let done = [
+            yield_create(&archivist, &hidden(&new), &ids::mint())
+                .await
+                .map(drop),
+            yield_clone_persist(&archivist, &hidden(&copy))
+                .await
+                .map(drop),
+            clone_create(&archivist, &hidden(&by_token), &ids::mint())
+                .await
+                .map(drop),
+            yield_update(&archivist, &hidden(&of_it)).await.map(drop),
+            mark_archive(&archivist, &hidden(&of_it)).await.map(drop),
+            mark_unarchive(&archivist, &hidden(&of_it)).await.map(drop),
+        ];
+        for answer in done {
+            assert_eq!(
+                answer.expect_err("a refusal").message,
+                archivist_messages_refusals_storage_uri_outside(HIDDEN)
+            );
+        }
+        assert!(published.is_empty(), "something was recorded");
+        assert_eq!(archivist.content.exists(HIDDEN).await, Ok(true));
+        std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 }
