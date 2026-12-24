@@ -3385,6 +3385,7 @@ dependencies = [
  "jiff",
  "serde_json",
  "tokio",
+ "uuid",
  "xynolog",
  "xynolog-core",
  "xynolog-dispatcher-handlers",
