@@ -117,6 +117,20 @@ fn failed(what: &str, error: impl std::fmt::Display) -> QueueError {
     QueueError(format!("{what}: {error}"))
 }
 
+/// Refuses a bucket whose keys cannot be read directly, which is how `stored`
+/// reads every record. One the dispatcher makes allows it, and one it finds
+/// is never changed.
+fn readable(bucket: &stream::Config) -> Result<(), QueueError> {
+    if bucket.allow_direct {
+        return Ok(());
+    }
+    Err(QueueError(format!(
+        "the job bucket allows no direct reads, and the dispatcher reads every record so: \
+         set allow_direct on the stream {}",
+        bucket.name
+    )))
+}
+
 /// A stored value as the record it is, or why it is not one.
 fn decode(id: &str, stored: &[u8]) -> Result<JobRecord, QueueError> {
     serde_json::from_slice(stored).map_err(|e| failed(&format!("job {id}'s record"), e))
@@ -265,6 +279,7 @@ impl JetStreamQueue {
                 .await
                 .map_err(|e| failed("opening the job bucket", e))?,
         };
+        readable(&kv.stream.cached_info().config)?;
         let stream = context
             .get_or_create_stream(stream::Config {
                 name: JOBS_STREAM.to_owned(),
@@ -1016,6 +1031,21 @@ mod tests {
             "lastProgressAt": "2026-10-02T00:00:00.000Z",
         }))
         .expect("JSON")
+    }
+
+    #[test]
+    fn a_bucket_that_allows_no_direct_reads_is_refused_and_what_to_set_is_named() {
+        let bucket = |allow_direct| stream::Config {
+            name: "KV_jobs".to_owned(),
+            allow_direct,
+            ..Default::default()
+        };
+        assert!(readable(&bucket(true)).is_ok());
+        let refusal = readable(&bucket(false)).expect_err("a refusal").0;
+        assert!(
+            refusal.ends_with("set allow_direct on the stream KV_jobs"),
+            "{refusal}"
+        );
     }
 
     #[test]
