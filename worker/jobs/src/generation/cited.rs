@@ -4,8 +4,8 @@
 //! Where a token named an annotation too, the body names the passage the
 //! model was shown: the selector of that annotation's target, as the record
 //! has it. The annotations are read just before the citations are committed.
-//! One that cannot be read costs its citations their passage, and none of
-//! them is dropped for it.
+//! A citation of one that cannot be read names its resource alone, and is
+//! dropped only where its claim cites that resource alone already.
 //!
 //! A text is anchored by offsets into it. A PDF is anchored by where its words
 //! are on a page, so each claim is found again in the PDF's own text, which is

@@ -27,21 +27,26 @@ implementation to each rule. This page is the image, and how it is run.
 
 It runs a job by its `jobType`. A `mark` job is a highlighting, commenting, assessing,
 linking or tagging pass over a resource, as its motivation names; a `yield` job makes a
-resource, by generation. For each, it claims the job, reads the resource, asks its model,
-commits what the answer gives, and reports where the job stands. A generation that cites an
-annotation also reads that annotation, so that the citation leads to the passage it marks.
+resource, by generation. For each, it claims the job, asks its model, commits what the answer
+gives, and reports where the job stands.
+
+A `mark` job reads its resource first. A generation doesn't: its model is told of the source by
+the context in the job. Once the new resource is made, it reads what its citations need: the
+annotations they cite, so that each citation leads to the passage its annotation marks, and a
+PDF's text.
 
 ## What it talks to
 
 At each knowledge base its document names:
 
 - **The issuer**, to sign in as its account there.
-- **The bus**, through that knowledge base's gateway: SSE in, for `job:queued` and the replies
-  to what it asks, and `POST /bus/emit` out, for claims, a job's lifecycle, what it commits,
-  and the resource and the annotations a job reads.
-- **The [gateway](../gateway/README.md)**, for a resource's bytes (`GET /resources/{id}`) and
-  a PDF's text (`GET /resources/{id}/anchored-text`). The gateway is the only address of the
-  knowledge base it holds.
+- **The bus**, through that knowledge base's gateway. SSE in, for `job:queued`, for
+  `job:cancel-requested`, for `job:limits-requested`, and for the replies to what it asks.
+  `POST /bus/emit` out, for claims, a job's lifecycle, the annotations it commits, its
+  engines' limits, and the resource and the annotations a job reads.
+- **The [gateway](../gateway/README.md)**, for a resource's bytes (`GET /resources/{id}`), a
+  PDF's text (`GET /resources/{id}/anchored-text`), and the documents it generates
+  (`POST /resources`). The gateway is the only address of the knowledge base it holds.
 
 And **an inference provider** for each engine, for its model.
 
