@@ -56,6 +56,23 @@ pub fn context() -> Value {
     })
 }
 
+/// A context that shows a model a passage of each of `annotations`, which are
+/// on `ctx-9`, so that each may be cited.
+pub fn context_showing(annotations: &[&str]) -> Value {
+    let passages: Vec<Value> = annotations
+        .iter()
+        .map(|annotation| {
+            json!({
+                "text": "A passage.", "resourceId": "ctx-9", "resourceName": "Context Doc",
+                "annotationId": annotation, "score": 0.9,
+            })
+        })
+        .collect();
+    let mut context = context();
+    context["semanticContext"] = json!({ "similar": passages });
+    context
+}
+
 /// A job about the source that states `stated`, beside what every job does.
 pub fn job(stated: Value) -> Value {
     let mut params = json!({
@@ -235,6 +252,22 @@ impl DoesYieldJobs for Rig {
         assert!(asked.iter().all(|resource| resource.as_str() == NEW));
         asked.len()
     }
+}
+
+/// The body of a citation of `resource`: of `passage` of it, or of the whole.
+pub fn citing(resource: &str, passage: Option<&Value>) -> Value {
+    let mut body = json!({ "type": "SpecificResource", "source": resource, "purpose": "linking" });
+    if let Some(passage) = passage {
+        body["selector"] = passage.clone();
+    }
+    body
+}
+
+/// How many citations a job's `result` says it made, and how many it says it
+/// did not.
+pub fn counted(result: &Value) -> (u64, u64) {
+    let count = |of: &str| result[of].as_u64().expect("a count");
+    (count("citations"), count("citationsDropped"))
 }
 
 /// The resource each citation cites, with its words.

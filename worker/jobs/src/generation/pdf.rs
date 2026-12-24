@@ -26,6 +26,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         let Document {
             text,
             citations,
+            citations_written,
             truncated,
         } = document;
         let (bytes, citations) = if citations.is_empty() {
@@ -56,6 +57,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         Ok(Some(Made {
             bytes,
             cites: Cites::InPdf(citations),
+            citations_written,
             truncated,
         }))
     }
@@ -115,6 +117,7 @@ fn placed(citations: Vec<GenerationCitation>, landed: Vec<Option<Landed>>) -> Ve
                 // in, or a model's escaped character, without its backslash.
                 exact: read_escapes(&citation.exact),
                 resource_id: citation.resource_id,
+                annotation_id: citation.annotation_id,
                 landed,
             })
         })

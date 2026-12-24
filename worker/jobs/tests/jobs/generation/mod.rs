@@ -5,6 +5,7 @@ mod asking;
 mod cancelling;
 mod compiler;
 mod made;
+mod passages;
 mod pdf;
 mod pdf_citations;
 mod text;

@@ -20,8 +20,9 @@ use xynolog_inference::limits_report::answer_limits_requests;
 use crate::engine::{EngineAtWork, There};
 use crate::unserved::Unserved;
 
-/// What the agent's stream names: what claiming and committing read, the
-/// replies of what a job asks, and the request the agent answers.
+/// What the agent's stream names: what claiming and committing read, among
+/// them the replies to a read of an annotation; the replies to a read of a
+/// resource; and the request the agent answers.
 pub(crate) fn channels() -> Vec<&'static str> {
     JOB_CLAIM_CHANNELS
         .into_iter()

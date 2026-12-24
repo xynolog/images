@@ -4,8 +4,9 @@
 //! The document is Markdown, plain text, or the Typst source a PDF is then
 //! compiled from ([`pdf`]), as the job's output media type says. With `cite`,
 //! the tokens the model cites its sources with are resolved before anything is
-//! stored or compiled (`citations`), and each that names what the context
-//! showed is a linking annotation on the new resource ([`cited`]).
+//! stored or compiled (`citations`), and those that name what the context
+//! showed are linking annotations on the new resource ([`cited`]). The job's
+//! result counts the citations made, and those the model wrote that were not.
 //!
 //! A cancellation stops a job before it uploads: once its model has answered,
 //! and once a compile has ended. It ends neither of the two, and nothing is
@@ -23,10 +24,10 @@ use xynolog::media_types::{MEDIA_TYPES, MediaTypeCapabilities};
 use xynolog::prelude::YieldNamespace;
 use xynolog::service_texts::worker_messages_errors_unsupported_output;
 use xynolog::types::{
-    AnnotationBodies, AnnotationBody, BodyPurpose, JobProgressCompleteGenerated,
-    JobProgressCreatingResource, JobProgressGeneratingResource, JobProgressMessage, Motivation,
-    OneOrMoreAgents, PutBinaryRequest, ResourceId, SpecificResource, SupportedMediaType,
-    YieldJobDone, YieldJobResult, byte_source_of,
+    AnnotationBodies, AnnotationBody, AnnotationSelector, BodyPurpose,
+    JobProgressCompleteGenerated, JobProgressCreatingResource, JobProgressGeneratingResource,
+    JobProgressMessage, Motivation, OneOrMoreAgents, PutBinaryRequest, ResourceId,
+    SpecificResource, SupportedMediaType, YieldJobDone, YieldJobResult, byte_source_of,
 };
 use xynolog_inference::client::InferenceClient;
 use xynolog_worker_typst::TypstCompiler;
@@ -102,6 +103,9 @@ struct Generating<'a, Model> {
 struct Document {
     text: String,
     citations: Vec<GenerationCitation>,
+    /// How many citations its tokens asked for: one for each id of each,
+    /// those that cite nothing among them.
+    citations_written: usize,
     truncated: bool,
 }
 
@@ -109,6 +113,8 @@ struct Document {
 struct Made {
     bytes: Vec<u8>,
     cites: Cites,
+    /// As its [`Document`] has it, however few of them `cites` still holds.
+    citations_written: usize,
     truncated: bool,
 }
 
@@ -142,12 +148,15 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         }
         // The citations are on the new resource, and are one batch.
         let citations = self.cited(&made.cites, made.truncated, &new).await?;
+        let committed = citations.len();
         self.job.commit(&new, citations).await?;
         Ok(Ended::Completed(YieldJobResult::YieldJobDone(
             YieldJobDone {
                 resource_id: new,
                 resource_name: self.job.description().title.clone(),
                 truncated: made.truncated,
+                citations: committed as u64,
+                citations_dropped: (made.citations_written - committed) as u64,
             },
         )))
     }
@@ -188,18 +197,24 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         if self.cancelled() {
             return Ok(None);
         }
-        let (text, citations) = match &self.citable {
+        let truncated = written.truncated;
+        Ok(Some(match &self.citable {
             Some(citable) => {
                 let resolved = resolve_citation_tokens(&written.document, citable, self.written_as)
                     .expect("a name is written in every format a document is");
-                (resolved.content, resolved.citations)
+                Document {
+                    citations_written: resolved.citations.len() + resolved.dropped.len(),
+                    text: resolved.content,
+                    citations: resolved.citations,
+                    truncated,
+                }
             }
-            None => (written.document, Vec::new()),
-        };
-        Ok(Some(Document {
-            text,
-            citations,
-            truncated: written.truncated,
+            None => Document {
+                text: written.document,
+                citations: Vec::new(),
+                citations_written: 0,
+                truncated,
+            },
         }))
     }
 
@@ -217,6 +232,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 text: document.text,
                 citations: document.citations,
             },
+            citations_written: document.citations_written,
             truncated: document.truncated,
         }))
     }
@@ -272,15 +288,17 @@ impl<Model: InferenceClient> Generating<'_, Model> {
             source,
             Motivation::Linking,
             Some(self.at.generator),
-            Some(linking_to(new)),
+            Some(linking_to(new, None)),
         );
         Ok(self.job.commit(source, vec![link]).await?)
     }
 }
 
-/// The body of an annotation that links its target to `resource`.
-fn linking_to(resource: &ResourceId) -> AnnotationBodies {
+/// The body of an annotation that links its target to `resource`: to the
+/// `passage` of it, or to the resource as a whole.
+fn linking_to(resource: &ResourceId, passage: Option<AnnotationSelector>) -> AnnotationBodies {
     AnnotationBodies::AnnotationBody(AnnotationBody::SpecificResource(SpecificResource {
+        selector: passage,
         purpose: Some(BodyPurpose::Linking),
         ..SpecificResource::new(resource.clone())
     }))

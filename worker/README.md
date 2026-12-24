@@ -28,15 +28,17 @@ implementation to each rule. This page is the image, and how it is run.
 It runs a job by its `jobType`. A `mark` job is a highlighting, commenting, assessing,
 linking or tagging pass over a resource, as its motivation names; a `yield` job makes a
 resource, by generation. For each, it claims the job, reads the resource, asks its model,
-commits what the answer gives, and reports where the job stands.
+commits what the answer gives, and reports where the job stands. A generation that cites an
+annotation also reads that annotation, so that the citation leads to the passage it marks.
 
 ## What it talks to
 
 At each knowledge base its document names:
 
 - **The issuer**, to sign in as its account there.
-- **The bus**, through that knowledge base's gateway: SSE in, for `job:queued`, and
-  `POST /bus/emit` out, for claims and a job's lifecycle.
+- **The bus**, through that knowledge base's gateway: SSE in, for `job:queued` and the replies
+  to what it asks, and `POST /bus/emit` out, for claims, a job's lifecycle, what it commits,
+  and the resource and the annotations a job reads.
 - **The [gateway](../gateway/README.md)**, for a resource's bytes (`GET /resources/{id}`) and
   a PDF's text (`GET /resources/{id}/anchored-text`). The gateway is the only address of the
   knowledge base it holds.

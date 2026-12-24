@@ -1,9 +1,9 @@
 //! What a generation says to its model, past what Protocol's `yield` cases
 //! state (`tests/prompt_cases.rs` holds those): an annotation's comment, what
 //! a resource focus says beyond its content, the knowledge graph and the
-//! similar passages, the tasks and the structures but `prose`, Typst and a
-//! repair. Each is held here by a whole prompt written out by hand, or by the
-//! part of one it changes.
+//! similar passages, sections in each format, a task and a structure of the
+//! job's own, and what is left unsaid. Each is held here by a whole prompt
+//! written out by hand, or by the part of one it changes.
 
 use serde_json::{Value, json};
 use xynolog::types::{GenerationJobParams, SupportedMediaType};

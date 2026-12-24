@@ -27,15 +27,17 @@ use xynolog::errors::{BusRequestError, TransportError};
 use xynolog::event_bus::EventBus;
 use xynolog::job_filter::job_matches_filter;
 use xynolog::prelude::JobNamespace;
+use xynolog::service_texts::archivist_messages_refusals_annotation_not_found;
 use xynolog::testing::{FaultAction, FaultyTransport, InMemoryContent, as_id};
 use xynolog::transport::{
     BoxFuture, ContentTransport, FailureListener, Failures, Frame, Frames, PendingReply,
     ResourceHold, Transport, Upload,
 };
 use xynolog::types::{
-    Agent, AnchoredTextAnswer, Binary, BusFrame, ClaimOptions, ConnectionState, Envelope,
-    GetAnnotationsResponse, GetResourceResponse, InferenceLimits, JobClaimCommand, KbDid,
-    PutBinaryRequest, ResourceId, ResourceRepresentation, ResourceRepresentationStream,
+    Agent, AnchoredTextAnswer, Annotation, Binary, BrowseAnnotationRequest, BusFrame, ClaimOptions,
+    ConnectionState, Envelope, GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse,
+    InferenceLimits, JobClaimCommand, KbDid, PutBinaryRequest, ResourceId, ResourceRepresentation,
+    ResourceRepresentationStream,
 };
 use xynolog_inference::client::Limits;
 
@@ -98,6 +100,8 @@ struct Parties {
     /// What every claim is refused with, where it is.
     claims_refused: Mutex<Option<Value>>,
     descriptors: Mutex<BTreeMap<String, Value>>,
+    /// The annotations the record holds, by the resource and by their id.
+    annotations: Mutex<BTreeMap<(String, String), Annotation>>,
     /// Every batch the record took: the resource, and its annotations.
     commits: Mutex<Vec<(String, Vec<Value>)>>,
     /// What the record refuses the next batches with: none, for one it takes.
@@ -119,6 +123,15 @@ impl Parties {
         let at = self.for_claim(asked)?;
         let queued = self.queue.lock().expect("the queue").remove(at);
         queued.map(|queued| queued.job)
+    }
+
+    /// The annotation `asked` for, where the record holds it.
+    fn annotation(&self, asked: &Map<String, Value>) -> Option<Annotation> {
+        let asked: BrowseAnnotationRequest =
+            serde_json::from_value(Value::Object(asked.clone())).expect("a read of an annotation");
+        let of = (asked.resource_id.into(), asked.annotation_id.into());
+        let held = self.annotations.lock().expect("the annotations");
+        held.get(&of).cloned()
     }
 }
 
@@ -341,6 +354,14 @@ impl Rig {
                         "resource": playing.descriptors.lock().expect("the resources")[id],
                         "lastSequence": 1,
                     }))),
+                    ("browse:annotation-requested", _) => {
+                        let held = GetAnnotationResponse {
+                            annotation: playing.annotation(payload).expect("it is held"),
+                            resource: None,
+                            resolved_resource: None,
+                        };
+                        Ok(Some(serde_json::to_value(held).expect("an answer")))
+                    }
                     ("mark:commit", Some(id)) => {
                         let batch = payload["annotations"].as_array().expect("a batch").clone();
                         let ids: Vec<Value> = batch
@@ -382,6 +403,12 @@ impl Rig {
                     json!({ "code": "not-found", "message": format!("Resource not found: {id}") })
                 })
             }
+            "browse:annotation-requested" => playing.annotation(payload).is_none().then(|| {
+                json!({
+                    "code": "not-found",
+                    "message": archivist_messages_refusals_annotation_not_found(),
+                })
+            }),
             "mark:commit" => {
                 if *playing.cancelling.lock().expect("the switch") {
                     wire.deliver(cancellation());
@@ -473,6 +500,19 @@ impl Rig {
                     "representations": representations,
                 }),
             );
+    }
+
+    /// Give the record the annotation `id` of the resource `resource_id`,
+    /// whose target is `target`.
+    pub fn annotate(&self, resource_id: &str, id: &str, target: Value) {
+        let annotation = serde_json::from_value(json!({
+            "@context": "http://www.w3.org/ns/anno.jsonld", "type": "Annotation", "id": id,
+            "motivation": "highlighting", "target": target,
+            "created": "2026-01-01T00:00:00.000Z",
+        }))
+        .expect("an annotation");
+        let mut held = self.parties.annotations.lock().expect("the annotations");
+        held.insert((resource_id.to_owned(), id.to_owned()), annotation);
     }
 
     /// The record takes the next `taken` batches, refuses the one after, and
