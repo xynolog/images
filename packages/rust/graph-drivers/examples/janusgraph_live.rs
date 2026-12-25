@@ -270,7 +270,7 @@ mod live {
             "@id": id,
             "name": name,
             "entityTypes": ["Place", "County"],
-            "representations": [{"mediaType": "text/plain", "checksum": "sha256:test-content", "rel": "original", "storageUri": format!("file:///kb/{id}.md")}],
+            "representations": [{"mediaType": "text/plain", "checksum": "sha256:test-content", "rel": "display", "storageUri": format!("file:///kb/{id}.md")}],
             "archived": false,
             "dateCreated": "2020-03-04T05:06:07.000Z",
             "wasAttributedTo": {"@type": "Person", "@id": "did:web:example.org:users:ada"},

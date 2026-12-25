@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.5-dev.20261224170456.g1d8325a"
+version = "0.8.5-dev.20261225015239.g31a494c"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3263,8 +3263,11 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "futures",
+ "hyper",
+ "hyper-util",
  "icu_properties",
  "jiff",
+ "libc",
  "opentelemetry",
  "percent-encoding",
  "reqwest",
@@ -3291,6 +3294,7 @@ dependencies = [
 name = "xynolog-archivist-record"
 version = "0.0.0"
 dependencies = [
+ "icu_properties",
  "jiff",
  "jsonschema",
  "ring",
@@ -3472,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.5-dev.20261224170456.g1d8325a"
+version = "0.8.5-dev.20261225015239.g31a494c"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3713,7 +3717,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.5-dev.20261224170456.g1d8325a"
+version = "0.8.5-dev.20261225015239.g31a494c"
 dependencies = [
  "opentelemetry",
  "xynolog",

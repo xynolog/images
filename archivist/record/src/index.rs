@@ -1,41 +1,68 @@
-//! The storage-uri index: which resource's content is at a place in the
+//! The storage-uri index: which resource holds the file at a place in the
 //! working tree.
 
+use crate::names::Ways;
 use crate::shard::shard_path;
 use crate::{Object, RecordError, failed, indented, read_object, write_whole};
 use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use xynolog::channels::{Channel, YieldCloned, YieldCreated, YieldMoved};
 use xynolog::service_texts::archivist_layout_storage_uri_index_path;
 
 pub struct UriIndex {
+    root: PathBuf,
     state_dir: PathBuf,
     dir: PathBuf,
+    /// The places there are entries for, by what all names of each have in
+    /// common. An entry is found on disk by one name alone.
+    alike: HashMap<String, BTreeSet<String>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The one URI of the path a storage URI names, however it spells it:
+/// `file://` and the path from the working tree's root, with no empty part and
+/// no `.`. A place that has other paths has a URI for each. None for a URI of
+/// another scheme, which names no place.
+pub fn place_of(uri: &str) -> Option<String> {
+    let parts: Vec<&str> = uri
+        .strip_prefix("file://")?
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    Some(format!("file://{}", parts.join("/")))
+}
+
 impl UriIndex {
-    pub fn new(state_dir: &Path) -> UriIndex {
+    /// The index in `state_dir` of the working tree at `root`.
+    pub fn new(root: &Path, state_dir: &Path) -> UriIndex {
         UriIndex {
+            root: root.to_path_buf(),
             state_dir: state_dir.to_path_buf(),
             dir: state_dir.join("projections").join("storage-uri"),
+            alike: HashMap::new(),
         }
     }
 
-    fn path(&self, uri: &str) -> PathBuf {
+    /// The entry of `place`, the one URI of a path.
+    fn path(&self, place: &str) -> PathBuf {
         self.state_dir.join(archivist_layout_storage_uri_index_path(
-            &shard_path(uri),
-            &hex(digest(&SHA256, uri.as_bytes()).as_ref()),
+            &shard_path(place),
+            &hex(digest(&SHA256, place.as_bytes()).as_ref()),
         ))
     }
 
-    /// The resource whose content is at `uri`, if the index holds one.
+    /// The resource that holds the file at `uri`, however it spells its place,
+    /// if the index names one.
     pub fn resolve(&self, uri: &str) -> Result<Option<String>, RecordError> {
-        Ok(read_object(&self.path(uri))?.and_then(|entry| {
+        let Some(place) = place_of(uri) else {
+            return Ok(None);
+        };
+        Ok(read_object(&self.path(&place))?.and_then(|entry| {
             entry
                 .get("resourceId")
                 .and_then(Value::as_str)
@@ -43,59 +70,106 @@ impl UriIndex {
         }))
     }
 
-    fn put(&self, uri: &str, resource_id: &str) -> Result<(), RecordError> {
-        let mut entry = Object::new();
-        entry.insert("uri".into(), json!(uri));
-        entry.insert("resourceId".into(), json!(resource_id));
-        write_whole(&self.path(uri), &indented(&entry))
+    /// The places there are entries for that have `key`, what all names of a
+    /// place have in common: each by the URI its entry is under.
+    pub fn alike(&self, key: &str) -> Vec<String> {
+        let alike = self.alike.get(key).into_iter().flatten();
+        alike.cloned().collect()
     }
 
-    fn drop(&self, uri: &str) -> Result<(), RecordError> {
-        let path = self.path(uri);
+    fn put(&mut self, place: &str, resource_id: &str, ways: &mut Ways) -> Result<(), RecordError> {
+        let mut entry = Object::new();
+        entry.insert("uri".into(), json!(place));
+        entry.insert("resourceId".into(), json!(resource_id));
+        write_whole(&self.path(place), &indented(&entry))?;
+        self.remember(place, ways);
+        Ok(())
+    }
+
+    fn remember(&mut self, place: &str, ways: &mut Ways) {
+        let path = place.strip_prefix("file://").expect("it is a place's URI");
+        let key = ways.place(&self.root.join(path)).key().to_owned();
+        self.alike.entry(key).or_default().insert(place.to_owned());
+    }
+
+    fn drop(&mut self, place: &str) -> Result<(), RecordError> {
+        let path = self.path(place);
         match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(failed("cannot remove", &path, error)),
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(failed("cannot remove", &path, error)),
         }
+        self.alike.retain(|_, places| {
+            places.remove(place);
+            !places.is_empty()
+        });
+        Ok(())
+    }
+
+    /// Know the places of the entries there are: for an index that is kept as
+    /// it was found. Answers the entries that could not be read, and the
+    /// directories of entries that could not be listed.
+    pub fn load(&mut self) -> Vec<PathBuf> {
+        let mut unread = Vec::new();
+        let mut ways = Ways::default();
+        let mut pending = vec![self.dir.clone()];
+        while let Some(path) = pending.pop() {
+            match std::fs::read_dir(&path) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry {
+                            Ok(entry) => pending.push(entry.path()),
+                            Err(_) => unread.push(path.clone()),
+                        }
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::NotADirectory => {
+                    if path.extension().is_none_or(|extension| extension != "json") {
+                        continue;
+                    }
+                    let entry = read_object(&path).ok().flatten();
+                    let uri = entry.as_ref().and_then(|entry| entry.get("uri")?.as_str());
+                    match uri.and_then(place_of) {
+                        Some(place) => self.remember(&place, &mut ways),
+                        None => unread.push(path),
+                    }
+                }
+                // Nothing has been entered in it yet.
+                Err(error) if error.kind() == ErrorKind::NotFound && path == self.dir => {}
+                Err(_) => unread.push(path),
+            }
+        }
+        unread
     }
 
     /// Start the index from nothing: for a rebuild from the log.
-    pub fn clear(&self) -> Result<(), RecordError> {
+    pub fn clear(&mut self) -> Result<(), RecordError> {
+        self.alike.clear();
         match std::fs::remove_dir_all(&self.dir) {
             Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             Err(error) => Err(failed("cannot remove", &self.dir, error)),
         }
     }
 
-    /// Apply one event of a resource's stream.
-    pub fn apply(&self, resource_id: &str, event: &Object) -> Result<(), RecordError> {
-        let none = Object::new();
-        let payload = event
-            .get("payload")
-            .and_then(Value::as_object)
-            .unwrap_or(&none);
-        let text = |key: &str| {
-            payload
-                .get(key)
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-        };
-        match event.get("type").and_then(Value::as_str) {
-            Some(YieldCreated::NAME | YieldCloned::NAME) => match text("storageUri") {
-                Some(uri) => self.put(uri, resource_id),
-                None => Ok(()),
-            },
-            Some(YieldMoved::NAME) => {
-                if let Some(from) = text("fromUri") {
-                    self.drop(from)?;
-                }
-                match text("toUri") {
-                    Some(to) => self.put(to, resource_id),
-                    None => Ok(()),
-                }
+    /// Follow a resource's view as it changes: each place its files were at
+    /// `before` and are not at `after` loses its entry, unless another
+    /// resource has it by now, and each place they are newly at gains one.
+    pub fn follow(
+        &mut self,
+        resource_id: &str,
+        before: &BTreeSet<String>,
+        after: &BTreeSet<String>,
+        ways: &mut Ways,
+    ) -> Result<(), RecordError> {
+        for left in before.difference(after) {
+            if self.resolve(left)?.as_deref() == Some(resource_id) {
+                self.drop(left)?;
             }
-            _ => Ok(()),
         }
+        for taken in after.difference(before) {
+            self.put(taken, resource_id, ways)?;
+        }
+        Ok(())
     }
 }

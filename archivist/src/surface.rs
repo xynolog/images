@@ -1,8 +1,10 @@
 //! The Archivist's HTTP surface: its health, its event log read by position, a
-//! resource's content, description and anchored text, and the upload that
-//! stores content and records it.
+//! resource's content, description and anchored text, and the uploads that
+//! store content and record it: a resource's, and one more file's of a
+//! resource.
 
-use crate::archivist::{Archivist, Refusal, locked, primary_representation, read_as, text};
+use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
+use crate::representations::{Addition, Shown, Unaddable, add, put_beside, take_back};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -14,10 +16,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use xynolog::gateway_http::UploadField;
+use tokio::sync::RwLockWriteGuard;
+use xynolog::gateway_http::ResourceUploadField;
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
 use xynolog::service_texts::{
@@ -26,20 +29,32 @@ use xynolog::service_texts::{
     archivist_messages_http_anchored_text_read_failed,
     archivist_messages_http_anchored_text_stored_not_found,
     archivist_messages_http_anchored_text_write_not_found,
-    archivist_messages_http_annotations_not_found,
+    archivist_messages_http_annotations_not_found, archivist_messages_http_content_no_checksum,
     archivist_messages_http_content_no_representation, archivist_messages_http_content_no_resource,
     archivist_messages_http_content_read_failed, archivist_messages_http_event_read_failed,
     archivist_messages_http_events_bad_request, archivist_messages_http_jsonld_not_found,
+    archivist_messages_http_representation_no_resource,
+    archivist_messages_http_representation_not_multipart,
+    archivist_messages_http_representation_place_hidden,
+    archivist_messages_http_representation_place_invalid,
+    archivist_messages_http_representation_place_taken,
+    archivist_messages_http_representation_refused,
+    archivist_messages_http_representation_unattributed,
+    archivist_messages_http_representation_unsupported_media,
     archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
-    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_refused,
-    archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
+    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_hidden,
+    archivist_messages_http_upload_place_invalid, archivist_messages_http_upload_place_taken,
+    archivist_messages_http_upload_refused, archivist_messages_http_upload_unattributed,
+    archivist_messages_http_upload_unsupported_media,
 };
 use xynolog::types::{
-    AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries, ArchivistEventsResponse,
-    ArchivistHealth, ArchivistHealthActorsItem, ArchivistMessagesUnauthorized, ArchivistStream,
-    ArchivistStreamsResponse, CreateResourceResponse, ErrorResponse, RepresentationNotFound,
-    RepresentationNotFoundCode, ResourceId,
+    AddRepresentationResponse, AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries,
+    ArchivistEventsResponse, ArchivistHealth, ArchivistHealthActorsItem,
+    ArchivistMessagesUnauthorized, ArchivistStream, ArchivistStreamsResponse,
+    CreateResourceResponse, ErrorResponse, RepresentationNotFound, RepresentationNotFoundCode,
+    ResourceId,
 };
+use xynolog_archivist_record::names::Place;
 use xynolog_archivist_record::{Object, ids};
 use xynolog_http_service::{IssuerVerifier, bearer_token};
 
@@ -47,7 +62,6 @@ pub struct Surface {
     pub archivist: Arc<Archivist>,
     pub verifier: IssuerVerifier,
     pub limits: Limits,
-    pub uploads: UploadLocks,
     pub unauthorized: Unauthorized,
 }
 
@@ -77,39 +91,17 @@ impl Unauthorized {
     }
 }
 
-/// One lock for each resource an upload is recording: an upload sent again
-/// while the first is recorded waits for it.
-#[derive(Default)]
-pub struct UploadLocks(Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>);
-
-impl UploadLocks {
-    async fn hold(&self, resource_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = {
-            let mut held = locked(&self.0);
-            held.retain(|_, lock| lock.strong_count() > 0);
-            match held.get(resource_id).and_then(Weak::upgrade) {
-                Some(lock) => lock,
-                None => {
-                    let lock = Arc::new(tokio::sync::Mutex::new(()));
-                    held.insert(resource_id.to_owned(), Arc::downgrade(&lock));
-                    lock
-                }
-            }
-        };
-        lock.lock_owned().await
-    }
-}
-
 /// The limits the Archivist's API states: the most each operation that takes
 /// a JSON body is sent, the most events one answer of a stream holds, and how
 /// long a read of anchored text waits for the Smelter (`x-xynolog-limits`);
-/// and the characters an upload's `Idempotency-Key` may have.
+/// and the characters the `Idempotency-Key` of each kind of upload may have.
 pub struct Limits {
     anchored_text: usize,
     stamp: usize,
     events: usize,
     settle_wait: Duration,
     upload_key: RangeInclusive<usize>,
+    representation_key: RangeInclusive<usize>,
 }
 
 impl Limits {
@@ -122,22 +114,26 @@ impl Limits {
                 .and_then(|limit| usize::try_from(limit).ok())
                 .ok_or_else(|| format!("the Archivist's API states no {key} for {method} {path}"))
         };
-        let key = document["paths"]["/resources"]["post"]["parameters"]
-            .as_array()
-            .and_then(|parameters| {
-                parameters
-                    .iter()
-                    .find(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
-            })
-            .map(|parameter| &parameter["schema"])
-            .ok_or("the Archivist's API declares no Idempotency-Key for post /resources")?;
-        let (Some(shortest), Some(longest)) =
-            (key["minLength"].as_u64(), key["maxLength"].as_u64())
-        else {
-            return Err(
-                "the Archivist's API states no minLength and maxLength for post /resources' Idempotency-Key"
-                    .into(),
-            );
+        let key = |path: &str| -> Result<RangeInclusive<usize>, String> {
+            let schema = document["paths"][path]["post"]["parameters"]
+                .as_array()
+                .and_then(|parameters| {
+                    parameters
+                        .iter()
+                        .find(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
+                })
+                .map(|parameter| &parameter["schema"])
+                .ok_or_else(|| {
+                    format!("the Archivist's API declares no Idempotency-Key for post {path}")
+                })?;
+            let (Some(shortest), Some(longest)) =
+                (schema["minLength"].as_u64(), schema["maxLength"].as_u64())
+            else {
+                return Err(format!(
+                    "the Archivist's API states no minLength and maxLength for post {path}'s Idempotency-Key"
+                ));
+            };
+            Ok(shortest as usize..=longest as usize)
         };
         Ok(Limits {
             anchored_text: limit("/resources/{id}/anchored-text", "put", "maxBodyBytes")?,
@@ -148,7 +144,8 @@ impl Limits {
                 "get",
                 "settleWaitSeconds",
             )? as u64),
-            upload_key: shortest as usize..=longest as usize,
+            upload_key: key("/resources")?,
+            representation_key: key("/resources/{id}/representations")?,
         })
     }
 }
@@ -304,6 +301,7 @@ async fn streams(State(surface): Shared, headers: HeaderMap) -> Response {
 async fn content(
     State(surface): Shared,
     Path(resource_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     if let Some(refusal) = refusal(&surface, &headers).await {
@@ -324,17 +322,36 @@ async fn content(
             },
         );
     };
-    let representation = primary_representation(&view);
-    let Some(uri) = representation.and_then(|r| text(r, "storageUri")) else {
-        return json_reply(
+    let not_held = |error: String| {
+        json_reply(
             StatusCode::NOT_FOUND,
             &RepresentationNotFound {
-                error: archivist_messages_http_content_no_representation(&resource_id),
+                error,
                 code: RepresentationNotFoundCode::Representation,
                 hint: None,
                 details: None,
             },
-        );
+        )
+    };
+    // The display, or the representation a checksum names: the display
+    // again, where another has the same bytes.
+    let representation = match query.get("checksum") {
+        None => display(&view),
+        Some(checksum) => {
+            let named = representation_of(&view, checksum);
+            if named.is_none() {
+                return not_held(archivist_messages_http_content_no_checksum(
+                    &resource_id,
+                    checksum,
+                ));
+            }
+            named
+        }
+    };
+    let Some(uri) = representation.and_then(|r| text(r, "storageUri")) else {
+        return not_held(archivist_messages_http_content_no_representation(
+            &resource_id,
+        ));
     };
     let media_type = representation
         .and_then(|r| text(r, "mediaType"))
@@ -478,45 +495,15 @@ fn keyed_id(principal: &str, key: &str) -> ResourceId {
         .expect("32 hexadecimal digits are a ResourceId")
 }
 
-/// An upload's parts: its text by the names it is sent under, a blank one too,
-/// and the bytes of its file. None where the body is not a multipart form.
-async fn form_parts(request: Request) -> Option<(HashMap<String, String>, Option<Bytes>)> {
-    let mut form = Multipart::from_request(request, &()).await.ok()?;
-    let mut fields = HashMap::new();
-    let mut file = None;
-    while let Some(part) = form.next_field().await.ok()? {
-        let name = part.name().unwrap_or_default().to_owned();
-        let is_file = part.file_name().is_some();
-        let bytes = part.bytes().await.ok()?;
-        if name == UploadField::File.name() && is_file {
-            file = Some(bytes);
-        } else {
-            fields.insert(name, String::from_utf8_lossy(&bytes).into_owned());
-        }
-    }
-    Some((fields, file))
-}
-
-/// The members that every upload sends and this one does not. One left blank
-/// is not sent.
-fn missing(fields: &HashMap<String, String>, file: Option<&Bytes>) -> Vec<&'static str> {
-    UploadField::ALL
-        .into_iter()
-        .filter(|member| member.required())
-        .filter(|member| match member {
-            UploadField::File => file.is_none(),
-            _ => fields.get(member.name()).is_none_or(String::is_empty),
-        })
-        .map(UploadField::name)
-        .collect()
-}
-
 /// What an upload says of `member`, as a command holds it: nothing where it
 /// has no part of that name, nor where a part that is text is blank. A part
 /// sent as JSON that is not what the member is refuses the upload, by the
 /// member's name. Every member of `ResourceUpload` is named here, so one that
 /// Protocol adds does not compile until it is read.
-fn stated(fields: &HashMap<String, String>, member: UploadField) -> Result<Option<Value>, String> {
+fn stated(
+    fields: &HashMap<String, String>,
+    member: ResourceUploadField,
+) -> Result<Option<Value>, String> {
     let name = member.name();
     let Some(sent) = fields.get(name) else {
         return Ok(None);
@@ -531,21 +518,23 @@ fn stated(fields: &HashMap<String, String>, member: UploadField) -> Result<Optio
         }
     };
     match member {
-        // Its bytes are stored, and the record holds their checksum.
-        UploadField::File => Ok(None),
-        UploadField::Name
-        | UploadField::Format
-        | UploadField::StorageUri
-        | UploadField::Language
-        | UploadField::SourceAnnotationId
-        | UploadField::SourceResourceId
-        | UploadField::GenerationPrompt
-        | UploadField::JobId
-        | UploadField::CloneToken => Ok(text().map(|text| json!(text))),
-        UploadField::IsDraft | UploadField::ArchiveOriginal => {
+        // Their bytes are stored, and the record holds their checksums.
+        ResourceUploadField::File | ResourceUploadField::Representation => Ok(None),
+        // What it says is recorded of each further file by itself.
+        ResourceUploadField::RepresentationFields => Ok(None),
+        ResourceUploadField::Name
+        | ResourceUploadField::Format
+        | ResourceUploadField::StorageUri
+        | ResourceUploadField::Language
+        | ResourceUploadField::SourceAnnotationId
+        | ResourceUploadField::SourceResourceId
+        | ResourceUploadField::GenerationPrompt
+        | ResourceUploadField::JobId
+        | ResourceUploadField::CloneToken => Ok(text().map(|text| json!(text))),
+        ResourceUploadField::IsDraft | ResourceUploadField::ArchiveOriginal => {
             Ok(text().map(|text| json!(text == "true")))
         }
-        UploadField::EntityTypes => {
+        ResourceUploadField::EntityTypes => {
             let names = json()?;
             if !names
                 .as_array()
@@ -555,8 +544,8 @@ fn stated(fields: &HashMap<String, String>, member: UploadField) -> Result<Optio
             }
             Ok(Some(names))
         }
-        UploadField::Generator => held("Agent", "an Agent"),
-        UploadField::OriginatedFrom => held("ResourceOrigin", "a ResourceOrigin"),
+        ResourceUploadField::Generator => held("Agent", "an Agent"),
+        ResourceUploadField::OriginatedFrom => held("ResourceOrigin", "a ResourceOrigin"),
     }
 }
 
@@ -567,17 +556,19 @@ fn recording(
     principal: &str,
     roles: Vec<String>,
 ) -> Result<(bool, Object), String> {
-    let copies = stated(fields, UploadField::CloneToken)?.is_some();
+    let copies = stated(fields, ResourceUploadField::CloneToken)?.is_some();
     let mut command = Object::new();
     command.insert("_userId".into(), json!(principal));
     if !copies && !roles.is_empty() {
         command.insert("_roles".into(), json!(roles));
     }
     let mut source = Object::new();
-    for member in UploadField::ALL {
+    for member in ResourceUploadField::ALL {
         let read = match member {
-            UploadField::Name | UploadField::Format | UploadField::StorageUri => true,
-            UploadField::CloneToken | UploadField::ArchiveOriginal => copies,
+            ResourceUploadField::Name
+            | ResourceUploadField::Format
+            | ResourceUploadField::StorageUri => true,
+            ResourceUploadField::CloneToken | ResourceUploadField::ArchiveOriginal => copies,
             _ => !copies,
         };
         if !read {
@@ -587,9 +578,9 @@ fn recording(
             continue;
         };
         match member {
-            UploadField::CloneToken => command.insert("token".into(), value),
-            UploadField::SourceResourceId => source.insert("resourceId".into(), value),
-            UploadField::SourceAnnotationId => source.insert("annotationId".into(), value),
+            ResourceUploadField::CloneToken => command.insert("token".into(), value),
+            ResourceUploadField::SourceResourceId => source.insert("resourceId".into(), value),
+            ResourceUploadField::SourceAnnotationId => source.insert("annotationId".into(), value),
             _ => command.insert(member.name().into(), value),
         };
     }
@@ -599,91 +590,298 @@ fn recording(
     Ok((copies, command))
 }
 
-async fn upload(State(surface): Shared, request: Request) -> Response {
-    // The whole body is taken before anything is answered: a caller still
-    // sending when the answer closes the connection reads no answer.
-    let (parts, body) = request.into_parts();
-    let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
-        return bad(archivist_messages_http_upload_not_multipart());
-    };
-    let headers = parts.headers.clone();
-    let request = Request::from_parts(parts, Body::from(body));
-    if let Some(refusal) = refusal(&surface, &headers).await {
-        return refusal;
-    }
-    let header_text = |name: &str| {
-        headers
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
-    };
-    let principal = header_text("xynolog-principal");
-    if principal.is_empty() {
-        return bad(archivist_messages_http_upload_unattributed());
-    }
-    let Some(key) = headers.get("idempotency-key") else {
-        return bad("Idempotency-Key is required: it names the upload on every attempt at it");
-    };
-    let Ok(key) = key.to_str() else {
-        return bad("The Idempotency-Key is not text: only visible ASCII characters");
-    };
-    let lengths = &surface.limits.upload_key;
-    if !lengths.contains(&key.chars().count()) {
-        return bad(format!(
-            "The Idempotency-Key must be {} to {} characters",
-            lengths.start(),
-            lengths.end()
-        ));
-    }
-    let roles: Vec<String> = header_text("xynolog-roles")
-        .split(',')
-        .map(str::trim)
-        .filter(|role| !role.is_empty())
-        .map(str::to_owned)
-        .collect();
+/// The words an upload's route refuses with, where each route has its own.
+struct UploadRefusals {
+    unattributed: fn() -> String,
+    not_multipart: fn() -> String,
+}
 
-    let Some((fields, file)) = form_parts(request).await else {
+/// An upload from an admitted caller, its body taken whole and not yet read.
+struct Sent {
+    /// Who the gateway says it is from.
+    principal: String,
+    /// The roles they hold.
+    roles: Vec<String>,
+    key: String,
+    request: Request,
+}
+
+impl Sent {
+    /// Take an upload. The whole body is taken before anything is answered:
+    /// a caller still sending when the answer closes the connection reads no
+    /// answer.
+    async fn take(
+        surface: &Surface,
+        request: Request,
+        lengths: &RangeInclusive<usize>,
+        refusals: &UploadRefusals,
+    ) -> Result<Sent, Box<Response>> {
+        let refused = |message: String| Err(Box::new(bad(message)));
+        let (parts, body) = request.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
+            return refused((refusals.not_multipart)());
+        };
+        let headers = parts.headers.clone();
+        let request = Request::from_parts(parts, Body::from(body));
+        if let Some(refusal) = refusal(surface, &headers).await {
+            return Err(Box::new(refusal));
+        }
+        let header_text = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        let principal = header_text("xynolog-principal");
+        if principal.is_empty() {
+            return refused((refusals.unattributed)());
+        }
+        let Some(key) = headers.get("idempotency-key") else {
+            return refused(
+                "Idempotency-Key is required: it names the upload on every attempt at it".into(),
+            );
+        };
+        let Ok(key) = key.to_str() else {
+            return refused(
+                "The Idempotency-Key is not text: only visible ASCII characters".into(),
+            );
+        };
+        if !lengths.contains(&key.chars().count()) {
+            return refused(format!(
+                "The Idempotency-Key must be {} to {} characters",
+                lengths.start(),
+                lengths.end()
+            ));
+        }
+        let roles = header_text("xynolog-roles")
+            .split(',')
+            .map(str::trim)
+            .filter(|role| !role.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Ok(Sent {
+            principal,
+            roles,
+            key: key.to_owned(),
+            request,
+        })
+    }
+}
+
+/// The part an upload's file is, on either route.
+const FILE: &str = ResourceUploadField::File.name();
+/// The part each further file of a resource's upload is.
+const FURTHER: &str = ResourceUploadField::Representation.name();
+
+/// An upload's multipart form: its fields, a blank one too, its file, and its
+/// further files in their order.
+#[derive(Default)]
+struct Form {
+    fields: HashMap<String, String>,
+    file: Option<Bytes>,
+    further: Vec<Bytes>,
+}
+
+impl Form {
+    /// None for a body that is not multipart/form-data.
+    async fn read(request: Request) -> Option<Form> {
+        let mut parts = Multipart::from_request(request, &()).await.ok()?;
+        let mut form = Form::default();
+        while let Some(part) = parts.next_field().await.ok()? {
+            let name = part.name().unwrap_or_default().to_owned();
+            let is_file = part.file_name().is_some();
+            let bytes = part.bytes().await.ok()?;
+            match name.as_str() {
+                FILE if is_file => form.file = Some(bytes),
+                FURTHER if is_file => form.further.push(bytes),
+                _ => {
+                    form.fields
+                        .insert(name, String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+        }
+        Some(form)
+    }
+
+    /// The file and the fields, of a form that is what `schema` says; or else
+    /// what the schema refuses. To it, a field left blank is not sent.
+    fn held_to(self, schema: &str) -> Result<(Bytes, HashMap<String, String>), String> {
+        let mut form: Object = self
+            .fields
+            .iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| (name.clone(), json!(value)))
+            .collect();
+        // A field of that name is no file. Of the file itself, whose bytes are
+        // not text, the schema is asked only whether it is there.
+        form.remove(FILE);
+        if self.file.is_some() {
+            form.insert(FILE.into(), json!(""));
+        }
+        if let Some(problems) = xynolog_core::spec::problems(schema, &Value::Object(form)) {
+            return Err(problems);
+        }
+        let file = self.file.expect("an upload's schema requires its file");
+        Ok((file, self.fields))
+    }
+}
+
+/// The files an upload brings beside the display, each as its place in
+/// `representationFields` says it is.
+fn additions(
+    archivist: &Archivist,
+    fields: Option<&String>,
+    further: Vec<Bytes>,
+) -> Result<Vec<Addition>, Unaddable> {
+    let described = match fields {
+        None => Vec::new(),
+        Some(fields) => match serde_json::from_str::<Value>(fields) {
+            Ok(Value::Array(described)) => described,
+            _ => return Err(Unaddable::Fields("not a JSON array".into())),
+        },
+    };
+    if described.len() != further.len() {
+        return Err(Unaddable::Fields(format!(
+            "it describes {} files, and the upload has {} representation parts",
+            described.len(),
+            further.len()
+        )));
+    }
+    described
+        .iter()
+        .zip(further)
+        .map(|(fields, bytes)| Addition::new(archivist, fields, bytes))
+        .collect()
+}
+
+/// The refusal of a whole upload for a file it brings beside the display.
+fn upload_unaddable(why: Unaddable) -> Response {
+    match why {
+        Unaddable::Fields(problems) => bad(format!("representationFields: {problems}")),
+        Unaddable::MediaType(base) => bad(archivist_messages_http_upload_unsupported_media(&base)),
+        Unaddable::NoPlace(refusal) => bad(archivist_messages_http_upload_place_invalid(&refusal)),
+        Unaddable::Hidden(uri) => bad(archivist_messages_http_upload_place_hidden(&uri)),
+        Unaddable::Taken(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_upload_place_taken(&uri),
+        ),
+        Unaddable::Failed(refusal) => upload_refused(&refusal),
+    }
+}
+
+fn upload_refused(refusal: &Refusal) -> Response {
+    xynolog_logging::warn(
+        "Upload not recorded",
+        json!({ "component": "archivist", "error": refusal.message }),
+    );
+    error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &archivist_messages_http_upload_refused(&refusal.message),
+    )
+}
+
+async fn upload(State(surface): Shared, request: Request) -> Response {
+    let refusals = UploadRefusals {
+        unattributed: archivist_messages_http_upload_unattributed,
+        not_multipart: archivist_messages_http_upload_not_multipart,
+    };
+    match Sent::take(&surface, request, &surface.limits.upload_key, &refusals).await {
+        Ok(sent) => recorded(&surface.archivist, sent).await,
+        Err(answer) => *answer,
+    }
+}
+
+/// Record the resource an upload is, and answer it.
+async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
+    let Some(mut form) = Form::read(sent.request).await else {
         return bad(archivist_messages_http_upload_not_multipart());
     };
-    let missing = missing(&fields, file.as_ref());
-    if !missing.is_empty() {
-        return bad(format!(
-            "root: missing required property {}",
-            missing.join(", ")
-        ));
-    }
-    let file = file.unwrap_or_default();
-    let base = base_media_type(&fields[UploadField::Format.name()]);
+    let further = std::mem::take(&mut form.further);
+    let (file, fields) = match form.held_to("ResourceUpload") {
+        Ok(held) => held,
+        Err(problems) => return bad(problems),
+    };
+    let base = base_media_type(&fields[ResourceUploadField::Format.name()]);
     if capabilities_of(&base).is_none() {
         return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
-    let archivist = &surface.archivist;
-    let uri = &fields[UploadField::StorageUri.name()];
-    if let Err(why) = archivist.content.resolve_sent(uri) {
-        return bad(why);
-    }
-    let (is_clone, mut command) = match recording(&fields, &principal, roles) {
+    let (is_clone, mut command) = match recording(&fields, &sent.principal, sent.roles) {
         Ok(recording) => recording,
         Err(why) => return bad(why),
     };
-    command.insert("contentChecksum".into(), json!(content::checksum(&file)));
+    let checksum = tokio::task::block_in_place(|| content::checksum(&file));
+    command.insert("contentChecksum".into(), json!(checksum));
     command.insert("byteSize".into(), json!(file.len()));
+    let described = fields.get(ResourceUploadField::RepresentationFields.name());
+    let additions = match additions(archivist, described, further) {
+        Ok(additions) => additions,
+        Err(why) => return upload_unaddable(why),
+    };
 
     // The key names the resource, so an upload sent again finds the one its
     // first attempt recorded, and is held to it before anything is stored.
-    let resource_id = keyed_id(&principal, key);
-    let _recording = surface.uploads.hold(&resource_id).await;
-    let made_by_this_upload: Result<bool, Refusal> = async {
-        if let Some(made) = archivist.events(&resource_id)?.first() {
-            return commands::repeats(archivist, &command, is_clone, made);
+    let resource_id = keyed_id(&sent.principal, &sent.key);
+    let _resource = archivist.resources.hold(&resource_id).await;
+    let shown_at = &fields[ResourceUploadField::StorageUri.name()];
+    let shown = archivist.content.place_sent(shown_at);
+    let _places = archivist
+        .places
+        .hold_all(
+            additions
+                .iter()
+                .map(Addition::place)
+                .chain(shown.as_ref().ok())
+                .map(Place::key)
+                .collect(),
+        )
+        .await;
+    // An upload with further files takes them out again when it is refused.
+    let (_shared, alone) = match additions.is_empty() {
+        true => (Some(archivist.files.read().await), None),
+        false => (None, Some(archivist.files.write().await)),
+    };
+    let made_by_this_upload: Result<bool, Unaddable> = async {
+        let made = archivist.events(&resource_id)?.into_iter().next();
+        if let Some(made) = &made
+            && !commands::repeats(archivist, &command, is_clone, made)?
+        {
+            return Ok(false);
         }
-        archivist.content.store(uri, &file).await?;
-        if is_clone {
-            commands::clone_create(archivist, &command, &resource_id).await?;
-        } else {
-            commands::yield_create(archivist, &command, &resource_id).await?;
+        let view = tokio::task::block_in_place(|| archivist.record().view(&resource_id))?;
+        let display = Shown {
+            uri: shown_at,
+            place: shown.as_ref().map_err(String::clone)?,
+            checksum: &checksum,
+        };
+        let put = put_beside(archivist, view.as_ref(), display, additions).await?;
+        if made.is_none() {
+            let created: Result<(), Refusal> = async {
+                archivist.content.store(shown_at, &file).await?;
+                if is_clone {
+                    commands::clone_create(archivist, &command, &resource_id).await?;
+                } else {
+                    commands::yield_create(archivist, &command, &resource_id).await?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(why) = created {
+                // Its event may be in the log, and what follows it have failed.
+                // Sent again, the upload then records the files it left.
+                let recorded = archivist.events(&resource_id);
+                if recorded.is_ok_and(|events| events.is_empty()) {
+                    take_back(archivist, &put).await;
+                }
+                return Err(why.into());
+            }
+        }
+        // It is not refused any more, and takes nothing out.
+        let _shared = alone.map(RwLockWriteGuard::downgrade);
+        for file in put {
+            file.record(archivist, &sent.principal, &resource_id)
+                .await?;
         }
         Ok(true)
     }
@@ -694,16 +892,91 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
             StatusCode::UNPROCESSABLE_ENTITY,
             &archivist_messages_http_upload_key_reused(),
         ),
-        Err(refusal) => {
+        Err(why) => upload_unaddable(why),
+    }
+}
+
+/// The refusal of a file added to a resource.
+fn unaddable(why: Unaddable) -> Response {
+    match why {
+        Unaddable::Fields(problems) => bad(problems),
+        Unaddable::MediaType(base) => bad(
+            archivist_messages_http_representation_unsupported_media(&base),
+        ),
+        Unaddable::NoPlace(refusal) => bad(archivist_messages_http_representation_place_invalid(
+            &refusal,
+        )),
+        Unaddable::Hidden(uri) => bad(archivist_messages_http_representation_place_hidden(&uri)),
+        Unaddable::Taken(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_representation_place_taken(&uri),
+        ),
+        Unaddable::Failed(refusal) => {
             xynolog_logging::warn(
-                "Upload not recorded",
+                "Representation not added",
                 json!({ "component": "archivist", "error": refusal.message }),
             );
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                &archivist_messages_http_upload_refused(&refusal.message),
+                &archivist_messages_http_representation_refused(&refusal.message),
             )
         }
+    }
+}
+
+async fn add_representation(
+    State(surface): Shared,
+    Path(resource_id): Path<String>,
+    request: Request,
+) -> Response {
+    let refusals = UploadRefusals {
+        unattributed: archivist_messages_http_representation_unattributed,
+        not_multipart: archivist_messages_http_representation_not_multipart,
+    };
+    let lengths = &surface.limits.representation_key;
+    match Sent::take(&surface, request, lengths, &refusals).await {
+        Ok(sent) => added(&surface.archivist, &resource_id, sent).await,
+        Err(answer) => *answer,
+    }
+}
+
+/// Add the file an upload brings to a resource, and answer what it holds.
+async fn added(archivist: &Archivist, resource_id: &str, sent: Sent) -> Response {
+    let no_resource = || {
+        error(
+            StatusCode::NOT_FOUND,
+            &archivist_messages_http_representation_no_resource(),
+        )
+    };
+    if !ids::is_safe(resource_id) {
+        return no_resource();
+    }
+    let _resource = archivist.resources.hold(resource_id).await;
+    let view = match archivist.held_view(resource_id) {
+        Ok(Some(view)) => view,
+        Ok(None) => return no_resource(),
+        Err(refusal) => return unaddable(refusal.into()),
+    };
+    let Some(form) = Form::read(sent.request).await else {
+        return bad(archivist_messages_http_representation_not_multipart());
+    };
+    let (file, mut fields) = match form.held_to("RepresentationUpload") {
+        Ok(held) => held,
+        Err(problems) => return bad(problems),
+    };
+    fields.retain(|_, value| !value.is_empty());
+    let addition = match Addition::new(archivist, &json!(fields), file) {
+        Ok(addition) => addition,
+        Err(why) => return unaddable(why),
+    };
+    let _place = archivist.places.hold(addition.place().key()).await;
+    let _files = archivist.files.read().await;
+    match add(archivist, &sent.principal, resource_id, &view, addition).await {
+        Ok(representation) => json_reply(
+            StatusCode::OK,
+            &AddRepresentationResponse { representation },
+        ),
+        Err(why) => unaddable(why),
     }
 }
 
@@ -897,6 +1170,7 @@ pub fn router(surface: Arc<Surface>) -> Router {
         .route("/events", get(streams))
         .route("/events/{resourceId}", get(events))
         .route("/resources", post(upload))
+        .route("/resources/{id}/representations", post(add_representation))
         .route("/resources/{id}/content", get(content))
         .route("/resources/{id}/jsonld", get(described))
         .route("/resources/{id}/annotations", get(annotations))
@@ -917,185 +1191,4 @@ pub fn router(surface: Arc<Surface>) -> Router {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{form_parts, missing, recording};
-    use axum::body::{Body, Bytes};
-    use axum::extract::Request;
-    use serde_json::{Value, json};
-    use std::collections::HashMap;
-    use xynolog_archivist_record::Object;
-
-    const PERSON: &str = "did:web:kb.example:users:ada%40kb.example";
-
-    /// The parts of an upload that sends `sent`, read as they arrive.
-    async fn read(sent: &[(&str, &str)]) -> (HashMap<String, String>, Option<Bytes>) {
-        let parts: String = sent
-            .iter()
-            .map(|(name, value)| {
-                format!(
-                    "--part\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-                )
-            })
-            .collect();
-        let request = Request::builder()
-            .header("content-type", "multipart/form-data; boundary=part")
-            .body(Body::from(format!("{parts}--part--\r\n")))
-            .expect("a request");
-        form_parts(request).await.expect("a multipart form")
-    }
-
-    /// The command made of an upload that sends the text every upload does,
-    /// and `sent`.
-    async fn recorded(sent: &[(&str, &str)]) -> Result<(bool, Object), String> {
-        let every = [
-            ("name", "Kept"),
-            ("storageUri", "file://docs/kept.md"),
-            ("format", "text/markdown"),
-        ];
-        let (fields, _) = read(&[&every, sent].concat()).await;
-        recording(&fields, PERSON, Vec::new())
-    }
-
-    #[tokio::test]
-    async fn what_every_upload_sends_is_missing_when_it_is_left_out_or_blank() {
-        let (fields, file) = read(&[("name", "Kept"), ("format", "")]).await;
-        assert_eq!(
-            missing(&fields, file.as_ref()),
-            ["file", "format", "storageUri"]
-        );
-    }
-
-    #[tokio::test]
-    async fn an_upload_s_origin_is_recorded_as_it_is_given() {
-        for origin in [
-            json!({ "address": "https://example.org/article?id=7#second", "learned": "given" }),
-            json!({ "address": "message:%3Ckept@example.org%3E", "learned": "read" }),
-            json!({ "address": "HTTPS://Example.org:443/a/../b", "learned": "stated" }),
-        ] {
-            let (copies, command) = recorded(&[("originatedFrom", &origin.to_string())])
-                .await
-                .expect("an origin");
-            assert!(!copies);
-            assert_eq!(command.get("originatedFrom"), Some(&origin));
-        }
-        let (_, command) = recorded(&[]).await.expect("an upload");
-        assert_eq!(command.get("originatedFrom"), None);
-    }
-
-    /// A bad value of a field sent as JSON refuses the upload, in words that
-    /// begin with the field's name.
-    #[tokio::test]
-    async fn a_field_that_is_not_what_it_should_be_is_refused_by_its_name() {
-        let address = "https://example.org/article";
-        let not_origins = [
-            json!(address),
-            json!({ "address": address }),
-            json!({ "learned": "given" }),
-            json!({ "address": address, "learned": "guessed" }),
-            json!({ "address": "example.org/article", "learned": "given" }),
-            json!({ "address": address, "learned": "given", "title": "An article" }),
-        ]
-        .map(|value| value.to_string());
-        let refused = not_origins
-            .iter()
-            .map(|value| ("originatedFrom", value.as_str()))
-            .chain([
-                ("originatedFrom", address),
-                ("originatedFrom", ""),
-                ("generator", "not json"),
-                ("generator", r#"{"name":"x"}"#),
-                ("generator", ""),
-                ("entityTypes", "not json"),
-                ("entityTypes", r#"[1]"#),
-                ("entityTypes", ""),
-            ]);
-        for (field, value) in refused {
-            let error = recorded(&[(field, value)]).await.expect_err(value);
-            assert!(error.starts_with(&format!("{field} is not")), "{error}");
-        }
-    }
-
-    /// The whole command of an upload that sends every field, and of one that
-    /// sends a clone token with them: a copy is asked for with four, and the
-    /// rest are not read.
-    #[tokio::test]
-    async fn each_field_of_an_upload_is_where_its_command_holds_it() {
-        let origin = json!({ "address": "https://example.org/article", "learned": "stated" });
-        let generator = json!({ "@type": "Software", "@id": "did:web:kb.example:agents:worker", "name": "Worker" });
-        let (origin_sent, generator_sent) = (origin.to_string(), generator.to_string());
-        let mut sent = vec![
-            ("language", "en"),
-            ("entityTypes", r#"["Person","Place"]"#),
-            ("sourceAnnotationId", "ann-1"),
-            ("sourceResourceId", "res-1"),
-            ("generationPrompt", "Write it"),
-            ("originatedFrom", &origin_sent),
-            ("generator", &generator_sent),
-            ("jobId", "job-1"),
-            ("isDraft", "true"),
-            ("archiveOriginal", "true"),
-        ];
-        let (copies, command) = recorded(&sent).await.expect("an upload");
-        assert!(!copies);
-        let new = json!({
-            "_userId": PERSON,
-            "name": "Kept",
-            "storageUri": "file://docs/kept.md",
-            "format": "text/markdown",
-            "language": "en",
-            "entityTypes": ["Person", "Place"],
-            "generatedFrom": { "resourceId": "res-1", "annotationId": "ann-1" },
-            "generationPrompt": "Write it",
-            "originatedFrom": origin,
-            "generator": generator,
-            "jobId": "job-1",
-            "isDraft": true,
-        });
-        assert_eq!(Value::Object(command), new);
-
-        sent.push(("cloneToken", "a-token"));
-        let (copies, command) = recorded(&sent).await.expect("a copy");
-        assert!(copies);
-        let copy = json!({
-            "_userId": PERSON,
-            "name": "Kept",
-            "storageUri": "file://docs/kept.md",
-            "format": "text/markdown",
-            "token": "a-token",
-            "archiveOriginal": true,
-        });
-        assert_eq!(Value::Object(command), copy);
-    }
-
-    #[tokio::test]
-    async fn a_text_left_blank_is_as_one_not_sent() {
-        let blank = [
-            "language",
-            "sourceAnnotationId",
-            "sourceResourceId",
-            "generationPrompt",
-            "jobId",
-            "isDraft",
-            "cloneToken",
-            "archiveOriginal",
-        ]
-        .map(|field| (field, ""));
-        assert_eq!(recorded(&blank).await, recorded(&[]).await);
-    }
-
-    /// A clone has no origin, so what an upload that makes one says of it is
-    /// not read, whatever it is.
-    #[tokio::test]
-    async fn an_origin_sent_with_a_clone_token_is_not_read() {
-        let origin = json!({ "address": "https://example.org/article", "learned": "given" });
-        for sent in [origin.to_string(), "not json".to_owned()] {
-            let (copies, command) =
-                recorded(&[("cloneToken", "a-token"), ("originatedFrom", &sent)])
-                    .await
-                    .expect("a clone");
-            assert!(copies);
-            assert_eq!(command.get("token"), Some(&Value::from("a-token")));
-            assert_eq!(command.get("originatedFrom"), None);
-        }
-    }
-}
+mod tests;

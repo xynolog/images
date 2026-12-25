@@ -446,21 +446,27 @@ The resource page is one such pair:
 [`@xynolog/react-ui/src/components/resource/__tests__/ResourceViewer.embeddable.test.tsx`](https://github.com/xynolog/sdk/blob/main/typescript/react-ui/src/components/resource/__tests__/ResourceViewer.embeddable.test.tsx):
 
 ```tsx
-import { screen } from '@testing-library/react';
-import { createTestXynologWrapper, renderInEnglish } from '@xynolog/react-ui/test-utils';
+import { expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { DEFAULT_CLIENT_TIMING, DEFAULT_TRANSPORT_TIMING, resourceId } from '@xynolog/core';
+import { ResourceViewer } from '@xynolog/react-ui';
+import { createTestXynologWrapper, englishTranslationManager } from '@xynolog/react-ui/test-utils';
 
 it('renders content fed only a session, with no session provider mounted', () => {
-  const { session } = createTestXynologWrapper();
+  const { session } = createTestXynologWrapper({
+    timing: DEFAULT_CLIENT_TIMING,
+    transportTiming: DEFAULT_TRANSPORT_TIMING,
+  });
 
-  renderInEnglish(
+  render(
     <ResourceViewer
-      locale="en"
+      translationManager={englishTranslationManager}
       session={session}
       resource={{
         '@context': 'https://www.w3.org/ns/activitystreams',
-        '@id': rId,
+        '@id': resourceId('res-1'),
         name: 'Doc',
-        representations: [{ mediaType: 'text/plain', byteSize: 10 }],
+        representations: [{ mediaType: 'text/plain', rel: 'display', byteSize: 10 }],
         content: 'Embeddable content.',
       }}
       annotations={{ highlights: [], references: [], assessments: [], comments: [], tags: [] }}

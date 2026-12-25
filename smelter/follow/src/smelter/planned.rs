@@ -10,6 +10,7 @@ use xynolog::types::{Annotation, AnnotationId, ResourceId};
 use xynolog_vectors::store::AnnotationStamp;
 
 use super::concluded::Concluded;
+use super::indexing::Indexing;
 use super::{Inner, Kit, WAVE};
 use crate::failed::Failed;
 use crate::reconcile::{Work, classify_embeddable, quotes_text};
@@ -98,16 +99,12 @@ impl<K: Kit> Inner<K> {
     async fn done(&self, piece: Piece) -> Result<Came, Failed> {
         let kind = piece.kind();
         match piece {
-            Piece::Index(resource) => {
-                // Unless it has been archived since: an archived resource has no points.
-                if self.moved_since_planned(&resource) && self.reads.archived(&resource).await? {
-                    return Ok(Inner::<K>::unwanted(kind, resource.as_str()));
-                }
-                Ok(match self.index_resource(&resource).await? {
-                    None => Came::Done,
-                    Some(concluded) => Came::Concluded(concluded),
-                })
-            }
+            Piece::Index(resource) => Ok(match self.index_resource(&resource).await? {
+                Indexing::Done => Came::Done,
+                Indexing::Concluded(concluded) => Came::Concluded(concluded),
+                // Since it was planned.
+                Indexing::Archived => Inner::<K>::unwanted(kind, resource.as_str()),
+            }),
             Piece::Restamp(resource) => self.restamp(&resource).await.map(|()| Came::Done),
             Piece::Reanchor(resource) => self.reanchor(&resource).await.map(|()| Came::Done),
             Piece::Purge(resource) => {

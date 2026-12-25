@@ -7,8 +7,8 @@
 //! A history here is a list of changes to a knowledge base, each of which the
 //! Archivist records one event of. It is well formed, as a record is: a
 //! resource is made before anything else happens to it, nothing happens to an
-//! archived resource but its unarchiving, and an annotation has an id no other
-//! has and is removed once. A Smelter is delivered the events in their order:
+//! archived resource but its unarchiving and its being given bytes or another
+//! file, and an annotation has an id no other has and is removed once. A Smelter is delivered the events in their order:
 //! all of them or some, once or twice, having caught up before the next change
 //! or still at work on the one before.
 //!
@@ -140,6 +140,8 @@ const QUOTES: [Option<&str>; 6] = [
 enum Change {
     /// A resource is given bytes: it is made, where there was none.
     Put(&'static str, Stored),
+    /// A resource is given a file beside its display.
+    AddFile(&'static str, Stored),
     Tag(&'static str, &'static str),
     Untag(&'static str, &'static str),
     Archive(&'static str),
@@ -156,6 +158,9 @@ enum Change {
 fn made(world: &World, change: &Change) -> Value {
     match change {
         Change::Put(resource, stored) => world.put(resource, stored.data, stored.media_type),
+        Change::AddFile(resource, stored) => {
+            world.add_file(resource, stored.data, stored.media_type)
+        }
         Change::Tag(resource, entity_type) => world.tag(resource, entity_type),
         Change::Untag(resource, entity_type) => world.untag(resource, entity_type),
         Change::Archive(resource) => world.archive(resource),
@@ -221,6 +226,7 @@ fn drawn_change() -> impl Strategy<Value = Drawn> {
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     Put,
+    AddFile,
     Tag,
     Untag,
     Archive,
@@ -232,8 +238,9 @@ enum Kind {
 
 /// What may happen to a resource that is there and is not archived, whether
 /// or not it has an annotation.
-const WHATEVER_IS_ON_IT: [Kind; 5] = [
+const WHATEVER_IS_ON_IT: [Kind; 6] = [
     Kind::Put,
+    Kind::AddFile,
     Kind::Tag,
     Kind::Untag,
     Kind::Archive,
@@ -259,7 +266,7 @@ impl SoFar {
         let kinds: Vec<Kind> = if !self.there.contains(resource) {
             vec![Kind::Put]
         } else if self.archived.contains(resource) {
-            vec![Kind::Unarchive]
+            vec![Kind::Unarchive, Kind::Put, Kind::AddFile]
         } else if on.is_empty() {
             WHATEVER_IS_ON_IT.to_vec()
         } else {
@@ -271,6 +278,7 @@ impl SoFar {
                 self.on.entry(resource).or_default();
                 Change::Put(resource, *drawn.content.get(&CONTENTS))
             }
+            Kind::AddFile => Change::AddFile(resource, *drawn.content.get(&CONTENTS)),
             Kind::Tag => Change::Tag(resource, drawn.entity_type.get(&ENTITY_TYPES)),
             Kind::Untag => Change::Untag(resource, drawn.entity_type.get(&ENTITY_TYPES)),
             Kind::Archive => {
@@ -378,6 +386,8 @@ fn folded(changes: &[Change]) -> Folded {
                 folded.stored.insert(resource, *stored);
                 folded.entity_types.entry(resource).or_default();
             }
+            // What is indexed is the display.
+            Change::AddFile(..) => {}
             Change::Tag(resource, entity_type) => {
                 folded
                     .entity_types
@@ -473,11 +483,12 @@ impl Folded {
     }
 
     /// What a Smelter that indexed each resource is to have signalled of it
-    /// last on `smelt:settled`. A decision is of a resource's bytes, so that
-    /// of an archived resource is the one its bytes come to.
+    /// last on `smelt:settled`: of each that is not archived, since nothing is
+    /// decided of an archived one.
     fn decisions(&self) -> BTreeMap<String, rig::Signal> {
         self.stored
             .iter()
+            .filter(|(resource, _)| !self.archived.contains(*resource))
             .map(|(resource, stored)| {
                 let outcome = if stored.declined.is_some() {
                     "skipped"
@@ -569,8 +580,8 @@ async fn holds(rig: &Rig) -> Holds {
     }
 }
 
-/// An event whose payload says nothing true but which annotation it is of:
-/// that is the event's own to say, and is kept.
+/// An event whose payload says nothing true but which annotation it is of, and
+/// what the file it adds is for: those are the event's own to say, and are kept.
 fn lying(mut event: Value) -> Value {
     let payload = event["payload"]
         .as_object()
@@ -587,6 +598,12 @@ fn lying(mut event: Value) -> Value {
         if let Some(kept) = payload.get(name) {
             lie.insert(name.to_owned(), kept.clone());
         }
+    }
+    if let Some(added) = payload.get("representation") {
+        lie.insert(
+            "representation".to_owned(),
+            json!({"rel": added["rel"], "mediaType": "image/gif", "checksum": "0".repeat(64)}),
+        );
     }
     event["payload"] = Value::Object(lie);
     event
@@ -762,7 +779,7 @@ proptest! {
     }
 
     #[test]
-    fn nothing_in_an_events_payload_but_which_annotation_it_is_of_changes_what_is_indexed(history in histories()) {
+    fn nothing_in_an_events_payload_but_its_annotation_and_what_an_added_file_is_for_changes_what_is_indexed(history in histories()) {
         run(async {
             let (told, lied_to) = (Rig::start(setup()).await, Rig::start(setup()).await);
             for change in &history.changes {
@@ -815,8 +832,11 @@ proptest! {
             for signal in rig.signals() {
                 last.insert(signal.0.clone(), signal);
             }
-            // Every resource was made, and so was to be indexed: each has a decision, `indexed` or `skipped` with its reason.
-            assert_eq!(last, folded(&history.changes).decisions());
+            // Every resource was made, and so was to be indexed: each that is not archived has a decision, `indexed` or
+            // `skipped` with its reason.
+            let said = folded(&history.changes);
+            last.retain(|resource, _| !said.archived.contains(resource.as_str()));
+            assert_eq!(last, said.decisions());
         });
     }
 }

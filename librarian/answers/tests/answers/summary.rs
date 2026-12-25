@@ -143,8 +143,7 @@ async fn a_record_that_cannot_be_read_fails_the_request() {
 #[tokio::test]
 async fn a_text_that_is_not_there_or_cannot_be_read_fails_and_no_model_is_asked() {
     let mut world = world(position());
-    let pdf =
-        json!({"representations": [{"mediaType": "application/pdf", "storageUri": "file://war"}]});
+    let pdf = json!({"representations": [{"rel": "display", "mediaType": "application/pdf", "storageUri": "file://war"}]});
     world.records(&stored(WAR, "Black Hawk War", pdf));
     let absent = read(&json!({"kind": "not-yet"}));
     world.anchored.held.insert(id(WAR), absent);

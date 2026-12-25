@@ -322,6 +322,36 @@ impl World {
             .clone()
     }
 
+    fn beside_the_display(held: &Held, resource: &str) -> Vec<Value> {
+        held.described[resource]["representations"]
+            .as_array()
+            .expect("a description states its representations")
+            .iter()
+            .filter(|representation| representation["rel"] != "display")
+            .cloned()
+            .collect()
+    }
+
+    /// Give a resource a file beside its display, listed before it
+    /// (`yield:representation-added`).
+    pub fn add_file(&self, resource: &str, data: &[u8], content_type: &str) -> Value {
+        let mut held = self.held();
+        let added = json!({"rel": "source", "mediaType": content_type, "checksum": checksum_of(data), "byteSize": data.len()});
+        held.described
+            .get_mut(resource)
+            .expect("a resource")
+            .get_mut("representations")
+            .and_then(Value::as_array_mut)
+            .expect("a description states its representations")
+            .insert(0, added.clone());
+        World::event(
+            &mut held,
+            "yield:representation-added",
+            resource,
+            json!({"representation": added}),
+        )
+    }
+
     /// Give a resource these bytes: a new resource (`yield:created`), or new
     /// bytes for one there is (`yield:updated`).
     pub fn put(&self, resource: &str, data: &[u8], content_type: &str) -> Value {
@@ -333,6 +363,12 @@ impl World {
             Vec::new()
         };
         let archived = there && held.described[resource].get("archived") == Some(&json!(true));
+        // The files beside the display stay, and are listed before it.
+        let mut representations = if there {
+            World::beside_the_display(&held, resource)
+        } else {
+            Vec::new()
+        };
         held.content.insert(
             resource.to_owned(),
             Content {
@@ -341,11 +377,12 @@ impl World {
             },
         );
         let checksum = checksum_of(data);
+        representations.push(json!({"rel": "display", "mediaType": content_type, "checksum": checksum, "byteSize": data.len()}));
         let Value::Object(mut described) = json!({
             "@context": "https://schema.org",
             "@id": resource,
             "name": format!("Name of {resource}"),
-            "representations": [{"mediaType": content_type, "checksum": checksum, "byteSize": data.len()}],
+            "representations": representations,
             "entityTypes": types,
         }) else {
             unreachable!("a description is an object")
@@ -420,7 +457,7 @@ impl World {
             "@context": "https://schema.org",
             "@id": resource,
             "name": format!("Name of {resource}"),
-            "representations": [{"mediaType": copied.content_type, "checksum": checksum, "byteSize": copied.data.len()}],
+            "representations": [{"rel": "display", "mediaType": copied.content_type, "checksum": checksum, "byteSize": copied.data.len()}],
             "entityTypes": types,
         }) else {
             unreachable!("a description is an object")

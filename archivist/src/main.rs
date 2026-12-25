@@ -13,6 +13,9 @@ mod browse;
 mod bus;
 mod commands;
 mod content;
+mod locks;
+mod representations;
+mod serve;
 mod surface;
 
 use archivist::Archivist;
@@ -89,7 +92,8 @@ fn boot() -> Result<(), String> {
     let (client_id, client_secret) = service_account(&DOCUMENT).map_err(|e| e.to_string())?;
     xynolog_logging::initialize(document.log_level, document.log_format);
     // What the knowledge base says of itself is read from its tree.
-    let root = PathBuf::from(&document.root);
+    let root = std::path::absolute(&document.root)
+        .map_err(|e| format!("cannot tell where {} is: {e}", document.root))?;
     let committed = kb::committed(&root)?;
     let Some(domain) = committed.domain.clone() else {
         return Err(archivist_messages_boot_no_project_file());
@@ -181,6 +185,13 @@ async fn serve(
             "Views rebuilt",
             json!({ "component": "archivist", "views": rebuilt.views, "reaped": rebuilt.reaped.len(), "failed": rebuilt.failed.len() }),
         );
+    } else {
+        for entry in tokio::task::block_in_place(|| record.index.load()) {
+            xynolog_logging::warn(
+                "Part of the storage-uri index cannot be read",
+                json!({ "component": "archivist", "what": entry }),
+            );
+        }
     }
 
     let (facts, published) = tokio::sync::mpsc::unbounded_channel::<Object>();
@@ -270,7 +281,6 @@ async fn serve(
         archivist: archivist.clone(),
         verifier: IssuerVerifier::new(issuer, kb_resource(&domain), KEY_TIMINGS, http),
         limits: surface::Limits::of(&xynolog_core::spec::spec().archivist)?,
-        uploads: surface::UploadLocks::default(),
         unauthorized: surface::Unauthorized::of(
             xynolog::service_tables::archivist_messages()
                 .map_err(|e| format!("archivist/messages.json cannot be read: {e}"))?
@@ -286,13 +296,11 @@ async fn serve(
     );
     xynolog_logging::info("Archivist serving", json!({ "component": "archivist" }));
     let stopping = archivist.clone();
-    axum::serve(listener, surface::router(surface))
-        .with_graceful_shutdown(async move {
-            stop_signal().await;
-            stopping.smelt.stop_waiting();
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+    serve::serve(listener, surface::router(surface), async move {
+        stop_signal().await;
+        stopping.smelt.stop_waiting();
+    })
+    .await;
     xynolog_logging::info("Shutting down", json!({ "component": "archivist" }));
     staging.dispose().await;
     Ok(())

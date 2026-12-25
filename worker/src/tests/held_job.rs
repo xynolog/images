@@ -185,7 +185,7 @@ fn a_failure_the_gateway_does_not_take_is_said_in_the_log_after_the_job_s() {
 async fn a_failure_is_said_with_its_class() {
     logging();
     let rig = knowledge_base();
-    rig.describe(&[json!({ "mediaType": "image/png" })]);
+    rig.describe(&[json!({ "rel": "display", "mediaType": "image/png" })]);
     rig.queue(marking(JOB, "commenting"));
     held_to_its_end(&rig, &Model::finding(&[])).await;
 

@@ -10,7 +10,7 @@
 //!
 //! **A checksum is compared as it is written.** The checksum on a resource's
 //! points, the key of an anchored-text entry and the checksum the catalog
-//! states for a resource's first representation are each the SHA-256 of the
+//! states for a resource's display are each the SHA-256 of the
 //! bytes, in lower-case hex and with nothing before it: the Archivist writes
 //! that, and the Smelter writes the other two. A plan compares them as text.
 //!
@@ -44,10 +44,10 @@ use xynolog_vectors::store::{AnnotationStamp, Declined, ResourceStamp};
 /// What the catalog says of a resource whose media type has text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Embeddable {
-    /// The checksum of its first representation: of the bytes a Smelter
+    /// The checksum of its display: of the bytes a Smelter
     /// would read. `None` where the catalog states none.
     pub checksum: Option<String>,
-    /// The media type of its first representation, as the catalog states
+    /// The media type of its display, as the catalog states
     /// it: what a Smelter would read its bytes as.
     pub media_type: String,
     /// Its entity types, which its points are to carry.
@@ -109,7 +109,7 @@ pub fn quotes_text(annotation: &Annotation) -> bool {
 /// The resources whose media type has text, each with what the catalog says
 /// of it. Whether a type has text, and whether reading it gives places on a
 /// page, is asked of the type (`xynolog::media_types`). A resource with no
-/// representation has no media type, and so no text.
+/// display has no media type, and so no text.
 pub fn classify_embeddable(resources: &[ResourceDescriptor]) -> BTreeMap<ResourceId, Embeddable> {
     resources
         .iter()

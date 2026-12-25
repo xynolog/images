@@ -473,9 +473,9 @@ async fn a_resource_the_smelter_never_indexes_is_not_waited_for_and_the_index_is
  {
     let uri = format!("file://{QUAY}");
     for described in [
-        json!({"representations": [{"mediaType": "text/plain", "storageUri": uri}]}),
-        json!({"representations": [{"mediaType": "text/plain", "storageUri": uri, "checksum": ""}]}),
-        json!({"representations": [{"mediaType": "image/png", "storageUri": uri, "checksum": "sum-of-a-chart"}]}),
+        json!({"representations": [{"rel": "display", "mediaType": "text/plain", "storageUri": uri}]}),
+        json!({"representations": [{"rel": "display", "mediaType": "text/plain", "storageUri": uri, "checksum": ""}]}),
+        json!({"representations": [{"rel": "display", "mediaType": "image/png", "storageUri": uri, "checksum": "sum-of-a-chart"}]}),
         json!({"representations": []}),
         json!({"archived": true}),
     ] {
@@ -489,15 +489,15 @@ async fn a_resource_the_smelter_never_indexes_is_not_waited_for_and_the_index_is
 }
 
 #[tokio::test]
-async fn the_language_of_a_context_is_the_one_the_resource_s_representation_states() {
+async fn the_language_of_a_context_is_the_one_the_resource_s_display_states() {
     let uri = format!("file://{QUAY}");
+    let source = json!({"rel": "source", "mediaType": "text/markdown", "storageUri": "file://quay.md", "language": "fr"});
     for (language, metadata) in [
         ("de", json!({"resourceType": "document", "language": "de"})),
         ("", json!({"resourceType": "document"})),
     ] {
-        let representation =
-            json!({"mediaType": "text/plain", "storageUri": uri, "language": language});
-        let world = quay(json!({"representations": [representation]}));
+        let display = json!({"rel": "display", "mediaType": "text/plain", "storageUri": uri, "language": language});
+        let world = quay(json!({"representations": [source, display]}));
         assert_eq!(gathered(&world, json!({})).await["metadata"], metadata);
     }
 }

@@ -21,7 +21,7 @@ fn resource(id: &str, fields: Value) -> ResourceDescriptor {
         "@id": id,
         "name": "A resource",
         "entityTypes": ["Person"],
-        "representations": [{"mediaType": "text/plain", "checksum": "sha256:c", "rel": "original"}],
+        "representations": [{"mediaType": "text/plain", "checksum": "sha256:c", "rel": "display"}],
         "archived": false,
         "dateCreated": "2020-03-04T05:06:07.000Z",
         "wasAttributedTo": {"@type": "Person", "@id": "did:web:example.org:users:ada"},

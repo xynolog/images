@@ -38,7 +38,7 @@ fn reads(rig: &Rig) -> Vec<&'static str> {
         .iter()
         .map(|call| match call {
             ContentCall::GetAnchoredText(_) => "anchored text",
-            ContentCall::GetBinary(_) => "bytes",
+            ContentCall::GetBinary { checksum: None, .. } => "bytes",
             other => panic!("a mark job does not ask for {other:?}"),
         })
         .collect()
@@ -47,7 +47,11 @@ fn reads(rig: &Rig) -> Vec<&'static str> {
 // ── J2: `decode`, the text is the resource's bytes, read and decoded ────
 
 #[tokio::test(start_paused = true)]
-async fn a_text_is_read_from_the_resource_s_bytes_and_a_span_of_it_is_anchored_by_its_offsets() {
+async fn a_text_is_read_from_the_display_s_bytes_and_a_span_of_it_is_anchored_by_its_offsets() {
+    // Listed before the display. Taken for the resource's content, it would have a PDF's text asked for, or the bytes of
+    // its checksum.
+    let source =
+        json!({ "rel": "source", "mediaType": "application/pdf", "checksum": "0".repeat(64) });
     for media_type in [
         "text/markdown",
         "text/plain; charset=utf-8",
@@ -56,6 +60,8 @@ async fn a_text_is_read_from_the_resource_s_bytes_and_a_span_of_it_is_anchored_b
     ] {
         let rig = Rig::for_a_job();
         rig.text(media_type, "alpha beta gamma");
+        let display = json!({ "rel": "display", "mediaType": media_type });
+        rig.describe(&[source.clone(), display]);
         let (ran, _) = read(&rig).await;
         ran.result();
         // The Smelter publishes no text of such a type: it is not asked.
@@ -227,12 +233,15 @@ async fn a_type_with_no_text_fails_the_job_as_unextractable_and_nothing_is_read(
     let of_a_mark_job = worker_messages_job_mark("highlighting");
     for (representations, named) in [
         (
-            json!([{ "mediaType": "application/zip" }]),
+            json!([{ "rel": "display", "mediaType": "application/zip" }]),
             "application/zip",
         ),
-        (json!([{ "mediaType": "image/png" }]), "image/png"),
         (
-            json!([{ "mediaType": "application/x-obscure" }]),
+            json!([{ "rel": "display", "mediaType": "image/png" }]),
+            "image/png",
+        ),
+        (
+            json!([{ "rel": "display", "mediaType": "application/x-obscure" }]),
             "application/x-obscure",
         ),
         (json!([]), "unknown"),

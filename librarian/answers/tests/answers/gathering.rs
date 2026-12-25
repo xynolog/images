@@ -30,7 +30,7 @@ pub fn stored(resource: &str, name: &str, more: Value) -> ResourceDescriptor {
     let mut stated = json!({
         "name": name,
         "representations": [{
-            "mediaType": "text/plain",
+            "rel": "display", "mediaType": "text/plain",
             "storageUri": format!("file://{resource}"),
             "checksum": checksum(resource),
         }],

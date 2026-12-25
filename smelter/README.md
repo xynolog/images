@@ -69,7 +69,8 @@ resource's anchored text.
 For each resource it is asked to index it emits `smelt:settled`: the resource, the checksum
 of the bytes it read, and `indexed`, or `skipped` with the reason. A reader that has just seen
 bytes recorded waits on that signal to know the index, and the anchored text, have caught up
-with them.
+with them. An archived resource is not indexed, and nothing is signalled of it until it is
+unarchived.
 
 **Bytes it could not read are no decision.** Nothing is signalled and the index is left as it
 was; the failure is in the log, and whoever waits is left to the end of its own wait.

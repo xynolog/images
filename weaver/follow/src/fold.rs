@@ -291,7 +291,7 @@ fn described(
     };
     let mut representation = Representation::new(created.format.0);
     representation.checksum = Some(created.content_checksum);
-    representation.rel = Some(RepresentationRel::Original);
+    representation.rel = Some(RepresentationRel::Display);
     // The location lives on the representation, its one home.
     representation.storage_uri = created.storage_uri;
     let mut resource = ResourceDescriptor::new(

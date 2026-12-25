@@ -2,8 +2,7 @@
 //! what it stands for, and answers what its reply carries.
 
 use crate::archivist::{
-    Archivist, CloneToken, Refusal, event, event_payload, locked, primary_representation, read_as,
-    recorded, text,
+    Archivist, CloneToken, Refusal, display, event, event_payload, locked, read_as, recorded, text,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -32,7 +31,7 @@ use xynolog::service_texts::{
     archivist_messages_refusals_not_the_holder, archivist_messages_refusals_sourceless_create,
     archivist_messages_refusals_token_expired, archivist_messages_refusals_token_source_not_found,
     archivist_messages_refusals_unarchive_without_file, archivist_messages_refusals_unassigned_job,
-    archivist_messages_refusals_uncited_worker,
+    archivist_messages_refusals_uncited_worker, archivist_messages_refusals_update_not_the_display,
 };
 use xynolog::types::{
     Agent, Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
@@ -384,7 +383,16 @@ pub async fn yield_update(
     let user = sender(CHANNEL, command)?;
     let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
-    archivist.content.resolve_sent(uri)?;
+    let place = archivist.content.resolve_sent(uri)?;
+    let view = archivist.held_view(&resource_id)?;
+    let shown = view
+        .as_ref()
+        .and_then(display)
+        .and_then(|display| text(display, "storageUri"))
+        .and_then(|shown| archivist.content.resolve(shown).ok());
+    if shown.as_ref() != Some(&place) {
+        return Err(archivist_messages_refusals_update_not_the_display(uri).into());
+    }
     let checksum = archivist
         .content
         .register(uri, text(command, "contentChecksum"))
@@ -454,7 +462,7 @@ pub async fn mark_create_request(
     let view = archivist.held_view(resource_id)?;
     let Some(media_type) = view
         .as_ref()
-        .and_then(primary_representation)
+        .and_then(display)
         .and_then(|r| r.get("mediaType"))
         .and_then(Value::as_str)
     else {
@@ -862,7 +870,7 @@ pub async fn clone_token(
     let Some(view) = archivist.held_view(resource_id)? else {
         return Err(archivist_messages_refusals_clone_source_not_found().into());
     };
-    let uri = primary_representation(&view)
+    let uri = display(&view)
         .and_then(|r| r.get("storageUri"))
         .and_then(Value::as_str);
     let there = match uri {
