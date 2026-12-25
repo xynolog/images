@@ -24,8 +24,8 @@ use xynolog::annotations::{body_source, entity_types, exact_text, target_selecto
 use xynolog::read_as;
 use xynolog::resources::{primary_representation, resource_entity_types};
 use xynolog::types::{
-    Agent, Annotation, AnnotationId, Motivation, OneOrMoreAgents, RepresentationRel,
-    ResourceDescriptor, ResourceId,
+    Agent, AgentPerson, AgentSoftware, Annotation, AnnotationId, Motivation, OneOrMoreAgents,
+    RepresentationRel, ResourceDescriptor, ResourceId,
 };
 
 /// Which of the two codecs refused.
@@ -151,16 +151,15 @@ fn says_nothing(value: &Value) -> bool {
     }
 }
 
-/// An agent as the graph holds it on an annotation: who, and not what a
-/// person is called. A person's name is the profile's, which a read joins
-/// on and a person can change: a graph that stored it would hold a copy
-/// that goes stale. Software is stored as the record gives it.
-fn stored_agent(agent: &Agent, id: &str) -> Result<Value, CodecError> {
-    let mut stored = written(agent, Codec::Annotation, id)?;
-    if let (Agent::AgentPerson(_), Value::Object(members)) = (agent, &mut stored) {
-        members.remove("name");
+/// An agent as the graph holds one, a person and software alike: who, and
+/// not what they are called. An agent's name is its profile's, which a read
+/// joins on and which can change: a graph that stored it would hold a copy
+/// that goes stale.
+fn who(agent: &Agent) -> Agent {
+    match agent {
+        Agent::AgentPerson(person) => AgentPerson::new(person.id.as_str()).into(),
+        Agent::AgentSoftware(software) => AgentSoftware::new(software.id.as_str()).into(),
     }
-    Ok(stored)
 }
 
 /// An annotation's properties, each by the codec's name, as the text a
@@ -191,7 +190,10 @@ pub fn encode_annotation(annotation: &Annotation) -> Result<BTreeMap<String, Str
             "motivation".to_owned(),
             annotation.motivation.as_str().to_owned(),
         ),
-        ("creator".to_owned(), stored_agent(creator, id)?.to_string()),
+        (
+            "creator".to_owned(),
+            written(&who(creator), Codec::Annotation, id)?.to_string(),
+        ),
         ("created".to_owned(), annotation.created.clone()),
     ]);
     if let Some(selector) = target_selector(&annotation.target) {
@@ -210,16 +212,12 @@ pub fn encode_annotation(annotation: &Annotation) -> Result<BTreeMap<String, Str
         properties.insert("modified".to_owned(), modified.to_owned());
     }
     if let Some(generator) = &annotation.generator {
-        let stored = match generator {
-            OneOrMoreAgents::Agent(agent) => stored_agent(agent, id)?,
-            OneOrMoreAgents::List(agents) => Value::Array(
-                agents
-                    .iter()
-                    .map(|agent| stored_agent(agent, id))
-                    .collect::<Result<_, _>>()?,
-            ),
-        };
+        let stored = written(&who(generator), Codec::Annotation, id)?;
         properties.insert("generator".to_owned(), stored.to_string());
+    }
+    if let Some(instrument) = &annotation.instrument {
+        let stored = written(instrument, Codec::Annotation, id)?;
+        properties.insert("instrument".to_owned(), stored.to_string());
     }
     Ok(properties)
 }
@@ -231,11 +229,10 @@ pub fn encode_annotation(annotation: &Annotation) -> Result<BTreeMap<String, Str
 /// A store answers edges in no promised order, so the codec states one, by
 /// code point: two readings of the same tags are the same annotation. The
 /// body is the tags, in that order, and then the link; a tag edge with no
-/// name is no tag. A selector stored as the empty object is no selector,
-/// and a generator that is not JSON is passed over: what made an annotation
-/// is advisory. Refused by the property's name for a node that lacks one an
-/// annotation needs, and as malformed for one whose properties are no
-/// annotation the protocol states.
+/// name is no tag. A selector stored as the empty object is no selector.
+/// Refused by the property's name for a node that lacks one an annotation
+/// needs, and as malformed for one that holds under a JSON property text that
+/// is no JSON, or whose properties are no annotation the protocol states.
 pub fn decode_annotation<T: AsRef<str>>(
     properties: &BTreeMap<String, String>,
     tags: &[T],
@@ -302,8 +299,13 @@ pub fn decode_annotation<T: AsRef<str>>(
     if let Some(modified) = stated("modified") {
         annotation.insert("modified".to_owned(), Value::from(modified));
     }
-    if let Some(generator) = stated("generator").and_then(|text| serde_json::from_str(text).ok()) {
+    if let Some(stored) = stated("generator") {
+        let generator = parsed(stored, Codec::Annotation, id)?;
         annotation.insert("generator".to_owned(), generator);
+    }
+    if let Some(stored) = stated("instrument") {
+        let instrument = parsed(stored, Codec::Annotation, id)?;
+        annotation.insert("instrument".to_owned(), instrument);
     }
     read_as(Value::Object(annotation)).map_err(|said| CodecError::Malformed {
         codec: Codec::Annotation,
@@ -376,10 +378,11 @@ pub fn updated_annotation(
 /// A resource's properties, each by the codec's name: its `id`, `name`,
 /// `entityTypes`, `format` (its display's media type),
 /// `archived`, `created` (when the record says it was created), `creator`
-/// (who the record says it is by, `wasAttributedTo`, as JSON),
-/// `contentChecksum`, and `storageUri` where its display is stored. A
+/// (who the record says it is by, `wasAttributedTo`, each without a name, as
+/// JSON), `contentChecksum`, and `storageUri` where its display is stored. A
 /// resource that states no entity types has none, and one that states no
-/// archived flag is not archived.
+/// archived flag is not archived. Who made it and what it was made with are
+/// not among them.
 ///
 /// Refused by the field's name for a resource with no name, date,
 /// attribution, display, media type or checksum: such a resource is
@@ -409,6 +412,10 @@ pub fn encode_resource(resource: &ResourceDescriptor) -> Result<Map<String, Valu
         .was_attributed_to
         .as_ref()
         .ok_or_else(|| refused("wasAttributedTo"))?;
+    let by = match attributed {
+        OneOrMoreAgents::Agent(agent) => OneOrMoreAgents::Agent(who(agent)),
+        OneOrMoreAgents::List(agents) => OneOrMoreAgents::List(agents.iter().map(who).collect()),
+    };
     let checksum = representation
         .checksum
         .as_deref()
@@ -432,7 +439,7 @@ pub fn encode_resource(resource: &ResourceDescriptor) -> Result<Map<String, Valu
     properties.insert("created".to_owned(), Value::from(created));
     properties.insert(
         "creator".to_owned(),
-        Value::from(written(attributed, Codec::Resource, id)?.to_string()),
+        Value::from(written(&by, Codec::Resource, id)?.to_string()),
     );
     properties.insert("contentChecksum".to_owned(), Value::from(checksum));
     if let Some(location) = representation

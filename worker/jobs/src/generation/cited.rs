@@ -156,7 +156,6 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 &span,
                 new,
                 Motivation::Linking,
-                self.at.generator,
                 Some(linking_to(resource_id, passage)),
             )?;
             if made.insert(citation.id.clone()) {

@@ -35,6 +35,7 @@ use xynolog::types::{
     ResourceDescriptor, ResourceId, StoredEventResponse, WeaverHealth,
     WeaverHealthReconcileSummary,
 };
+use xynolog_graph::codec::{Codec, CodecError};
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
     ResourceListing, ResourceQuery,
@@ -125,6 +126,7 @@ pub fn at(mut event: Value, at: &str) -> Value {
 /// The `yield:created` of a resource with these entity types, at the first
 /// place in its log.
 pub fn created(resource: &str, entity_types: &[&str]) -> Value {
+    let ada = json!({"@type": "Person", "@id": ADA});
     event(
         "yield:created",
         resource,
@@ -134,7 +136,9 @@ pub fn created(resource: &str, entity_types: &[&str]) -> Value {
             "format": "text/markdown",
             // As the Archivist writes one: a SHA-256, in lower-case hex, with nothing before it.
             "contentChecksum": "5f".repeat(32),
-            "wasAttributedTo": {"@type": "Person", "@id": ADA},
+            "generator": ada,
+            "creator": ada,
+            "wasAttributedTo": ada,
             "entityTypes": entity_types,
         }),
     )
@@ -500,6 +504,9 @@ pub struct Graph {
     /// Weaver.
     pub memory: MemoryGraphDatabase,
     failing: Mutex<BTreeSet<Writes>>,
+    /// What it holds that reads back as none: a resource itself, or an
+    /// annotation on it.
+    unreadable: Mutex<BTreeSet<(ResourceId, Option<AnnotationId>)>>,
     holding: Mutex<Option<Held>>,
     answering: Mutex<Option<(Writes, Held)>>,
 }
@@ -519,6 +526,36 @@ impl Graph {
     pub async fn changed(&self, resource: &str, change: ResourceChange) {
         let changed = self.memory.update_resource(&id(resource), &change).await;
         changed.expect("the graph holds the resource");
+    }
+
+    /// Hold a resource, or an annotation on it, in a shape that reads back
+    /// as none, until it is removed.
+    pub fn hold_unreadably(&self, resource: &str, annotation: Option<&str>) {
+        locked(&self.unreadable).insert((id(resource), annotation.map(annotation_id)));
+    }
+
+    /// Answer a read, unless `of` is so of something that reads back as
+    /// none.
+    fn reads(
+        &self,
+        of: impl Fn(&ResourceId, Option<&AnnotationId>) -> bool,
+    ) -> Result<(), GraphError> {
+        let unreadable = locked(&self.unreadable);
+        let Some((resource, annotation)) = unreadable
+            .iter()
+            .find(|(resource, annotation)| of(resource, annotation.as_ref()))
+        else {
+            return Ok(());
+        };
+        let (codec, id) = match annotation {
+            Some(annotation) => (Codec::Annotation, annotation.to_string()),
+            None => (Codec::Resource, resource.to_string()),
+        };
+        Err(GraphError::Codec(CodecError::Malformed {
+            codec,
+            id,
+            said: "its generator is no agent".to_owned(),
+        }))
     }
 
     /// Lose a resource of the graph behind the Weaver.
@@ -578,6 +615,7 @@ impl GraphReader for Graph {
     ) -> Result<Option<ResourceDescriptor>, GraphError> {
         // A real read waits on a request, and so gives up its turn.
         yield_now().await;
+        self.reads(|resource, annotation| resource == resource_id && annotation.is_none())?;
         self.memory.get_resource(resource_id).await
     }
 
@@ -590,6 +628,7 @@ impl GraphReader for Graph {
         resource_id: &ResourceId,
     ) -> Result<Vec<Annotation>, GraphError> {
         yield_now().await;
+        self.reads(|resource, annotation| resource == resource_id && annotation.is_some())?;
         self.memory.get_resource_annotations(resource_id).await
     }
 
@@ -649,6 +688,7 @@ impl GraphDatabase for Graph {
             held.wait().await;
         }
         let removed = self.memory.delete_resource(resource_id).await;
+        locked(&self.unreadable).retain(|(resource, _)| resource != resource_id);
         self.answers(Writes::Removing, removed).await
     }
 
@@ -662,6 +702,7 @@ impl GraphDatabase for Graph {
         annotation_id: &AnnotationId,
     ) -> Result<Option<Annotation>, GraphError> {
         yield_now().await;
+        self.reads(|_, annotation| annotation == Some(annotation_id))?;
         self.memory.get_annotation(annotation_id).await
     }
 
@@ -676,12 +717,16 @@ impl GraphDatabase for Graph {
 
     async fn delete_annotation(&self, annotation_id: &AnnotationId) -> Result<(), GraphError> {
         yield_now().await;
-        self.memory.delete_annotation(annotation_id).await
+        let removed = self.memory.delete_annotation(annotation_id).await;
+        locked(&self.unreadable)
+            .retain(|(_, annotation)| annotation.as_ref() != Some(annotation_id));
+        removed
     }
 
     async fn clear_database(&self) -> Result<(), GraphError> {
         self.takes(Writes::Clearing)?;
         let cleared = self.memory.clear_database().await;
+        locked(&self.unreadable).clear();
         self.answers(Writes::Clearing, cleared).await
     }
 }

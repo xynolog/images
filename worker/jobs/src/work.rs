@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use xynolog::client::XynologClient;
-use xynolog::types::{Agent, HeldJobRecord, JobCheckpoint, JobReached, KbDid, UnitCursor};
+use xynolog::types::{HeldJobRecord, Instrument, JobCheckpoint, JobReached, KbDid, UnitCursor};
 
 /// Whom a job is done for, and with what.
 pub struct AtWork<'a, Model> {
@@ -16,8 +16,9 @@ pub struct AtWork<'a, Model> {
     /// That knowledge base, which what is measured of the job names.
     pub kb: &'a KbDid,
     pub model: &'a Model,
-    /// What everything the job makes says made it.
-    pub generator: &'a Agent,
+    /// What the job is done with, as its start, what it makes, and its
+    /// completion or its work's failure state it.
+    pub instrument: &'a [Instrument],
 }
 
 /// How a job's work ended, where nothing failed.

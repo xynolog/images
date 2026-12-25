@@ -263,6 +263,32 @@ async fn a_neighbour_and_a_hit_the_graph_does_not_hold_are_described_from_their_
 }
 
 #[tokio::test]
+async fn a_candidate_described_from_its_view_says_who_made_it_and_what_it_was_made_with() {
+    logging();
+    let generator = json!({"@type": "Software", "@id": "did:web:kb.example:agents:worker"});
+    let instrument =
+        json!([{"name": "gemma3:27b", "provider": "ollama", "settings": {"temperature": 0.2}}]);
+    let made = json!({"generator": generator, "instrument": instrument});
+    let mut world = world();
+    world.graph.by_id.insert(id(ROCK), ById::HoldsNone);
+    world.record = HeldRecord::of([(described(ROCK, made), 1)]);
+
+    let reply = world
+        .replied(&request(json!({}), json!({})))
+        .await
+        .expect("the search answers");
+
+    let reply = wire(&reply);
+    let candidates = reply["response"].as_array().expect("they are a list");
+    let rock = candidates
+        .iter()
+        .find(|candidate| candidate["@id"] == ROCK)
+        .expect("the rock is a candidate");
+    assert_eq!(rock["generator"], generator);
+    assert_eq!(rock["instrument"], instrument);
+}
+
+#[tokio::test]
 async fn an_index_with_no_such_collection_fails_the_search() {
     let mut world = world();
     world.index.answer = Some(Err(IndexFailure::CollectionAbsent));

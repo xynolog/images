@@ -8,6 +8,9 @@
 //! to move to). Each case has one part, and every part, and every member of
 //! each, is named with no `..`: a table that grows or drops a part fails to
 //! compile here.
+//!
+//! No case states a row whose JSON property is text that is no JSON. That one
+//! is malformed is held here too, for every property the table gives as JSON.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -273,5 +276,31 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
     assert_eq!(
         parts, every,
         "a part the table states no case of runs nothing here"
+    );
+}
+
+#[test]
+fn a_row_that_holds_under_a_json_property_text_that_is_no_json_is_malformed() {
+    let table = graph_codec_cases(&protocol()).expect("the codec table reads as its type");
+    let mut broken = BTreeSet::new();
+    for case in table.cases {
+        let Some(given) = case.annotation_stored else {
+            continue;
+        };
+        let row = encode_annotation(&annotation(given.annotation)).expect(&case.why);
+        for (property, _) in object(written(&given.json)) {
+            let mut cut_short = row.clone();
+            cut_short.insert(property.clone(), "{\"@type\": ".to_owned());
+            let read = decode_annotation(&cut_short, &given.tags);
+            assert!(
+                matches!(read, Err(CodecError::Malformed { .. })),
+                "{property}: {read:?}"
+            );
+            broken.insert(property);
+        }
+    }
+    assert!(
+        broken.contains("generator") && broken.contains("instrument"),
+        "the table stores no annotation that says who made it and what with: {broken:?}"
     );
 }

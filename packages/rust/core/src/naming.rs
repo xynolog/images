@@ -1,7 +1,7 @@
 //! How the principals a reply mentions are named, as
 //! protocol/specs/src/principals/naming-cases.json states it. No stored thing carries
 //! a principal's name: a person and an agent are each identified by a DID,
-//! and what each last said it is called is its profile.
+//! and the name its issuer last gave each is its profile.
 
 use serde_json::{Map, Value};
 use xynolog::types::UserId;

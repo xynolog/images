@@ -324,7 +324,6 @@ async fn life(
         )),
         kb: kb.clone(),
         domain: stated.domain.clone(),
-        agent: agent.did().clone(),
         compiler: means.compiler.clone(),
     });
     let engines: Vec<_> = stated
@@ -334,7 +333,7 @@ async fn life(
         .map(|(stated, model)| Arc::new(EngineAtWork::new(stated, model.clone(), &there.client)))
         .collect();
     knowledge_base.confirmed(agent.did(), engines.clone());
-    let ended = agent::work(&there, &stated.identity.client_id, &engines, stopping).await;
+    let ended = agent::work(&there, &engines, stopping).await;
     there.client.close().await;
     transport.close().await;
     ended

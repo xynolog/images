@@ -118,6 +118,10 @@ impl InferenceClient for Writer {
         false
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         self.limits.clone()
     }

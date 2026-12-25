@@ -9,7 +9,8 @@
 
 use crate::http::ApiError;
 use axum::body::Body;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::Response;
 use bytes::Bytes;
 use futures::{Stream, StreamExt, TryStreamExt};
 use opentelemetry::KeyValue;
@@ -504,24 +505,32 @@ impl Archivist {
         Ok(Body::from_stream(self.waits.parts(response)))
     }
 
-    /// A resource's bytes, its display's or those of the representation
-    /// `checksum` names, streamed as they arrive, and their media type. The
-    /// 404's `code` says which half of the lookup failed.
+    /// The Archivist's answer to a read of a resource's bytes, its display's or
+    /// those of the representation `checksum` names, streamed as it arrives:
+    /// the whole, the range that `asked`, the read's headers, ask for, or the
+    /// 416 that refuses it. The Archivist alone reads the range. The 404's
+    /// `code` says which half of the lookup failed.
     pub async fn content(
         &self,
         resource_id: &ResourceId,
         checksum: Option<&str>,
-    ) -> Result<(Body, String), ApiError> {
+        asked: &HeaderMap,
+    ) -> Result<Response, ApiError> {
         let authorization = self.authorized("content.get").await?;
         let mut path = format!("/resources/{}/content", encode_uri_component(resource_id));
         if let Some(checksum) = checksum {
             path.push_str("?checksum=");
             path.push_str(&encode_uri_component(checksum));
         }
-        let request = self
+        let mut request = self
             .reads
             .get(format!("{}{path}", self.base))
             .header("authorization", authorization);
+        for name in [header::RANGE, header::IF_RANGE] {
+            for value in asked.get_all(&name) {
+                request = request.header(&name, value);
+            }
+        }
         let response = in_client_span("content.get", self.waits.answer(request))
             .await
             .map_err(|error| {
@@ -552,21 +561,28 @@ impl Archivist {
             );
             return Err(unavailable());
         }
-        if !status.is_success() {
+        if !status.is_success() && status != StatusCode::RANGE_NOT_SATISFIABLE {
             xynolog_logging::error(
                 "Archivist content read failed",
                 client(json!({ "resourceId": resource_id, "status": status.as_u16() })),
             );
             return Err(unavailable());
         }
-        let media_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .filter(|v| !v.is_empty())
-            .unwrap_or("application/octet-stream")
-            .to_owned();
-        Ok((Body::from_stream(self.waits.parts(response)), media_type))
+        let stated = [
+            header::CONTENT_TYPE,
+            header::CONTENT_LENGTH,
+            header::ACCEPT_RANGES,
+            header::CONTENT_RANGE,
+        ]
+        .map(|name| (response.headers().get(&name).cloned(), name));
+        let mut answer = Response::new(Body::from_stream(self.waits.parts(response)));
+        *answer.status_mut() = status;
+        for (value, name) in stated {
+            if let Some(value) = value {
+                answer.headers_mut().insert(name, value);
+            }
+        }
+        Ok(answer)
     }
 
     /// A resource's persisted events from `from_sequence`, inclusive: one

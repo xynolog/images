@@ -44,6 +44,10 @@ impl InferenceClient for Of {
         unreachable!("nothing is detected")
     }
 
+    fn sends_temperature(&self) -> bool {
+        unreachable!("nothing is said of a temperature")
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         unreachable!("no limits are asked for")
     }

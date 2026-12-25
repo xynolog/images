@@ -9,10 +9,9 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use xynolog::bus::reply_channels_for;
-use xynolog::channels::{BrowseResourceRequested, Channel, JobLimitsRequested, PrincipalProfile};
+use xynolog::channels::{BrowseResourceRequested, Channel, JobLimitsRequested};
 use xynolog::claims::{JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS};
 use xynolog::retry::REFRESH;
-use xynolog::types::{Envelope, PrincipalProfileCommand};
 use xynolog_http_transport::agent::AgentSignInError;
 use xynolog_inference::client::InferenceClient;
 use xynolog_inference::limits_report::answer_limits_requests;
@@ -32,17 +31,14 @@ pub(crate) fn channels() -> Vec<&'static str> {
         .collect()
 }
 
-/// Work `there` with `engines`, as the agent `called` so, until `stopping` is
-/// cancelled.
+/// Work `there` with `engines` until `stopping` is cancelled.
 ///
-/// The limits of the engines are answered for from before the agent says what
-/// it is called, and then each engine claims and works in a task of its own:
-/// what one does with its processor holds up no other. Whatever ends one
-/// engine's work ends the others', and each fails the job it holds before
-/// this answers.
+/// The limits of the engines are answered for from before any of them claims.
+/// Each claims and works in a task of its own: what one does with its
+/// processor holds up no other. Whatever ends one engine's work ends the
+/// others', and each fails the job it holds before this answers.
 pub(crate) async fn work<Model: InferenceClient + 'static>(
     there: &Arc<There>,
-    called: &str,
     engines: &[Arc<EngineAtWork<Model>>],
     stopping: &CancellationToken,
 ) -> Result<(), Unserved> {
@@ -54,28 +50,10 @@ pub(crate) async fn work<Model: InferenceClient + 'static>(
         // The stream has ended, which the engines say as they find it.
         pending::<Infallible>().await
     };
-    let working = async {
-        let profile = PrincipalProfileCommand::new(called.to_owned());
-        let saying = there
-            .client
-            .wire()
-            .emit::<PrincipalProfile>(&profile, Envelope::default());
-        match stopping.run_until_cancelled(saying).await {
-            None => return Ok(()),
-            Some(Ok(_)) => {}
-            Some(Err(unsaid)) => {
-                return Err(Unserved::Trouble(format!(
-                    "what the agent is called could not be said there: {}",
-                    xynolog_logging::chain(&unsaid)
-                )));
-            }
-        }
-        every_engine(there, engines, stopping).await
-    };
     tokio::select! {
         biased;
         never = answering => match never {},
-        ended = working => ended,
+        ended = every_engine(there, engines, stopping) => ended,
     }
 }
 

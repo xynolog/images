@@ -1,18 +1,20 @@
-//! What becomes of a job's record when the job is cancelled or its attempt
-//! fails (JOBS.md § The state machine), whatever queue holds it. Each reads
-//! the record as it stands and says what is to be written over it, so a queue
-//! that writes only if nothing wrote in between applies it as one step, and
-//! one that reads the record again asks it again.
+//! What each change makes of a job's record (JOBS.md § The state machine),
+//! whatever queue holds it. Each reads the record as it stands and says what
+//! is to be written over it, so a queue that writes only if nothing wrote in
+//! between applies it as one step, and one that reads the record again asks
+//! it again.
 
-use crate::checkpoint::failed_with;
+use crate::checkpoint;
 use crate::clock::{age_of, now};
 use crate::conclusion;
 use crate::queue::{CancelRequest, Checkpoint, FailOutcome};
+use crate::record::metadata_mut;
 use std::time::Duration;
 use xynolog::claims::will_retry_after;
 use xynolog::types::{
-    FailureClass, Job, JobCancelled, JobConclusion, JobFailed, JobFailedStatus, JobMetadata,
-    JobPending, JobPendingStatus, JobRecord, JobRunning, UserId,
+    FailureClass, Job, JobCancelled, JobComplete, JobCompleteStatus, JobConclusion, JobFailed,
+    JobFailedStatus, JobMetadata, JobPending, JobPendingStatus, JobRecord, JobRunning,
+    JobStoredProgress, JobStoredResult, UserId,
 };
 
 /// What a transition does with the record it read.
@@ -23,24 +25,109 @@ pub enum Transition<T> {
     /// Write this job, with its liveness as it was, and answer `T`: what is
     /// written is no sign that the job's worker lives.
     Note(Box<Job>, T),
+    /// Write this job, with its liveness now, and answer `T`, and tell nobody
+    /// how the job stands: what is written is a checkpoint, which the next
+    /// change that is announced says too.
+    Checkpoint(Box<Job>, T),
     /// Leave the record as it is and answer `T`.
     Keep(T),
 }
 
-impl<T> Transition<T> {
-    /// What is written in place of `record`, when anything is, and the answer.
-    pub fn over(self, record: JobRecord) -> (Option<JobRecord>, T) {
-        let (job, last_progress_at, answer) = match self {
-            Transition::Write(job, answer) => (job, now(), answer),
-            Transition::Note(job, answer) => (job, record.last_progress_at, answer),
-            Transition::Keep(answer) => return (None, answer),
-        };
-        let written = JobRecord {
-            job: *job,
-            last_progress_at,
-        };
-        (Some(written), answer)
-    }
+/// What a transition writes over a record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub record: JobRecord,
+    /// Whether everyone is told how the job stands once this is written
+    /// (`job:announce`).
+    pub announced: bool,
+}
+
+/// What `transition` writes over `record`, when anything, and its answer. It
+/// is given the job as the next write numbers it (`metadata.revision`), so
+/// whatever it writes, and whatever it answers of that, is one revision on.
+pub fn written_over<T>(
+    mut record: JobRecord,
+    transition: impl FnOnce(&JobRecord) -> Transition<T>,
+) -> (Option<Change>, T) {
+    metadata_mut(&mut record.job).revision += 1;
+    let (job, last_progress_at, announced, answer) = match transition(&record) {
+        Transition::Write(job, answer) => (job, now(), true, answer),
+        Transition::Note(job, answer) => (job, record.last_progress_at, true, answer),
+        Transition::Checkpoint(job, answer) => (job, now(), false, answer),
+        Transition::Keep(answer) => return (None, answer),
+    };
+    let record = JobRecord {
+        job: *job,
+        last_progress_at,
+    };
+    (Some(Change { record, announced }), answer)
+}
+
+/// A worker's claim takes the job (`job:claim`): a pending one runs.
+pub fn claimed(job: &Job) -> Transition<Option<JobRunning>> {
+    let Job::JobPending(pending) = job else {
+        return Transition::Keep(None);
+    };
+    let running = JobRunning::new(
+        pending.metadata.clone(),
+        pending.params.clone(),
+        now(),
+        JobStoredProgress::Empty(Default::default()),
+    );
+    Transition::Write(Box::new(Job::JobRunning(running.clone())), Some(running))
+}
+
+/// A running job completed with `result` (`job:complete`).
+pub fn completed(job: &Job, result: &JobStoredResult) -> Transition<bool> {
+    let Job::JobRunning(running) = job else {
+        return Transition::Keep(false);
+    };
+    Transition::Write(
+        Box::new(Job::JobComplete(JobComplete {
+            status: JobCompleteStatus::Complete,
+            metadata: running.metadata.clone(),
+            params: running.params.clone(),
+            started_at: running.started_at.clone(),
+            completed_at: now(),
+            result: result.clone(),
+        })),
+        true,
+    )
+}
+
+/// How far a running job is (`job:report-progress`), in place of what its
+/// record says.
+pub fn progressed(job: &Job, progress: &JobStoredProgress) -> Transition<()> {
+    let Job::JobRunning(running) = job else {
+        return Transition::Keep(());
+    };
+    Transition::Write(
+        Box::new(Job::JobRunning(JobRunning {
+            progress: progress.clone(),
+            ..running.clone()
+        })),
+        (),
+    )
+}
+
+/// How much of a running job is done (`job:checkpoint`), merged into its
+/// record.
+pub fn checkpointed(job: &Job, checkpoint: &Checkpoint) -> Transition<()> {
+    let Job::JobRunning(running) = job else {
+        return Transition::Keep(());
+    };
+    let metadata = checkpoint::checkpointed(
+        &running.metadata,
+        &checkpoint.completed_units,
+        checkpoint.unit_cursors.as_ref(),
+    );
+    Transition::Checkpoint(
+        Box::new(Job::JobRunning(JobRunning {
+            metadata,
+            ..running.clone()
+        })),
+        (),
+    )
 }
 
 /// `by` asks for the job to be cancelled (`job:cancel-requested`). A pending
@@ -151,7 +238,7 @@ fn after_failure(
     checkpoint: &Checkpoint,
     failure_class: Option<FailureClass>,
 ) -> (Job, FailOutcome) {
-    let metadata = failed_with(
+    let metadata = checkpoint::failed_with(
         &job.metadata,
         &checkpoint.completed_units,
         checkpoint.unit_cursors.as_ref(),

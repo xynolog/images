@@ -335,7 +335,7 @@ const reference: Annotation = {
 };
 ```
 
-`creator`, `generator` and `wasAttributedTo` are derived by the knowledge base at write time, never supplied by the emitter.
+`creator`, `generator` and `wasAttributedTo` are derived by the knowledge base at write time, never supplied by the emitter. `instrument`, what the annotation was made with, is the emitter's to say: beside the annotation, as the last argument of `mark.annotation`, and never on it.
 
 ### Browser-Specific Types
 

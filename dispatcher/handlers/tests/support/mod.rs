@@ -61,6 +61,7 @@ impl AskedQueue {
             Some(
                 Transition::Write(_, answer)
                 | Transition::Note(_, answer)
+                | Transition::Checkpoint(_, answer)
                 | Transition::Keep(answer),
             ) => answer,
             None => missing,
@@ -143,11 +144,11 @@ impl JobQueue for AskedQueue {
         self.answered(id, None, transitions::cancelled)
     }
 
-    async fn open_jobs<T: Send>(
+    async fn jobs<T: Send>(
         &self,
         keep: impl FnMut(Job) -> Option<T> + Send,
     ) -> Result<Vec<T>, QueueError> {
-        self.note("the open jobs".to_owned());
+        self.note("the jobs".to_owned());
         Ok(self.held()?.into_iter().filter_map(keep).collect())
     }
 

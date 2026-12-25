@@ -175,6 +175,10 @@ impl InferenceClient for Model {
         self.counts.is_some()
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Ok(self.window.clone())
     }

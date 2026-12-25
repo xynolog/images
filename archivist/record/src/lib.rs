@@ -66,7 +66,7 @@ impl fmt::Display for RecordError {
 
 impl std::error::Error for RecordError {}
 
-pub(crate) fn failed(what: &str, path: &Path, error: impl fmt::Display) -> RecordError {
+pub fn failed(what: &str, path: &Path, error: impl fmt::Display) -> RecordError {
     RecordError(format!("{what} {}: {error}", path.display()))
 }
 

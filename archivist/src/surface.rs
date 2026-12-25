@@ -3,8 +3,12 @@
 //! store content and record it: a resource's, and one more file's of a
 //! resource.
 
+mod file;
+
 use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
-use crate::representations::{Addition, Shown, Unaddable, add, put_beside, take_back};
+use crate::representations::{
+    Addition, Shown, Unaddable, add, put_beside, said_made_with, take_back,
+};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -18,9 +22,8 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
 use tokio::sync::RwLockWriteGuard;
-use xynolog::gateway_http::ResourceUploadField;
+use xynolog::gateway_http::{RepresentationUploadField, ResourceUploadField};
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
 use xynolog::service_texts::{
@@ -354,39 +357,26 @@ async fn content(
     let media_type = representation
         .and_then(|r| text(r, "mediaType"))
         .unwrap_or("application/octet-stream");
-    let opened = match surface.archivist.content.resolve(uri) {
-        Ok(path) => tokio::fs::File::open(path).await.map_err(|e| e.to_string()),
+    let served = match surface.archivist.content.resolve(uri) {
+        Ok(path) => file::served(&resource_id, path, media_type, &headers)
+            .await
+            .map_err(|e| e.to_string()),
         Err(refused) => Err(refused),
     };
-    let file = match opened {
-        Ok(file) => file,
-        Err(why) => {
-            xynolog_logging::error(
-                "Content read failed",
-                json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
-            );
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &archivist_messages_http_content_read_failed(),
-            );
-        }
-    };
-    let chunks = futures::stream::unfold(file, |mut file| async move {
-        let mut chunk = vec![0u8; 64 * 1024];
-        match file.read(&mut chunk).await {
-            Ok(0) => None,
-            Ok(read) => {
-                chunk.truncate(read);
-                Some((Ok::<Bytes, std::io::Error>(Bytes::from(chunk)), file))
-            }
-            Err(error) => Some((Err(error), file)),
-        }
-    });
-    let mut response = Body::from_stream(chunks).into_response();
-    if let Ok(value) = HeaderValue::from_str(media_type) {
-        response.headers_mut().insert(header::CONTENT_TYPE, value);
-    }
-    response
+    served.unwrap_or_else(|why| {
+        log_unread(&resource_id, &why);
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &archivist_messages_http_content_read_failed(),
+        )
+    })
+}
+
+fn log_unread(resource_id: &str, why: &str) {
+    xynolog_logging::error(
+        "Content read failed",
+        json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
+    );
 }
 
 async fn described(
@@ -508,13 +498,6 @@ fn stated(
     };
     let text = || (!sent.is_empty()).then_some(sent);
     let json = || serde_json::from_str::<Value>(sent).map_err(|_| format!("{name} is not JSON"));
-    let held = |schema: &str, what: &str| {
-        let value = json()?;
-        match xynolog_core::spec::problems(schema, &value) {
-            Some(_) => Err(format!("{name} is not {what}")),
-            None => Ok(Some(value)),
-        }
-    };
     match member {
         // Their bytes are stored, and the record holds their checksums.
         ResourceUploadField::File | ResourceUploadField::Representation => Ok(None),
@@ -542,8 +525,14 @@ fn stated(
             }
             Ok(Some(names))
         }
-        ResourceUploadField::Generator => held("Agent", "an Agent"),
-        ResourceUploadField::OriginatedFrom => held("ResourceOrigin", "a ResourceOrigin"),
+        ResourceUploadField::Instrument => said_made_with(sent).map(|said| Some(json!(said))),
+        ResourceUploadField::OriginatedFrom => {
+            let origin = json()?;
+            match xynolog_core::spec::problems("ResourceOrigin", &origin) {
+                Some(_) => Err(format!("{name} is not a ResourceOrigin")),
+                None => Ok(Some(origin)),
+            }
+        }
     }
 }
 
@@ -565,7 +554,8 @@ fn recording(
         let read = match member {
             ResourceUploadField::Name
             | ResourceUploadField::Format
-            | ResourceUploadField::StorageUri => true,
+            | ResourceUploadField::StorageUri
+            | ResourceUploadField::Instrument => true,
             ResourceUploadField::CloneToken | ResourceUploadField::ArchiveOriginal => copies,
             _ => !copies,
         };
@@ -963,7 +953,9 @@ async fn added(archivist: &Archivist, resource_id: &str, sent: Sent) -> Response
         Ok(held) => held,
         Err(problems) => return bad(problems),
     };
-    fields.retain(|_, value| !value.is_empty());
+    // A text left blank is as one not sent. A blank instrument is kept, and refused: it is no list.
+    let instrument = RepresentationUploadField::Instrument.name();
+    fields.retain(|name, value| name == instrument || !value.is_empty());
     let addition = match Addition::new(archivist, &json!(fields), file) {
         Ok(addition) => addition,
         Err(why) => return unaddable(why),

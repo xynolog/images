@@ -114,6 +114,10 @@ impl InferenceClient for AnthropicInferenceClient {
         true
     }
 
+    fn sends_temperature(&self) -> bool {
+        false
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Ok(self.learned().await?.limits)
     }

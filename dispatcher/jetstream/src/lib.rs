@@ -9,14 +9,18 @@
 //!   which is what makes a claim atomic.
 //! - **The work-queue stream** delivers jobs to the dispatcher. A delivered
 //!   message is the dispatcher's lease on its job: extended while it lives,
-//!   settled when the job ends, and redelivered after the acknowledgement
-//!   window when the dispatcher that held it stops.
+//!   settled once the job has ended and its end is announced, and redelivered
+//!   after the acknowledgement window when the dispatcher that held it stops.
 //!
 //! The layout — stream, subjects, consumer, bucket — is protocol/specs/src/jobs/storage.json's,
 //! as the SDK states it (`xynolog::job_storage`).
 
 #![forbid(unsafe_code)]
 
+mod announcing;
+mod reports;
+
+use announcing::Announcing;
 use async_nats::HeaderMap;
 use async_nats::jetstream::context::{PublishError, PublishErrorKind};
 use async_nats::jetstream::message::{PublishMessage, StreamMessage};
@@ -24,31 +28,33 @@ use async_nats::jetstream::{self, AckKind, consumer::pull, kv, stream};
 use bytes::Bytes;
 use futures::StreamExt;
 use jiff::Timestamp;
+use reports::Reports;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 use xynolog::job_filter::job_matches_filter;
 use xynolog::job_storage::{JOBS_BUCKET, JOBS_CONSUMER, JOBS_STREAM, JOBS_SUBJECT_ROOT};
 use xynolog::service_texts::dispatcher_messages_errors_presumed_dead;
 use xynolog::types::{
-    FailureClass, Job, JobCancelled, JobComplete, JobCompleteStatus, JobFilter, JobId, JobMetadata,
-    JobParams, JobPending, JobQueuedEvent, JobRecord, JobRunning, JobStoredProgress,
-    JobStoredResult, JobType, UserId,
+    FailureClass, Job, JobAnnouncement, JobCancelled, JobFilter, JobId, JobMetadata, JobParams,
+    JobPending, JobQueuedEvent, JobRecord, JobRunning, JobStoredProgress, JobStoredResult, JobType,
+    UserId,
 };
 use xynolog_core::nats::{self, Voice};
-use xynolog_dispatcher_handlers::admission::announcement;
-use xynolog_dispatcher_handlers::checkpoint::checkpointed;
+use xynolog_dispatcher_handlers::admission::wake_up;
 use xynolog_dispatcher_handlers::clock::{now, since};
 use xynolog_dispatcher_handlers::queue::{
-    Announcement, CancelRequest, Checkpoint, Claim, FailOutcome, JobQueue, QueueError, Stats,
+    Announcement, CancelRequest, Checkpoint, Claim, FailOutcome, JobQueue, Notice, QueueError,
+    Stats,
 };
-use xynolog_dispatcher_handlers::record::metadata_of;
-use xynolog_dispatcher_handlers::transitions::{self, Transition};
+use xynolog_dispatcher_handlers::record::{as_answered, is_kept, metadata_of};
+use xynolog_dispatcher_handlers::transitions::{self, Change, Transition};
 
 /// Past this many revision conflicts on one transition, something is wrong.
 const MAX_CAS_ATTEMPTS: usize = 20;
@@ -155,19 +161,15 @@ fn scanned(id: &str, stored: &[u8]) -> Option<JobRecord> {
     }
 }
 
-/// Whether retention deletes the value the bucket holds under `id`, last
-/// written at `written`: a job that ended longer ago than `retention`, or at
-/// a time that cannot be read. A record that does not decode says neither
-/// what state its job is in nor since when, and goes by its last write.
+/// Whether retention lets go of the value the bucket holds under `id`, last
+/// written at `written`: a job the queue keeps no longer. A record that does
+/// not decode says neither what state its job is in nor since when, and goes
+/// by its last write.
 fn expired(id: &str, stored: &[u8], written: Timestamp, retention: Duration) -> bool {
-    let ended: Option<Timestamp> = match scanned(id, stored).map(|record| record.job) {
-        Some(Job::JobPending(_) | Job::JobRunning(_)) => return false,
-        Some(Job::JobComplete(job)) => job.completed_at.parse().ok(),
-        Some(Job::JobFailed(job)) => job.completed_at.parse().ok(),
-        Some(Job::JobCancelled(job)) => job.completed_at.parse().ok(),
-        None => Some(written),
-    };
-    ended.is_none_or(|ended| since(ended) > retention)
+    match scanned(id, stored) {
+        Some(record) => !is_kept(&record.job, retention),
+        None => since(written) > retention,
+    }
 }
 
 /// The subject a job of this type is published on.
@@ -175,13 +177,13 @@ fn subject(job_type: JobType) -> String {
     format!("{JOBS_SUBJECT_ROOT}.{}", job_type.as_str())
 }
 
-/// What an announcement of a job carries, which is what a claim is matched
+/// What workers are woken for a job with, which is what a claim is matched
 /// against; nothing for a job whose parameters are not its type's. That one
-/// is reported and passed over, as a record that does not decode is: it is
-/// never announced and never claimed.
-fn announced(metadata: &JobMetadata, params: &JobParams) -> Option<JobQueuedEvent> {
-    match announcement(metadata, params) {
-        Ok(announcement) => Some(announcement),
+/// is reported and passed over, as a record that does not decode is: no
+/// worker is ever woken for it or given it.
+fn queued(metadata: &JobMetadata, params: &JobParams) -> Option<JobQueuedEvent> {
+    match wake_up(metadata, params) {
+        Ok(queued) => Some(queued),
         Err(error) => {
             xynolog_logging::error(
                 "A job whose parameters are not its type's",
@@ -192,25 +194,29 @@ fn announced(metadata: &JobMetadata, params: &JobParams) -> Option<JobQueuedEven
     }
 }
 
-/// Whether a claim naming `accepts` takes the job announced so.
-fn taken_by(accepts: &[JobFilter], announced: &JobQueuedEvent) -> bool {
+/// Whether a claim naming `accepts` takes the job workers are woken for so.
+fn taken_by(accepts: &[JobFilter], queued: &JobQueuedEvent) -> bool {
     accepts
         .iter()
-        .any(|filter| job_matches_filter(filter, announced))
+        .any(|filter| job_matches_filter(filter, queued))
 }
 
-fn is_terminal(job: &Job) -> bool {
-    matches!(
-        job,
-        Job::JobComplete(_) | Job::JobFailed(_) | Job::JobCancelled(_)
-    )
+/// How the delivery of a job that has ended is settled; nothing for one that
+/// has not.
+fn settled_by(job: &Job) -> Option<AckKind> {
+    match job {
+        Job::JobPending(_) | Job::JobRunning(_) => None,
+        Job::JobComplete(_) => Some(AckKind::Ack),
+        Job::JobFailed(_) | Job::JobCancelled(_) => Some(AckKind::Term),
+    }
 }
 
-/// A delivery this dispatcher holds: the lease, and the job as it is
-/// announced, so a claim can walk them without a read.
+/// A delivery this dispatcher holds: the lease, and, of a job that was
+/// pending when it was delivered, what workers are woken for it with, so a
+/// claim can walk them without a read.
 struct Held {
     message: jetstream::Message,
-    announced: JobQueuedEvent,
+    queued: Option<JobQueuedEvent>,
 }
 
 impl Held {
@@ -228,8 +234,15 @@ struct Inner {
     context: jetstream::Context,
     kv: kv::Store,
     held: Mutex<HashMap<String, Held>>,
-    last_progress_write: Mutex<HashMap<String, Instant>>,
-    announce: UnboundedSender<Announcement>,
+    reports: Mutex<Reports>,
+    announcing: Mutex<Announcing>,
+    /// Told when a job gets its turn to be announced.
+    turn: Notify,
+    /// Held from the reading of a job until the announcement of it is
+    /// answered, so that nothing is said of a job after its letting go.
+    saying: tokio::sync::Mutex<()>,
+    announcements: UnboundedSender<Announcement>,
+    notices: UnboundedSender<Notice>,
     settings: Settings,
 }
 
@@ -248,12 +261,14 @@ impl Drop for JetStreamQueue {
 
 impl JetStreamQueue {
     /// Connect to the broker, make the stream, consumer and bucket if they are
-    /// missing, and start taking deliveries and running the clocks. Each
-    /// pending job delivered, and each job the sweep concludes, is announced
-    /// on `announce`.
+    /// missing, and start taking deliveries and running the clocks. How each
+    /// job stands is told on `announcements`, one at a time, each once the one
+    /// before is answered; and each pending job delivered, and each job the
+    /// sweep concludes, on `notices`.
     pub async fn connect(
         settings: Settings,
-        announce: UnboundedSender<Announcement>,
+        announcements: UnboundedSender<Announcement>,
+        notices: UnboundedSender<Notice>,
     ) -> Result<JetStreamQueue, QueueError> {
         let client = nats::connect(
             &settings.servers,
@@ -314,9 +329,13 @@ impl JetStreamQueue {
             client,
             context,
             kv,
-            held: Mutex::new(HashMap::new()),
-            last_progress_write: Mutex::new(HashMap::new()),
-            announce,
+            held: Mutex::default(),
+            reports: Mutex::default(),
+            announcing: Mutex::default(),
+            turn: Notify::new(),
+            saying: tokio::sync::Mutex::default(),
+            announcements,
+            notices,
             settings,
         });
         let mut tasks = Vec::new();
@@ -335,6 +354,16 @@ impl JetStreamQueue {
                 }
             }
         }));
+        let announcer = inner.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                let next = announcer.announcing().next();
+                match next {
+                    Some(id) => announcer.announce(&id).await,
+                    None => announcer.turn.notified().await,
+                }
+            }
+        }));
         let heartbeat = inner.clone();
         let beat = (heartbeat.settings.ack_wait / 4).max(Duration::from_millis(250));
         tasks.push(tokio::spawn(async move {
@@ -342,7 +371,7 @@ impl JetStreamQueue {
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 every.tick().await;
-                heartbeat.reconcile_held().await;
+                heartbeat.look_at_held().await;
             }
         }));
         let tick = inner.clone();
@@ -367,9 +396,9 @@ impl JetStreamQueue {
             every.tick().await;
             loop {
                 every.tick().await;
-                if let Err(error) = retention.prune_expired_jobs().await {
+                if let Err(error) = retention.let_go_of_expired_jobs().await {
                     xynolog_logging::warn(
-                        "Job retention cleanup failed",
+                        "Job retention failed",
                         json!({ "component": "job-queue", "error": error.0 }),
                     );
                 }
@@ -392,8 +421,16 @@ impl Inner {
         }
     }
 
-    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, Held>> {
+    fn held(&self) -> MutexGuard<'_, HashMap<String, Held>> {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn reports(&self) -> MutexGuard<'_, Reports> {
+        self.reports.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn announcing(&self) -> MutexGuard<'_, Announcing> {
+        self.announcing.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The message the broker holds under `id`: the value, its revision (the
@@ -491,7 +528,8 @@ impl Inner {
     }
 
     /// Read, transform, and write only if nothing wrote in between; read again
-    /// on a conflict. `missing` answers for a job with no record.
+    /// on a conflict. `missing` answers for a job with no record. What is
+    /// written is announced, but for a checkpoint.
     ///
     /// The broker can store a write and its word of that be late or lost. Such
     /// a write is known by its id when the record is read again, though others
@@ -500,39 +538,116 @@ impl Inner {
     /// given it, or one failure counted against two attempts. What it wrote
     /// does not tell, since two claims of one job made in the same millisecond
     /// write the same. A broker that is still away then cannot be asked: the
-    /// call fails, and its write may be stored all the same.
+    /// call fails, and its write may be stored all the same. So the job is
+    /// announced, as it stands once the broker can be asked, though nothing of
+    /// it may have changed.
     async fn cas<T>(
         &self,
         id: &str,
         missing: T,
         mut transform: impl FnMut(&JobRecord) -> Transition<T>,
     ) -> Result<T, QueueError> {
-        let mut unanswered: Vec<(String, T)> = Vec::new();
+        let mut unanswered: Vec<(String, Change, T)> = Vec::new();
         for _ in 0..MAX_CAS_ATTEMPTS {
             let Some(stored) = self.stored(id).await? else {
                 return Ok(missing);
             };
             if let Some(own) = unanswered
                 .iter()
-                .position(|(write, _)| has_write(&stored.headers, write))
+                .position(|(write, ..)| has_write(&stored.headers, write))
             {
-                return Ok(unanswered.swap_remove(own).1);
+                let (_, change, answer) = unanswered.swap_remove(own);
+                self.wrote(id, &change);
+                return Ok(answer);
             }
             let record = decode(id, &stored.payload)?;
-            let (written, answer) = transform(&record).over(record);
-            let Some(written) = written else {
+            let revision = metadata_of(&record.job).revision;
+            let (change, answer) = transitions::written_over(record, &mut transform);
+            let Some(change) = change else {
                 return Ok(answer);
             };
             let write = Uuid::new_v4().simple().to_string();
-            match self.write(id, &written, Some(&stored), &write).await? {
-                Written::Stored => return Ok(answer),
+            let written = self
+                .write(id, &change.record, Some(&stored), &write)
+                .await?;
+            match written {
+                Written::Stored => {
+                    self.wrote(id, &change);
+                    return Ok(answer);
+                }
                 Written::Overtaken => {}
-                Written::Unanswered => unanswered.push((write, answer)),
+                Written::Unanswered => {
+                    if change.announced {
+                        self.changed(id, revision);
+                    }
+                    unanswered.push((write, change, answer));
+                }
             }
         }
         Err(QueueError(format!(
             "Job {id} transition failed after {MAX_CAS_ATTEMPTS} CAS attempts"
         )))
+    }
+
+    /// What follows a write of a job's record: everyone is told, but of a
+    /// checkpoint, and the progress of a job that runs no more is not written.
+    fn wrote(&self, id: &str, change: &Change) {
+        if !matches!(change.record.job, Job::JobRunning(_)) {
+            self.reports().stopped(id);
+        }
+        if change.announced {
+            self.changed(id, metadata_of(&change.record.job).revision);
+        }
+    }
+
+    /// Have a job announced in its turn, which is written as its `revision`.
+    fn changed(&self, id: &str, revision: u64) {
+        self.announcing().changed(id, revision);
+        self.turn.notify_one();
+    }
+
+    /// Announce a job as it stands. When it has ended and that is taken, its
+    /// lease is settled. What is not taken, or cannot be read, has its turn
+    /// again when the job's lease is next looked at.
+    async fn announce(&self, id: &str) {
+        let _saying = self.saying.lock().await;
+        let job = match self.read(id).await {
+            Ok(Some(record)) => record.job,
+            // The queue has let go of it, which was said.
+            Ok(None) => return self.announcing().forget(id),
+            Err(error) => {
+                return xynolog_logging::warn(
+                    "A job to announce could not be read",
+                    json!({ "component": "job-queue", "jobId": id, "error": error.0 }),
+                );
+            }
+        };
+        // What is said of one the queue keeps no longer is retention's to say.
+        if !is_kept(&job, self.settings.retention) {
+            return;
+        }
+        let revision = metadata_of(&job).revision;
+        let settled = settled_by(&job);
+        let said = JobAnnouncement {
+            job: Some(as_answered(job.clone())),
+            ..JobAnnouncement::new(metadata_of(&job).id.clone())
+        };
+        if !self.tell(said).await {
+            return;
+        }
+        self.announcing().said(id, revision);
+        if let Some(how) = settled {
+            self.settle(id, how).await;
+        }
+    }
+
+    /// Have the dispatcher tell everyone, and answer whether that is done.
+    async fn tell(&self, said: JobAnnouncement) -> bool {
+        let (is_done, answer) = oneshot::channel();
+        self.announcements
+            .send(Announcement { said, is_done })
+            .is_ok()
+            && answer.await.unwrap_or(false)
     }
 
     /// Every key in the bucket, each once and in no order, gathered before any
@@ -563,9 +678,10 @@ impl Inner {
         Ok(all)
     }
 
-    /// A delivery: held and announced when the job is pending, held silently
-    /// when it is running, consumed when it is concluded, terminated when the
-    /// queue has no record of it.
+    /// A delivery: held, and announced unless this dispatcher has announced
+    /// the job as it stands. Workers are woken for a pending one, and one
+    /// whose job has ended is held until its end is announced. One the queue
+    /// has no record of is terminated.
     async fn on_delivery(&self, message: jetstream::Message) {
         let id = serde_json::from_slice::<serde_json::Value>(&message.payload)
             .ok()
@@ -584,33 +700,24 @@ impl Inner {
                 return;
             }
         };
-        let Some(record) = record else {
+        let Some(JobRecord { job, .. }) = record else {
             let _ = message.ack_with(AckKind::Term).await;
             return;
         };
-        match &record.job {
-            Job::JobPending(job) => {
-                let Some(announced) = announced(&job.metadata, &job.params) else {
-                    return;
-                };
-                let held = Held {
-                    message,
-                    announced: announced.clone(),
-                };
-                self.held().insert(id, held);
-                let _ = self.announce.send(Announcement::Queued(announced));
-            }
-            Job::JobRunning(job) => {
-                let Some(announced) = announced(&job.metadata, &job.params) else {
-                    return;
-                };
-                self.held().insert(id, Held { message, announced });
-            }
-            _ => {
-                self.held().remove(&id);
-                let _ = message.ack().await;
-            }
+        let queued = match &job {
+            Job::JobPending(job) => queued(&job.metadata, &job.params),
+            _ => None,
+        };
+        let held = Held {
+            message,
+            queued: queued.clone(),
+        };
+        self.held().insert(id.clone(), held);
+        if let Some(queued) = queued {
+            let _ = self.notices.send(Notice::Queued(queued));
         }
+        self.announcing().delivered(&id, metadata_of(&job).revision);
+        self.turn.notify_one();
     }
 
     /// Conclude this dispatcher's lease on a job, if it holds one.
@@ -621,47 +728,49 @@ impl Inner {
         }
     }
 
-    /// Extend every live lease; settle the ones whose jobs concluded.
-    async fn reconcile_held(&self) {
+    /// Settle each lease whose job has ended and had its end announced, and
+    /// extend every other, giving a job whose last announcement was not taken
+    /// its turn again.
+    async fn look_at_held(&self) {
         let ids: Vec<String> = self.held().keys().cloned().collect();
         for id in ids {
             let Ok(record) = self.read(&id).await else {
                 continue;
             };
-            let concluded = record.as_ref().is_none_or(|r| is_terminal(&r.job));
-            let held = if concluded {
-                self.held().remove(&id)
-            } else {
-                None
+            let Some(JobRecord { job, .. }) = record else {
+                self.settle(&id, AckKind::Term).await;
+                continue;
             };
-            match held {
-                Some(held) => {
-                    let _ = held.message.ack().await;
-                }
-                None if !concluded => {
-                    let message = self.held().get(&id).map(|h| h.message.clone());
-                    if let Some(message) = message {
-                        let _ = message.ack_with(AckKind::Progress).await;
-                    }
-                }
-                None => {}
+            let settled = settled_by(&job);
+            let revision = metadata_of(&job).revision;
+            let is_settled = self
+                .announcing()
+                .looked_at(&id, revision, settled.is_some());
+            self.turn.notify_one();
+            if let Some(how) = settled.filter(|_| is_settled) {
+                self.settle(&id, how).await;
+                continue;
+            }
+            let message = self.held().get(&id).map(|held| held.message.clone());
+            if let Some(message) = message {
+                let _ = message.ack_with(AckKind::Progress).await;
             }
         }
     }
 
-    /// The tick: re-announce the pending jobs this dispatcher holds, then sweep
-    /// for running jobs whose worker went silent.
+    /// The tick: wake workers again for the pending jobs this dispatcher holds,
+    /// then sweep for running jobs whose worker went silent.
     async fn tick(&self) -> Result<(), QueueError> {
         let held: Vec<(String, JobQueuedEvent)> = self
             .held()
             .iter()
-            .map(|(id, held)| (id.clone(), held.announced.clone()))
+            .filter_map(|(id, held)| Some((id.clone(), held.queued.clone()?)))
             .collect();
-        for (id, announced) in held {
+        for (id, queued) in held {
             if let Some(record) = self.scan(&id).await?
                 && matches!(record.job, Job::JobPending(_))
             {
-                let _ = self.announce.send(Announcement::Queued(announced));
+                let _ = self.notices.send(Notice::Queued(queued));
             }
         }
         self.recover_stale_running_jobs().await
@@ -687,9 +796,9 @@ impl Inner {
             let Some((outcome, conclusion)) = swept else {
                 continue;
             };
-            // Said before the job is redelivered, which announces it as queued.
-            let _ = self.announce.send(Announcement::Concluded(conclusion));
-            self.settle_failed(&id, outcome).await?;
+            // Said before the job is redelivered, which wakes workers for it.
+            let _ = self.notices.send(Notice::Concluded(conclusion));
+            self.redeliver(&id, outcome).await?;
             xynolog_logging::warn(
                 "Recovered stale running job",
                 json!({ "component": "job-queue", "jobId": id, "outcome": format!("{outcome:?}") }),
@@ -698,11 +807,13 @@ impl Inner {
         Ok(())
     }
 
-    /// Retention: delete every record that has `expired`, leaving no marker on
-    /// the bucket (a purge of the bucket's own stream, by subject).
-    async fn prune_expired_jobs(&self) -> Result<(), QueueError> {
+    /// Retention: let go of every record that has `expired`. That is announced,
+    /// and the record then deleted, leaving no marker on the bucket (a purge
+    /// of the bucket's own stream, by subject). The pass ends at the first
+    /// announcement that is not taken, and what is left is the next one's.
+    async fn let_go_of_expired_jobs(&self) -> Result<(), QueueError> {
         let retention = self.settings.retention;
-        let mut pruned = 0;
+        let mut deleted = 0;
         let bucket = self
             .context
             .get_stream(format!("KV_{JOBS_BUCKET}"))
@@ -717,63 +828,86 @@ impl Inner {
             if !expired(&id, &stored.payload, written, retention) {
                 continue;
             }
+            let _saying = self.saying.lock().await;
+            // What is stored under no job's id is no job anybody was told of.
+            if let Ok(job_id) = JobId::new(id.clone())
+                && !self.tell(JobAnnouncement::new(job_id)).await
+            {
+                break;
+            }
             bucket
                 .purge()
                 .filter(format!("$KV.{JOBS_BUCKET}.{id}"))
                 .await
                 .map_err(|e| failed("deleting an expired job", e))?;
-            self.last_progress_write
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&id);
-            pruned += 1;
+            self.announcing().forget(&id);
+            self.settle(&id, AckKind::Term).await;
+            deleted += 1;
         }
-        if pruned > 0 {
+        if deleted > 0 {
             xynolog_logging::info(
-                "Jobs cleaned up",
-                json!({ "component": "job-queue", "deletedCount": pruned }),
+                "Jobs let go of",
+                json!({ "component": "job-queue", "deletedCount": deleted }),
             );
         }
         Ok(())
     }
 
-    async fn try_claim(&self, id: &str) -> Result<Option<JobRunning>, QueueError> {
-        self.cas(id, None, |record| match &record.job {
-            Job::JobPending(job) => {
-                let running = JobRunning::new(
-                    job.metadata.clone(),
-                    job.params.clone(),
-                    now(),
-                    JobStoredProgress::Empty(Default::default()),
-                );
-                Transition::Write(Box::new(Job::JobRunning(running.clone())), Some(running))
+    /// Redeliver a job whose attempt failed, when it is to be retried: the
+    /// held message goes back at once, and one another dispatcher holds is
+    /// published anew. The lease of one that failed for good is settled as any
+    /// ended job's is.
+    async fn redeliver(&self, id: &str, outcome: FailOutcome) -> Result<(), QueueError> {
+        if outcome == FailOutcome::Failed {
+            return Ok(());
+        }
+        let held = self.held().remove(id);
+        match held {
+            Some(held) => {
+                let _ = held.message.ack_with(AckKind::Nak(None)).await;
             }
-            _ => Transition::Keep(None),
+            None => {
+                if let Some(record) = self.read(id).await? {
+                    self.publish(metadata_of(&record.job).r#type, id).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write a running job's progress.
+    async fn write_progress(
+        &self,
+        id: &str,
+        progress: &JobStoredProgress,
+    ) -> Result<(), QueueError> {
+        self.cas(id, (), |record| {
+            transitions::progressed(&record.job, progress)
         })
         .await
     }
 
-    /// Settle this dispatcher's lease on a job whose attempt failed.
-    async fn settle_failed(&self, id: &str, outcome: FailOutcome) -> Result<(), QueueError> {
-        match outcome {
-            FailOutcome::Retried => {
-                // A retry is a redelivery: the held message goes back at once;
-                // one another dispatcher holds is published anew.
-                let held = self.held().remove(id);
-                match held {
-                    Some(held) => {
-                        let _ = held.message.ack_with(AckKind::Nak(None)).await;
-                    }
-                    None => {
-                        if let Some(record) = self.read(id).await? {
-                            self.publish(metadata_of(&record.job).r#type, id).await?;
-                        }
-                    }
-                }
+    /// Each time the interval since the job's progress was written has passed,
+    /// write the report that waited for it, until none did.
+    async fn write_waiting_reports(&self, id: &str) {
+        loop {
+            tokio::time::sleep(self.settings.progress_write_interval).await;
+            let waited = self.reports().passed(id);
+            let Some(progress) = waited else {
+                return;
+            };
+            if let Err(error) = self.write_progress(id, &progress).await {
+                xynolog_logging::error(
+                    "Failed to record job progress",
+                    json!({ "component": "job-queue", "jobId": id, "error": error.0 }),
+                );
             }
-            FailOutcome::Failed => self.settle(id, AckKind::Term).await,
         }
-        Ok(())
+    }
+
+    async fn claim(&self, id: &str) -> Result<Option<JobRunning>, QueueError> {
+        self.cas(id, None, |record| transitions::claimed(&record.job))
+            .await
     }
 
     async fn publish(&self, job_type: JobType, id: &str) -> Result<(), QueueError> {
@@ -801,11 +935,16 @@ impl JobQueue for JetStreamQueue {
             last_progress_at: now(),
         };
         self.inner.admit(id.as_str(), &admitted).await?;
+        self.inner
+            .changed(id.as_str(), metadata_of(&admitted.job).revision);
         self.inner.publish(job_type, id.as_str()).await
     }
 
     async fn get_job(&self, id: &JobId) -> Result<Option<Job>, QueueError> {
-        Ok(self.inner.read(id.as_str()).await?.map(|record| record.job))
+        let record = self.inner.read(id.as_str()).await?;
+        Ok(record
+            .map(|record| record.job)
+            .filter(|job| is_kept(job, self.inner.settings.retention)))
     }
 
     async fn claim_next_job(&self, accepts: &[JobFilter]) -> Result<Claim, QueueError> {
@@ -816,12 +955,16 @@ impl JobQueue for JetStreamQueue {
             .inner
             .held()
             .iter()
-            .filter(|(_, held)| taken_by(accepts, &held.announced))
+            .filter(|(_, held)| {
+                held.queued
+                    .as_ref()
+                    .is_some_and(|queued| taken_by(accepts, queued))
+            })
             .map(|(id, held)| (held.received(), id.clone()))
             .collect();
         held.sort_unstable();
         for (_, id) in held {
-            if let Some(job) = self.inner.try_claim(&id).await? {
+            if let Some(job) = self.inner.claim(&id).await? {
                 return Ok(Claim::Claimed(Box::new(job)));
             }
         }
@@ -829,15 +972,15 @@ impl JobQueue for JetStreamQueue {
         for id in self.inner.all_keys().await? {
             if let Some(record) = self.inner.scan(&id).await?
                 && let Job::JobPending(job) = record.job
-                && announced(&job.metadata, &job.params)
-                    .is_some_and(|announced| taken_by(accepts, &announced))
+                && queued(&job.metadata, &job.params)
+                    .is_some_and(|queued| taken_by(accepts, &queued))
             {
                 waiting.push((job.metadata.created, id));
             }
         }
         waiting.sort_unstable();
         for (_, id) in waiting {
-            if let Some(job) = self.inner.try_claim(&id).await? {
+            if let Some(job) = self.inner.claim(&id).await? {
                 return Ok(Claim::Claimed(Box::new(job)));
             }
         }
@@ -845,27 +988,11 @@ impl JobQueue for JetStreamQueue {
     }
 
     async fn complete_job(&self, id: &JobId, result: JobStoredResult) -> Result<bool, QueueError> {
-        let moved = self
-            .inner
-            .cas(id.as_str(), false, |record| match &record.job {
-                Job::JobRunning(job) => Transition::Write(
-                    Box::new(Job::JobComplete(JobComplete {
-                        status: JobCompleteStatus::Complete,
-                        metadata: job.metadata.clone(),
-                        params: job.params.clone(),
-                        started_at: job.started_at.clone(),
-                        completed_at: now(),
-                        result: result.clone(),
-                    })),
-                    true,
-                ),
-                _ => Transition::Keep(false),
+        self.inner
+            .cas(id.as_str(), false, |record| {
+                transitions::completed(&record.job, &result)
             })
-            .await?;
-        if moved {
-            self.inner.settle(id.as_str(), AckKind::Ack).await;
-        }
-        Ok(moved)
+            .await
     }
 
     async fn fail_job(
@@ -882,29 +1009,15 @@ impl JobQueue for JetStreamQueue {
             })
             .await?;
         if let Some(outcome) = outcome {
-            self.inner.settle_failed(id.as_str(), outcome).await?;
+            self.inner.redeliver(id.as_str(), outcome).await?;
         }
         Ok(outcome)
     }
 
     async fn checkpoint_units(&self, id: &JobId, checkpoint: Checkpoint) -> Result<(), QueueError> {
         self.inner
-            .cas(id.as_str(), (), |record| match &record.job {
-                Job::JobRunning(job) => {
-                    let metadata = checkpointed(
-                        &job.metadata,
-                        &checkpoint.completed_units,
-                        checkpoint.unit_cursors.as_ref(),
-                    );
-                    Transition::Write(
-                        Box::new(Job::JobRunning(JobRunning {
-                            metadata,
-                            ..job.clone()
-                        })),
-                        (),
-                    )
-                }
-                _ => Transition::Keep(()),
+            .cas(id.as_str(), (), |record| {
+                transitions::checkpointed(&record.job, &checkpoint)
             })
             .await
     }
@@ -914,82 +1027,45 @@ impl JobQueue for JetStreamQueue {
         id: &JobId,
         progress: JobStoredProgress,
     ) -> Result<(), QueueError> {
-        let interval = self.inner.settings.progress_write_interval;
-        {
-            let mut writes = self
-                .inner
-                .last_progress_write
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            if writes
-                .get(id.as_str())
-                .is_some_and(|last| last.elapsed() < interval)
-            {
-                return Ok(());
-            }
-            writes.insert(id.as_str().to_owned(), Instant::now());
-        }
-        let message = self
-            .inner
-            .held()
-            .get(id.as_str())
-            .map(|h| h.message.clone());
-        if let Some(message) = message {
-            let _ = message.ack_with(AckKind::Progress).await;
-        }
+        let now = self.inner.reports().came(id.as_str(), progress);
+        let Some(progress) = now else {
+            return Ok(());
+        };
+        let written = self.inner.write_progress(id.as_str(), &progress).await;
+        let (inner, id) = (self.inner.clone(), id.clone());
+        tokio::spawn(async move { inner.write_waiting_reports(id.as_str()).await });
+        written
+    }
+
+    async fn request_cancel(&self, id: &JobId, by: &UserId) -> Result<CancelRequest, QueueError> {
         self.inner
-            .cas(id.as_str(), (), |record| match &record.job {
-                Job::JobRunning(job) => Transition::Write(
-                    Box::new(Job::JobRunning(JobRunning {
-                        progress: progress.clone(),
-                        ..job.clone()
-                    })),
-                    (),
-                ),
-                _ => Transition::Keep(()),
+            .cas(id.as_str(), CancelRequest::NotOpen, |record| {
+                transitions::cancel_requested(&record.job, by)
             })
             .await
     }
 
-    async fn request_cancel(&self, id: &JobId, by: &UserId) -> Result<CancelRequest, QueueError> {
-        let done = self
-            .inner
-            .cas(id.as_str(), CancelRequest::NotOpen, |record| {
-                transitions::cancel_requested(&record.job, by)
-            })
-            .await?;
-        if matches!(done, CancelRequest::Cancelled(_)) {
-            self.inner.settle(id.as_str(), AckKind::Term).await;
-        }
-        Ok(done)
-    }
-
     async fn cancel_job(&self, id: &JobId) -> Result<Option<Box<JobCancelled>>, QueueError> {
-        let cancelled = self
-            .inner
+        self.inner
             .cas(id.as_str(), None, |record| {
                 transitions::cancelled(&record.job)
             })
-            .await?;
-        if cancelled.is_some() {
-            self.inner.settle(id.as_str(), AckKind::Term).await;
-        }
-        Ok(cancelled)
+            .await
     }
 
-    async fn open_jobs<T: Send>(
+    async fn jobs<T: Send>(
         &self,
         mut keep: impl FnMut(Job) -> Option<T> + Send,
     ) -> Result<Vec<T>, QueueError> {
-        let mut open = Vec::new();
+        let mut kept = Vec::new();
         for id in self.inner.all_keys().await? {
             if let Some(record) = self.inner.scan(&id).await?
-                && !is_terminal(&record.job)
+                && is_kept(&record.job, self.inner.settings.retention)
             {
-                open.extend(keep(record.job));
+                kept.extend(keep(record.job));
             }
         }
-        Ok(open)
+        Ok(kept)
     }
 
     async fn stats(&self) -> Result<Stats, QueueError> {
@@ -1023,6 +1099,7 @@ mod tests {
                     "type": "mark",
                     "userId": "did:web:example.org:users:alice",
                     "created": "2026-10-02T00:00:00.000Z",
+                    "revision": 1,
                     "retryCount": 0,
                     "maxRetries": 1,
                 },
@@ -1089,6 +1166,7 @@ mod tests {
                     "type": "mark",
                     "userId": "did:web:example.org:users:alice",
                     "created": "2026-10-02T00:00:00.000Z",
+                    "revision": 1,
                     "retryCount": 0,
                     "maxRetries": 1,
                 },

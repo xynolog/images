@@ -399,6 +399,7 @@ impl World {
                 json!({"contentChecksum": checksum}),
             );
         }
+        let ada = json!({"@type": "Person", "@id": ADA});
         World::event(
             &mut held,
             "yield:created",
@@ -407,7 +408,9 @@ impl World {
                 "name": format!("Name of {resource}"),
                 "format": content_type,
                 "contentChecksum": checksum,
-                "wasAttributedTo": {"@type": "Person", "@id": ADA},
+                "generator": ada,
+                "creator": ada,
+                "wasAttributedTo": ada,
             }),
         )
     }
@@ -465,11 +468,20 @@ impl World {
         held.described.insert(resource.to_owned(), described);
         let format = copied.content_type.clone();
         held.content.insert(resource.to_owned(), copied);
+        let ada = json!({"@type": "Person", "@id": ADA});
         World::event(
             &mut held,
             "yield:cloned",
             resource,
-            json!({"name": format!("Name of {resource}"), "format": format, "contentChecksum": checksum, "parentResourceId": parent}),
+            json!({
+                "name": format!("Name of {resource}"),
+                "format": format,
+                "contentChecksum": checksum,
+                "parentResourceId": parent,
+                "generator": ada,
+                "creator": ada,
+                "wasAttributedTo": ada,
+            }),
         )
     }
 

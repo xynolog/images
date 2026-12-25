@@ -8,7 +8,9 @@ use xynolog_worker_jobs::prompts::highlight_prompt;
 
 use super::model::{Model, budget_of, cuts_of, room_beside};
 use super::ran::{DoesMarkJobs, cursor, textual, words_of};
-use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, position, report, selector};
+use xynolog_worker_jobs::testing::{
+    Rig, SOURCE, instrument, position, report, says_nothing_of_its_making, selector,
+};
 
 fn highlighting() -> Value {
     json!({ "motivation": "highlighting" })
@@ -116,9 +118,8 @@ async fn an_assessment_s_body_is_one_textual_body_and_no_list() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_annotation_says_what_made_it_and_nothing_of_who_asked() {
-    // G4 and D11: the agent is the `generator`, and no `creator` is stated: who asked for the job is the record's to
-    // say.
+async fn an_annotation_says_nothing_of_its_making_and_its_batch_says_what_the_job_is_done_with() {
+    // D11 and G6. Who did the job is the token's to say (G4), and who asked for it the record's.
     let schema = json!({
         "id": "schema-1", "name": "S", "description": "S", "domain": "test",
         "tags": [{ "name": "catA", "description": "A", "examples": [] }],
@@ -155,16 +156,12 @@ async fn an_annotation_says_what_made_it_and_nothing_of_who_asked() {
             panic!("one annotation")
         };
         assert_eq!(annotation["motivation"], motivation);
+        says_nothing_of_its_making(annotation);
         assert_eq!(
-            annotation["generator"],
-            serde_json::to_value(generator()).expect("an agent")
+            rig.instruments("mark:commit"),
+            [json!(instrument())],
+            "{motivation}"
         );
-        for unsaid in ["creator", "wasAttributedTo", "modified"] {
-            assert!(
-                annotation.get(unsaid).is_none(),
-                "{motivation} says `{unsaid}`"
-            );
-        }
     }
 }
 

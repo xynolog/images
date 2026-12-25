@@ -19,7 +19,6 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use xynolog::service_tables::worker_messages;
-use xynolog::testing::as_id;
 use xynolog::types::{InferenceProvider, WorkerEngineConfig};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
@@ -128,6 +127,10 @@ impl InferenceClient for Model {
 
     fn verify_detection_yield(&self) -> bool {
         false
+    }
+
+    fn sends_temperature(&self) -> bool {
+        true
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {
@@ -246,7 +249,6 @@ pub(super) fn at(rig: &Rig) -> Arc<There> {
         client: rig.client.clone(),
         kb: rig.kb.clone(),
         domain: "test.local".to_owned(),
-        agent: as_id(AGENT),
         compiler: Arc::new(no_compiler()),
     })
 }

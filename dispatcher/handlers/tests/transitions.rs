@@ -1,20 +1,26 @@
-//! What a cancellation, a failure and the dead-worker sweep make of a job's
-//! record (protocol/contract/JOBS.md § The state machine), and what each
-//! writes as the time its worker was last heard of.
+//! What each change makes of a job's record (protocol/contract/JOBS.md § The
+//! state machine): how many times it has been written, what it writes as the
+//! time its worker was last heard of, and whether everyone is told of it.
 
 use serde_json::{Value, json};
 use std::time::Duration;
 use xynolog::testing::as_id;
-use xynolog::types::{FailureClass, JobConclusion, JobRecord, UserId};
+use xynolog::types::{
+    FailureClass, JobConclusion, JobProgress, JobRecord, JobStoredProgress, JobStoredResult, UserId,
+};
 use xynolog_dispatcher_handlers::queue::{CancelRequest, Checkpoint, FailOutcome};
 use xynolog_dispatcher_handlers::transitions::{
-    Transition, cancel_requested, cancelled, failed, is_silent, swept,
+    Transition, cancel_requested, cancelled, checkpointed, claimed, completed, failed, is_silent,
+    progressed, swept, written_over,
 };
 
 const ALICE: &str = "did:web:example.org:users:alice";
 const BOB: &str = "did:web:example.org:users:bob";
 const LONG_AGO: &str = "2026-10-07T00:00:02.000Z";
 const STALE: Duration = Duration::from_secs(600);
+
+/// How many times `job-1` has been written.
+const REVISION: u64 = 4;
 
 /// `job-1`'s record: in `status`, with what that status states, on its
 /// `retry_count`th of two retries, last written long ago.
@@ -26,6 +32,7 @@ fn record(status: &str, retry_count: u64, more: Value) -> JobRecord {
             "type": "mark",
             "userId": ALICE,
             "created": "2026-10-07T00:00:00.000Z",
+            "revision": REVISION,
             "retryCount": retry_count,
             "maxRetries": 2,
         },
@@ -73,28 +80,40 @@ fn by(user: &str) -> UserId {
 /// The job `transition` writes over `before`, as JSON, with the time it
 /// states as its end left out where it is a time of now; whether the time its
 /// worker was last heard of is now; and the answer. Nothing is written by a
-/// transition that keeps the record.
-fn applied<T>(before: JobRecord, transition: Transition<T>) -> (Option<(Value, bool)>, T) {
+/// transition that keeps the record. What is written is one revision on, and
+/// everyone is told.
+fn applied<T>(
+    before: &JobRecord,
+    transition: impl FnOnce(&JobRecord) -> Transition<T>,
+) -> (Option<(Value, bool)>, T) {
     let is_now = |time: &str| {
         let time: jiff::Timestamp = time.parse().expect("a time");
         Duration::try_from(jiff::Timestamp::now() - time).expect("a time that has been")
             < Duration::from_secs(60)
     };
-    let (written, answer) = transition.over(before);
-    let written = written.map(|record| {
-        let mut job = json!(record.job);
+    let (change, answer) = written_over(before.clone(), transition);
+    let written = change.map(|change| {
+        assert!(change.announced);
+        let mut job = json!(change.record.job);
         if let Some(ended) = job.get("completedAt").and_then(Value::as_str) {
             assert!(is_now(ended), "a job ends when it is written: {ended}");
             job.as_object_mut().expect("a job").remove("completedAt");
         }
-        (job, is_now(&record.last_progress_at))
+        (job, is_now(&change.record.last_progress_at))
     });
     (written, answer)
 }
 
+/// `job`, as JSON, one revision on.
+fn next(job: &impl serde::Serialize) -> Value {
+    let mut job = json!(job);
+    job["metadata"]["revision"] = json!(REVISION + 1);
+    job
+}
+
 /// What a job of `before` is once it is cancelled, `more` with it.
 fn as_cancelled(before: &JobRecord, more: Value) -> Value {
-    let before = json!(before.job);
+    let before = next(&before.job);
     let mut job = json!({
         "status": "cancelled", "metadata": before["metadata"], "params": before["params"],
     });
@@ -107,8 +126,7 @@ fn as_cancelled(before: &JobRecord, more: Value) -> Value {
 #[test]
 fn a_pending_job_a_user_asks_to_cancel_is_cancelled_by_them() {
     let before = pending();
-    let transition = cancel_requested(&before.job, &by(BOB));
-    let (written, answer) = applied(before.clone(), transition);
+    let (written, answer) = applied(&before, |record| cancel_requested(&record.job, &by(BOB)));
     assert_eq!(
         written,
         Some((as_cancelled(&before, json!({ "cancelledBy": BOB })), true))
@@ -123,9 +141,8 @@ fn a_pending_job_a_user_asks_to_cancel_is_cancelled_by_them() {
 #[test]
 fn a_running_jobs_record_keeps_who_first_asked_to_cancel_it_and_when_its_worker_was_heard_of() {
     let before = running(0, None);
-    let transition = cancel_requested(&before.job, &by(BOB));
-    let (written, answer) = applied(before.clone(), transition);
-    let mut noted = json!(before.job);
+    let (written, answer) = applied(&before, |record| cancel_requested(&record.job, &by(BOB)));
+    let mut noted = next(&before.job);
     noted["cancelRequestedBy"] = json!(BOB);
     assert_eq!(
         (written, answer),
@@ -133,34 +150,136 @@ fn a_running_jobs_record_keeps_who_first_asked_to_cancel_it_and_when_its_worker_
     );
 
     let asked_before = running(0, Some(BOB));
-    let transition = cancel_requested(&asked_before.job, &by(ALICE));
     assert_eq!(
-        applied(asked_before, transition),
+        applied(&asked_before, |record| cancel_requested(
+            &record.job,
+            &by(ALICE)
+        )),
         (None, CancelRequest::Accepted)
     );
 }
 
 #[test]
 fn a_job_that_has_ended_is_left_as_it_is() {
+    let nothing = Checkpoint::default();
     for before in ended() {
-        let record = || before.clone();
         assert_eq!(
-            applied(record(), cancel_requested(&before.job, &by(BOB))),
+            applied(&before, |record| cancel_requested(&record.job, &by(BOB))),
             (None, CancelRequest::NotOpen)
         );
-        assert_eq!(applied(record(), cancelled(&before.job)), (None, None));
         assert_eq!(
-            applied(
-                record(),
-                failed(&before.job, "it broke", &Checkpoint::default(), None)
-            ),
+            applied(&before, |record| cancelled(&record.job)),
             (None, None)
         );
         assert_eq!(
-            applied(record(), swept(&before, STALE, "gone")),
+            applied(&before, |record| failed(
+                &record.job,
+                "it broke",
+                &nothing,
+                None
+            )),
             (None, None)
+        );
+        assert_eq!(
+            applied(&before, |record| swept(record, STALE, "gone")),
+            (None, None)
+        );
+        assert_eq!(
+            applied(&before, |record| claimed(&record.job)),
+            (None, None)
+        );
+        assert_eq!(
+            applied(&before, |record| completed(&record.job, &found_two())),
+            (None, false)
+        );
+        assert_eq!(
+            applied(&before, |record| progressed(&record.job, &halfway())),
+            (None, ())
+        );
+        assert_eq!(
+            applied(&before, |record| checkpointed(&record.job, &nothing)),
+            (None, ())
         );
     }
+}
+
+fn found_two() -> JobStoredResult {
+    serde_json::from_value(json!({ "found": 2, "persisted": 2 })).expect("a result")
+}
+
+fn halfway() -> JobStoredProgress {
+    JobStoredProgress::JobProgress(JobProgress::new(50.0))
+}
+
+/// What a claim hands over is the job as it was written, its revision too: it
+/// is what everyone is told.
+#[test]
+fn a_claimed_job_is_handed_over_as_it_is_written() {
+    let (written, answer) = applied(&pending(), |record| claimed(&record.job));
+    let (written, heard_of) = written.expect("a pending job is claimed");
+    assert!(heard_of);
+    assert_eq!(json!(answer.expect("and handed over")), written);
+    assert_eq!(
+        (&written["status"], &written["metadata"]["revision"]),
+        (&json!("running"), &json!(REVISION + 1))
+    );
+    assert_eq!(
+        applied(&running(0, None), |record| claimed(&record.job)),
+        (None, None)
+    );
+}
+
+#[test]
+fn only_a_running_job_completes_and_records_its_progress() {
+    let before = running(0, Some(BOB));
+    let mut done = next(&before.job);
+    let job = done.as_object_mut().expect("a job");
+    job.remove("progress");
+    job.remove("cancelRequestedBy");
+    job.insert("status".to_owned(), json!("complete"));
+    job.insert("result".to_owned(), json!(found_two()));
+    assert_eq!(
+        applied(&before, |record| completed(&record.job, &found_two())),
+        (Some((done, true)), true)
+    );
+
+    let mut further = next(&before.job);
+    further["progress"] = json!(halfway());
+    assert_eq!(
+        applied(&before, |record| progressed(&record.job, &halfway())),
+        (Some((further, true)), ())
+    );
+
+    assert_eq!(
+        applied(&pending(), |record| completed(&record.job, &found_two())),
+        (None, false)
+    );
+    assert_eq!(
+        applied(&pending(), |record| progressed(&record.job, &halfway())),
+        (None, ())
+    );
+}
+
+/// It is written as every change is, and is a sign that the worker lives.
+#[test]
+fn a_checkpoint_is_the_one_change_nobody_is_told_of() {
+    let checkpoint = Checkpoint {
+        completed_units: vec!["Person".to_owned()],
+        unit_cursors: None,
+    };
+    let before = running(0, None);
+    let (change, ()) = written_over(before.clone(), |record| {
+        checkpointed(&record.job, &checkpoint)
+    });
+    let change = change.expect("a checkpoint is written");
+    let mut held = next(&before.job);
+    held["metadata"]["completedUnits"] = json!(["Person"]);
+    assert_eq!(json!(change.record.job), held);
+    assert_ne!(change.record.last_progress_at, LONG_AGO);
+    assert!(!change.announced);
+
+    let (change, ()) = written_over(pending(), |record| checkpointed(&record.job, &checkpoint));
+    assert_eq!(change, None);
 }
 
 #[test]
@@ -176,9 +295,10 @@ fn a_job_its_worker_stopped_was_cancelled_by_whoever_asked_when_that_is_known() 
             json!({ "startedAt": "2026-10-07T00:00:01.000Z", "cancelledBy": BOB }),
         ),
     ] {
-        let (written, answer) = applied(before.clone(), cancelled(&before.job));
+        let (written, answer) = applied(&before, |record| cancelled(&record.job));
         assert_eq!(written, Some((as_cancelled(&before, more.clone()), true)));
         let answer = answer.expect("an open job is cancelled");
+        assert_eq!(answer.metadata.revision, REVISION + 1);
         assert_eq!(json!(answer.cancelled_by), more["cancelledBy"]);
     }
 }
@@ -188,14 +308,15 @@ fn a_job_its_worker_stopped_was_cancelled_by_whoever_asked_when_that_is_known() 
 #[test]
 fn a_job_that_is_retried_forgets_the_attempt_that_failed() {
     let before = running(0, Some(BOB));
-    let transition = failed(
-        &before.job,
-        "it broke",
-        &Checkpoint::default(),
-        Some(FailureClass::Transient),
-    );
-    let (written, answer) = applied(before.clone(), transition);
-    let mut retried = json!(pending().job);
+    let (written, answer) = applied(&before, |record| {
+        failed(
+            &record.job,
+            "it broke",
+            &Checkpoint::default(),
+            Some(FailureClass::Transient),
+        )
+    });
+    let mut retried = next(&pending().job);
     retried["metadata"]["retryCount"] = json!(1);
     assert_eq!(
         (written, answer),
@@ -213,7 +334,7 @@ fn only_a_running_job_whose_worker_has_said_nothing_for_long_enough_is_silent() 
     heard_of.last_progress_at = xynolog_dispatcher_handlers::clock::now();
     assert!(!is_silent(&heard_of, STALE));
     assert_eq!(
-        applied(heard_of.clone(), swept(&heard_of, STALE, "gone")),
+        applied(&heard_of, |record| swept(record, STALE, "gone")),
         (None, None)
     );
 }
@@ -228,8 +349,7 @@ fn a_silent_workers_job_is_retried_until_its_retries_run_out_and_each_time_that_
         (2, FailOutcome::Failed, "failed"),
     ] {
         let before = running(retry_count, Some(BOB));
-        let transition = swept(&before, STALE, "gone");
-        let (written, answer) = applied(before.clone(), transition);
+        let (written, answer) = applied(&before, |record| swept(record, STALE, "gone"));
         let (written, heard_of) = written.expect("a silent worker's job is written");
         assert_eq!(
             (&written["status"], heard_of),

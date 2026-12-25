@@ -98,7 +98,7 @@ impl OpenAiInferenceClient {
         if let Some(effort) = self.effort {
             request["reasoning"] = json!({"effort": effort});
         }
-        if self.limits.wire.accepts_temperature == Some(true) {
+        if self.sends_temperature() {
             request["temperature"] = json!(temperature);
         }
         request
@@ -135,6 +135,10 @@ impl InferenceClient for OpenAiInferenceClient {
 
     fn verify_detection_yield(&self) -> bool {
         true
+    }
+
+    fn sends_temperature(&self) -> bool {
+        self.limits.wire.accepts_temperature == Some(true)
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {

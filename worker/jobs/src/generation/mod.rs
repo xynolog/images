@@ -26,8 +26,8 @@ use xynolog::service_texts::worker_messages_errors_unsupported_output;
 use xynolog::types::{
     AnnotationBodies, AnnotationBody, AnnotationSelector, BodyPurpose,
     JobProgressCompleteGenerated, JobProgressCreatingResource, JobProgressGeneratingResource,
-    JobProgressMessage, Motivation, OneOrMoreAgents, PutBinaryRequest, ResourceId,
-    SpecificResource, SupportedMediaType, YieldJobDone, YieldJobResult, byte_source_of,
+    JobProgressMessage, Motivation, PutBinaryRequest, ResourceId, SpecificResource,
+    SupportedMediaType, YieldJobDone, YieldJobResult, byte_source_of,
 };
 use xynolog_inference::client::InferenceClient;
 use xynolog_worker_typst::TypstCompiler;
@@ -149,7 +149,8 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         // The citations are on the new resource, and are one batch.
         let citations = self.cited(&made.cites, made.truncated, &new).await?;
         let committed = citations.len();
-        self.job.commit(&new, citations).await?;
+        let instrument = Some(self.at.instrument.to_vec());
+        self.job.commit(&new, citations, instrument).await?;
         Ok(Ended::Completed(YieldJobResult::YieldJobDone(
             YieldJobDone {
                 resource_id: new,
@@ -265,7 +266,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 generation_prompt: params.prompt.clone(),
                 language: params.language.clone(),
                 entity_types: params.entity_types.clone(),
-                generator: Some(OneOrMoreAgents::Agent(self.at.generator.clone())),
+                instrument: Some(self.at.instrument.to_vec()),
                 job_id: Some(record.job_id.clone()),
                 ..PutBinaryRequest::new(
                     params.title.clone(),
@@ -284,13 +285,9 @@ impl<Model: InferenceClient> Generating<'_, Model> {
     /// commits it under the same id.
     async fn link(&self, new: &ResourceId) -> Result<(), WorkError> {
         let source = &self.job.record().resource_id;
-        let link = annotation_of_resource(
-            source,
-            Motivation::Linking,
-            Some(self.at.generator),
-            Some(linking_to(new, None)),
-        );
-        Ok(self.job.commit(source, vec![link]).await?)
+        let link = annotation_of_resource(source, Motivation::Linking, Some(linking_to(new, None)));
+        let instrument = Some(self.at.instrument.to_vec());
+        Ok(self.job.commit(source, vec![link], instrument).await?)
     }
 }
 

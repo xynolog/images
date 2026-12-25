@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use xynolog::channels::YieldRepresentationAdded;
 use xynolog::media_types::{base_media_type, capabilities_of};
-use xynolog::types::{Representation, RepresentationAddedPayload};
+use xynolog::types::{Instrument, Representation, RepresentationAddedPayload};
 use xynolog_archivist_record::Object;
 use xynolog_archivist_record::names::{Apart, Place, too_long};
 
@@ -22,8 +22,23 @@ pub struct Addition {
     /// The representation it will be, its checksum and its size among what it
     /// says.
     representation: Representation,
+    /// What it says it was made with.
+    instrument: Option<Vec<Instrument>>,
     checksum: String,
     bytes: Bytes,
+}
+
+/// What an upload says a file was made with: `sent`, the text its form or its
+/// file's fields hold, read as the list an annotation shows. The refusal of one
+/// that is no such list says what is wrong with it, and repeats no value of it.
+pub fn said_made_with(sent: &str) -> Result<Vec<Instrument>, String> {
+    let said: Value =
+        serde_json::from_str(sent).map_err(|_| "instrument is not JSON".to_owned())?;
+    let no_list = |problems: String| format!("instrument is not a list of Instrument: {problems}");
+    match xynolog_core::spec::problems("Annotation/properties/instrument", &said) {
+        Some(problems) => Err(no_list(problems)),
+        None => xynolog::read_as(said).map_err(no_list),
+    }
 }
 
 /// Why a file is not added.
@@ -60,6 +75,11 @@ impl Addition {
                 "its storageUri or its format is not text".to_owned(),
             ));
         };
+        let instrument = fields["instrument"]
+            .as_str()
+            .map(said_made_with)
+            .transpose()
+            .map_err(Unaddable::Fields)?;
         let base = base_media_type(format);
         if capabilities_of(&base).is_none() {
             return Err(Unaddable::MediaType(base));
@@ -83,6 +103,7 @@ impl Addition {
             uri: uri.to_owned(),
             place,
             representation: read_as(representation, "an added file")?,
+            instrument,
             checksum,
             bytes,
         })
@@ -206,7 +227,9 @@ impl Put {
         Ok(Put { addition, new })
     }
 
-    /// Record it as one of `resource_id`'s representations, added by `user`.
+    /// Record it as one of `resource_id`'s representations, added by `user`,
+    /// and answer the representation as the view shows it: what it was made with
+    /// is the event's to say, and not its payload's.
     pub async fn record(
         self,
         archivist: &Archivist,
@@ -217,15 +240,22 @@ impl Put {
             .content
             .register(&self.addition.uri, Some(&self.addition.checksum))
             .await?;
-        let payload = RepresentationAddedPayload {
-            representation: self.addition.representation,
-        };
+        let Addition {
+            representation,
+            instrument,
+            ..
+        } = self.addition;
+        let payload = RepresentationAddedPayload { representation };
         archivist.append(recorded::<YieldRepresentationAdded>(
             Some(resource_id),
             user,
+            instrument.as_deref(),
             &payload,
         ))?;
-        Ok(payload.representation)
+        Ok(Representation {
+            instrument,
+            ..payload.representation
+        })
     }
 }
 

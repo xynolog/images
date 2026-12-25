@@ -17,7 +17,7 @@ use xynolog::service_texts::{
     worker_messages_errors_anchored_declined, worker_messages_errors_unextractable,
 };
 use xynolog::types::{
-    Agent, AnchoredText, AnchoredTextAbsentKind, AnchoredTextAnswer, Annotation, AnnotationBodies,
+    AnchoredText, AnchoredTextAbsentKind, AnchoredTextAnswer, Annotation, AnnotationBodies,
     ExtractionDeclinedReason, JobDeclinedReason, Motivation, ResourceId, TextSpan,
 };
 
@@ -44,7 +44,6 @@ impl Text {
 pub(crate) struct Source<'a> {
     text: Text,
     resource_id: &'a ResourceId,
-    generator: &'a Agent,
 }
 
 impl Source<'_> {
@@ -60,13 +59,11 @@ impl Source<'_> {
         span: &TextSpan,
         body: Option<AnnotationBodies>,
     ) -> Result<Annotation, SpanRefusal> {
-        let (resource_id, generator) = (self.resource_id, self.generator);
+        let resource_id = self.resource_id;
         match &self.text {
-            Text::Plain(text) => {
-                annotation_of_span(text, span, resource_id, motivation, generator, body)
-            }
+            Text::Plain(text) => annotation_of_span(text, span, resource_id, motivation, body),
             Text::Pdf(anchored) => {
-                annotation_of_span(anchored, span, resource_id, motivation, generator, body)
+                annotation_of_span(anchored, span, resource_id, motivation, body)
             }
         }
     }
@@ -91,7 +88,7 @@ enum Read {
 /// type with no text is as unreadable on every attempt, and nothing of it is
 /// read.
 pub(crate) async fn read<'a, Model>(
-    at: &AtWork<'a, Model>,
+    at: &AtWork<'_, Model>,
     resource_id: &'a ResourceId,
     job: &str,
 ) -> Result<Result<Source<'a>, JobDeclinedReason>, WorkError> {
@@ -112,11 +109,7 @@ pub(crate) async fn read<'a, Model>(
     let reading = text_of(at.client, resource_id, stated);
     match telemetry::reading(at.kb, resource_id, named, reading).await? {
         Read::Text(text) if text.words().trim().is_empty() => Ok(Err(JobDeclinedReason::Empty)),
-        Read::Text(text) => Ok(Ok(Source {
-            text,
-            resource_id,
-            generator: at.generator,
-        })),
+        Read::Text(text) => Ok(Ok(Source { text, resource_id })),
         Read::Nothing(reason) => Ok(Err(reason)),
         Read::NoExtractor => Err(refused(worker_messages_errors_unextractable(
             job,

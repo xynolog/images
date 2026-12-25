@@ -89,7 +89,7 @@ impl TogetherInferenceClient {
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": max_tokens,
         });
-        if facts.accepts_temperature == Some(true) {
+        if self.sends_temperature() {
             request["temperature"] = json!(temperature);
         }
         if facts.thinking_off {
@@ -116,6 +116,10 @@ impl InferenceClient for TogetherInferenceClient {
 
     fn verify_detection_yield(&self) -> bool {
         true
+    }
+
+    fn sends_temperature(&self) -> bool {
+        self.api.facts.accepts_temperature == Some(true)
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {

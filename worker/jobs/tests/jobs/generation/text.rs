@@ -3,14 +3,16 @@
 
 use serde_json::{Value, json};
 use xynolog::service_texts::worker_messages_errors_unsupported_output;
-use xynolog::types::{FailureClass, OneOrMoreAgents};
+use xynolog::types::FailureClass;
 use xynolog_logging::testing::{logged_by, logging};
 
 use super::made::{
     DoesYieldJobs, NEW, budget, cited, complete, context, creating, generating, job, over_budget,
 };
 use super::writer::Writer;
-use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, position};
+use xynolog_worker_jobs::testing::{
+    JOB, Rig, SOURCE, instrument, position, says_nothing_of_its_making,
+};
 
 // ── what is uploaded, and what it answers ───────────────────────────────
 
@@ -44,7 +46,7 @@ async fn the_document_is_uploaded_where_the_job_says_and_the_job_s_result_names_
     assert_eq!(upload.generation_prompt.as_deref(), Some("Be brief."));
     assert_eq!(upload.language.as_deref(), Some("de"));
     assert_eq!(upload.entity_types, Some(vec!["Person".to_owned()]));
-    assert_eq!(upload.generator, Some(OneOrMoreAgents::Agent(generator())));
+    assert_eq!(upload.instrument, Some(instrument()));
     // Y8.
     assert_eq!(
         made.result(),
@@ -145,10 +147,8 @@ async fn a_job_focused_on_a_resource_links_that_resource_as_a_whole_to_what_was_
         link["body"],
         json!({ "type": "SpecificResource", "source": NEW, "purpose": "linking" })
     );
-    assert_eq!(
-        link["generator"],
-        serde_json::to_value(generator()).expect("an agent")
-    );
+    says_nothing_of_its_making(link);
+    assert_eq!(rig.instruments("mark:commit"), [json!(instrument())]);
     assert!(link["created"].is_string());
 }
 
@@ -215,11 +215,12 @@ async fn each_claim_is_cited_on_the_new_resource_where_it_is_in_the_text_as_uplo
         assert_eq!(citation["motivation"], "linking");
         assert_eq!(citation["target"]["source"], NEW);
         assert_eq!(citation["body"]["purpose"], "linking");
-        assert_eq!(
-            citation["generator"],
-            serde_json::to_value(generator()).expect("an agent")
-        );
+        says_nothing_of_its_making(citation);
     }
+    assert_eq!(
+        rig.instruments("mark:commit"),
+        [json!(instrument()), json!(instrument())]
+    );
 }
 
 #[tokio::test(start_paused = true)]

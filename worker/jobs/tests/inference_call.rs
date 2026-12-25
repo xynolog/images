@@ -120,6 +120,10 @@ impl InferenceClient for Asked {
         false
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         panic!("the bound asks for no limits")
     }
@@ -345,6 +349,10 @@ impl InferenceClient for Weighty {
 
     fn verify_detection_yield(&self) -> bool {
         false
+    }
+
+    fn sends_temperature(&self) -> bool {
+        true
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {

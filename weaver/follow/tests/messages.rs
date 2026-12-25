@@ -3,7 +3,9 @@
 //!
 //! One test has a Weaver meet what each row is said of, and the other reads
 //! what that one wrote, run alone (`xynolog_logging::testing`). The table's
-//! other rows, the refusals to start, are the binary's to say.
+//! other rows, the refusals to start, are the binary's to say. Two more hold
+//! the Weaver to why it could not read what the graph holds, which the row of
+//! the divergence it finds there does not say.
 
 mod rig;
 
@@ -115,6 +117,49 @@ async fn a_weaver_meets_what_each_row_is_said_of() {
     rig.transport.deliver_refusal(unread(WeaveRebuild::NAME));
     rig.settled().await;
     rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_weaver_meets_what_reads_back_as_none() {
+    logging();
+    let first = Rig::start().await;
+    for resource in ["res-1", "res-2"] {
+        first
+            .happened(&[
+                created(resource, &[]),
+                added(resource, 2, &on(resource), &[]),
+            ])
+            .await;
+    }
+    let lasting = first.stop().await;
+    lasting.graph.hold_unreadably("res-1", None);
+    lasting.graph.hold_unreadably("res-2", Some(&on("res-2")));
+
+    let rig = Rig::start_on(lasting).await;
+    assert_eq!(rig.reconciled().healed, 2);
+    rig.stop().await;
+}
+
+#[test]
+fn what_reads_back_as_none_is_said_with_what_is_wrong_with_it() {
+    let mut written: Vec<_> = logged_by("a_weaver_meets_what_reads_back_as_none")
+        .into_iter()
+        .filter(|line| line["message"] == "What the graph holds of a resource cannot be read")
+        .map(|line| {
+            format!(
+                "{} {}: {}",
+                line["level"], line["resourceId"], line["error"]
+            )
+        })
+        .collect();
+    written.sort();
+    assert_eq!(
+        written,
+        [
+            r#""warn" "res-1": "Resource res-1 is not one the protocol states: its generator is no agent""#,
+            r#""warn" "res-2": "Annotation ann-res-2 is not one the protocol states: its generator is no agent""#,
+        ]
+    );
 }
 
 #[test]

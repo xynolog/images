@@ -22,7 +22,7 @@ use xynolog::claims::{Claims, Held, HeldJob, HeldMarkJob, HeldYieldJob};
 use xynolog::errors::XynologError;
 use xynolog::service_texts::{worker_messages_errors_not_served, worker_messages_job_mark};
 use xynolog::trace::continuing;
-use xynolog::types::{JobFailure, JobId, JobReached, JobType};
+use xynolog::types::{Instrument, JobFailure, JobId, JobReached, JobType};
 use xynolog_inference::client::InferenceClient;
 use xynolog_worker_jobs::failure::{DeterministicJobError, WorkError};
 use xynolog_worker_jobs::generation::generate;
@@ -64,6 +64,7 @@ pub(crate) async fn hold<Model: InferenceClient, Why>(
         claims,
         interrupted,
         job_id: &job_id,
+        instrument: at.instrument,
         stood: &stood,
     };
     let held = async {
@@ -101,6 +102,9 @@ struct Holding<'a, Interrupted> {
     claims: &'a Claims,
     interrupted: Pin<&'a mut Interrupted>,
     job_id: &'a JobId,
+    /// What the job is said to be done with, as it starts and as it is
+    /// completed or failed.
+    instrument: &'a [Instrument],
     /// Where the job stands, as its work states it.
     stood: &'a Stood,
 }
@@ -114,8 +118,9 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
         called: &str,
         work: impl Future<Output = Result<Ended<Done>, WorkError>>,
     ) -> Result<Result<Ended<Done>, WorkError>, Interrupted::Output> {
+        let instrument = Some(self.instrument.to_vec());
         let from_its_start = async {
-            job.start().await?;
+            job.start(instrument).await?;
             if !job.accepted() {
                 // The dispatcher hands out what the claim accepts, so the two disagree about this job. No further
                 // attempt changes the jobs this engine is claimed for.
@@ -138,10 +143,13 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
         &self,
         job: Held<V>,
         worked: Result<Result<Ended<Done>, WorkError>, Interrupted::Output>,
-        complete: impl AsyncFnOnce(Held<V>, Done) -> Result<(), XynologError>,
+        complete: impl AsyncFnOnce(Held<V>, Done, Option<Vec<Instrument>>) -> Result<(), XynologError>,
     ) -> Result<Left<Interrupted::Output>, WorkError> {
         let (settling, outcome) = match worked {
-            Ok(Ok(Ended::Completed(done))) => (complete(job, done).await, JobOutcome::Completed),
+            Ok(Ok(Ended::Completed(done))) => {
+                let completing = complete(job, done, Some(self.instrument.to_vec()));
+                (completing.await, JobOutcome::Completed)
+            }
             Ok(Ok(Ended::Cancelled(units))) => {
                 let reached = JobReached {
                     completed_units: (!units.is_empty()).then_some(units),
@@ -180,7 +188,8 @@ impl<Interrupted: Future> Holding<'_, Interrupted> {
             unit_cursors,
             failure_class: failure.class(),
         };
-        if let Err(unsaid) = job.fail(failure.words(), reported).await {
+        let instrument = Some(self.instrument.to_vec());
+        if let Err(unsaid) = job.fail(failure.words(), reported, instrument).await {
             // The job is released, and the dispatcher's sweep concludes it.
             said::failure_unsent(self.job_id, &unsaid).write();
         }

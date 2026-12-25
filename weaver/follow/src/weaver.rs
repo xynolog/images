@@ -41,7 +41,8 @@ use xynolog::types::{
     StoredEventResponse, WeaveApplied, WeaverHealth, WeaverHealthReconcile,
     WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
-use xynolog_graph::store::GraphDatabase;
+use xynolog_graph::codec::CodecError;
+use xynolog_graph::store::{GraphDatabase, GraphError};
 use xynolog_service::archivist::AnnotationReads;
 use xynolog_service::catalog;
 use xynolog_service::follower::{
@@ -507,17 +508,37 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
 
     /// How the graph differs from the record in what it holds of a resource
     /// of the catalog. Its annotations are read where nothing of the
-    /// resource itself differs.
+    /// resource itself differs. What reads back as no resource, or as no
+    /// annotation, is not what the graph is to hold of the record's, and the
+    /// rebuild that heals it reads none of it.
     async fn divergence_of(
         &self,
         listed: &ResourceDescriptor,
     ) -> Result<Option<Divergence>, Failure> {
-        let held = self.graph.get_resource(&listed.id).await?;
+        let unreadable = |error: CodecError| {
+            xynolog_logging::warn(
+                "What the graph holds of a resource cannot be read",
+                json!({"resourceId": listed.id.as_str(), "error": error.to_string()}),
+            );
+        };
+        let held = match self.graph.get_resource(&listed.id).await {
+            Err(GraphError::Codec(error)) => {
+                unreadable(error);
+                None
+            }
+            held => held?,
+        };
         if let Some(divergence) = of_resource(listed, held.as_ref()) {
             return Ok(Some(divergence));
         }
         let recorded = self.archivist.read_annotations(&listed.id).await?;
-        let held = self.graph.get_resource_annotations(&listed.id).await?;
+        let held = match self.graph.get_resource_annotations(&listed.id).await {
+            Err(GraphError::Codec(error)) => {
+                unreadable(error);
+                return Ok(Some(Divergence::AnnotationContentMismatch));
+            }
+            held => held?,
+        };
         Ok(of_annotations(&recorded.annotations, &held)?)
     }
 

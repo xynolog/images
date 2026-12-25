@@ -10,6 +10,13 @@ use xynolog::types::{Annotation, ResourceDescriptor};
 use xynolog_graph::codec::{CodecError, intended_graph_annotation};
 use xynolog_weaver_follow::reconcile::{Divergence, of_annotations, of_resource};
 
+const WORKER: &str = "did:web:example.org:agents:xynolog-worker";
+
+/// What every annotation here was made with.
+fn instrument() -> Value {
+    json!([{"name": "gemma3:27b", "provider": "ollama", "settings": {"temperature": 0}}])
+}
+
 /// A resource as the catalog lists one, with these members beside the ones
 /// every resource states.
 fn resource(stated: &Value) -> ResourceDescriptor {
@@ -24,10 +31,12 @@ fn resource(stated: &Value) -> ResourceDescriptor {
     read_as(resource).expect("a scenario's resource is one")
 }
 
-/// An annotation as the record's view holds one: by a person of a name, the
-/// tags of its body in no order, and stating who is responsible for it.
+/// An annotation as the record's view answers one: asked for by a person and
+/// made by a worker, each of them named, what it was made with, the tags of
+/// its body in no order, and who is responsible for it.
 fn recorded(id: &str) -> Annotation {
     let ada = json!({"@type": "Person", "@id": "did:web:example.org:users:ada", "name": "Ada"});
+    let worker = json!({"@type": "Software", "@id": WORKER, "name": "Xynolog Worker"});
     let annotation = json!({
         "@context": "http://www.w3.org/ns/anno.jsonld",
         "type": "Annotation",
@@ -44,7 +53,9 @@ fn recorded(id: &str) -> Annotation {
         ],
         "creator": ada,
         "created": "2020-03-04T05:06:07.000Z",
-        "wasAttributedTo": ada,
+        "generator": worker,
+        "instrument": instrument(),
+        "wasAttributedTo": [ada, worker],
     });
     read_as(annotation).expect("a scenario's annotation is one")
 }
@@ -173,15 +184,30 @@ fn an_annotation_that_is_not_what_the_graph_is_to_hold_of_it_is_named_so() {
         created: "2021-03-04T05:06:07.000Z".to_owned(),
         ..held(&of_record)
     };
+    let made_by_nobody = Annotation {
+        generator: None,
+        ..held(&of_record)
+    };
+    let made_with_nothing = Annotation {
+        instrument: None,
+        ..held(&of_record)
+    };
     let of_record = std::slice::from_ref(&of_record);
-    assert_eq!(of_annotations(of_record, &[rewritten]), differs);
-    assert_eq!(of_annotations(of_record, &[made_at_another_time]), differs);
+    for in_graph in [
+        rewritten,
+        made_at_another_time,
+        made_by_nobody,
+        made_with_nothing,
+    ] {
+        let graph = std::slice::from_ref(&in_graph);
+        assert_eq!(of_annotations(of_record, graph), differs, "{in_graph:?}");
+    }
 }
 
 #[test]
 fn what_the_record_holds_and_the_graph_is_not_to_hold_is_no_difference() {
     let (one, other) = (recorded("ann-1"), recorded("ann-2"));
-    // Its creator's name, who is responsible for it and the order of its tags are the record's alone.
+    // Each agent's name, who is responsible for it and the order of its tags are the record's alone.
     assert_ne!(held(&one), one);
     let of_record = [one.clone(), other.clone()];
     // And neither answers its annotations in an order that says anything.
@@ -190,6 +216,32 @@ fn what_the_record_holds_and_the_graph_is_not_to_hold_is_no_difference() {
         Ok(None)
     );
     assert_eq!(of_annotations(&[], &[]), Ok(None));
+}
+
+#[test]
+fn an_agent_s_name_in_the_record_s_view_is_no_difference_from_a_graph_that_names_no_one() {
+    // Stated here, and not by the codec, which the comparison is made with.
+    let in_graph: Annotation = read_as(json!({
+        "@context": "http://www.w3.org/ns/anno.jsonld",
+        "type": "Annotation",
+        "id": "ann-1",
+        "motivation": "linking",
+        "target": {
+            "source": "res-1",
+            "selector": {"type": "TextQuoteSelector", "exact": "some words"},
+        },
+        "body": [
+            {"type": "TextualBody", "value": "County", "purpose": "tagging"},
+            {"type": "TextualBody", "value": "Place", "purpose": "tagging"},
+            {"type": "SpecificResource", "source": "res-2", "purpose": "linking"},
+        ],
+        "creator": {"@type": "Person", "@id": "did:web:example.org:users:ada"},
+        "created": "2020-03-04T05:06:07.000Z",
+        "generator": {"@type": "Software", "@id": WORKER},
+        "instrument": instrument(),
+    }))
+    .expect("what the graph holds is an annotation");
+    assert_eq!(of_annotations(&[recorded("ann-1")], &[in_graph]), Ok(None));
 }
 
 #[test]

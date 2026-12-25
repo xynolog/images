@@ -197,6 +197,10 @@ impl InferenceClient for OllamaInferenceClient {
         true
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         self.limits
             .get(|| {

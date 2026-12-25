@@ -53,7 +53,8 @@ impl fmt::Display for ProfilesUnread {
 
 impl std::error::Error for ProfilesUnread {}
 
-/// What the knowledge base's principals last said they are called.
+/// What the knowledge base's principals are called: the name each one's
+/// issuer last gave it.
 pub trait Profiles: Send + Sync {
     /// The profile of each of `dids` that has one, by its DID.
     fn of(

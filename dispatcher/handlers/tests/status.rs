@@ -1,15 +1,15 @@
-//! What the queue holds, as a client is given it below the bus
+//! What the queue has, as a client is given it below the bus
 //! (protocol/contract/JOBS.md § `job:status-requested`,
 //! § `job:list-requested`): each job as its record states it, less what a
-//! `yield` job reads to make its document, and the open ones a page at a
-//! time, in the order they were asked for.
+//! `yield` job reads to make its document, and all of them a page at a time,
+//! in the order they were asked for.
 
 mod support;
 
 use serde_json::{Value, json};
 use support::{Held, LARGEST_MESSAGE, handled};
 use xynolog::service_texts::{
-    dispatcher_messages_refusals_list_not_sent, dispatcher_messages_refusals_list_too_large,
+    dispatcher_messages_refusals_job_not_found, dispatcher_messages_refusals_list_not_sent,
 };
 use xynolog::types::{Job, JobId};
 use xynolog_dispatcher_handlers::handlers::Reply;
@@ -25,6 +25,7 @@ fn pending(id: &str, resource: &str, created: u8) -> Value {
             "type": "mark",
             "userId": ALICE,
             "created": format!("2026-10-07T00:00:{created:02}.000Z"),
+            "revision": 1,
             "retryCount": 0,
             "maxRetries": 1,
         },
@@ -48,6 +49,14 @@ fn yielding(id: &str, created: u8) -> Value {
         "storageUri": "file://ouranos.md",
         "context": { "focus": "what the job reads" },
     });
+    job
+}
+
+/// A job on `resource` that ended.
+fn cancelled(id: &str, resource: &str, created: u8) -> Value {
+    let mut job = pending(id, resource, created);
+    job["status"] = json!("cancelled");
+    job["completedAt"] = json!("2026-10-07T00:02:00.000Z");
     job
 }
 
@@ -84,18 +93,25 @@ async fn listed(held: Held, request: Value) -> (&'static str, Value) {
     replied(held, "job:list-requested", request).await
 }
 
-/// A page's jobs, by id, and how many open jobs it says there are.
-async fn page(held: Held, request: Value) -> (Vec<String>, Value) {
+/// A page's jobs, by id, how many jobs it says there are, and the id of the
+/// one the next page begins after.
+async fn page(held: Held, request: Value) -> (Vec<String>, Value, Value) {
     let (channel, payload) = listed(held, request.clone()).await;
     assert_eq!(channel, "job:list-result", "{payload}");
     let page = &payload["response"];
-    assert_eq!(
-        (&page["offset"], &page["limit"]),
-        (&request["offset"], &request["limit"])
-    );
+    assert_eq!(page["limit"], request["limit"]);
     let jobs = page["jobs"].as_array().expect("jobs").iter();
     let ids = jobs.map(|job| job["metadata"]["id"].as_str().expect("an id").to_owned());
-    (ids.collect(), page["total"].clone())
+    (
+        ids.collect(),
+        page["total"].clone(),
+        page["next"]["id"].clone(),
+    )
+}
+
+/// The place just after the job `id`, asked for in the second `created`.
+fn after(id: &str, created: u8) -> Value {
+    json!({ "created": pending(id, "res-1", created)["metadata"]["created"], "id": id })
 }
 
 fn refusal(message: String) -> (&'static str, Value) {
@@ -134,81 +150,129 @@ async fn a_jobs_status_is_its_record_less_the_context_a_yield_job_reads() {
 }
 
 #[tokio::test]
+async fn a_status_that_cannot_be_given_is_refused_and_says_when_there_is_no_such_job() {
+    let asked = || json!({ "jobId": "job-1" });
+    assert_eq!(
+        replied(held([]), "job:status-requested", asked()).await,
+        (
+            "job:status-failed",
+            json!({ "message": dispatcher_messages_refusals_job_not_found(), "code": "not-found" })
+        )
+    );
+    assert_eq!(
+        replied(Err("the broker is away"), "job:status-requested", asked()).await,
+        (
+            "job:status-failed",
+            json!({ "message": "the broker is away" })
+        )
+    );
+}
+
+#[tokio::test]
 async fn a_listed_job_is_as_its_status_is_answered() {
     let (pending, running) = (pending("job-1", "res-1", 0), yielding("job-2", 1));
+    let ended = cancelled("job-3", "res-1", 2);
     assert_eq!(
         listed(
-            held([running.clone(), pending.clone()]),
-            json!({ "offset": 0, "limit": 200 })
+            held([ended.clone(), running.clone(), pending.clone()]),
+            json!({ "limit": 200 })
         )
         .await,
         (
             "job:list-result",
             json!({ "response": {
-                "jobs": [pending, without_context(running)], "total": 2, "offset": 0, "limit": 200,
+                "jobs": [pending, without_context(running), ended], "total": 3, "limit": 200,
             } })
         )
     );
 }
 
 #[tokio::test]
-async fn the_open_jobs_are_paged_oldest_first_and_by_id_among_equals() {
+async fn jobs_are_paged_oldest_first_and_by_id_among_equals() {
     let jobs = || {
         held([
             pending("job-d", "res-1", 7),
-            pending("job-c", "res-2", 5),
+            cancelled("job-c", "res-2", 5),
             pending("job-a", "res-1", 9),
             pending("job-b", "res-1", 5),
         ])
     };
     let every = ["job-b", "job-c", "job-d", "job-a"];
-    for (offset, limit, given) in [
-        (0, 200, &every[..]),
-        (0, 1, &every[..1]),
-        (1, 2, &every[1..3]),
-        (3, 2, &every[3..]),
-        (4, 1, &[]),
-        (9_007_199_254_740_991_u64, 200, &[]),
+    for (request, given, next) in [
+        (json!({ "limit": 200 }), &every[..], Value::Null),
+        (json!({ "limit": 4 }), &every[..], Value::Null),
+        (json!({ "limit": 1 }), &every[..1], json!("job-b")),
+        (
+            json!({ "limit": 2, "after": after("job-b", 5) }),
+            &every[1..3],
+            json!("job-d"),
+        ),
+        (
+            json!({ "limit": 2, "after": after("job-c", 5) }),
+            &every[2..],
+            Value::Null,
+        ),
+        (
+            json!({ "limit": 1, "after": after("job-a", 9) }),
+            &[],
+            Value::Null,
+        ),
+        // A place where there is no job, or none now.
+        (
+            json!({ "limit": 200, "after": after("job-bb", 5) }),
+            &every[1..],
+            Value::Null,
+        ),
+        (
+            json!({ "limit": 200, "after": after("job-a", 8) }),
+            &every[3..],
+            Value::Null,
+        ),
     ] {
-        let (ids, total) = page(jobs(), json!({ "offset": offset, "limit": limit })).await;
-        assert_eq!(ids, given, "{limit} from {offset}");
-        assert_eq!(total, 4);
+        assert_eq!(
+            page(jobs(), request.clone()).await,
+            (
+                given.iter().map(|id| (*id).to_owned()).collect(),
+                json!(4),
+                next
+            ),
+            "{request}"
+        );
     }
 
     // Of a resource, the jobs and how many there are, are its own.
-    for (resource, given, how_many) in [
-        ("res-1", &["job-d"][..], 3),
-        ("res-2", &[], 1),
-        ("res-3", &[], 0),
+    for (resource, given, how_many, next) in [
+        ("res-1", &["job-d"][..], 3, json!("job-d")),
+        ("res-2", &["job-c"], 1, Value::Null),
+        ("res-3", &[], 0, Value::Null),
     ] {
-        let asked = json!({ "offset": 1, "limit": 1, "resourceId": resource });
-        let (ids, total) = page(jobs(), asked).await;
-        assert_eq!(ids, given, "{resource}");
-        assert_eq!(total, how_many, "{resource}");
+        let asked = json!({ "after": after("job-b", 5), "limit": 1, "resourceId": resource });
+        assert_eq!(
+            page(jobs(), asked).await,
+            (
+                given.iter().map(|id| (*id).to_owned()).collect(),
+                json!(how_many),
+                next
+            ),
+            "{resource}"
+        );
     }
 }
 
-/// `offset` and `limit` are stated by every request, and a page is 1 to 200
-/// jobs.
+/// `limit` is stated by every request, a page is 1 to 200 jobs, and a place
+/// is a moment and a job's id.
 #[tokio::test]
 async fn a_request_that_is_no_list_request_is_refused_before_the_queue_is_asked() {
     for (request, fault) in [
-        (json!({ "limit": 1 }), "it has no `payload.offset`"),
-        (json!({ "offset": 0 }), "it has no `payload.limit`"),
+        (json!({}), "it has no `payload.limit`"),
+        (json!({ "limit": 0 }), "its `payload.limit` is malformed"),
+        (json!({ "limit": 201 }), "its `payload.limit` is malformed"),
         (
-            json!({ "offset": 0, "limit": 0 }),
-            "its `payload.limit` is malformed",
+            json!({ "limit": 1, "after": { "id": "job-1" } }),
+            "it has no `payload.after.created`",
         ),
         (
-            json!({ "offset": 0, "limit": 201 }),
-            "its `payload.limit` is malformed",
-        ),
-        (
-            json!({ "offset": -1, "limit": 1 }),
-            "its `payload.offset` is malformed",
-        ),
-        (
-            json!({ "offset": 0, "limit": 1, "resourceId": ".." }),
+            json!({ "limit": 1, "resourceId": ".." }),
             "its `payload.resourceId` is malformed",
         ),
     ] {
@@ -230,35 +294,78 @@ async fn a_request_that_is_no_list_request_is_refused_before_the_queue_is_asked(
 #[tokio::test]
 async fn a_list_the_queue_cannot_give_fails_with_what_the_queue_says() {
     assert_eq!(
-        listed(
-            Err("the broker is away"),
-            json!({ "offset": 0, "limit": 1 })
-        )
-        .await,
+        listed(Err("the broker is away"), json!({ "limit": 1 })).await,
         refusal("the broker is away".to_owned())
     );
 }
 
-#[tokio::test]
-async fn a_page_larger_than_a_message_may_be_is_refused_and_says_how_large_it_was() {
-    let of_length = |length: usize| {
-        let mut job = pending("job-1", "res-1", 0);
-        job["params"]["instructions"] = json!("x".repeat(length));
-        held([job])
-    };
-    let request = json!({ "offset": 0, "limit": 1 });
-    let (_, shortest) = listed(of_length(0), request.clone()).await;
-    let fits = LARGEST_MESSAGE - shortest.to_string().len();
+/// How long the body is that carries `payload` to the gateway.
+fn sent(channel: &str, payload: &Value) -> usize {
+    json!({
+        "channel": channel,
+        "payload": payload,
+        "clientId": "00000000-0000-4000-8000-000000000000",
+        "correlationId": "c1",
+    })
+    .to_string()
+    .len()
+}
 
-    let (channel, payload) = listed(of_length(fits), request.clone()).await;
-    assert_eq!(channel, "job:list-result");
-    assert_eq!(payload.to_string().len(), LARGEST_MESSAGE);
+/// A message is measured as it is sent, the last byte it may have included.
+#[tokio::test]
+async fn a_page_has_the_jobs_a_message_can_carry_and_the_next_goes_on_after_them() {
+    let of_length = |id: &str, created: u8, length: usize| {
+        let mut job = pending(id, "res-1", created);
+        job["params"]["instructions"] = json!("x".repeat(length));
+        job
+    };
+    let three = |length: usize| {
+        held([
+            of_length("job-1", 1, 100),
+            of_length("job-2", 2, length),
+            pending("job-3", "res-1", 3),
+        ])
+    };
+    let two = json!({ "limit": 2 });
+    let (channel, shortest) = listed(three(0), two.clone()).await;
+    let fits = LARGEST_MESSAGE - sent(channel, &shortest);
+
+    let (channel, fullest) = listed(three(fits), two.clone()).await;
+    assert_eq!(sent(channel, &fullest), LARGEST_MESSAGE);
     assert_eq!(
-        listed(of_length(fits + 1), request).await,
-        refusal(dispatcher_messages_refusals_list_too_large(
-            &(LARGEST_MESSAGE + 1).to_string(),
-            &LARGEST_MESSAGE.to_string()
-        ))
+        page(three(fits), two.clone()).await,
+        (
+            vec!["job-1".to_owned(), "job-2".to_owned()],
+            json!(3),
+            json!("job-2")
+        )
+    );
+    assert_eq!(
+        page(three(fits + 1), two.clone()).await,
+        (vec!["job-1".to_owned()], json!(3), json!("job-1"))
+    );
+    assert_eq!(
+        page(
+            three(fits + 1),
+            json!({ "limit": 2, "after": after("job-1", 1) })
+        )
+        .await,
+        (
+            vec!["job-2".to_owned(), "job-3".to_owned()],
+            json!(3),
+            Value::Null
+        )
+    );
+
+    // One no message can carry is passed over, and counted.
+    let too_large = three(LARGEST_MESSAGE);
+    assert_eq!(
+        page(too_large.clone(), two).await,
+        (
+            vec!["job-1".to_owned(), "job-3".to_owned()],
+            json!(3),
+            Value::Null
+        )
     );
 }
 
@@ -271,7 +378,7 @@ async fn only_a_page_that_could_not_be_sent_has_a_failure_sent_in_its_place() {
             .await
             .0
     };
-    let pages = replies("job:list-requested", json!({ "offset": 0, "limit": 1 })).await;
+    let pages = replies("job:list-requested", json!({ "limit": 1 })).await;
     let failure = pages[0].unsent("it was refused");
     let Value::Object(payload) =
         json!({ "message": dispatcher_messages_refusals_list_not_sent("it was refused") })

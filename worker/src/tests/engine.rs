@@ -4,11 +4,12 @@
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+use xynolog::testing::ContentCall;
 use xynolog_logging::testing::logging;
-use xynolog_worker_jobs::testing::Rig;
+use xynolog_worker_jobs::testing::{Rig, says_nothing_of_its_making};
 
 use crate::tests::{
-    AGENT, BEFORE_LONG, Model, a_little_passes, at, before_long, engine, generating, jobs_of,
+    BEFORE_LONG, Model, a_little_passes, at, before_long, engine, generating, jobs_of,
     knowledge_base, marking, marks, said,
 };
 use crate::unserved::Unserved;
@@ -172,6 +173,11 @@ async fn a_job_whose_params_are_not_its_type_s_fails_as_it_is_claimed_and_the_ne
                 ]),
             ]
         );
+        // The SDK's claims fail each before the engine is handed it, and say nothing of an instrument.
+        assert_eq!(
+            rig.instruments("job:fail"),
+            [Value::Null, Value::Null, Value::Null]
+        );
         // None was begun: the model was asked for the fourth alone.
         assert_eq!(jobs_of(&rig, "job:start"), ["a-generation"]);
         assert_eq!(jobs_of(&rig, "job:complete"), ["a-generation"]);
@@ -232,7 +238,7 @@ async fn an_engine_that_holds_nothing_is_never_stalled() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_an_engine_makes_names_the_agent_by_its_did_and_the_engine_and_no_name() {
+async fn what_a_job_is_done_with_is_said_of_the_job_and_not_in_what_it_makes() {
     let rig = knowledge_base();
     rig.queue(marking("job-1", "highlighting"));
     let engine = engine(
@@ -246,16 +252,13 @@ async fn what_an_engine_makes_names_the_agent_by_its_did_and_the_engine_and_no_n
         let [(_, annotations)] = &rig.commits()[..] else {
             panic!("one batch is committed")
         };
-        let generators: Vec<&Value> = annotations
-            .iter()
-            .map(|annotation| &annotation["generator"])
-            .collect();
-        assert_eq!(
-            generators,
-            [&json!({
-                "@type": "Software", "@id": AGENT, "provider": "ollama", "model": "a-model",
-            })]
-        );
+        annotations.iter().for_each(says_nothing_of_its_making);
+        let done_with = [json!([{
+            "name": "a-model", "provider": "ollama", "settings": { "temperature": 0 },
+        }])];
+        for channel in ["job:start", "mark:commit", "job:complete"] {
+            assert_eq!(rig.instruments(channel), done_with, "{channel}");
+        }
         let health = serde_json::to_value(engine.health()).expect("it is written");
         assert_eq!(
             (
@@ -275,6 +278,49 @@ async fn what_an_engine_makes_names_the_agent_by_its_did_and_the_engine_and_no_n
     };
     let working = async { tokio::join!(engine.work(&there, &stopping), stop) };
     assert_eq!(before_long(working).await.0, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_generation_says_the_settings_it_was_itself_done_with() {
+    let rig = knowledge_base();
+    for (id, temperature, max_tokens) in [("job-1", 0.2, 300), ("job-2", 0.4, 120)] {
+        rig.queue(generating_with(id, |params| {
+            params.insert("temperature".to_owned(), json!(temperature));
+            params.insert("maxTokens".to_owned(), json!(max_tokens));
+        }));
+    }
+    let engine = engine(&rig, &Model::finding(&[]), json!({ "jobType": "yield" }));
+    let (there, stopping) = (at(&rig), CancellationToken::new());
+    let stop = async {
+        a_little_passes().await;
+        stopping.cancel();
+    };
+    let working = async { tokio::join!(engine.work(&there, &stopping), stop) };
+    assert_eq!(before_long(working).await.0, Ok(()));
+
+    let each = [
+        json!([{
+            "name": "a-model", "provider": "ollama",
+            "settings": { "temperature": 0.2, "maxTokens": 300 },
+        }]),
+        json!([{
+            "name": "a-model", "provider": "ollama",
+            "settings": { "temperature": 0.4, "maxTokens": 120 },
+        }]),
+    ];
+    for channel in ["job:start", "mark:commit", "job:complete"] {
+        assert_eq!(rig.instruments(channel), each, "{channel}");
+    }
+    let uploads: Vec<Value> = rig
+        .content
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            ContentCall::PutBinary { request, .. } => Some(json!(request.instrument)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(uploads, each);
 }
 
 /// The queue holds a job for neither, one for each, and hands each engine its
@@ -354,5 +400,7 @@ async fn told_to_stop_an_engine_fails_the_job_it_holds_and_claims_no_other() {
     assert_eq!(before_long(working).await.0, Ok(()));
     a_little_passes().await;
     assert_eq!(jobs_of(&rig, "job:fail"), ["job-1"]);
+    // The SDK's claims fail it, and say nothing of an instrument.
+    assert_eq!(rig.instruments("job:fail"), [Value::Null]);
     assert_eq!(claims(&rig), 1);
 }
