@@ -974,8 +974,11 @@ fn another_file_seen_at_its_place_refuses_one_where_the_disk_cannot_be_asked() {
         });
         assert!(kb.done(YieldCreate::NAME, command).await);
         let resource = kb.resource("file://b.png", b"another").await;
-        let answer = added(&kb.archivist, &resource, addition(&asked)).await;
-        assert_eq!(answer.status(), StatusCode::CONFLICT);
+        for there in [PICTURE, b""] {
+            std::fs::write(deep.join("a"), there).expect("the file is written");
+            let answer = added(&kb.archivist, &resource, addition(&asked)).await;
+            assert_eq!(answer.status(), StatusCode::CONFLICT, "{there:?}");
+        }
     });
 }
 

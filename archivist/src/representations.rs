@@ -140,21 +140,20 @@ impl SentFile {
         }
         let content = &archivist.content;
         let in_the_way = content.in_the_way(&self.uri, &self.checksum).await?;
-        // Which names are one is asked last: where the disk cannot be asked, a
-        // file seen to be there is still refused for its place.
-        if in_the_way == Some(InTheWay::Another)
-            || tokio::task::block_in_place(|| {
-                Ok::<_, Unaddable>(
-                    !places.have_room_for(&self.uri, &self.place)?
-                        || places.are_held_at(archivist, &self.uri, &self.place)?,
-                )
-            })?
-        {
+        if in_the_way == Some(InTheWay::Another) {
             return taken();
         }
-        match in_the_way {
-            Some(_) => Err(Unaddable::Empty(self.uri.clone())),
-            None => Ok(()),
+        // Which names are one is asked last: where the disk cannot be asked, a
+        // file seen to be there is still refused for its place.
+        let is_held = tokio::task::block_in_place(|| {
+            Ok(!places.have_room_for(&self.uri, &self.place)?
+                || places.are_held_at(archivist, &self.uri, &self.place)?)
+        });
+        match (is_held, in_the_way) {
+            (Ok(false), None) => Ok(()),
+            (Ok(false), Some(_)) => Err(Unaddable::Empty(self.uri.clone())),
+            (Err(why), None) => Err(why),
+            (Ok(true), _) | (Err(_), Some(_)) => taken(),
         }
     }
 
