@@ -37,6 +37,7 @@ use xynolog::service_texts::{
     archivist_messages_http_principal_events_read_failed,
     archivist_messages_http_representation_no_resource,
     archivist_messages_http_representation_not_multipart,
+    archivist_messages_http_representation_place_empty,
     archivist_messages_http_representation_place_invalid,
     archivist_messages_http_representation_place_taken,
     archivist_messages_http_representation_refused,
@@ -45,9 +46,10 @@ use xynolog::service_texts::{
     archivist_messages_http_resource_events_bad_request,
     archivist_messages_http_resource_events_read_failed,
     archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
-    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_invalid,
-    archivist_messages_http_upload_place_taken, archivist_messages_http_upload_refused,
-    archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
+    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_empty,
+    archivist_messages_http_upload_place_invalid, archivist_messages_http_upload_place_taken,
+    archivist_messages_http_upload_refused, archivist_messages_http_upload_unattributed,
+    archivist_messages_http_upload_unsupported_media,
     archivist_messages_http_vocabulary_events_bad_request,
     archivist_messages_http_vocabulary_events_read_failed,
 };
@@ -801,11 +803,6 @@ fn additions(
         .collect()
 }
 
-/// Protocol's `upload-place-empty` and `representation-place-empty`.
-fn place_empty(uri: &str) -> String {
-    format!("An empty file is at this storage URI: {uri}")
-}
-
 /// The refusal of a whole upload for one of its files.
 fn upload_unaddable(why: Unaddable) -> Response {
     match why {
@@ -816,7 +813,10 @@ fn upload_unaddable(why: Unaddable) -> Response {
             StatusCode::CONFLICT,
             &archivist_messages_http_upload_place_taken(&uri),
         ),
-        Unaddable::Empty(uri) => error(StatusCode::CONFLICT, &place_empty(&uri)),
+        Unaddable::Empty(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_upload_place_empty(&uri),
+        ),
         Unaddable::Failed(refusal) => upload_refused(&refusal),
     }
 }
@@ -972,7 +972,10 @@ fn unaddable(why: Unaddable) -> Response {
             StatusCode::CONFLICT,
             &archivist_messages_http_representation_place_taken(&uri),
         ),
-        Unaddable::Empty(uri) => error(StatusCode::CONFLICT, &place_empty(&uri)),
+        Unaddable::Empty(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_representation_place_empty(&uri),
+        ),
         Unaddable::Failed(refusal) => {
             xynolog_logging::warn(
                 "Representation not added",

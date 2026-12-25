@@ -27,9 +27,9 @@ use xynolog::service_texts::{
     archivist_messages_refusals_entity_type_not_registered,
     archivist_messages_refusals_invalid_token, archivist_messages_refusals_not_annotatable,
     archivist_messages_refusals_not_the_holder, archivist_messages_refusals_sourceless_create,
-    archivist_messages_refusals_token_expired, archivist_messages_refusals_token_source_not_found,
-    archivist_messages_refusals_unassigned_job, archivist_messages_refusals_uncited_worker,
-    archivist_messages_refusals_update_not_the_display,
+    archivist_messages_refusals_storage_uri_taken, archivist_messages_refusals_token_expired,
+    archivist_messages_refusals_token_source_not_found, archivist_messages_refusals_unassigned_job,
+    archivist_messages_refusals_uncited_worker, archivist_messages_refusals_update_not_the_display,
 };
 use xynolog::types::{
     Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
@@ -264,7 +264,7 @@ pub fn refuse_unrecordable(
 /// caller holds the place, so that none is given it meanwhile.
 fn refuse_if_held(archivist: &Archivist, uri: &str) -> Result<(), Refusal> {
     match is_held(archivist, uri)? {
-        true => Err(format!("Another resource is at this storage URI: {uri}").into()),
+        true => Err(archivist_messages_refusals_storage_uri_taken(uri).into()),
         false => Ok(()),
     }
 }
@@ -1196,6 +1196,7 @@ mod tests {
     use xynolog::service_texts::{
         archivist_messages_refusals_annotation_with_provenance,
         archivist_messages_refusals_storage_uri_hidden,
+        archivist_messages_refusals_storage_uri_taken,
     };
     use xynolog_archivist_record::agents::attribution;
     use xynolog_archivist_record::kb::Committed;
@@ -1903,7 +1904,7 @@ mod tests {
             for answer in done {
                 assert_eq!(
                     answer.expect_err("a refusal").message,
-                    format!("Another resource is at this storage URI: {uri}")
+                    archivist_messages_refusals_storage_uri_taken(uri)
                 );
             }
         }
