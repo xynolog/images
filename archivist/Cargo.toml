@@ -38,3 +38,6 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 tikv-jemallocator.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util"] }
 uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+xynolog-logging = { workspace = true, features = ["testing"] }

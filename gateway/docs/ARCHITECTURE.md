@@ -222,7 +222,7 @@ client-credentials grant, kept until shortly before it expires:
 |---|---|
 | `POST /resources` | `POST /resources`, the multipart body streamed unchanged, naming the caller in `Xynolog-Principal` and `Xynolog-Roles`, with the upload's `Idempotency-Key`; the Archivist's 422 comes back as `unprocessable`, and its 409, for a further file whose place is taken, as a 409 with the Archivist's message and no `code` |
 | `POST /resources/{id}/representations` | the same path, in the same way |
-| `GET /resources/{id}`, `GET /api/resources/{id}` | `GET /resources/{id}/content`, with the client's `checksum` when it names one, streamed back unchanged |
+| `GET /resources/{id}`, `GET /api/resources/{id}` | `GET /resources/{id}/content`, with the client's `checksum`, `Range` and `If-Range` when it sends them; the 200, 206 or 416 is streamed back unchanged |
 | `GET /resources/{id}/jsonld` | `GET /resources/{id}/jsonld` |
 | `GET /resources/{id}/annotations` | `GET /resources/{id}/annotations`, streamed back unread |
 | `GET /resources/{id}/anchored-text` | `GET /resources/{id}/anchored-text`, streamed back unread |

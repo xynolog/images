@@ -3,6 +3,8 @@
 //! store content and record it: a resource's, and one more file's of a
 //! resource.
 
+mod file;
+
 use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
 use crate::representations::{
     Addition, Shown, Unaddable, add, put_beside, said_made_with, take_back,
@@ -20,7 +22,6 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
 use tokio::sync::RwLockWriteGuard;
 use xynolog::gateway_http::{RepresentationUploadField, ResourceUploadField};
 use xynolog::media_types::{base_media_type, capabilities_of};
@@ -356,39 +357,26 @@ async fn content(
     let media_type = representation
         .and_then(|r| text(r, "mediaType"))
         .unwrap_or("application/octet-stream");
-    let opened = match surface.archivist.content.resolve(uri) {
-        Ok(path) => tokio::fs::File::open(path).await.map_err(|e| e.to_string()),
+    let served = match surface.archivist.content.resolve(uri) {
+        Ok(path) => file::served(&resource_id, path, media_type, &headers)
+            .await
+            .map_err(|e| e.to_string()),
         Err(refused) => Err(refused),
     };
-    let file = match opened {
-        Ok(file) => file,
-        Err(why) => {
-            xynolog_logging::error(
-                "Content read failed",
-                json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
-            );
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &archivist_messages_http_content_read_failed(),
-            );
-        }
-    };
-    let chunks = futures::stream::unfold(file, |mut file| async move {
-        let mut chunk = vec![0u8; 64 * 1024];
-        match file.read(&mut chunk).await {
-            Ok(0) => None,
-            Ok(read) => {
-                chunk.truncate(read);
-                Some((Ok::<Bytes, std::io::Error>(Bytes::from(chunk)), file))
-            }
-            Err(error) => Some((Err(error), file)),
-        }
-    });
-    let mut response = Body::from_stream(chunks).into_response();
-    if let Ok(value) = HeaderValue::from_str(media_type) {
-        response.headers_mut().insert(header::CONTENT_TYPE, value);
-    }
-    response
+    served.unwrap_or_else(|why| {
+        log_unread(&resource_id, &why);
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &archivist_messages_http_content_read_failed(),
+        )
+    })
+}
+
+fn log_unread(resource_id: &str, why: &str) {
+    xynolog_logging::error(
+        "Content read failed",
+        json!({ "component": "archivist", "resourceId": resource_id, "error": why }),
+    );
 }
 
 async fn described(

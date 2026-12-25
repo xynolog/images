@@ -17,7 +17,7 @@ use axum::response::Response;
 use futures::StreamExt;
 use opentelemetry::KeyValue;
 use opentelemetry::trace::SpanKind;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -137,40 +137,41 @@ async fn bytes_of(
     id: &ResourceId,
     query: &HashMap<String, String>,
     headers: &HeaderMap,
-    cache_control: &'static str,
 ) -> Result<Response, ApiError> {
     let checksum = query.get("checksum").map(String::as_str);
-    let (body, media_type) = xynolog_telemetry::in_span(
+    let mut response = xynolog_telemetry::in_span(
         "content.get.server".to_owned(),
         SpanKind::Server,
         vec![KeyValue::new("resource.id", id.to_string())],
         caller_trace(headers),
         async {
+            let mut read = Map::from_iter([("resourceId".to_owned(), json!(id))]);
+            if let Some(checksum) = checksum {
+                read.insert("checksum".to_owned(), json!(checksum));
+            }
+            if let Some(range) = headers.get(header::RANGE) {
+                let range = String::from_utf8_lossy(range.as_bytes());
+                read.insert("range".to_owned(), json!(range));
+            }
             bus_log(
                 ServiceTelemetryLogLinesBusOpsItem::GET,
                 "content",
-                &match checksum {
-                    Some(checksum) => json!({ "resourceId": id, "checksum": checksum }),
-                    None => json!({ "resourceId": id }),
-                },
+                &Value::Object(read),
                 None,
                 None,
                 xynolog::trace::active_trace().as_ref(),
             );
-            app.archivist.content(id, checksum).await
+            app.archivist.content(id, checksum, headers).await
         },
     )
     .await?;
-    let mut response = Response::new(body);
+    if !response.status().is_success() {
+        return Ok(response);
+    }
     let out = response.headers_mut();
     out.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_str(&media_type)
-            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
-    );
-    out.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(cache_control),
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
     );
     if let Ok(link) = HeaderValue::from_str(&format!(
         "</resources/{id}/jsonld>; rel=\"describedby\"; type=\"application/ld+json\""
@@ -181,8 +182,8 @@ async fn bytes_of(
 }
 
 /// `GET /resources/{id}`: the stored bytes, the display's or those of the
-/// representation the query's `checksum` names, private to the bearer's
-/// caches.
+/// representation the query's `checksum` names, or the range of them that the
+/// read asks for.
 pub async fn pipe(
     State(app): State<Arc<App>>,
     Authenticated(_): Authenticated,
@@ -190,18 +191,11 @@ pub async fn pipe(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    bytes_of(
-        &app,
-        &id,
-        &query,
-        &headers,
-        "private, max-age=31536000, immutable",
-    )
-    .await
+    bytes_of(&app, &id, &query, &headers).await
 }
 
 /// `GET /api/resources/{id}`: the same bytes, to a bearer or to the
-/// resource's media token; public, since the token is part of the URL.
+/// resource's media token.
 pub async fn media_pipe(
     State(app): State<Arc<App>>,
     _access: MediaOrBearer,
@@ -209,14 +203,7 @@ pub async fn media_pipe(
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    bytes_of(
-        &app,
-        &id,
-        &query,
-        &headers,
-        "public, max-age=31536000, immutable",
-    )
-    .await
+    bytes_of(&app, &id, &query, &headers).await
 }
 
 /// `GET /resources/{id}/jsonld`: the Archivist's JSON-LD description. Live data: never cached.
