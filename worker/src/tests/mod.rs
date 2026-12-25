@@ -228,7 +228,7 @@ pub(super) fn generating(id: &str) -> Value {
     });
     let params = json!({
         "title": "Generated",
-        "storageUri": "file://generated/out.md",
+        "storageUri": format!("file://generated/{id}.md"),
         "context": {
             "focus": { "kind": "resource", "resource": source },
             "graph": { "nodes": [], "edges": [] },

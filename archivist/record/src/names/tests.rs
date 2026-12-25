@@ -219,7 +219,7 @@ fn a_place_has_room_only_apart_from_the_others_and_from_the_links_on_the_way_to_
 }
 
 /// On a disk that keeps case apart, `Sketches` is a link beside the directory
-/// it leads to, and a file that comes to be there replaces the link.
+/// it leads to.
 #[test]
 fn a_link_is_told_apart_from_the_directory_it_leads_to_whatever_its_name() {
     let tree = Tree::new();

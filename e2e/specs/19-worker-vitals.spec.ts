@@ -11,6 +11,8 @@ import {
 import { GATEWAY_URL } from '../playwright.config';
 import { signInSession } from '../fixtures/sdk-session';
 
+const STAMP = `${Date.now().toString(36)}`;
+
 /**
  * Smoke test: the worker's `/health` vitals against a live stack. Pure
  * **HTTP + SDK round-trip** (no browser), per the spec-15/18 pattern.
@@ -175,7 +177,7 @@ test.describe('worker vitals (/health)', () => {
         const rid = (
           await client.yield.resource({
             name: 'Worker Vitals Lifecycle',
-            storageUri: 'file://e2e/worker-vitals-lifecycle.txt',
+            storageUri: `file://e2e/worker-vitals-lifecycle-${STAMP}.txt`,
             file: byteSourceOf(
               Buffer.from(
                 'Mitochondria generate ATP through oxidative phosphorylation. ' +

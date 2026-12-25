@@ -43,8 +43,8 @@ export default defineConfig({
   retries: 0, // Flakes should be diagnosed, not retried away.
   reporter: [['list'], ['html', { open: 'never' }]],
   // Seed the KB with the minimum fixtures the suite assumes (≥2
-  // resources). Idempotent — re-runs against an already-seeded KB
-  // skip cleanly. Goes through `@xynolog/sdk` like every other
+  // resources). A re-run skips the seeds already present; one that
+  // somebody archived fails it. Goes through `@xynolog/sdk` like every other
   // production caller. See `scripts/seed.ts`.
   globalSetup: require.resolve('./scripts/seed.ts'),
   use: {

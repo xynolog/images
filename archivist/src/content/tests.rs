@@ -1,4 +1,6 @@
-use super::{Content, Stored, checksum};
+mod storing;
+
+use super::{Content, InTheWay, Stored, checksum};
 use std::ffi::OsString;
 use std::fs::Permissions;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -109,11 +111,11 @@ fn names_beside(path: &Path) -> Vec<OsString> {
     names
 }
 
-/// The bytes are there before the name is, and a new file's name before it is
+/// The bytes are there before the name is, and the name before the file is
 /// answered.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_is_flushed_before_it_is_given_its_name() {
-    let test = "content::tests::a_file_is_flushed_before_it_is_given_its_name";
+async fn a_new_file_is_flushed_before_it_is_given_its_name_and_after() {
+    let test = "content::tests::a_new_file_is_flushed_before_it_is_given_its_name_and_after";
     let (tree, path) = Tree::with_sketches();
     let Some(seen) = traced::seen(test, &tree.root) else {
         let root = std::env::temp_dir();
@@ -125,31 +127,25 @@ async fn a_file_is_flushed_before_it_is_given_its_name() {
         let stored = content.store_new(PLACE, STROKES, &checksum(STROKES)).await;
         assert_eq!(stored, Ok(Stored::New));
         traced::say("stored");
-        assert_eq!(content.store(PLACE, ANOTHERS).await, Ok(()));
         return;
     };
-    assert_eq!(read(&path), ANOTHERS);
+    assert_eq!(read(&path), STROKES);
 
     let place = PLACE.strip_prefix("file:/").expect("a place in the tree");
     let on_its_way = |seen: &Seen| match seen {
         Seen::Call(name, path) if path.ends_with(".tmp") => traced::call(name, "the hidden file"),
         seen => seen.clone(),
     };
-    let written = |naming: &str| {
+    assert_eq!(
+        seen.iter().map(on_its_way).collect::<Vec<_>>(),
         [
             traced::call("write", "the hidden file"),
             traced::call("fdatasync", "the hidden file"),
-            traced::call(naming, place),
+            traced::call("rename", place),
+            traced::call("fsync", "/sketches"),
+            traced::call("fsync", ""),
+            Seen::Said("stored".to_owned()),
         ]
-    };
-    let new = [
-        traced::call("fsync", "/sketches"),
-        traced::call("fsync", ""),
-        Seen::Said("stored".to_owned()),
-    ];
-    assert_eq!(
-        seen.iter().map(on_its_way).collect::<Vec<_>>(),
-        [&written("link")[..], &new, &written("rename")].concat()
     );
 }
 
@@ -174,114 +170,19 @@ async fn a_new_file_whose_name_cannot_be_flushed_is_not_left_there() {
     assert_eq!(names_beside(&path), Vec::<OsString>::new());
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_file_is_stored_where_nothing_is() {
-    let (tree, path) = Tree::with_sketches();
-    assert_eq!(tree.store_new().await, Ok(Stored::New));
-    assert_eq!(read(&path), STROKES);
-    assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
-#[tokio::test]
-async fn a_new_file_does_not_replace_one_of_other_bytes() {
-    let (tree, path) = Tree::with_sketches();
-    std::fs::write(&path, ANOTHERS).expect("somebody's file is written");
-    let there = inode(&path);
-    assert_eq!(tree.store_new().await, Ok(Stored::Barred));
-    assert_eq!(read(&path), ANOTHERS);
-    assert_eq!(inode(&path), there);
-    assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
-#[tokio::test]
-async fn a_new_file_whose_bytes_are_there_already_leaves_the_file_that_holds_them() {
-    let (tree, path) = Tree::with_sketches();
-    std::fs::write(&path, STROKES).expect("a file of the same bytes is written");
-    let there = inode(&path);
-    assert_eq!(tree.store_new().await, Ok(Stored::There));
-    assert_eq!(read(&path), STROKES);
-    assert_eq!(inode(&path), there, "it is the same file");
-    assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
 #[tokio::test]
 async fn a_new_file_neither_replaces_nor_follows_a_link_to_nothing() {
     let (tree, path) = Tree::with_sketches();
     symlink("nothing-is-here", &path).expect("the link is made");
-    assert_eq!(tree.store_new().await, Ok(Stored::Barred));
+    assert_eq!(
+        tree.store_new().await,
+        Ok(Stored::Barred(InTheWay::Another))
+    );
     assert_eq!(
         std::fs::read_link(&path).expect("it is a link still"),
         Path::new("nothing-is-here")
     );
     assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn of_two_files_stored_at_one_place_at_once_neither_replaces_the_other() {
-    let (tree, path) = Tree::with_sketches();
-    let (strokes, anothers) = (checksum(STROKES), checksum(ANOTHERS));
-    let (one, other) = tokio::join!(
-        tree.content.store_new(PLACE, STROKES, &strokes),
-        tree.content.store_new(PLACE, ANOTHERS, &anothers),
-    );
-    let there = match (one, other) {
-        (Ok(Stored::New), Ok(Stored::Barred)) => STROKES,
-        (Ok(Stored::Barred), Ok(Stored::New)) => ANOTHERS,
-        both => panic!("one is stored and the other is not: {both:?}"),
-    };
-    assert_eq!(read(&path), there);
-    assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_file_makes_the_directories_it_goes_in() {
-    let tree = Tree::new();
-    let uri = "file://not/there/yet/a.drawing";
-    let stored = tree
-        .content
-        .store_new(uri, STROKES, &checksum(STROKES))
-        .await;
-    assert_eq!(stored, Ok(Stored::New));
-    assert_eq!(read(&tree.root.join("not/there/yet/a.drawing")), STROKES);
-}
-
-#[tokio::test]
-async fn a_file_that_cannot_be_stored_is_refused_by_its_uri_and_leaves_no_file() {
-    let (tree, path) = Tree::with_sketches();
-    std::fs::write(&path, ANOTHERS).expect("a file in the way is written");
-    let inside = "file://sketches/a.drawing/deep/b";
-    let stored = tree
-        .content
-        .store_new(inside, STROKES, &checksum(STROKES))
-        .await;
-    assert_eq!(stored, Ok(Stored::Barred));
-    let long = format!("file://sketches/{}", "x".repeat(300));
-    let refusal = tree
-        .content
-        .store_new(&long, STROKES, &checksum(STROKES))
-        .await
-        .expect_err("no disk has a name this long");
-    assert!(refusal.contains(&long), "{refusal}");
-    assert_eq!(read(&path), ANOTHERS);
-    assert_eq!(names_beside(&path), ["a.drawing"]);
-}
-
-/// What is there is this very file, so nothing else is in its way.
-#[tokio::test]
-async fn a_file_that_cannot_be_written_again_is_refused_for_that_and_not_for_its_place() {
-    let tree = Tree::new();
-    let path = a_directory_none_is_written_in(&tree.root).join("a");
-    std::fs::write(&path, STROKES).expect("the file is written");
-    let uri = tree.content.uri_of(&path).expect("it is in the tree");
-    let refusal = tree
-        .content
-        .store_new(&uri, STROKES, &checksum(STROKES))
-        .await
-        .expect_err("nothing is written beside it");
-    assert!(
-        refusal.starts_with(&format!("cannot write {uri}: ")),
-        "{refusal}"
-    );
 }
 
 #[tokio::test]
@@ -323,8 +224,8 @@ async fn a_place_is_free_unless_something_else_is_there_or_in_the_way() {
         ("no directory yet", "file://not/there/yet/a", false),
     ] {
         assert_eq!(
-            tree.content.holds_other_than(uri, &checksum(STROKES)).await,
-            Ok(taken),
+            tree.content.in_the_way(uri, &checksum(STROKES)).await,
+            Ok(taken.then_some(InTheWay::Another)),
             "{what}: {uri}"
         );
     }
@@ -336,8 +237,9 @@ async fn a_place_is_free_unless_something_else_is_there_or_in_the_way() {
 async fn a_place_we_may_not_look_at_is_an_error_and_not_another_files() {
     const NOBODY: u32 = 65534;
     let tree = Tree::new();
-    let ours = std::fs::metadata(&tree.root).expect("the tree's root is there");
-    if ours.uid() == 0 {
+    // Not by whose the tree is: some file systems call every file root's.
+    let who = Command::new("id").arg("-u").output().expect("id runs");
+    if who.stdout == b"0\n" {
         let ran = Command::new(std::env::current_exe().expect("this program"))
             .args([
                 "content::tests::a_place_we_may_not_look_at_is_an_error_and_not_another_files",
@@ -364,7 +266,7 @@ async fn a_place_we_may_not_look_at_is_an_error_and_not_another_files() {
     let_in(0o000);
     let mut answers = Vec::new();
     for uri in ["file://locked/inner/a", "file://through/a"] {
-        let answer = tree.content.holds_other_than(uri, &checksum(STROKES)).await;
+        let answer = tree.content.in_the_way(uri, &checksum(STROKES)).await;
         answers.push((uri, answer));
     }
     let_in(0o700);
@@ -506,7 +408,8 @@ fn a_part_that_is_a_dot_alone_or_has_one_further_on_hides_nothing() {
 async fn the_archivist_itself_puts_and_finds_a_file_in_a_hidden_place() {
     let tree = Tree::new();
     let (uri, bytes) = ("file://docs/.page.md", b"a page");
-    assert_eq!(tree.content.store(uri, bytes).await, Ok(()));
+    let stored = tree.content.store_new(uri, bytes, &checksum(bytes)).await;
+    assert_eq!(stored, Ok(Stored::New));
     assert_eq!(tree.content.exists(uri).await, Ok(true));
     assert_eq!(tree.content.register(uri, None).await, Ok(checksum(bytes)));
 }
