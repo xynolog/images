@@ -17,7 +17,7 @@ use xynolog_core::spec::{self, spec};
 
 type Route = (&'static str, &'static str, fn() -> MethodRouter<Arc<App>>);
 
-const ROUTES: [Route; 15] = [
+const ROUTES: [Route; 16] = [
     ("GET", "/", || get(meta::health)),
     ("GET", "/api/health", || get(meta::health)),
     ("GET", "/api/openapi.json", || get(meta::openapi)),
@@ -28,6 +28,9 @@ const ROUTES: [Route; 15] = [
     ("GET", "/api/users/me", || get(meta::me)),
     ("POST", "/api/tokens/media", || post(tokens::media)),
     ("POST", "/resources", || post(content::upload)),
+    ("POST", "/resources/{id}/representations", || {
+        post(content::add_representation)
+    }),
     ("GET", "/resources/{id}", || get(content::pipe)),
     ("GET", "/resources/{id}/jsonld", || {
         get(content::description)

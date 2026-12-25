@@ -276,7 +276,7 @@ mod live {
             "@id": id,
             "name": name,
             "entityTypes": ["Place"],
-            "representations": [{"mediaType": "text/plain", "checksum": "sha256:test-content", "rel": "original", "storageUri": format!("file:///kb/{id}.md")}],
+            "representations": [{"mediaType": "text/plain", "checksum": "sha256:test-content", "rel": "display", "storageUri": format!("file:///kb/{id}.md")}],
             "archived": false,
             "dateCreated": created,
             "wasAttributedTo": {"@type": "Person", "@id": "did:web:example.org:users:ada"},

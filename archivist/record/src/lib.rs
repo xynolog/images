@@ -18,6 +18,7 @@ pub mod ids;
 pub mod index;
 pub mod kb;
 pub mod log;
+pub mod names;
 pub mod projections;
 pub mod record;
 pub mod shard;

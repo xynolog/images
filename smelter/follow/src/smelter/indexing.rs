@@ -42,9 +42,19 @@ enum Read {
     OutsideTurn,
 }
 
+/// What setting out to index a resource came to.
+pub(super) enum Indexing {
+    Done,
+    /// It was not indexed, and why.
+    Concluded(Concluded),
+    /// It is archived. An archived resource has no points, and nothing of it
+    /// is read or decided.
+    Archived,
+}
+
 impl<K: Kit> Inner<K> {
     /// Make a resource's points from its bytes as they are now, and signal
-    /// the decision. Nothing is answered for one that was indexed.
+    /// the decision.
     ///
     /// Every chunk is embedded before any point is written, so a resource
     /// whose chunks could not all be embedded keeps the points it had. A PDF
@@ -52,11 +62,11 @@ impl<K: Kit> Inner<K> {
     /// points. A read of its description that fails is a failure: points
     /// written with no entity types would be found by a search that was to
     /// leave the resource out.
-    pub(super) async fn index_resource(
-        &self,
-        resource: &ResourceId,
-    ) -> Result<Option<Concluded>, Failed> {
+    pub(super) async fn index_resource(&self, resource: &ResourceId) -> Result<Indexing, Failed> {
         let described = self.reads.described(resource).await?;
+        if described.archived == Some(true) {
+            return Ok(Indexing::Archived);
+        }
         if a_pdf(&described) {
             let _turn = self.pdf_turn().await?;
             let read = self.text_of(resource, true).await?;
@@ -83,7 +93,7 @@ impl<K: Kit> Inner<K> {
         resource: &ResourceId,
         described: &ResourceDescriptor,
         read: Read,
-    ) -> Result<Option<Concluded>, Failed> {
+    ) -> Result<Indexing, Failed> {
         let (text, checksum, content_type, machine_read) = match read {
             Read::Text {
                 text,
@@ -95,13 +105,13 @@ impl<K: Kit> Inner<K> {
                 return self
                     .conclude(resource, Unindexed::Declined(declined))
                     .await
-                    .map(Some);
+                    .map(Indexing::Concluded);
             }
             Read::Unread(unread) => {
                 return self
                     .conclude(resource, Unindexed::Unread(unread))
                     .await
-                    .map(Some);
+                    .map(Indexing::Concluded);
             }
             Read::OutsideTurn => {
                 unreachable!("bytes read in a PDF turn are never read outside one")
@@ -142,7 +152,7 @@ impl<K: Kit> Inner<K> {
             "Indexed resource",
             json!({"resourceId": resource.as_str(), "chunks": points.len(), "residentBytes": resident_bytes()}),
         );
-        Ok(None)
+        Ok(Indexing::Done)
     }
 
     /// The vectors of `texts`, one for each, in their order.

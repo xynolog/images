@@ -13,8 +13,11 @@ path = "src/main.rs"
 [dependencies]
 axum = { workspace = true, features = ["http1", "tokio", "query", "multipart"] }
 futures.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["http1", "server-graceful", "service", "tokio"] }
 icu_properties = { workspace = true, features = ["compiled_data"] }
 jiff = { workspace = true, features = ["std"] }
+libc.workspace = true
 opentelemetry = { workspace = true, features = ["metrics"] }
 percent-encoding.workspace = true
 reqwest = { workspace = true, features = ["rustls-no-provider"] }

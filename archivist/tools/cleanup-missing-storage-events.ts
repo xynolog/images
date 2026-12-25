@@ -9,8 +9,9 @@
  *   - a repo revert loses files but not events
  *
  * For each resource:
- *   - replay the event stream to compute the effective storageUri
- *     (yield:created, then any later yield:moved)
+ *   - replay the event stream to compute the effective storageUri of its
+ *     display (yield:created, then any later yield:moved that moves it: one
+ *     that moves another of the resource's files is passed over)
  *   - track whether the resource ended up archived
  *   - if non-archived AND storageUri file is missing → delete the whole stream
  *
@@ -202,7 +203,10 @@ async function main() {
           if (typeof p.name === 'string') name = p.name;
           break;
         case 'yield:moved':
-          if (typeof p.toUri === 'string') storageUri = p.toUri;
+          if (
+            typeof p.fromUri === 'string' && typeof p.toUri === 'string' && storageUri !== null &&
+            resolveStorageUri(kbRoot, p.fromUri) === resolveStorageUri(kbRoot, storageUri)
+          ) storageUri = p.toUri;
           break;
         case 'mark:archived':
           isArchived = true;

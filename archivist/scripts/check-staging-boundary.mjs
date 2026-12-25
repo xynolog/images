@@ -34,6 +34,8 @@ const productionSource = (file) =>
 
 const rustSource = (file) => /^(?:[^/]+\/)+src\/.*\.rs$/.test(file);
 
+const productionRust = (file) => rustSource(file) && !/\/tests(?:\.rs$|\/)/.test(file);
+
 const RULES = [
   {
     what: 'a git subprocess',
@@ -51,7 +53,7 @@ const RULES = [
   },
   {
     what: 'a git subprocess',
-    scope: rustSource,
+    scope: productionRust,
     // Command::new("git"), by any path to Command.
     uses: /\bCommand::new\s*\(\s*"git"\s*\)/,
     allowed: [DRIVER],

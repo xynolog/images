@@ -34,10 +34,11 @@ use xynolog::transport::{
     ResourceHold, Transport, Upload,
 };
 use xynolog::types::{
-    Agent, AnchoredTextAnswer, Annotation, Binary, BrowseAnnotationRequest, BusFrame, ClaimOptions,
-    ConnectionState, Envelope, GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse,
-    InferenceLimits, JobClaimCommand, KbDid, PutBinaryRequest, ResourceId, ResourceRepresentation,
-    ResourceRepresentationStream,
+    AddRepresentationResponse, Agent, AnchoredTextAnswer, Annotation, Binary,
+    BrowseAnnotationRequest, BusFrame, ClaimOptions, ConnectionState, CreateResourceResponse,
+    Envelope, GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse, InferenceLimits,
+    JobClaimCommand, KbDid, PutBinaryRequest, PutRepresentationRequest, ResourceId,
+    ResourceRepresentation, ResourceRepresentationStream,
 };
 use xynolog_inference::client::Limits;
 
@@ -147,22 +148,32 @@ struct Content {
 }
 
 impl ContentTransport for Content {
-    fn put_binary(&self, request: PutBinaryRequest) -> Upload {
+    fn put_binary(&self, request: PutBinaryRequest) -> Upload<CreateResourceResponse> {
         self.held.put_binary(request)
+    }
+
+    fn put_representation(
+        &self,
+        resource_id: &ResourceId,
+        request: PutRepresentationRequest,
+    ) -> Upload<AddRepresentationResponse> {
+        self.held.put_representation(resource_id, request)
     }
 
     fn get_binary<'a>(
         &'a self,
         resource_id: &'a ResourceId,
+        checksum: Option<&'a str>,
     ) -> BoxFuture<'a, Result<ResourceRepresentation, TransportError>> {
-        self.held.get_binary(resource_id)
+        self.held.get_binary(resource_id, checksum)
     }
 
     fn get_binary_stream<'a>(
         &'a self,
         resource_id: &'a ResourceId,
+        checksum: Option<&'a str>,
     ) -> BoxFuture<'a, Result<ResourceRepresentationStream, TransportError>> {
-        self.held.get_binary_stream(resource_id)
+        self.held.get_binary_stream(resource_id, checksum)
     }
 
     fn get_resource_graph<'a>(
@@ -461,7 +472,7 @@ impl Rig {
     /// One with a PDF the Smelter answers `answer` of.
     pub fn of_pdf(answer: Value) -> Rig {
         let rig = Rig::for_a_job();
-        rig.describe(&[json!({ "mediaType": "application/pdf" })]);
+        rig.describe(&[json!({ "rel": "display", "mediaType": "application/pdf" })]);
         let answer: AnchoredTextAnswer = serde_json::from_value(answer).expect("an answer");
         rig.content.seed_anchored_text(&source(), answer);
         rig
@@ -475,7 +486,7 @@ impl Rig {
 
     /// Give the record and the gateway the resource, of `text`.
     pub fn text(&self, media_type: &str, text: &str) {
-        self.describe(&[json!({ "mediaType": media_type })]);
+        self.describe(&[json!({ "rel": "display", "mediaType": media_type })]);
         self.content.seed(
             &source(),
             ResourceRepresentation {

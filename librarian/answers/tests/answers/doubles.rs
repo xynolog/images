@@ -98,7 +98,7 @@ pub fn described(resource: &str, more: Value) -> ResourceDescriptor {
             "@context": "https://schema.org/",
             "@id": resource,
             "name": resource,
-            "representations": [{"mediaType": "text/markdown", "checksum": "sha256:1", "rel": "original"}],
+            "representations": [{"mediaType": "text/markdown", "checksum": "sha256:1", "rel": "display"}],
             "dateCreated": "2025-06-01T00:00:00.000Z",
             "wasAttributedTo": {"@type": "Person", "@id": ADA, "name": "Ada"},
         }),

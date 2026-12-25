@@ -1,9 +1,10 @@
 //! The reads the Archivist answers: from its views, its log, the working
 //! tree and the knowledge base's engines. Each answers its channel's payload.
 
-use crate::archivist::{Archivist, Refusal, primary_representation, read_as, text};
+use crate::archivist::{Archivist, Refusal, read_as, text};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::service_texts::{
@@ -22,7 +23,7 @@ use xynolog::types::{
     MarkJobFilterParams, ResourceId, YieldJobFilter,
 };
 use xynolog_archivist_record::agents::did_to_agent;
-use xynolog_archivist_record::{Object, dictionary_order, kb};
+use xynolog_archivist_record::{Object, dictionary_order, kb, view};
 use xynolog_core::naming;
 
 fn required<'a>(request: &'a Object, key: &str) -> Result<&'a str, Refusal> {
@@ -474,8 +475,7 @@ fn annotation_count_of(entry: &DirectoryEntry) -> u64 {
     }
 }
 
-/// The file entry of a file whose content is a resource the record holds:
-/// its view's.
+/// The file entry of a file a resource the record holds has: its view's.
 fn tracked_entry(mut untracked: FileEntry, view: &Object) -> Result<FileEntry, Refusal> {
     let resource = &view["resource"];
     let entity_types = resource
@@ -540,20 +540,15 @@ pub async fn directory(
         .unwrap_or("name")
         .to_owned();
 
-    // The resources whose content is in this directory, by file.
+    // Each resource that holds a file, by the file's place.
     let views = tokio::task::block_in_place(|| archivist.record().views.all());
-    let tracked = |file: &Path| -> Option<&Object> {
-        let uri = archivist.content.uri_of(file)?;
-        views
-            .iter()
-            .filter_map(|(_, view)| view.as_ref())
-            .find(|view| {
-                primary_representation(view)
-                    .and_then(|r| r.get("storageUri"))
-                    .and_then(Value::as_str)
-                    == Some(&uri)
-            })
-    };
+    let mut holders: HashMap<String, &Object> = HashMap::new();
+    for view in views.iter().filter_map(|(_, view)| view.as_ref()) {
+        for place in view::places(view) {
+            holders.entry(place).or_insert(view);
+        }
+    }
+    let tracked = |file: &Path| holders.get(&archivist.content.uri_of(file)?).copied();
 
     let mut listed: Vec<DirectoryEntry> = Vec::new();
     for entry in entries.filter_map(Result::ok) {

@@ -45,21 +45,12 @@ Instrumentation lives at `ITransport` and `IContentTransport` — the
 transport contract layer — not at any single implementation. Every
 event flows through one of these.
 
-| Op     | Site                                                         |
-|--------|--------------------------------------------------------------|
-| `EMIT` | `HttpTransport.emit()` (http-transport)                          |
-| `RECV` | HttpTransport's wire-parse (SSE-side fan-in inside actor-state-unit) |
-| `EMIT` | Gateway `/bus/emit` HTTP route                               |
-| `SSE`  | Gateway `Connection::deliver` in `gateway/src/routes/stream.rs`|
-| `PUT`  | `HttpContentTransport.putBinary()`                           |
-| `GET`  | `HttpContentTransport.getBinary()` / `getBinaryStream()` + matching gateway route |
+[EVENT-BUS.md § Wire format: the bus log](https://github.com/xynolog/protocol/blob/main/contract/EVENT-BUS.md#wire-format-the-bus-log)
+lists the operations, the site that writes each, and what its line says.
 
 `ActorStateUnit` and namespace methods (`client.mark.delegate`, etc.) are
 **not** choke points. Namespace methods ride on top of the transport;
 their traffic shows up as the transport calls they make.
-
-The table names the TypeScript transport's sites. The Rust and Python
-transports log at the same points, in the same form.
 
 ## Enable
 

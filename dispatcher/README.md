@@ -23,8 +23,8 @@ does not perform (that is the worker).
 
 **A control plane, not a conduit.** The dispatcher answers *what work is available* and *what a
 worker has been assigned*. Content bytes and the resulting annotations never flow through it. A
-worker claims a job here, pulls content from the [Archivist](../archivist) over HTTP, writes
-annotations to the Archivist over the bus, and tells the dispatcher only that it finished.
+worker claims a job here, reads content through the [gateway](../gateway), writes annotations to
+the [Archivist](../archivist) over the bus, and tells the dispatcher only that it finished.
 Results never route back through it, though it knows the job: that would turn a control plane
 into a conduit for the knowledge base's content.
 

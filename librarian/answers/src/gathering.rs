@@ -159,7 +159,7 @@ pub(crate) fn refuse_on_another_resource(
 }
 
 /// What the metadata of either context states of its resource: that it is a
-/// document, and the language its primary representation states.
+/// document, and the language its display states.
 pub(crate) fn metadata_of(resource: &ResourceDescriptor) -> GatheredContextMetadata {
     GatheredContextMetadata {
         resource_type: Some("document".to_owned()),

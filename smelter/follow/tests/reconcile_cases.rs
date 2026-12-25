@@ -62,9 +62,9 @@ fn described(
         (None, Some(_)) => {
             panic!("{id} states a checksum and no media type: a checksum is a representation's")
         }
-        (Some(media_type), None) => json!([{"mediaType": media_type}]),
+        (Some(media_type), None) => json!([{"rel": "display", "mediaType": media_type}]),
         (Some(media_type), Some(checksum)) => {
-            json!([{"mediaType": media_type, "checksum": checksum}])
+            json!([{"rel": "display", "mediaType": media_type, "checksum": checksum}])
         }
     };
     serde_json::from_value(json!({

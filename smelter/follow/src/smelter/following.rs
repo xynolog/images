@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use xynolog::channels::{self, Channel};
 use xynolog::transport::Frame;
 use xynolog::types::{
-    AnnotationAddedPayload, AnnotationBodyUpdatedPayload, AnnotationRemovedPayload, ResourceId,
-    StoredEventResponse,
+    AnnotationAddedPayload, AnnotationBodyUpdatedPayload, AnnotationRemovedPayload,
+    RepresentationAddedPayload, RepresentationRel, ResourceId, StoredEventResponse,
 };
 use xynolog::{Held, read_as};
 use xynolog_service::follower::{self, Unfinished};
@@ -116,8 +116,9 @@ impl<K: Kit> Inner<K> {
 
     /// Do what an event does (protocol/contract/SMELTER.md § What each event
     /// does). `turn` is one event, or the `mark:added` events that follow one
-    /// another. Which resource or annotation changed is all that is taken
-    /// from an event: what a resource's points are made of is read afresh.
+    /// another. Which resource or annotation changed, and whether an added
+    /// representation is the display, is all that is taken from an event: what
+    /// a resource's points are made of is read afresh.
     async fn apply(
         &self,
         resource: &ResourceId,
@@ -132,12 +133,24 @@ impl<K: Kit> Inner<K> {
             });
         };
         match applied {
-            Applied::Created
-            | Applied::Cloned
-            | Applied::Updated
-            | Applied::RepresentationAdded => {
+            Applied::Created | Applied::Cloned | Applied::Updated => {
                 self.index_resource(resource).await?;
             }
+            Applied::RepresentationAdded => match own::<RepresentationAddedPayload>(event) {
+                // A file beside the display is no text of the resource's.
+                Ok(payload) => {
+                    if payload.representation.rel == Some(RepresentationRel::Display) {
+                        self.index_resource(resource).await?;
+                    }
+                }
+                Err(unread) => {
+                    Inner::<K>::refused(event, &unread);
+                    return Ok(Took {
+                        applied: 0,
+                        refused: 1,
+                    });
+                }
+            },
             Applied::Archived => {
                 self.index.delete_resource_vectors(resource).await?;
                 // The annotations on an archived resource are not to be found either, and a start takes

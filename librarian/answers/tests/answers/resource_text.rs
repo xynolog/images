@@ -12,7 +12,8 @@ const R1: &str = "res-1";
 
 /// A resource with stored bytes of one media type.
 fn stored_as(media_type: &str) -> ResourceDescriptor {
-    let stored = json!({"mediaType": media_type, "storageUri": "file://the-bytes"});
+    let stored =
+        json!({"rel": "display", "mediaType": media_type, "storageUri": "file://the-bytes"});
     described(R1, json!({"representations": [stored]}))
 }
 
@@ -102,8 +103,8 @@ async fn a_derived_text_that_is_not_there_is_no_text_and_never_the_empty_text() 
 #[tokio::test]
 async fn a_media_type_with_no_text_and_a_resource_with_no_stored_bytes_have_none_and_nothing_is_asked()
  {
-    let nowhere = json!({"representations": [{"mediaType": "text/plain"}]});
-    let empty = json!({"representations": [{"mediaType": "text/plain", "storageUri": ""}]});
+    let nowhere = json!({"representations": [{"rel": "display", "mediaType": "text/plain"}]});
+    let empty = json!({"representations": [{"rel": "display", "mediaType": "text/plain", "storageUri": ""}]});
     for resource in [
         stored_as("image/png"),
         stored_as("application/x-unlisted"),
@@ -120,12 +121,12 @@ async fn a_media_type_with_no_text_and_a_resource_with_no_stored_bytes_have_none
 }
 
 #[tokio::test]
-async fn the_text_is_that_of_the_first_representation() {
+async fn the_text_is_that_of_the_display_wherever_it_is_among_the_representations() {
     let resource = described(
         R1,
         json!({"representations": [
-            {"mediaType": "text/plain", "storageUri": "file://a-text.txt"},
-            {"mediaType": "application/pdf", "storageUri": "file://a-text.pdf"},
+            {"rel": "source", "mediaType": "application/pdf", "storageUri": "file://a-text.pdf"},
+            {"rel": "display", "mediaType": "text/plain", "storageUri": "file://a-text.txt"},
         ]}),
     );
     let content = served(b"the text", "text/plain");

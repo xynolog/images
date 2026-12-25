@@ -5,6 +5,7 @@ use icu_properties::CodePointSetData;
 use icu_properties::props::DefaultIgnorableCodePoint;
 use ring::digest::{Context, SHA256};
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
@@ -12,7 +13,28 @@ use xynolog::service_texts::{
     archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_outside,
     archivist_messages_refusals_storage_uri_scheme,
 };
+use xynolog_archivist_record::names::Place;
 use xynolog_archivist_staging::Staging;
+
+/// Where a storage URI would have a file added.
+pub enum Goes {
+    To(Place),
+    /// To a place with a hidden part, where the event log, the project file and
+    /// git's own files are.
+    Hidden,
+    /// To no place in the working tree: the refusal of the URI.
+    Nowhere(String),
+}
+
+/// What came of storing a file where nothing was to be.
+#[derive(Debug, PartialEq)]
+pub enum Stored {
+    New,
+    /// A file of the same bytes was there, and is left there.
+    There,
+    /// Something else was, and is left there.
+    Barred,
+}
 
 pub struct Content {
     root: PathBuf,
@@ -24,16 +46,22 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The path from the working tree's root that a storage URI names. A URI that
-/// is not `file://`, or that names a place outside the working tree, names none.
-fn below_the_root(uri: &str) -> Result<&Path, String> {
+/// is not `file://`, or that names the root or a place outside it, names none.
+fn below_the_root(uri: &str) -> Result<PathBuf, String> {
     let Some(path) = uri.strip_prefix("file://") else {
         return Err(archivist_messages_refusals_storage_uri_scheme(uri));
     };
-    let below = Path::new(path.trim_start_matches('/'));
-    if below
-        .components()
-        .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
-    {
+    // By its names, so with no `/` at its end: a path that ends in one is a
+    // directory's.
+    let mut below = PathBuf::new();
+    for part in Path::new(path.trim_start_matches('/')).components() {
+        match part {
+            Component::Normal(name) => below.push(name),
+            Component::CurDir => {}
+            _ => return Err(archivist_messages_refusals_storage_uri_outside(uri)),
+        }
+    }
+    if below.as_os_str().is_empty() {
         return Err(archivist_messages_refusals_storage_uri_outside(uri));
     }
     Ok(below)
@@ -56,6 +84,25 @@ pub fn checksum(bytes: &[u8]) -> String {
     hex(context.finish().as_ref())
 }
 
+/// Write `bytes`, which are for `target`, the file at `uri`, to a file of
+/// another name in its directory, which is made when it is not there. The
+/// name is hidden, and no longer than any other's, however long the target's
+/// is.
+async fn written_beside(uri: &str, target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let directory = target
+        .parent()
+        .ok_or_else(|| archivist_messages_refusals_storage_uri_outside(uri))?;
+    tokio::fs::create_dir_all(directory)
+        .await
+        .map_err(|e| format!("cannot make the directory of {uri}: {e}"))?;
+    let beside = directory.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(error) = tokio::fs::write(&beside, bytes).await {
+        let _ = tokio::fs::remove_file(&beside).await;
+        return Err(format!("cannot write {uri}: {error}"));
+    }
+    Ok(beside)
+}
+
 impl Content {
     pub fn new(root: &Path, staging: Arc<dyn Staging>) -> Content {
         Content {
@@ -74,13 +121,71 @@ impl Content {
     /// and git's own files are in such places.
     pub fn resolve_sent(&self, uri: &str) -> Result<PathBuf, String> {
         let below = below_the_root(uri)?;
-        let hidden = |part| matches!(part, Component::Normal(name) if is_hidden(name));
-        if below.components().any(hidden) {
-            // The SDK has no words for a hidden place before it carries
-            // Protocol's `storage-uri-hidden`.
+        if below.iter().any(is_hidden) {
+            // The SDK's words for a hidden place are for an added file alone,
+            // until it carries Protocol's `storage-uri-hidden`.
             return Err(archivist_messages_refusals_storage_uri_outside(uri));
         }
         Ok(self.root.join(below))
+    }
+
+    /// The place a storage URI names, by any name of it.
+    pub fn place(&self, uri: &str) -> Result<Place, String> {
+        let path = self.resolve(uri)?;
+        Ok(tokio::task::block_in_place(|| Place::of(&path)))
+    }
+
+    /// The place a storage URI that a caller sent names, by any name of it.
+    pub fn place_sent(&self, uri: &str) -> Result<Place, String> {
+        let path = self.resolve_sent(uri)?;
+        Ok(tokio::task::block_in_place(|| Place::of(&path)))
+    }
+
+    /// Where a file added to a resource goes, by the URI it is sent with.
+    pub fn place_for_an_addition(&self, uri: &str) -> Goes {
+        match below_the_root(uri) {
+            Err(refusal) => Goes::Nowhere(refusal),
+            Ok(below) if below.iter().any(is_hidden) => Goes::Hidden,
+            Ok(below) => {
+                let path = self.root.join(below);
+                Goes::To(tokio::task::block_in_place(|| Place::of(&path)))
+            }
+        }
+    }
+
+    /// Whether something is at `uri`, or in the way of it, that is not a file
+    /// of the bytes whose checksum is `checksum`.
+    pub async fn holds_other_than(&self, uri: &str, checksum: &str) -> Result<bool, String> {
+        let place = self.resolve(uri)?;
+        match tokio::fs::metadata(&place).await {
+            Ok(there) if there.is_file() => Ok(self.checksum_at(uri).await? != checksum),
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                Ok(self.has_a_link_to_nothing(&place).await)
+            }
+            // A file is where a directory would be, or a link leads to itself.
+            Err(error)
+                if error.kind() == ErrorKind::NotADirectory
+                    || error.raw_os_error() == Some(libc::ELOOP) =>
+            {
+                Ok(true)
+            }
+            Err(error) => Err(format!("cannot read {uri}: {error}")),
+        }
+    }
+
+    /// Whether `place`, where nothing is found, is a link to nothing or is
+    /// below one: the nearest name there is leads nowhere.
+    async fn has_a_link_to_nothing(&self, place: &Path) -> bool {
+        for name in place.ancestors().take_while(|name| *name != self.root) {
+            if let Ok(nearest) = tokio::fs::symlink_metadata(name).await {
+                return nearest.is_symlink()
+                    && tokio::fs::metadata(name)
+                        .await
+                        .is_err_and(|error| error.kind() == ErrorKind::NotFound);
+            }
+        }
+        false
     }
 
     /// The storage URI of a file of the working tree.
@@ -92,23 +197,54 @@ impl Content {
     /// Put `bytes` at `uri`: to a file beside the target, renamed onto it.
     pub async fn store(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
         let target = self.resolve(uri)?;
-        if let Some(parent) = target.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-        }
-        let mut beside = target.clone().into_os_string();
-        beside.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
-        let beside = PathBuf::from(beside);
-        if let Err(error) = tokio::fs::write(&beside, bytes).await {
-            let _ = tokio::fs::remove_file(&beside).await;
-            return Err(format!("cannot write {uri}: {error}"));
-        }
+        let beside = written_beside(uri, &target, bytes).await?;
         if let Err(error) = tokio::fs::rename(&beside, &target).await {
             let _ = tokio::fs::remove_file(&beside).await;
             return Err(format!("cannot write {uri}: {error}"));
         }
         Ok(())
+    }
+
+    /// Put `bytes`, whose checksum is `checksum`, at `uri` where nothing is.
+    pub async fn store_new(
+        &self,
+        uri: &str,
+        bytes: &[u8],
+        checksum: &str,
+    ) -> Result<Stored, String> {
+        let target = self.resolve(uri)?;
+        let beside = match written_beside(uri, &target, bytes).await {
+            Ok(beside) => beside,
+            Err(why) => {
+                return match self.holds_other_than(uri, checksum).await {
+                    Ok(true) => Ok(Stored::Barred),
+                    _ => Err(why),
+                };
+            }
+        };
+        // A link takes a name only where nothing has it. A rename would replace.
+        let named = tokio::fs::hard_link(&beside, &target).await;
+        let _ = tokio::fs::remove_file(&beside).await;
+        match named {
+            Ok(()) => Ok(Stored::New),
+            // Something has it, whatever a look says: only its bytes tell what.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                match self.checksum_at(uri).await {
+                    Ok(there) if there == checksum => Ok(Stored::There),
+                    _ => Ok(Stored::Barred),
+                }
+            }
+            Err(error) => Err(format!("cannot write {uri}: {error}")),
+        }
+    }
+
+    /// Take out the file [`Content::store_new`] put at `uri`. The caller has
+    /// had the working tree's files alone since before it was put there, and
+    /// has recorded nothing, so no resource holds it.
+    pub async fn take_back(&self, uri: &str) -> Result<(), String> {
+        tokio::fs::remove_file(self.resolve(uri)?)
+            .await
+            .map_err(|e| format!("cannot take back {uri}: {e}"))
     }
 
     /// The checksum of what is at `uri`, read through.
@@ -146,7 +282,7 @@ impl Content {
                 &head(&checksum),
             ));
         }
-        self.staging.stage(&self.resolve(uri)?);
+        self.staging.stage(self.place(uri)?.path());
         Ok(checksum)
     }
 
@@ -159,94 +295,11 @@ impl Content {
     /// Unstage the file at `uri`, and delete it unless told to keep it.
     pub async fn remove(&self, uri: &str, keep_file: bool) -> Result<(), String> {
         self.staging
-            .remove(&self.resolve(uri)?, keep_file)
+            .remove(self.place(uri)?.path(), keep_file)
             .await
             .map_err(|e| e.to_string())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Content, checksum};
-    use std::path::PathBuf;
-    use std::time::Duration;
-    use xynolog::service_texts::archivist_messages_refusals_storage_uri_outside;
-    use xynolog_archivist_staging::{Bounds, staging_for};
-
-    /// The content of a temporary working tree, removed when the test ends.
-    struct Tree {
-        root: PathBuf,
-        content: Content,
-    }
-
-    impl Tree {
-        fn new() -> Tree {
-            let root =
-                std::env::temp_dir().join(format!("archivist-content-{}", uuid::Uuid::new_v4()));
-            let bounds = Bounds {
-                flush: Duration::ZERO,
-                max_wait: Duration::ZERO,
-            };
-            let content = Content::new(&root, staging_for(&root, false, bounds));
-            Tree { root, content }
-        }
-    }
-
-    impl Drop for Tree {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
-    }
-
-    #[test]
-    fn a_caller_names_no_hidden_place() {
-        let tree = Tree::new();
-        for path in [
-            ".page.md",
-            "docs/.page.md",
-            "docs/.pages/page.md",
-            "docs/..page.md",
-            "docs/\u{feff}.pages/page.md",
-            "docs/\u{200c}\u{202a}.page.md",
-            ".xynolog/config.yaml",
-            ".git/config",
-        ] {
-            for uri in [format!("file://{path}"), format!("file:///./{path}")] {
-                assert_eq!(
-                    tree.content.resolve_sent(&uri),
-                    Err(archivist_messages_refusals_storage_uri_outside(&uri))
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_part_that_is_a_dot_alone_or_has_one_further_on_hides_nothing() {
-        let tree = Tree::new();
-        for uri in [
-            "file://docs/v1.0/page..md",
-            "file:///docs/v1.0/page..md",
-            "file://./docs/./v1.0/page..md",
-        ] {
-            assert_eq!(
-                tree.content.resolve_sent(uri),
-                Ok(tree.root.join("docs/v1.0/page..md")),
-                "{uri}"
-            );
-        }
-        let joined = "docs/\u{feff}a\u{200d}.md";
-        assert_eq!(
-            tree.content.resolve_sent(&format!("file://{joined}")),
-            Ok(tree.root.join(joined))
-        );
-    }
-
-    #[tokio::test]
-    async fn the_archivist_itself_puts_and_finds_a_file_in_a_hidden_place() {
-        let tree = Tree::new();
-        let (uri, bytes) = ("file://docs/.page.md", b"a page");
-        assert_eq!(tree.content.store(uri, bytes).await, Ok(()));
-        assert_eq!(tree.content.exists(uri).await, Ok(true));
-        assert_eq!(tree.content.register(uri, None).await, Ok(checksum(bytes)));
-    }
-}
+pub mod tests;

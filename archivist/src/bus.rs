@@ -76,9 +76,9 @@ pub const READS: [&str; 14] = [
 ];
 
 /// A reply: the channel it goes on, and what it carries.
-struct Reply {
-    channel: &'static str,
-    payload: Value,
+pub struct Reply {
+    pub channel: &'static str,
+    pub payload: Value,
 }
 
 /// `reply`, as the payload of the frame that carries it.
@@ -99,7 +99,7 @@ fn refused(refusal: Refusal) -> Value {
 }
 
 /// Handle one frame, and answer what is to be sent back, if anything.
-async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Option<Reply> {
+pub async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Option<Reply> {
     // The channels that are no operation's request.
     match channel {
         SmeltSettled::NAME => {
@@ -155,6 +155,17 @@ async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> Optio
             },
         });
     }
+    // Those that take a file into the record.
+    let _held = match channel {
+        YieldCreate::NAME
+        | YieldClonePersist::NAME
+        | YieldUpdate::NAME
+        | YieldCloneCreate::NAME => {
+            let named = archivist.hold_named(payload).await;
+            Some((named, archivist.files.read().await))
+        }
+        _ => None,
+    };
     let answered = match channel {
         YieldCreate::NAME => {
             replied(commands::yield_create(archivist, payload, &ids::mint()).await)

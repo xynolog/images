@@ -214,7 +214,7 @@ impl DoesYieldJobs for Rig {
             .calls()
             .into_iter()
             .filter_map(|call| match call {
-                ContentCall::PutBinary { request, bytes } => Some((*request, bytes.to_vec())),
+                ContentCall::PutBinary { request, bytes, .. } => Some((*request, bytes.to_vec())),
                 _ => None,
             })
             .collect()

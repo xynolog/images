@@ -4,6 +4,7 @@
 
 use crate::anchored::SmeltProgress;
 use crate::content::Content;
+use crate::locks::Locks;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{OwnedMutexGuard, RwLock};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, Recorded};
 use xynolog::service_texts::{
     archivist_messages_refusals_annotated_resource_not_found,
@@ -22,6 +24,7 @@ use xynolog::types::ArchivistConfig;
 use xynolog::types::{CommandErrorCode, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::record::Record;
+use xynolog_archivist_record::view;
 use xynolog_archivist_record::{Object, SYSTEM};
 use xynolog_archivist_staging::Staging;
 
@@ -37,6 +40,21 @@ pub struct Archivist {
     /// What the knowledge base said of itself at boot.
     pub kb: Committed,
     record: Mutex<Record>,
+    /// The resources being given a file, by id: an upload sent again while the
+    /// first is recorded waits for it, and a resource gains one file at a time.
+    pub resources: Locks,
+    /// The places in the working tree a file is being stored at or taken into
+    /// the record from, each by what all its names have in common. Whoever
+    /// holds a resource too holds it first.
+    pub places: Locks,
+    /// The working tree's files. Whoever stores one, or takes one into the
+    /// record, shares them. An upload that takes its files out again when it is
+    /// refused has them alone, from before it stores the first until it can no
+    /// longer be refused, so that nobody has recorded one of those it takes
+    /// out. Holding their places keeps that for the names we know a place by,
+    /// and a disk may have others. Whoever holds a resource or a place holds
+    /// it first.
+    pub files: RwLock<()>,
     pub content: Content,
     pub staging: Arc<dyn Staging>,
     pub tokens: Mutex<HashMap<String, CloneToken>>,
@@ -170,6 +188,9 @@ impl Archivist {
             root,
             kb,
             record: Mutex::new(record),
+            resources: Locks::default(),
+            places: Locks::default(),
+            files: RwLock::new(()),
             staging,
             tokens: Mutex::new(HashMap::new()),
             smelt: SmeltProgress::default(),
@@ -177,6 +198,21 @@ impl Archivist {
             unpublished: Arc::new(AtomicI64::new(0)),
             largest_bus_message,
         }
+    }
+
+    /// Hold what a command that takes a file into the record names: its
+    /// resource, and then the place of its file, as an upload holds them.
+    pub async fn hold_named(&self, command: &Object) -> Vec<OwnedMutexGuard<()>> {
+        let mut held = Vec::new();
+        if let Some(resource_id) = text(command, "resourceId") {
+            held.push(self.resources.hold(resource_id).await);
+        }
+        if let Some(uri) = text(command, "storageUri")
+            && let Ok(place) = self.content.place(uri)
+        {
+            held.push(self.places.hold(place.key()).await);
+        }
+        held
     }
 
     /// The record, held: nothing else reads or appends until it is let go.
@@ -286,13 +322,26 @@ pub fn text<'a>(payload: &'a Object, key: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
-/// The first representation of a view's resource.
-pub fn primary_representation(view: &Object) -> Option<&Object> {
-    view.get("resource")?
-        .get("representations")?
-        .as_array()?
-        .first()?
-        .as_object()
+/// The representations of a view's resource.
+pub fn representations(view: &Object) -> impl Iterator<Item = &Object> {
+    view.get("resource")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(view::held)
+}
+
+/// The display of a view's resource: the representation its content is.
+pub fn display(view: &Object) -> Option<&Object> {
+    view::display(view.get("resource")?.as_object()?)
+}
+
+/// The representation of a view's resource whose bytes have `checksum`: the
+/// display, where more than one's do.
+pub fn representation_of<'a>(view: &'a Object, checksum: &str) -> Option<&'a Object> {
+    display(view)
+        .into_iter()
+        .chain(representations(view))
+        .find(|held| text(held, "checksum") == Some(checksum))
 }
 
 #[cfg(test)]

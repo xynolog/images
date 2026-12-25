@@ -3,11 +3,12 @@
 
 use crate::index::UriIndex;
 use crate::log::{Appended, Log};
+use crate::names::Ways;
 use crate::projections::Projections;
 use crate::view::{self, Views};
 use crate::{Object, RecordError, SYSTEM};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct Record {
@@ -44,7 +45,7 @@ impl Record {
             log: Log::new(root),
             views: Views::new(state_dir),
             projections: Projections::new(state_dir),
-            index: UriIndex::new(state_dir),
+            index: UriIndex::new(root, state_dir),
         }
     }
 
@@ -61,17 +62,20 @@ impl Record {
         if stream == SYSTEM {
             self.projections.apply(&event)?;
         } else {
-            let view = match self.views.get(&stream)? {
-                Some(mut view) => {
-                    view::apply(&mut view, &event);
-                    Some(view)
+            let mut view = match self.views.get(&stream)? {
+                Some(view) => view,
+                None => {
+                    let mut earlier = self.log.read(&stream)?.events;
+                    earlier.retain(|held| held.get("metadata") != event.get("metadata"));
+                    view::build(&stream, &earlier).unwrap_or_else(|| view::empty(&stream))
                 }
-                None => view::build(&stream, &self.log.read(&stream)?.events),
             };
-            if let Some(view) = view {
-                self.views.save(&stream, &view)?;
-            }
-            self.index.apply(&stream, &event)?;
+            let before = view::places(&view);
+            view::apply(&mut view, &event);
+            self.views.save(&stream, &view)?;
+            let after = view::places(&view);
+            self.index
+                .follow(&stream, &before, &after, &mut Ways::default())?;
         }
         Ok(Recorded { event, changed })
     }
@@ -110,6 +114,7 @@ impl Record {
         }
 
         self.index.clear()?;
+        let mut ways = Ways::default();
         let (streams, notes) = self.log.streams()?;
         rebuilt.notes.extend(notes);
         let mut known: HashSet<String> = HashSet::new();
@@ -122,17 +127,9 @@ impl Record {
                     return Ok(false);
                 };
                 self.views.save(&stream, &view)?;
-                let mut ordered: Vec<&Object> = read.events.iter().collect();
-                ordered.sort_by_key(|event| {
-                    event
-                        .get("metadata")
-                        .and_then(|m| m.get("sequenceNumber"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                });
-                for event in ordered {
-                    self.index.apply(&stream, event)?;
-                }
+                let places = view::places(&view);
+                self.index
+                    .follow(&stream, &BTreeSet::new(), &places, &mut ways)?;
                 Ok(true)
             })();
             match outcome {

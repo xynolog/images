@@ -69,8 +69,9 @@ globally, and once scoped to its resource when it names one. See [EVENT-BUS.md](
 | Route | What it does | Called by |
 | --- | --- | --- |
 | `GET /health` | liveness; the only unauthenticated path | health checks |
-| `POST /resources` | stores an upload, multipart as the client sent it, and records the resource for the principal named in `Xynolog-Principal` (its roles in `Xynolog-Roles`), with the address its content came from and how that was learned when it carries `originatedFrom`; or, when it carries `cloneToken`, as a copy, which has no such address; answers `{resourceId}`. Its `Idempotency-Key` decides the resource's id, so an upload sent again is answered with the resource its first attempt made, and nothing is stored again; 422 when it carries other fields or other bytes. 400 names what is wrong with the upload; 500 carries the record's reason for refusing it | the gateway, for `POST /resources` |
-| `GET /resources/:id/content` | a resource's bytes, streamed, with its stored media type | the gateway, for `GET /resources/:id`; the Librarian, the Smelter and the workers, directly |
+| `POST /resources` | stores an upload, multipart as the client sent it, and records the resource for the principal named in `Xynolog-Principal` (its roles in `Xynolog-Roles`), with the address its content came from and how that was learned when it carries `originatedFrom`; or, when it carries `cloneToken`, as a copy, which has no such address; answers `{resourceId}`. Its `Idempotency-Key` decides the resource's id, so an upload sent again is answered with the resource its first attempt made, whose display is not stored again; 422 when it carries other fields or other bytes of the display. Its further `representation` parts are added to the resource, those it holds already passed over; an upload that brings any has the working tree to itself until its resource is recorded: other uploads wait, and so do the commands that take a file into the record. 400 names what is wrong with the upload; 409 is for a further file whose place is taken, by whatever name of it, and refuses the whole upload; 500 says why a file could not be stored, or why the record refused the resource, or one of its further files once the resource was recorded, which the same upload sent again then adds | the gateway, for `POST /resources` |
+| `POST /resources/:id/representations` | adds a file to a resource, for the principal named in `Xynolog-Principal`; answers `{representation}`, the one the resource holds already when it has these bytes. It replaces no file: 409 when another is at its place, or a resource holds one there, by whatever name of it | the gateway, for the same path |
+| `GET /resources/:id/content` | the bytes of a resource's display, or of the representation `?checksum=` names, streamed, with its stored media type | the gateway, for `GET /resources/:id`; the Librarian and the Smelter, directly |
 | `GET /resources/:id/jsonld` | a resource's linked-data description (the answer to `browse:resource-requested`); 404 when there is no such resource, as for `__system__` | the gateway, for `GET /resources/:id/jsonld` |
 | `GET /resources/:id/annotations` | a resource's annotations, the persons they mention named, and how many there are; 404 when there is no such resource | the gateway, for `GET /resources/:id/annotations`; the Smelter, directly |
 | `GET /resources/:id/anchored-text` | a resource's anchored text, from the anchored-text store: the text and where each piece of it sits on the page, or why there is none. Never 404: a resource the Archivist does not hold is `unknown`; a media type with no derived text (an image, a text file) is `no-map` at once; for one that has (a PDF), it waits up to the operation's `settleWaitSeconds` for the Smelter to settle content the store lacks, then answers `not-yet` | the gateway, for `GET /resources/:id/anchored-text` |
@@ -95,7 +96,7 @@ with its own service account. Every refusal is answered as the `unauthorized` ro
 [archivist/messages.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/messages.ml) states: its status, with its `absent`
 challenge where no token was presented, and its `presented` challenge where one was and was refused.
 
-The principal headers on `POST /resources` are believed because the caller holds the
+The principal headers on `POST /resources` and on `POST /resources/:id/representations` are believed because the caller holds the
 `xynolog-service` role: only the stack's own services call this surface, and the gateway is the one
 that verified the person.
 
@@ -105,10 +106,10 @@ answers whose size follows the document's, and the bus is for messages of bounde
 `browse:*`, and `match:*` and `gather:*`, stay on the bus. An endpoint that is none of these does
 not belong here.
 
-**Known limit: a worker outside the stack.** A worker reads resource bytes here directly, so it
-needs this port and a token carrying `xynolog-service`. This service accepts the same role for
-reading the event log and for writing bytes into the working tree. A worker run outside the stack
-therefore holds a credential that can write here, and only network access keeps it out.
+**Known limit: a worker outside the stack.** A worker calls nothing here and needs no way to this
+port, but its token carries `xynolog-service`, the role this service accepts for reading the event
+log and for writing bytes into the working tree. A worker run outside the stack therefore holds a
+credential that can write here, and only network access keeps it out.
 
 ## What it owns on disk
 
@@ -126,8 +127,8 @@ here over HTTP. No other container mounts the state volume or the anchored-text 
 
 It starts **after the gateway** (it asks the gateway who it is as it signs in, and then which
 knowledge base it serves, refusing to start where that is not its tree's) and **before the worker
-and the Smelter**, which read bytes from it. Its `/health` answers only once it has booted,
-which is what makes that ordering enforceable.
+and the Smelter**, which read the bytes it serves, the worker through the gateway. Its `/health`
+answers only once it has booted, which is what makes that ordering enforceable.
 
 ## Configuration
 
@@ -136,14 +137,19 @@ It reads one configuration document, an
 `--config` flag names; the image passes `/etc/xynolog/archivist.json`. The document names the
 gateway, the issuer, the knowledge base's root, the state volume, the anchored-text store, the
 engine for each job and each Librarian actor, the port, and the staging bounds. Mount the knowledge base, the state volume and
-the anchored-text store where the document says they are.
+the anchored-text store where the document says they are. The knowledge base's file system must
+have hard links: a file added to a resource is given its name by one, which is what keeps it from
+replacing another. Without them every such addition fails.
 
 **Its own service account.** Set `XYNOLOG_OIDC_CLIENT_ID` and `XYNOLOG_OIDC_CLIENT_SECRET` to its
 service account at the knowledge base's issuer. The token the issuer grants it is its bearer at
 the gateway, and it requires a token of the same kind on its own surface.
 
-**`skipRebuild`** in the document skips the startup view rebuild, and with it the reap: views the
-log no longer justifies survive until a rebuild runs or `xynolog clean --store state` clears them.
+**`skipRebuild`** in the document skips the startup view rebuild, and with it the reap: the views
+and the storage-uri index are served as they are found, whichever version of the Archivist wrote
+them, and views the log no longer justifies survive, until a rebuild runs or
+`xynolog clean --store state` clears them. After changing the image, start it once without
+`skipRebuild`.
 
 ## What the image carries
 

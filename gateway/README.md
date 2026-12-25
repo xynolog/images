@@ -62,8 +62,9 @@ schema cannot hold.
 | `POST /api/tokens/media` | The one token the gateway mints. People and agents sign in at the issuer, not here |
 | `GET /api/status` | The gateway's status and version |
 | `POST /bus/emit`, `POST /bus/subscribe` | The bus hub, over the selected signal plane (`src/signal/`) |
-| `POST /resources` | Upload: streamed to the Archivist, which stores the bytes and records the resource |
-| `GET /resources/{id}`, `GET /api/resources/{id}` | The stored bytes, streamed from the Archivist; the second takes a `?token=` media token |
+| `POST /resources` | Upload: streamed to the Archivist, which stores the bytes and records the resource, with any further files it brings |
+| `POST /resources/{id}/representations` | A file added to a resource: streamed to the Archivist, as an upload is |
+| `GET /resources/{id}`, `GET /api/resources/{id}` | The bytes of the resource's display, or of the representation `?checksum=` names, streamed from the Archivist; the second route takes a `?token=` media token |
 | `GET /resources/{id}/jsonld` | The resource's JSON-LD description |
 | `GET /resources/{id}/annotations` | The resource's annotations, as the Archivist answers them |
 | `GET /resources/{id}/anchored-text` | The resource's anchored text, as the Archivist answers it |

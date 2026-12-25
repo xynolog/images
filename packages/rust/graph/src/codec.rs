@@ -24,7 +24,8 @@ use xynolog::annotations::{body_source, entity_types, exact_text, target_selecto
 use xynolog::read_as;
 use xynolog::resources::{primary_representation, resource_entity_types};
 use xynolog::types::{
-    Agent, Annotation, AnnotationId, Motivation, OneOrMoreAgents, ResourceDescriptor, ResourceId,
+    Agent, Annotation, AnnotationId, Motivation, OneOrMoreAgents, RepresentationRel,
+    ResourceDescriptor, ResourceId,
 };
 
 /// Which of the two codecs refused.
@@ -373,15 +374,15 @@ pub fn updated_annotation(
 // ── A resource ─────────────────────────────────────────────────────────
 
 /// A resource's properties, each by the codec's name: its `id`, `name`,
-/// `entityTypes`, `format` (its first representation's media type),
+/// `entityTypes`, `format` (its display's media type),
 /// `archived`, `created` (when the record says it was created), `creator`
 /// (who the record says it is by, `wasAttributedTo`, as JSON),
-/// `contentChecksum`, and `storageUri` where its first representation is
-/// stored. A resource that states no entity types has none, and one that
-/// states no archived flag is not archived.
+/// `contentChecksum`, and `storageUri` where its display is stored. A
+/// resource that states no entity types has none, and one that states no
+/// archived flag is not archived.
 ///
 /// Refused by the field's name for a resource with no name, date,
-/// attribution, representation, media type or checksum: such a resource is
+/// attribution, display, media type or checksum: such a resource is
 /// refused on the way in, and not stored and found unreadable on the way
 /// out.
 pub fn encode_resource(resource: &ResourceDescriptor) -> Result<Map<String, Value>, CodecError> {
@@ -488,7 +489,10 @@ pub fn decode_resource(properties: &Map<String, Value>) -> Result<ResourceDescri
     let mut representation = Map::new();
     representation.insert("mediaType".to_owned(), Value::from(text("format")?));
     representation.insert("checksum".to_owned(), Value::from(text("contentChecksum")?));
-    representation.insert("rel".to_owned(), Value::from("original"));
+    representation.insert(
+        "rel".to_owned(),
+        Value::from(RepresentationRel::Display.as_str()),
+    );
     if let Some(location) = properties
         .get("storageUri")
         .filter(|location| !says_nothing(location))

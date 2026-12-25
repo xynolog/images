@@ -3,8 +3,8 @@
 //! (`GET /resources/{id}/content`, `GET /resources/{id}/annotations`), and
 //! the record by position (`GET /events`, `GET /events/{resourceId}`).
 //!
-//! The Archivist serves the bytes of a resource's stored representation as
-//! they are stored, under the content type they are stored with
+//! The Archivist serves the bytes of a resource's display as they are stored,
+//! under the content type they are stored with
 //! (protocol/specs/src/archivist/openapi.json). Nothing between changes them,
 //! so the checksum a service takes of what it reads is the one the record
 //! states. A resource's annotations are read here too, not over the bus:

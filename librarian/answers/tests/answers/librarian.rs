@@ -338,7 +338,7 @@ async fn turns() {
 /// A picture. It has no text to index, so no gather of it waits for the
 /// index.
 fn picture(resource: &str) -> ResourceDescriptor {
-    let picture = json!({"mediaType": "image/png", "checksum": "sha256:1"});
+    let picture = json!({"rel": "display", "mediaType": "image/png", "checksum": "sha256:1"});
     described(resource, json!({"representations": [picture]}))
 }
 
@@ -655,7 +655,7 @@ fn a_request_that_fails_is_logged_with_its_channel_its_correlation_id_and_why() 
 #[tokio::test]
 async fn a_summary_is_answered_by_the_gatherers_model_and_fails_with_a_message() {
     let stored = json!({"representations": [
-        {"mediaType": "text/plain", "storageUri": "file://quay", "checksum": "sum-of-the-quay"},
+        {"rel": "display", "mediaType": "text/plain", "storageUri": "file://quay", "checksum": "sum-of-the-quay"},
     ]});
     let passage = json!({"type": "TextPositionSelector", "start": 2, "end": 7});
     let on = json!({"target": {"source": QUAY, "selector": passage}});

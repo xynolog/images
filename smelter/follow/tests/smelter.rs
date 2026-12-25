@@ -148,12 +148,12 @@ fn by_name<T>(entries: Vec<(&str, T)>) -> BTreeMap<String, T> {
         .collect()
 }
 
-/// The event recorded when a resource is given another representation, made
-/// of the one a `put` answered: `World` makes none.
-fn representation_added(updated: &Value) -> Value {
+/// The event recorded when a resource is given a display that way, made of
+/// the one a `put` answered: `World` makes none.
+fn display_added(updated: &Value) -> Value {
     let mut added = updated.clone();
     added["type"] = json!("yield:representation-added");
-    added["payload"] = json!({"representation": {"mediaType": "text/markdown"}});
+    added["payload"] = json!({"representation": {"rel": "display", "mediaType": "text/markdown"}});
     added
 }
 
@@ -313,7 +313,7 @@ async fn an_event_that_gives_a_resource_new_bytes_indexes_it_again(kind: &str) {
     let event = if kind == "yield:updated" {
         updated
     } else {
-        representation_added(&updated)
+        display_added(&updated)
     };
     rig.happened(&[event]).await;
 
@@ -333,8 +333,56 @@ async fn yield_updated_indexes_the_resource_again() {
 }
 
 #[tokio::test]
-async fn yield_representation_added_indexes_the_resource_again() {
+async fn yield_representation_added_indexes_the_resource_again_where_it_adds_the_display() {
     an_event_that_gives_a_resource_new_bytes_indexes_it_again("yield:representation-added").await;
+}
+
+#[tokio::test]
+async fn a_file_added_beside_the_display_changes_nothing_and_is_never_what_is_indexed() {
+    let rig = Rig::start(Setup::default()).await;
+    rig.happened(&[rig.world.put("res-1", TEXT, MARKDOWN)])
+        .await;
+    let before = rig.indexed().await;
+
+    rig.happened(&[rig.world.add_file("res-1", PNG, "image/png")])
+        .await;
+
+    assert_eq!(rig.smelter.events_processed(), 2);
+    assert_eq!(rig.indexed().await, before);
+    assert_eq!(rig.world.held().read_of, strings(&["res-1"]));
+    assert_eq!(rig.provider.asked(), vec![vec![text(TEXT)]]);
+
+    // The display is indexed as what it is, whatever its description lists before it.
+    rig.happened(&[rig.world.put("res-1", LATER, MARKDOWN)])
+        .await;
+    let held = rig.indexed().await;
+    assert_eq!(held.stamps, by_name(vec![("res-1", stamp(LATER, &[]))]));
+    assert_eq!(
+        rig.signals(),
+        vec![indexed("res-1", TEXT), indexed("res-1", LATER)]
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_archived_resource_given_new_bytes_has_no_point_until_it_is_unarchived() {
+    let rig = Rig::start(Setup::default()).await;
+    rig.happened(&[rig.world.put("res-1", TEXT, MARKDOWN)])
+        .await;
+    rig.happened(&[rig.world.archive("res-1")]).await;
+
+    rig.happened(&[rig.world.put("res-1", LATER, MARKDOWN)])
+        .await;
+
+    assert_eq!(rig.index.count().await.expect("counted"), 0);
+    // Nothing of it was read, and nothing was decided.
+    assert_eq!(rig.world.held().read_of, strings(&["res-1"]));
+    assert_eq!(rig.signals(), vec![indexed("res-1", TEXT)]);
+
+    rig.happened(&[rig.world.unarchive("res-1")]).await;
+    let held = rig.indexed().await;
+    assert_eq!(held.stamps, by_name(vec![("res-1", stamp(LATER, &[]))]));
+    rig.close().await;
 }
 
 #[tokio::test]
@@ -408,9 +456,9 @@ async fn mark_unarchived_indexes_the_resource_and_then_each_annotation_the_archi
         rig.world
             .annotate("res-1", "ann-2", Some("the first program"), &[]),
         rig.world.annotate("res-1", "ann-3", None, &[]),
-        rig.world.archive("res-1"),
     ])
     .await;
+    rig.happened(&[rig.world.archive("res-1")]).await;
     assert_eq!(rig.index.count().await.expect("counted"), 0);
     rig.provider.forget_asked();
 
@@ -448,9 +496,9 @@ async fn mark_unarchived_indexes_the_annotations_of_a_resource_whose_bytes_it_co
         rig.world.put("res-1", TEXT, MARKDOWN),
         rig.world
             .annotate("res-1", "ann-1", Some("Ada Lovelace"), &[]),
-        rig.world.archive("res-1"),
     ])
     .await;
+    rig.happened(&[rig.world.archive("res-1")]).await;
     assert_eq!(rig.index.count().await.expect("counted"), 0);
     rig.world.held().unread.insert("res-1".to_owned());
 
@@ -1185,7 +1233,8 @@ async fn the_events_of_one_resource_are_applied_one_at_a_time_in_the_order_they_
     rig.deliver(&[
         rig.world.put("res-1", TEXT, MARKDOWN),
         rig.world.put("res-1", LATER, MARKDOWN),
-        rig.world.archive("res-1"),
+        rig.world
+            .annotate("res-1", "ann-1", Some("Ada Lovelace"), &[]),
     ]);
 
     until(|| rig.provider.asked().len() == 1).await;
@@ -1199,9 +1248,15 @@ async fn the_events_of_one_resource_are_applied_one_at_a_time_in_the_order_they_
     rig.settled().await;
 
     assert_eq!(rig.world.held().read_of, strings(&["res-1", "res-1"]));
-    assert_eq!(rig.provider.asked().len(), 2);
-    // The archiving arrived last and was applied last: applied before either of the others, it would have left points.
-    assert_eq!(rig.index.count().await.expect("counted"), 0);
+    // The annotation arrived last and was applied last: its quote is asked for after both readings of the bytes.
+    assert_eq!(
+        rig.provider.asked(),
+        vec![
+            vec![text(LATER)],
+            vec![text(LATER)],
+            strings(&["Ada Lovelace"])
+        ]
+    );
     assert_eq!(rig.smelter.events_processed(), 3);
     rig.close().await;
 }
@@ -2418,13 +2473,9 @@ async fn a_resource_archived_after_a_reconcile_read_is_not_indexed_by_it_and_nei
         strings(&["pdf-held"])
     );
     assert!(held.annotations.is_empty());
-    // The archiving showed the Smelter the resource's record it had missed: its making was taken, and its bytes
-    // read, while the document's read was held, and the archiving took its points out. The reconcile read none
-    // of its bytes.
-    assert_eq!(
-        rig.world.held().read_of,
-        strings(&["res-1", "pdf-held", "pdf-held"])
-    );
+    // The archiving showed the Smelter the resource's record it had missed. By the time its making was taken it was
+    // archived, so neither that nor the reconcile read any of its bytes.
+    assert_eq!(rig.world.held().read_of, strings(&["pdf-held", "pdf-held"]));
     // The document was indexed. The archived resource is none of the four things an indexing comes to.
     assert_eq!(
         (
@@ -3382,27 +3433,87 @@ async fn events_processed_counts_the_events_applied_since_this_start() {
 #[tokio::test]
 async fn an_event_whose_payload_is_not_its_events_is_refused_taken_as_nothing_and_its_resource_goes_on()
  {
+    type Change = fn(&World) -> Value;
+    let given_a_display: Change = |world| display_added(&world.put("res-1", LATER, MARKDOWN));
+    // Whole but for its `rel`, which is none a representation has.
+    let of_no_role = json!({"representation": {"rel": "original", "mediaType": MARKDOWN}});
+    let read_by_its_payload: [(Change, Value); 5] = [
+        (given_a_display, json!({})),
+        (given_a_display, of_no_role),
+        (
+            |world| world.annotate("res-1", "ann-2", Some("Charles Babbage"), &[]),
+            json!({}),
+        ),
+        (
+            |world| world.retag("res-1", "ann-1", &["Mathematician"]),
+            json!({}),
+        ),
+        (|world| world.unannotate("res-1", "ann-1"), json!({})),
+    ];
+    for (change, payload) in read_by_its_payload {
+        let rig = Rig::start(Setup::default()).await;
+        rig.happened(&[
+            rig.world.put("res-1", TEXT, MARKDOWN),
+            rig.world
+                .annotate("res-1", "ann-1", Some("Ada Lovelace"), &["Person"]),
+        ])
+        .await;
+        let mut held = rig.indexed().await;
+        rig.provider.forget_asked();
+
+        // The change was made, so an index that took anything from its event would show it.
+        let mut refused = change(&rig.world);
+        refused["payload"] = payload;
+        rig.happened(&[refused.clone(), rig.world.tag("res-1", "Person")])
+            .await;
+
+        let following = rig.smelter.following();
+        assert_eq!((following.refused, following.stopped), (1, 0), "{refused}");
+        assert_eq!(rig.smelter.events_processed(), 3, "{refused}");
+        held.stamps = by_name(vec![("res-1", stamp(TEXT, &["Person"]))]);
+        assert_eq!(rig.indexed().await, held, "{refused}");
+        assert!(rig.provider.asked().is_empty(), "{refused}");
+        assert_eq!(rig.signals(), vec![indexed("res-1", TEXT)], "{refused}");
+        assert_eq!(rig.world.held().read_of, strings(&["res-1"]), "{refused}");
+        assert!(rig.world.held().annotations_of.is_empty(), "{refused}");
+        rig.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_refused_mark_added_takes_nothing_from_those_it_has_one_turn_with() {
     let rig = Rig::start(Setup::default()).await;
     rig.happened(&[rig.world.put("res-1", TEXT, MARKDOWN)])
         .await;
-
-    // The record says an annotation was added, and its payload holds no annotation.
-    let mut added = rig
+    rig.provider.forget_asked();
+    let before = rig
         .world
         .annotate("res-1", "ann-1", Some("Ada Lovelace"), &[]);
-    added["payload"] = json!({});
-    rig.happened(&[added, rig.world.tag("res-1", "Person")])
-        .await;
+    let mut refused = rig
+        .world
+        .annotate("res-1", "ann-2", Some("Charles Babbage"), &[]);
+    refused["payload"] = json!({});
+    let after = rig
+        .world
+        .annotate("res-1", "ann-3", Some("the first program"), &[]);
 
-    let held = rig.indexed().await;
-    assert!(held.annotations.is_empty());
+    rig.happened(&[before, refused, after]).await;
+
     assert_eq!(
-        held.stamps,
-        by_name(vec![("res-1", stamp(TEXT, &["Person"]))])
+        rig.indexed().await.annotations,
+        by_name(vec![
+            ("ann-1", point("res-1", "Ada Lovelace", &[], false)),
+            ("ann-3", point("res-1", "the first program", &[], false)),
+        ])
     );
-    assert_eq!(rig.smelter.following().refused, 1);
-    assert_eq!(rig.smelter.following().stopped, 0);
-    assert_eq!(rig.smelter.events_processed(), 2);
+    // One request: they had one turn.
+    assert_eq!(
+        rig.provider.asked(),
+        vec![strings(&["Ada Lovelace", "the first program"])]
+    );
+    let following = rig.smelter.following();
+    assert_eq!((following.refused, following.stopped), (1, 0));
+    assert_eq!(rig.smelter.events_processed(), 3);
     rig.close().await;
 }
 

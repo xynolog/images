@@ -24,20 +24,31 @@ use xynolog::service_texts::{
     gateway_messages_messages_resource_not_found,
 };
 use xynolog::timing::TransportTiming;
-use xynolog::types::ResourceId;
+use xynolog::types::{AddRepresentationResponse, ResourceId};
 use xynolog_core::spec::{Spec, spec};
 use xynolog_http_transport::service_account::{Credential, ServiceToken};
 
 /// The Archivist operations the gateway calls. The embedded Archivist
 /// document must declare each, or the gateway does not start.
-const CALLS: [(&str, &str); 6] = [
+const CALLS: [(&str, &str); 7] = [
     ("POST", "/resources"),
+    ("POST", "/resources/{id}/representations"),
     ("GET", "/resources/{id}/content"),
     ("GET", "/resources/{id}/jsonld"),
     ("GET", "/resources/{id}/annotations"),
     ("GET", "/resources/{id}/anchored-text"),
     ("GET", "/events/{resourceId}"),
 ];
+
+/// What an upload is sent to the Archivist with, beside its body.
+pub struct Upload<'a> {
+    pub content_type: &'a str,
+    /// Whom this gateway verified it is from.
+    pub principal: &'a str,
+    pub roles: &'a [String],
+    /// Its `Idempotency-Key`.
+    pub key: &'a str,
+}
 
 pub struct Archivist {
     base: String,
@@ -245,24 +256,66 @@ impl Archivist {
         })
     }
 
-    /// Forward an upload, streamed and untouched, naming the principal this
-    /// gateway verified, with the upload's `Idempotency-Key`; answer the id the
-    /// Archivist recorded it under. Its 400 and 500 come back with its
-    /// message, and its 422 as `unprocessable`; anything else is a 503.
+    /// Forward an upload that makes a resource; answer the id the Archivist
+    /// recorded it under.
     pub async fn record_upload(
         &self,
         body: Body,
-        content_type: &str,
-        principal: &str,
-        roles: &[String],
-        key: &str,
+        upload: Upload<'_>,
     ) -> Result<ResourceId, ApiError> {
+        let answer = self.forward("/resources", body, upload).await?;
+        let named = answer.get("resourceId").and_then(Value::as_str);
+        named
+            .and_then(|id| ResourceId::new(id).ok())
+            .ok_or_else(|| {
+                xynolog_logging::error(
+                    "Archivist recorded an upload and answered no resource id",
+                    client(json!({ "resourceId": named })),
+                );
+                unavailable()
+            })
+    }
+
+    /// Forward an upload that adds a representation to a resource; answer the
+    /// representation the resource holds of it.
+    pub async fn add_representation(
+        &self,
+        resource_id: &ResourceId,
+        body: Body,
+        upload: Upload<'_>,
+    ) -> Result<AddRepresentationResponse, ApiError> {
+        let path = format!(
+            "/resources/{}/representations",
+            encode_uri_component(resource_id)
+        );
+        let answer = self.forward(&path, body, upload).await?;
+        serde_json::from_value(answer).map_err(|error| {
+            xynolog_logging::error(
+                "Archivist added a representation and answered none",
+                client(json!({ "resourceId": resource_id, "error": error.to_string() })),
+            );
+            unavailable()
+        })
+    }
+
+    /// Forward an upload to `path`, streamed and untouched, naming the
+    /// principal this gateway verified, with the upload's `Idempotency-Key`;
+    /// answer what the Archivist does. Its 400, 404, 409 and 500 come back
+    /// with its message, and its 422 as `unprocessable`; anything else is a
+    /// 503.
+    async fn forward(&self, path: &str, body: Body, upload: Upload<'_>) -> Result<Value, ApiError> {
+        let Upload {
+            content_type,
+            principal,
+            roles,
+            key,
+        } = upload;
         let authorization = self.authorized("resources.record").await?;
         // The wait for the Archivist's answer begins at the upload's last
         // byte: its own sending takes as long as it takes.
         let (sent, sent_whole) = tokio::sync::oneshot::channel::<()>();
         let mut sent = Some(sent);
-        let upload = body
+        let bytes = body
             .into_data_stream()
             .chain(futures::stream::poll_fn(move |_| {
                 if let Some(sent) = sent.take() {
@@ -272,12 +325,12 @@ impl Archivist {
             }));
         let mut request = self
             .uploads
-            .post(format!("{}/resources", self.base))
+            .post(format!("{}{path}", self.base))
             .header("authorization", authorization)
             .header("content-type", content_type)
             .header("xynolog-principal", principal)
             .header("idempotency-key", key)
-            .body(reqwest::Body::wrap_stream(upload));
+            .body(reqwest::Body::wrap_stream(bytes));
         if !roles.is_empty() {
             request = request.header("xynolog-roles", roles.join(","));
         }
@@ -313,29 +366,28 @@ impl Archivist {
         };
         let answer = answer.ok();
         if status.is_success() {
-            let named = answer
-                .as_ref()
-                .and_then(|a| a.get("resourceId"))
-                .and_then(Value::as_str);
-            if let Some(id) = named.and_then(|id| ResourceId::new(id).ok()) {
-                return Ok(id);
-            }
-            xynolog_logging::error(
-                "Archivist recorded an upload and answered no resource id",
-                client(json!({ "status": status.as_u16(), "resourceId": named })),
-            );
-            return Err(unavailable());
+            return answer.ok_or_else(|| {
+                xynolog_logging::error(
+                    "Archivist answered an upload with what is not JSON",
+                    client(json!({ "status": status.as_u16() })),
+                );
+                unavailable()
+            });
         }
         let message = answer
             .as_ref()
             .and_then(|a| a.get("error"))
             .and_then(Value::as_str);
         if let Some(message) = message {
-            if status == StatusCode::BAD_REQUEST || status == StatusCode::INTERNAL_SERVER_ERROR {
-                return Err(ApiError::new(status, message));
-            }
-            if status == StatusCode::UNPROCESSABLE_ENTITY {
-                return Err(ApiError::unprocessable(message));
+            match status {
+                StatusCode::BAD_REQUEST
+                | StatusCode::NOT_FOUND
+                | StatusCode::CONFLICT
+                | StatusCode::INTERNAL_SERVER_ERROR => {
+                    return Err(ApiError::new(status, message));
+                }
+                StatusCode::UNPROCESSABLE_ENTITY => return Err(ApiError::unprocessable(message)),
+                _ => {}
             }
         }
         xynolog_logging::error(
@@ -452,17 +504,23 @@ impl Archivist {
         Ok(Body::from_stream(self.waits.parts(response)))
     }
 
-    /// A representation's bytes, streamed as they arrive, and their media
-    /// type. The 404's `code` says which half of the lookup failed.
-    pub async fn content(&self, resource_id: &ResourceId) -> Result<(Body, String), ApiError> {
+    /// A resource's bytes, its display's or those of the representation
+    /// `checksum` names, streamed as they arrive, and their media type. The
+    /// 404's `code` says which half of the lookup failed.
+    pub async fn content(
+        &self,
+        resource_id: &ResourceId,
+        checksum: Option<&str>,
+    ) -> Result<(Body, String), ApiError> {
         let authorization = self.authorized("content.get").await?;
+        let mut path = format!("/resources/{}/content", encode_uri_component(resource_id));
+        if let Some(checksum) = checksum {
+            path.push_str("?checksum=");
+            path.push_str(&encode_uri_component(checksum));
+        }
         let request = self
             .reads
-            .get(format!(
-                "{}/resources/{}/content",
-                self.base,
-                encode_uri_component(resource_id)
-            ))
+            .get(format!("{}{path}", self.base))
             .header("authorization", authorization);
         let response = in_client_span("content.get", self.waits.answer(request))
             .await

@@ -2,7 +2,7 @@
 //! here (its stamp, its entries, their keys), read under the stamp last
 //! stated, and the wait for the Smelter to settle content not yet in it.
 
-use crate::archivist::{Archivist, Refusal, locked, primary_representation};
+use crate::archivist::{Archivist, Refusal, display, locked};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -168,7 +168,7 @@ pub async fn anchored_text(
     settle_wait: Duration,
 ) -> Result<AnchoredTextAnswer, Refusal> {
     let view = archivist.held_view(resource_id)?;
-    let representation = view.as_ref().and_then(primary_representation);
+    let representation = view.as_ref().and_then(display);
     let checksum = representation
         .and_then(|r| r.get("checksum"))
         .and_then(Value::as_str);
@@ -199,16 +199,16 @@ pub async fn anchored_text(
 
 /// What became of a call that names a resource and the content it read.
 pub enum Checked<T> {
-    /// The resource's first representation is that content: what was done.
+    /// The resource's display is that content: what was done.
     Done(T),
     /// The record holds no such resource.
     Unheld,
-    /// The resource's first representation has other content, or none: the
+    /// The resource's display has other content, or none: the
     /// checksum it has, when it has one.
     Stale(Option<String>),
 }
 
-/// Do `work` on the store when the resource's first representation is the
+/// Do `work` on the store when the resource's display is the
 /// content of `checksum`.
 fn checked<T>(
     archivist: &Archivist,
@@ -219,7 +219,7 @@ fn checked<T>(
     let Some(view) = archivist.held_view(resource_id)? else {
         return Ok(Checked::Unheld);
     };
-    let has = primary_representation(&view)
+    let has = display(&view)
         .and_then(|r| r.get("checksum"))
         .and_then(Value::as_str)
         .map(str::to_owned);

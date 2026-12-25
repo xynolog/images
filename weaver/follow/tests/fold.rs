@@ -196,7 +196,7 @@ fn a_tag_the_resource_holds_already_added_or_one_it_does_not_hold_removed_change
         "@id": "res-1",
         "name": "Name of res-1",
         "entityTypes": ["Person"],
-        "representations": [{"mediaType": "text/markdown"}],
+        "representations": [{"rel": "display", "mediaType": "text/markdown"}],
     }))
     .expect("res-1 is a resource");
     assert_eq!(

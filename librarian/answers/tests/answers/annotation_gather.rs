@@ -330,7 +330,7 @@ async fn an_annotation_of_more_than_100_entity_types_is_stated_by_its_first_100_
 async fn a_text_that_is_not_there_yet_and_one_that_places_nothing_give_no_selection_and_the_gather_goes_on()
  {
     let mut no_text = world(&[]);
-    let pdf = json!({"representations": [{"mediaType": "application/pdf", "storageUri": "file://myths"}]});
+    let pdf = json!({"representations": [{"rel": "display", "mediaType": "application/pdf", "storageUri": "file://myths"}]});
     no_text.records(&stored(MYTHS, "Greek Myths", pdf));
     let absent = read(&json!({"kind": "not-yet"}));
     no_text.anchored.held.insert(id(MYTHS), absent);
@@ -521,10 +521,10 @@ async fn a_selection_nothing_is_like_states_no_semantic_context_and_an_empty_one
 }
 
 #[tokio::test]
-async fn the_language_of_a_context_is_the_one_the_resource_s_representation_states() {
+async fn the_language_of_a_context_is_the_one_the_resource_s_display_states() {
     let mut world = world(&[]);
     let german = json!({"representations": [{
-        "mediaType": "text/plain", "storageUri": "file://myths", "language": "de",
+        "rel": "display", "mediaType": "text/plain", "storageUri": "file://myths", "language": "de",
     }]});
     world.records(&stored(MYTHS, "Greek Myths", german));
     // An annotation with no entity type states that it has none.

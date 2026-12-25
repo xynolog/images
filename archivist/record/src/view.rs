@@ -1,9 +1,11 @@
 //! A resource's view: what the events of its stream add up to.
 
 use crate::agents::attribution;
+use crate::index::place_of;
 use crate::shard::shard_path;
 use crate::{Object, RecordError, ids, indented, read_object, write_whole};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use xynolog::channels::{
     Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
@@ -11,6 +13,7 @@ use xynolog::channels::{
     YieldRepresentationRemoved, YieldUpdated,
 };
 use xynolog::service_texts::archivist_layout_view_path;
+use xynolog::types::RepresentationRel;
 
 /// The views of a knowledge base: one file per resource.
 pub struct Views {
@@ -91,13 +94,45 @@ fn add_item(body: &mut Vec<Value>, item: &Value) {
     }
 }
 
-/// The first representation: the one a resource's content is.
-fn primary(resource: &mut Object) -> Option<&mut Object> {
+/// The representations a resource holds.
+pub fn held(resource: &Object) -> impl Iterator<Item = &Object> {
+    resource
+        .get("representations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+}
+
+fn is_display(representation: &Object) -> bool {
+    text(representation, "rel") == Some(RepresentationRel::Display.as_str())
+}
+
+/// The display: the representation a resource's content is.
+pub fn display(resource: &Object) -> Option<&Object> {
+    held(resource).find(|representation| is_display(representation))
+}
+
+/// The one representation of `resource` that `chosen` picks, to change.
+fn one_of(resource: &mut Object, chosen: impl Fn(&Object) -> bool) -> Option<&mut Object> {
     resource
         .get_mut("representations")?
         .as_array_mut()?
-        .first_mut()?
-        .as_object_mut()
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .find(|representation| chosen(representation))
+}
+
+/// The places in the working tree a view's representations are at, each by its
+/// path's one URI.
+pub fn places(view: &Object) -> BTreeSet<String> {
+    view.get("resource")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(held)
+        .filter_map(|representation| text(representation, "storageUri"))
+        .filter_map(place_of)
+        .collect()
 }
 
 fn representation(payload: &Object) -> Value {
@@ -113,7 +148,7 @@ fn representation(payload: &Object) -> Value {
         "byteSize",
         payload.get("contentByteSize"),
     );
-    representation.insert("rel".into(), json!("original"));
+    representation.insert("rel".into(), json!(RepresentationRel::Display));
     place(&mut representation, "language", payload.get("language"));
     place(&mut representation, "storageUri", payload.get("storageUri"));
     Value::Object(representation)
@@ -199,22 +234,25 @@ pub fn apply(view: &mut Object, event: &Object) {
                 representations(resource).push(representation(payload));
             }
             YieldUpdated::NAME => {
-                if let Some(primary) = primary(resource) {
-                    place(primary, "checksum", payload.get("contentChecksum"));
+                if let Some(display) = one_of(resource, is_display) {
+                    place(display, "checksum", payload.get("contentChecksum"));
                     match payload.get("contentByteSize").filter(|v| !v.is_null()) {
                         Some(size) => {
-                            primary.insert("byteSize".into(), size.clone());
+                            display.insert("byteSize".into(), size.clone());
                         }
                         None => {
-                            primary.shift_remove("byteSize");
+                            display.shift_remove("byteSize");
                         }
                     }
                 }
                 resource.insert("dateModified".into(), timestamp.clone());
             }
             YieldMoved::NAME => {
-                if let Some(primary) = primary(resource) {
-                    place(primary, "storageUri", payload.get("toUri"));
+                let from = text(payload, "fromUri").and_then(place_of);
+                if let Some(moved) = one_of(resource, |r| {
+                    from.is_some() && text(r, "storageUri").and_then(place_of) == from
+                }) {
+                    place(moved, "storageUri", payload.get("toUri"));
                 }
                 resource.insert("dateModified".into(), timestamp.clone());
             }

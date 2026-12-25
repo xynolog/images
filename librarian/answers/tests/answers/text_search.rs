@@ -251,7 +251,7 @@ async fn an_index_that_fails_is_a_search_by_meaning_that_found_nothing() {
 
 #[tokio::test]
 async fn a_preview_is_decoded_as_it_was_served_and_cut_by_code_points() {
-    let stored = |media_type: &str| json!({"representations": [{"mediaType": media_type, "storageUri": "file://a", "checksum": "sha256:1"}]});
+    let stored = |media_type: &str| json!({"representations": [{"rel": "display", "mediaType": media_type, "storageUri": "file://a", "checksum": "sha256:1"}]});
     let served = |data: Vec<u8>, content_type: &str| Content {
         data,
         content_type: content_type.to_owned(),
@@ -353,7 +353,7 @@ fn listing(resources: Vec<&str>, total: usize) -> World {
 
 /// What says where a resource's bytes are.
 fn stored() -> Value {
-    json!({"representations": [{"mediaType": "text/plain", "storageUri": "file://a", "checksum": "sha256:1"}]})
+    json!({"representations": [{"rel": "display", "mediaType": "text/plain", "storageUri": "file://a", "checksum": "sha256:1"}]})
 }
 
 impl World {
