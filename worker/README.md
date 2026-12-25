@@ -112,10 +112,11 @@ said each refusal already.
 
 ## Nothing wedges, nothing restarts from zero
 
-Each call to the model is given **ten minutes**, and while one is under way the job reports
-where it stands every fifteen seconds. A held job that stalls starts its knowledge base again,
-loudly; and a running job nothing has touched for long enough is recovered by the dispatcher's
-sweep ([JOBS.md](https://github.com/xynolog/protocol/blob/main/contract/JOBS.md#periodic-work)).
+Each call to the model is given **ten minutes**. A `mark` job reports where it stands every
+fifteen seconds while the model finds passages in its text, and any job does while a commit waits
+for the record. A held job that stalls starts its knowledge base again, loudly; and a running job
+nothing has touched for long enough is recovered by the dispatcher's sweep
+([JOBS.md](https://github.com/xynolog/protocol/blob/main/contract/JOBS.md#periodic-work)).
 
 A text is asked about in pieces sized from the model's limits. A piece whose answer cannot
 be used for its size is **asked again in halves** before it is allowed to fail the job.

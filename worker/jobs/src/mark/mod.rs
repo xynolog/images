@@ -132,9 +132,8 @@ impl<Model: InferenceClient> Marking<'_, Model> {
     ) -> Result<(), WorkError> {
         let resource_id = &self.job.record().resource_id;
         let instrument = Some(self.at.instrument.to_vec());
-        self.job
-            .commit(resource_id, annotations, instrument)
-            .await?;
+        let commit = self.job.commit(resource_id, annotations, instrument);
+        self.reports.while_committing(commit).await?;
         let checkpoint = self.stood.committed(unit, cursor);
         Ok(self.job.checkpoint(checkpoint).await?)
     }
