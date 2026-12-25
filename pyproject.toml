@@ -16,7 +16,7 @@ package = false
 line-length = 140
 include = ["scripts/**/*.py", "e2e/scripts/**/*.py", "tests/**/*.py", "smelter/tools/fixtures/scripts/*.py"]
 # The scripts run on the host's python3, whose floor is 3.9; the tests run in the checks image.
-per-file-target-version = { "scripts/*.py" = "py39", "scripts/test_*.py" = "py312", "e2e/scripts/*.py" = "py39" }
+per-file-target-version = { "scripts/*.py" = "py39", "scripts/test_*.py" = "py312", "e2e/scripts/*.py" = "py39", "e2e/scripts/test_*.py" = "py312" }
 
 [tool.ruff.lint]
 select = ["ANN", "ASYNC", "B", "C4", "E", "F", "I", "PGH", "PT", "RUF", "SIM", "TID", "UP", "W"]
@@ -46,4 +46,4 @@ executionEnvironments = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["scripts", "tests"]
+testpaths = ["scripts", "e2e/scripts", "tests"]

@@ -10,14 +10,15 @@ the test stack from this repository.
 |---|---|---|
 | `xynolog-browser` | Vite-built SPA served on `:3000` | published image, or `:local` via `make build` |
 | `xynolog-<kb>-gateway` | the gateway (Rust, `gateway`) on `:4000` | published image, or `:local` via `make build` |
-| `xynolog-<kb>-archivist`, `xynolog-<kb>-librarian`, `xynolog-<kb>-dispatcher`, `xynolog-worker`, `xynolog-<kb>-smelter`, `xynolog-<kb>-weaver` | The services behind the gateway: the record, search, the job queue, inference jobs, and the two projection pipelines | published images, or `:local` via `make build` |
+| `xynolog-<kb>-archivist`, `xynolog-<kb>-librarian`, `xynolog-<kb>-dispatcher`, `xynolog-worker-<name>`, `xynolog-<kb>-smelter`, `xynolog-<kb>-weaver` | The services behind the gateway: the record, search, the job queue, inference jobs, and the two projection pipelines | published images, or `:local` via `make build` |
 | plus: `xynolog-<kb>-neo4j`, `xynolog-qdrant`, `xynolog-ollama`, `xynolog-postgres`, `xynolog-<kb>-nats`, `xynolog-keycloak`, `xynolog-jaeger` | Storage, inference, messaging, identity, traces | started by `xynolog start` |
 
 A knowledge base's containers are named `xynolog-<kb>-<product>`, where
 `<kb>` is its did:web domain made safe for a name: `did:web:example.org:my-kb`
-runs its gateway as `xynolog-example.org-my-kb-gateway`. The Browser, the
-worker, Ollama and Jaeger are shared by every knowledge base, and keep
-`xynolog-<name>`. See
+runs its gateway as `xynolog-example.org-my-kb-gateway`. The Browser,
+Ollama and Jaeger are shared by every knowledge base, and keep
+`xynolog-<name>`. So are the workers, each `xynolog-worker-<name>`; the
+knowledge base's own is `xynolog-worker-local`. See
 [the launcher's names](https://github.com/xynolog/docs/blob/main/operator/services/OVERVIEW.md#the-launchers-names).
 
 **Key fact:** `make build` builds all eight images from this checkout and tags
@@ -70,7 +71,7 @@ container ls | grep -E 'xynolog-(browser|.+-gateway)'    # inspection only
 
 > Useful for *seeing* what is running. Do **not** feed these IPs to the e2e
 > suite — they change on every restart, and pointing the suite at the gateway
-> container also breaks `19-worker-vitals`, which expects the worker's `:24100`
+> container also breaks `19-worker-vitals`, which expects the worker `local`'s `:24100`
 > on the same host as the gateway. Use `192.168.64.1` for both URLs.
 
 ## Building the `:local` images
@@ -97,7 +98,7 @@ template KB:
 ```sh
 cd /path/to/kb-template
 # The documents in .xynolog/stack/ name the :local images, and the
-# Browser's and the worker's own documents name theirs (once):
+# Browser's and the workers' own documents name theirs (once):
 perl -pi -e 's#(xynolog-browser):\S+#$1:local#' "$(xynolog settings browser --path)"
 perl -pi -e 's#(xynolog-worker):\S+#$1:local#' "$(xynolog settings worker --path)"
 # xynolog start reads ANTHROPIC_API_KEY from env when --config anthropic.

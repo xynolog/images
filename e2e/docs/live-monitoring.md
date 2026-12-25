@@ -34,14 +34,15 @@ dependencies on the host beyond Python (which macOS ships with).
 
 One per container, filtered to errors and warnings. The gateway and the
 smelter are the knowledge base's, `xynolog-<kb>-<product>`, where `<kb>` is
-its did:web domain made safe for a name; the worker is shared
+its did:web domain made safe for a name; a worker is the machine's,
+`xynolog-worker-<name>`, and the knowledge base's own is `local`
 ([the launcher's names](https://github.com/xynolog/docs/blob/main/operator/services/OVERVIEW.md#the-launchers-names)):
 
 ```sh
 container logs --follow xynolog-<kb>-gateway 2>&1 \
   | python3 e2e/scripts/log-filter.py --source gateway &
 
-container logs --follow xynolog-worker 2>&1 \
+container logs --follow xynolog-worker-local 2>&1 \
   | python3 e2e/scripts/log-filter.py --source worker &
 
 container logs --follow xynolog-<kb>-smelter 2>&1 \
@@ -75,8 +76,9 @@ python3 e2e/scripts/snapshot.py --seconds 60 --errors-only
 python3 e2e/scripts/snapshot.py --seconds 300
 
 # Override Jaeger / containers if your stack isn't local-default. A bare
-# product (gateway, worker, smelter) is this machine's one container of it;
-# with several knowledge bases running, name each container in full.
+# product (gateway, smelter) is this machine's one container of it, and
+# worker is every worker; with several knowledge bases running, name each
+# container in full.
 python3 e2e/scripts/snapshot.py --jaeger-url http://other:16686 \
   --containers xynolog-<kb>-gateway,worker,xynolog-<kb>-smelter
 ```
@@ -131,7 +133,7 @@ got console errors." Steps:
 2. **Spot the smoking gun** in the worker's slice:
 
    ```
-   --- xynolog-worker ---
+   --- xynolog-worker-local ---
    2026-04-29T16:50:22.447Z ERROR Job failed  jobId=job-92dba... error=XMLHttpRequest is not defined
    ```
 
@@ -139,7 +141,7 @@ got console errors." Steps:
    snapshot's bottom section). The `content.put` span shows:
 
    ```
-   xynolog-worker  content.put
+   xynolog-worker-local  content.put
        error: True
        otel.status_code: ERROR
        otel.status_description: XMLHttpRequest is not defined

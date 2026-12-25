@@ -43,7 +43,7 @@ break:
 
 - A stale address fails in `globalSetup` with `connect EHOSTUNREACH`, before
   any spec runs — and container IPs change on *every* stack restart.
-- `19-worker-vitals` derives the worker health endpoint as
+- `19-worker-vitals` derives the health endpoint of the worker `local` as
   `<gateway-host>:24100`, which is only true when the published ports share a
   host. Aim it at the gateway container and you get `ECONNREFUSED`.
 
