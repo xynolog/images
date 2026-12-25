@@ -37,7 +37,7 @@ const CALLS: [(&str, &str); 7] = [
     ("GET", "/resources/{id}/jsonld"),
     ("GET", "/resources/{id}/annotations"),
     ("GET", "/resources/{id}/anchored-text"),
-    ("GET", "/events/{resourceId}"),
+    ("GET", "/events/resources/{resourceId}"),
 ];
 
 /// What an upload is sent to the Archivist with, beside its body.
@@ -613,7 +613,7 @@ impl Archivist {
             .await
             .map_err(|error| error.to_string())?;
         let url = format!(
-            "{}/events/{}?fromSequence={from}",
+            "{}/events/resources/{}?fromSequence={from}",
             self.base,
             encode_uri_component(resource_id)
         );
