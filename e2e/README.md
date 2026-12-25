@@ -67,7 +67,7 @@ container run --rm \
 >   even minutes earlier fails in `globalSetup` with
 >   `connect EHOSTUNREACH <ip>:4000`, before a single spec executes.
 > - **It splits services across hosts.** `19-worker-vitals` derives the
->   worker's health endpoint as `<gateway-host>:24100`, because the published
+>   worker `local`'s health endpoint as `<gateway-host>:24100`, because the published
 >   ports are co-located on the host. Point the suite at the *gateway
 >   container's* IP and that becomes the gateway's own `:24100`, which nothing
 >   is listening on — `ECONNREFUSED`.
@@ -123,7 +123,7 @@ and a container both open, take a second port there, 10000 above their own:
 `e2e-localhost-bridge.mjs` joins the two. Run inside the container, it listens
 on the container's `localhost` and forwards each port to where a container
 reaches it: `:3000`→`:13000`, `:4000`→`:14000`, and `:8080` (Keycloak) and
-`:24100` (the worker's health) as they are. The suite then uses
+`:24100` (the worker `local`'s health) as they are. The suite then uses
 `http://localhost:*` throughout, which gives Chromium the secure context PKCE
 needs, and the knowledge base it registers is the origin the launcher
 advertises. The launcher's tests hold the bridge's ports to the launcher's own.

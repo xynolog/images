@@ -4,7 +4,7 @@ Host-side post-process for e2e container logs.
 
 Walks ``e2e/test-results/<test-dir>/jaeger-summary.json``, reads
 each test's ``startedAtIso`` / ``endedAtIso`` window, dumps logs from
-each configured container (default: gateway, worker, smelter) via
+each configured container (default: gateway, every worker, smelter) via
 ``container logs``, filters lines whose JSON ``timestamp`` falls inside
 the window, and writes a ``<container>.log`` slice into the test's
 output directory.

@@ -34,7 +34,9 @@ import { signInSession } from '../fixtures/sdk-session';
  *    stamped on the created annotations names an agent's DID — the worker that
  *    did the work — and the engine it used, which is one of the KB's engines:
  *    engines stated ⊇ engines used. An engine used but not stated is the
- *    stated-vs-actual discrepancy this check exists to surface.
+ *    stated-vs-actual discrepancy this check exists to surface. The KB states
+ *    the engines of its own worker, `local`. Any other has its own, so this
+ *    needs `local` to be the one worker that is on at the KB.
  *
  * Auth note: the e2e harness's only user is the seeded admin. The load-bearing
  * property is that the channel needs no ADMIN gate (the Browser's bus handlers
@@ -199,7 +201,8 @@ test.describe('the engines (browse.engines)', () => {
             expect(
               engines.has(engineKey(software.provider, software.model)),
               `the engine ${engineKey(software.provider, software.model)} is one of the KB's engines — a miss is a ` +
-                `stated-vs-actual discrepancy`,
+                `stated-vs-actual discrepancy, or the work of another worker than the KB's own: ${gen['@id']} did it, ` +
+                `and \`xynolog worker list\` shows which are on here`,
             ).toBe(true);
           }
         }

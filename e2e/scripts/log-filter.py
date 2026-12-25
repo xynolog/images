@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Compact filter for the structured JSON logs of long-running Xynolog
-containers (gateway, worker, smelter: each writes one JSON object per
+containers (gateway, workers, smelter: each writes one JSON object per
 line). Reads JSON lines on stdin and emits only the
 interesting ones, prefixed with a ``--source`` label.
 
@@ -10,7 +10,7 @@ Designed for the **live monitoring** workflow described in
 
     container logs --follow xynolog-<kb>-gateway 2>&1 \\
       | python3 e2e/scripts/log-filter.py --source gateway &
-    container logs --follow xynolog-worker 2>&1 \\
+    container logs --follow xynolog-worker-local 2>&1 \\
       | python3 e2e/scripts/log-filter.py --source worker &
     container logs --follow xynolog-<kb>-smelter 2>&1 \\
       | python3 e2e/scripts/log-filter.py --source smelter &

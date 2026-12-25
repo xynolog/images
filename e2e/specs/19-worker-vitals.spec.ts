@@ -26,6 +26,11 @@ import { signInSession } from '../fixtures/sdk-session';
  * schema, by `faultOf`, which reads it as every SDK does: the spec owns the shape,
  * the worker serves it, and only a running stack shows what it serves.
  *
+ * The worker it asks is `local`, the knowledge base's own. A machine runs any
+ * number of workers, and whichever is quickest takes a job, so the lifecycle
+ * leg needs `local` to be the one worker that is on at this knowledge base. It
+ * says so, naming who did the job, when another did it.
+ *
  * What it pins:
  *
  * 1. **The schema.** Every `/health` body is a `WorkerHealth`. Its objects are
@@ -53,8 +58,8 @@ import { signInSession } from '../fixtures/sdk-session';
  * lifecycle leg waits on a real LLM highlight pass (spec-06/11 class).
  */
 
-// The worker publishes its health server on port 24100 of the same host as
-// the gateway in every stack shape this suite targets (compose
+// The worker `local` publishes its health server on port 24100 of the same host
+// as the gateway in every stack shape this suite targets (compose
 // `24100:24100`, `xynolog start` publishing 24100) — derived from
 // E2E_GATEWAY_URL rather than adding a config knob of its own.
 const WORKER_HEALTH_URL = (() => {
@@ -199,6 +204,16 @@ test.describe('worker vitals (/health)', () => {
           done.result !== undefined && 'found' in done.result,
           'the highlighting job reports its counts',
         ).toBe(true);
+        for (const annotation of await client.browse.annotations(rid).fresh()) {
+          for (const maker of [annotation.generator ?? []].flat()) {
+            expect(
+              maker['@id'],
+              `${WORKER_HEALTH_URL} is the worker ${baseline.did}, and another did the job. ` +
+                'This spec needs `local` to be the one worker on at this knowledge base: ' +
+                '`xynolog worker list` shows the others, and `xynolog worker kb remove --worker <name>` switches one off',
+            ).toBe(baseline.did);
+          }
+        }
 
         // ── 5. The vitals advanced. Poll: job:complete on the bus and the
         // adapter's own bookkeeping are near-simultaneous, not ordered. ──

@@ -14,8 +14,10 @@
  * Configuration via env vars (with sensible defaults):
  *   - `JAEGER_QUERY_URL`  — Jaeger UI/Query base URL.
  *                           Default: `http://192.168.64.1:16686`
- *   - `JAEGER_SERVICES`   — Comma-separated services to query.
- *                           Default: `xynolog-gateway,xynolog-worker,xynolog-smelter,xynolog-browser`
+ *   - `JAEGER_SERVICES`   — Comma-separated services to query. One that ends
+ *                           in `*` is every service Jaeger holds whose name
+ *                           begins so: each worker is a service of its own.
+ *                           Default: `xynolog-gateway,xynolog-worker-*,xynolog-smelter,xynolog-browser`
  *   - `JAEGER_ATTACH`     — `failure` (default), `always`, or `off`.
  *                           Controls when the fixture attaches spans
  *                           to the Playwright report.
@@ -40,7 +42,7 @@ const JAEGER_QUERY_URL =
 
 const JAEGER_SERVICES = (
   process.env.JAEGER_SERVICES ??
-  'xynolog-gateway,xynolog-worker,xynolog-smelter,xynolog-browser'
+  'xynolog-gateway,xynolog-worker-*,xynolog-smelter,xynolog-browser'
 )
   .split(',')
   .map((s) => s.trim())
@@ -69,6 +71,10 @@ interface JaegerTrace {
 
 interface JaegerTracesResponse {
   data: JaegerTrace[];
+}
+
+interface JaegerServicesResponse {
+  data: string[] | null;
 }
 
 /** Captured at test entry; queried on teardown. */
@@ -107,6 +113,24 @@ async function fetchTracesForService(
     .json()
     .catch(() => null)) as JaegerTracesResponse | null;
   return body?.data ?? [];
+}
+
+/** The services `JAEGER_SERVICES` names, each that ends in `*` as those Jaeger holds. */
+async function servicesToQuery(): Promise<string[]> {
+  const response = await fetch(`${JAEGER_QUERY_URL}/api/services`).catch(
+    () => null,
+  );
+  const body = response?.ok
+    ? ((await response
+        .json()
+        .catch(() => null)) as JaegerServicesResponse | null)
+    : null;
+  const held = body?.data ?? [];
+  return JAEGER_SERVICES.flatMap((named) =>
+    named.endsWith('*')
+      ? held.filter((service) => service.startsWith(named.slice(0, -1))).sort()
+      : [named],
+  );
 }
 
 /** Filter traces whose ID starts with any of the captured prefixes. */
@@ -155,8 +179,9 @@ async function gatherEvidence(
   const startUs = (startedAtMs - 5_000) * 1000;
   const endUs = (Date.now() + 5_000) * 1000;
 
+  const services = await servicesToQuery();
   const results = await Promise.all(
-    JAEGER_SERVICES.map(async (service) => {
+    services.map(async (service) => {
       const all = await fetchTracesForService(service, startUs, endUs);
       const matched = filterByPrefix(all, prefixes);
       return { service, all, matched };
@@ -180,7 +205,7 @@ async function gatherEvidence(
 
   return {
     prefixesSeen: [...prefixes],
-    servicesQueried: JAEGER_SERVICES,
+    servicesQueried: services,
     matched,
     window,
     unmatchedPrefixes,

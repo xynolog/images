@@ -36,7 +36,7 @@ Three env vars, all optional:
 | Variable | Default | Purpose |
 |---|---|---|
 | `JAEGER_QUERY_URL` | `http://192.168.64.1:16686` | Jaeger UI/Query base URL: the host bridge gateway, which reaches the published port from the Playwright container and from the host alike. |
-| `JAEGER_SERVICES` | `xynolog-gateway,xynolog-worker,xynolog-smelter,xynolog-browser` | Comma-separated services to query. |
+| `JAEGER_SERVICES` | `xynolog-gateway,xynolog-worker-*,xynolog-smelter,xynolog-browser` | Comma-separated services to query. One that ends in `*` is every service Jaeger holds whose name begins so: each worker is a service of its own. |
 | `JAEGER_ATTACH` | `failure` | When to attach evidence — `failure` (default), `always`, or `off`. |
 
 The default `failure` mode means passing tests don't pay the per-test
@@ -90,7 +90,7 @@ and writes a `<container>.log` slice into the test's output directory.
 python3 e2e/scripts/slice-container-logs.py
 ```
 
-That writes `xynolog-<kb>-gateway.log`, `xynolog-worker.log`, and
+That writes `xynolog-<kb>-gateway.log`, `xynolog-worker-<name>.log`, and
 `xynolog-<kb>-smelter.log` (when each has events in the test window) into
 every test directory next to the existing Jaeger artifacts. Combined
 with the `jaeger-*.json` artifacts and the Playwright trace.zip, a
@@ -100,11 +100,11 @@ Defaults:
 
 - **Containers**: `gateway,worker,smelter`. A bare product is the one
   container named `xynolog-<product>` (a shared one, such as the
-  worker) or `xynolog-<kb>-<product>` (a knowledge base's, where `<kb>`
+  Browser) or `xynolog-<kb>-<product>` (a knowledge base's, where `<kb>`
   is its did:web domain made safe for a name:
   [the launcher's names](https://github.com/xynolog/docs/blob/main/operator/services/OVERVIEW.md#the-launchers-names)).
   With several knowledge bases running, a bare product matches several
-  and is skipped. The Browser container is omitted because its log
+  and is skipped. `worker` is every worker, `xynolog-worker-<name>`. The Browser container is omitted because its log
   format is mostly unstructured stdout without timestamps. Override
   with `--containers <comma-list>` of products or full names.
 - **Filtering**: lines whose JSON `timestamp` is in the test window.

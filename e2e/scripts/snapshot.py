@@ -17,7 +17,7 @@ Usage::
 
 Dumps:
 
-- Gateway / worker / smelter log lines whose ``timestamp`` is in the
+- Gateway / workers / smelter log lines whose ``timestamp`` is in the
   window (full lines, not just errors, unless ``--errors-only``).
 - Jaeger trace counts per service + the first 20 trace deeplinks.
 
@@ -135,7 +135,17 @@ for name in names:
 
 # Jaeger traces in window
 print(f"\n--- Jaeger traces ({args.jaeger_url}) ---")
-services = ["xynolog-gateway", "xynolog-worker", "xynolog-smelter"]
+services = ["xynolog-gateway", "xynolog-smelter"]
+try:
+    with urllib.request.urlopen(f"{args.jaeger_url}/api/services", timeout=5) as resp:
+        answer: JSON = json.loads(resp.read())
+    if not isinstance(answer, dict):
+        raise ValueError("the response is not a JSON object")
+    known = answer.get("data")
+    # Each worker exports as a service of its own.
+    services[1:1] = sorted(s for s in known if isinstance(s, str) and s.startswith("xynolog-worker-")) if isinstance(known, list) else []
+except Exception as err:
+    print(f"  the workers: query failed ({err})")
 total = 0
 all_traces: list[tuple[str, dict[str, JSON]]] = []
 for svc in services:
