@@ -43,8 +43,10 @@ knowledge-graph traversal walks.
 
 **The graph says what the record says.** A resource is dated when its event was recorded, and
 attributed to whom the event records. An annotation is by the creator its event records, who
-asked for it, and never by whoever sent the event. A person is held without a name: the name is
-the directory's, which the Archivist joins onto every read
+asked for it, and never by whoever sent the event; it is held with who made it and what they
+say they made it with. Of a resource, those two are the views' to keep. An agent is held as
+who it is, without a name, a person and software alike: the name is the directory's, which the
+Archivist joins onto every read
 ([WEAVER.md § What the graph holds](https://github.com/xynolog/protocol/blob/main/contract/WEAVER.md#what-the-graph-holds)).
 
 **`weave:rebuild` is the one command it answers:** for one resource or for the whole graph, one

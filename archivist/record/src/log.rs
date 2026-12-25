@@ -55,7 +55,7 @@ pub struct Stream {
 }
 
 /// The event a line of the log is, or none.
-fn event_in(line: &[u8]) -> Option<Object> {
+pub fn event_in(line: &[u8]) -> Option<Object> {
     match serde_json::from_slice(line) {
         Ok(Value::Object(event)) if event.get("type").is_some_and(Value::is_string) => Some(event),
         _ => None,
@@ -125,8 +125,8 @@ impl Log {
         )))
     }
 
-    /// The files of a stream, by number.
-    fn files(&self, dir: &Path) -> Result<Vec<u64>, RecordError> {
+    /// The files of the stream in `dir`, by number.
+    pub fn files(&self, dir: &Path) -> Result<Vec<u64>, RecordError> {
         let mut numbers: Vec<u64> = listed(dir)?
             .iter()
             .filter_map(|entry| file_number(&entry.file_name().to_string_lossy()))
@@ -414,6 +414,7 @@ impl Log {
 mod tests {
     use super::{EVENTS_PER_FILE, Log, append_line};
     use crate::Object;
+    use crate::agents::a_text_made_by;
     use crate::record::Record;
     use serde_json::{Map, json};
     use std::ops::RangeInclusive;
@@ -422,6 +423,8 @@ mod tests {
     use xynolog::service_texts::{
         archivist_layout_event_file_name, archivist_messages_logged_not_an_event_fields_what,
     };
+
+    const SOMEBODY: &str = "did:web:example.org:users:somebody";
 
     /// Where a test's log is, until the test takes it away.
     fn a_place() -> PathBuf {
@@ -705,9 +708,9 @@ mod tests {
             let created = json!({
                 "type": YieldCreated::NAME,
                 "resourceId": resource,
-                "userId": "did:web:example.org:users:somebody",
+                "userId": SOMEBODY,
                 "version": 1,
-                "payload": { "name": resource, "format": "text/plain", "contentChecksum": "ab12" },
+                "payload": a_text_made_by(SOMEBODY, resource),
             });
             let created = created.as_object().expect("an event is an object");
             record.append(created.clone()).expect("it is appended");

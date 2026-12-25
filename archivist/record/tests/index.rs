@@ -6,10 +6,13 @@ use std::path::PathBuf;
 use xynolog::channels::{
     Recorded, YieldCreated, YieldMoved, YieldRepresentationAdded, YieldRepresentationRemoved,
 };
+use xynolog_archivist_record::agents::attribution;
 use xynolog_archivist_record::index::place_of;
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::{Object, view};
+
+const ADA: &str = "did:web:kb.example:users:ada";
 
 const SKETCH: &str = "a-sketch";
 const ANOTHER: &str = "another-sketch";
@@ -32,7 +35,7 @@ fn event<C: Recorded>(resource_id: &str, payload: Value) -> Object {
     let Value::Object(event) = json!({
         "type": C::NAME,
         "resourceId": resource_id,
-        "userId": "did:web:kb.example:users:ada",
+        "userId": ADA,
         "version": 1,
         "payload": payload,
     }) else {
@@ -42,6 +45,7 @@ fn event<C: Recorded>(resource_id: &str, payload: Value) -> Object {
 }
 
 fn created(resource_id: &str, uri: &str) -> Object {
+    let by = attribution(ADA, ADA);
     event::<YieldCreated>(
         resource_id,
         json!({
@@ -52,6 +56,9 @@ fn created(resource_id: &str, uri: &str) -> Object {
             "storageUri": uri,
             "entityTypes": [],
             "isDraft": false,
+            "generator": by.generator,
+            "creator": by.creator,
+            "wasAttributedTo": by.was_attributed_to,
         }),
     )
 }

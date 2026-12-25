@@ -163,6 +163,7 @@ impl Record {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::a_text_made_by;
     use serde_json::json;
     use xynolog::channels::{Channel, FrameEntityTypeAdded, YieldCreated};
 
@@ -192,7 +193,7 @@ mod tests {
             event(
                 YieldCreated::NAME,
                 Some("res-1"),
-                json!({ "name": "One", "format": "text/plain", "contentChecksum": "ab12" }),
+                a_text_made_by(ALICE, "One"),
             ),
         ] {
             record.append(event).expect("appended");

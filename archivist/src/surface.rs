@@ -4,7 +4,9 @@
 //! resource.
 
 use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
-use crate::representations::{Addition, Shown, Unaddable, add, put_beside, take_back};
+use crate::representations::{
+    Addition, Shown, Unaddable, add, put_beside, said_made_with, take_back,
+};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -20,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::sync::RwLockWriteGuard;
-use xynolog::gateway_http::ResourceUploadField;
+use xynolog::gateway_http::{RepresentationUploadField, ResourceUploadField};
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
 use xynolog::service_texts::{
@@ -508,13 +510,6 @@ fn stated(
     };
     let text = || (!sent.is_empty()).then_some(sent);
     let json = || serde_json::from_str::<Value>(sent).map_err(|_| format!("{name} is not JSON"));
-    let held = |schema: &str, what: &str| {
-        let value = json()?;
-        match xynolog_core::spec::problems(schema, &value) {
-            Some(_) => Err(format!("{name} is not {what}")),
-            None => Ok(Some(value)),
-        }
-    };
     match member {
         // Their bytes are stored, and the record holds their checksums.
         ResourceUploadField::File | ResourceUploadField::Representation => Ok(None),
@@ -542,8 +537,14 @@ fn stated(
             }
             Ok(Some(names))
         }
-        ResourceUploadField::Generator => held("Agent", "an Agent"),
-        ResourceUploadField::OriginatedFrom => held("ResourceOrigin", "a ResourceOrigin"),
+        ResourceUploadField::Instrument => said_made_with(sent).map(|said| Some(json!(said))),
+        ResourceUploadField::OriginatedFrom => {
+            let origin = json()?;
+            match xynolog_core::spec::problems("ResourceOrigin", &origin) {
+                Some(_) => Err(format!("{name} is not a ResourceOrigin")),
+                None => Ok(Some(origin)),
+            }
+        }
     }
 }
 
@@ -565,7 +566,8 @@ fn recording(
         let read = match member {
             ResourceUploadField::Name
             | ResourceUploadField::Format
-            | ResourceUploadField::StorageUri => true,
+            | ResourceUploadField::StorageUri
+            | ResourceUploadField::Instrument => true,
             ResourceUploadField::CloneToken | ResourceUploadField::ArchiveOriginal => copies,
             _ => !copies,
         };
@@ -963,7 +965,9 @@ async fn added(archivist: &Archivist, resource_id: &str, sent: Sent) -> Response
         Ok(held) => held,
         Err(problems) => return bad(problems),
     };
-    fields.retain(|_, value| !value.is_empty());
+    // A text left blank is as one not sent. A blank instrument is kept, and refused: it is no list.
+    let instrument = RepresentationUploadField::Instrument.name();
+    fields.retain(|name, value| name == instrument || !value.is_empty());
     let addition = match Addition::new(archivist, &json!(fields), file) {
         Ok(addition) => addition,
         Err(why) => return unaddable(why),

@@ -22,6 +22,7 @@ pub mod claim_search;
 pub mod failure;
 pub mod generation;
 pub mod inference_call;
+pub mod instrument;
 pub mod languages;
 pub mod mark;
 pub mod mentions;

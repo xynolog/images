@@ -70,6 +70,10 @@ impl InferenceClient for Slow {
         false
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Err(StructuredReadError::new("nothing states the limits", "end_turn").into())
     }
@@ -352,6 +356,10 @@ impl InferenceClient for Weighty {
 
     fn verify_detection_yield(&self) -> bool {
         false
+    }
+
+    fn sends_temperature(&self) -> bool {
+        true
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {

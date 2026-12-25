@@ -133,5 +133,5 @@ describe('Authorization', () => {
 ## Related
 
 - [Authentication](AUTHENTICATION.md): sessions, 401s and the session-ended path
-- [RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md): the one decision a gateway makes, and the two service roles
+- [RBAC](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md): the one decision a gateway makes, and the two roles
 - [`APIError`](https://github.com/xynolog/sdk/blob/main/typescript/http-transport/docs/API-Reference.md#apierror): the transport's error

@@ -234,8 +234,11 @@ const linked: Annotation = {
 };
 ```
 
-`creator` and `wasAttributedTo` are derived by the knowledge base at write
-time and never accepted from an emitter.
+`creator`, `generator` and `wasAttributedTo` are derived by the knowledge base
+at write time and never accepted from an emitter. What an annotation was made
+with, a model or an application, is said beside it and never on it, as the last
+argument of the call (`mark.annotation(input, instrument)`). It is optional, a
+list of `Instrument`; the annotation is read with it, as its `instrument`.
 
 ### Multi-Body Annotations
 

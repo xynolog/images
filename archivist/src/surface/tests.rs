@@ -4,6 +4,7 @@
 //! second name on every disk; one that ignores case gives it more.
 
 mod fields;
+mod instrument;
 
 use super::{Sent, added, recorded};
 use crate::archivist::{Archivist, representations, text};

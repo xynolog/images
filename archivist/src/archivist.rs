@@ -20,8 +20,7 @@ use xynolog::service_texts::{
     archivist_messages_refusals_annotation_not_found,
     archivist_messages_refusals_resource_not_found,
 };
-use xynolog::types::ArchivistConfig;
-use xynolog::types::{CommandErrorCode, InvalidIdentifier};
+use xynolog::types::{ArchivistConfig, CommandErrorCode, Instrument, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::view;
@@ -151,22 +150,43 @@ where
 }
 
 /// An event of `C`, whose own payload is `payload`, as a command builds one.
-pub fn recorded<C: Recorded>(resource_id: Option<&str>, user: &str, payload: &C::Event) -> Object
+pub fn recorded<C: Recorded>(
+    resource_id: Option<&str>,
+    user: &str,
+    instrument: Option<&[Instrument]>,
+    payload: &C::Event,
+) -> Object
 where
     C::Event: Serialize,
 {
-    event(C::NAME, resource_id, user, event_payload::<C>(payload))
+    event(
+        C::NAME,
+        resource_id,
+        user,
+        instrument,
+        event_payload::<C>(payload),
+    )
 }
 
 /// An event as a command builds one: its type, the resource it is about when
-/// it is about one, who sent the command, and its payload.
-pub fn event(kind: &str, resource_id: Option<&str>, user: &str, payload: Object) -> Object {
+/// it is about one, who sent the command, what they say they did it with when
+/// they say, and its payload.
+pub fn event(
+    kind: &str,
+    resource_id: Option<&str>,
+    user: &str,
+    instrument: Option<&[Instrument]>,
+    payload: Object,
+) -> Object {
     let mut event = Object::new();
     event.insert("type".into(), json!(kind));
     if let Some(resource_id) = resource_id {
         event.insert("resourceId".into(), json!(resource_id));
     }
     event.insert("userId".into(), json!(user));
+    if let Some(instrument) = instrument {
+        event.insert("instrument".into(), json!(instrument));
+    }
     event.insert("version".into(), json!(1));
     event.insert("payload".into(), Value::Object(payload));
     event
@@ -346,9 +366,34 @@ pub fn representation_of<'a>(view: &'a Object, checksum: &str) -> Option<&'a Obj
 
 #[cfg(test)]
 mod tests {
-    use super::Refusal;
+    use super::{Refusal, event};
+    use serde_json::json;
     use std::collections::BTreeMap;
+    use xynolog::channels::{Channel, MarkRemoved};
     use xynolog::service_tables::archivist_messages;
+    use xynolog::types::Instrument;
+    use xynolog_archivist_record::Object;
+
+    /// What a sender did it with stands beside who they are. Of one who does
+    /// not say, the event says nothing.
+    #[test]
+    fn an_event_says_what_it_was_done_with_beside_who_did_it() {
+        const ALICE: &str = "did:web:kb.example:users:alice";
+        let written = |instrument: Option<&[Instrument]>| {
+            let mut payload = Object::new();
+            payload.insert("annotationId".into(), json!("ann-1"));
+            let made = event(MarkRemoved::NAME, Some("res-1"), ALICE, instrument, payload);
+            serde_json::to_string(&made).expect("an event serializes")
+        };
+        assert_eq!(
+            written(Some(&[Instrument::new("A pencil")])),
+            r#"{"type":"mark:removed","resourceId":"res-1","userId":"did:web:kb.example:users:alice","instrument":[{"name":"A pencil"}],"version":1,"payload":{"annotationId":"ann-1"}}"#
+        );
+        assert_eq!(
+            written(None),
+            r#"{"type":"mark:removed","resourceId":"res-1","userId":"did:web:kb.example:users:alice","version":1,"payload":{"annotationId":"ann-1"}}"#
+        );
+    }
 
     /// Each refusal that Protocol's table gives a code is made here, in the
     /// table's words and with its code. A row that gains a code fails this

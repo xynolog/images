@@ -19,12 +19,11 @@
 //! has nothing to take.
 //!
 //! It has no job to hand out, and answers each claim of one so, or as it is
-//! told to (`StoodIn::refuse_claims_with`). What an agent says it is called
-//! it takes.
+//! told to (`StoodIn::refuse_claims_with`).
 //!
 //! `done` is what the service did there, in order: its sign-in, each stream
-//! it opened by the channels it named, each request it asked, what it said
-//! that asks for no answer, each stream it closed, and each store reached.
+//! it opened by the channels it named, each request it asked, each stream it
+//! closed, and each store reached.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -38,9 +37,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use xynolog::archivist_http::LIST_STREAMS;
-use xynolog::channels::{
-    BrowseKbRequested, BrowseResourcesRequested, Channel, JobClaim, PrincipalProfile, Request,
-};
+use xynolog::channels::{BrowseKbRequested, BrowseResourcesRequested, Channel, JobClaim, Request};
 use xynolog::gateway_http::{EMIT_ON_BUS, GET_CURRENT_USER, Method, Route, SUBSCRIBE_TO_BUS};
 use xynolog::identity::kb_did;
 use xynolog::read_as;
@@ -483,12 +480,13 @@ async fn answer(mut connection: TcpStream, shared: Arc<Shared>) {
         shared.did("signed in".to_owned());
         let domain = shared.knowledge_base.domain;
         let kb = kb_did(domain).expect("the domain of a knowledge base");
-        let agent = format!("{kb}:agents:xynolog-{}", shared.service);
-        // An agent's token carries no address, name or picture.
+        let named = format!("xynolog-{}", shared.service);
+        let did = format!("{kb}:agents:{named}");
+        // An agent's token carries the name its issuer gives it, and no address or picture.
         let agent = UserResponse {
-            did: UserId::try_from(agent).expect("a DID"),
+            did: UserId::try_from(did).expect("a DID"),
             email: None,
-            name: None,
+            name: Some(named),
             image: None,
             domain: domain.to_owned(),
         };
@@ -570,21 +568,11 @@ async fn streamed(mut connection: TcpStream, asked: &Asked, shared: Arc<Shared>)
     shared.open.send_modify(|open| *open -= 1);
 }
 
-/// An emit: what an agent says it is called, which is taken, or a request
-/// the knowledge base answers on the stream that is open, or that the gateway
-/// answers nothing answers while it is away.
+/// An emit: a request the knowledge base answers on the stream that is open,
+/// or that the gateway answers nothing answers while it is away.
 async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
     let emit: BusEmitRequest = read_as(asked.json())
         .unwrap_or_else(|fault| panic!("an emit that is not its shape: {fault}"));
-    if emit.channel == PrincipalProfile::NAME {
-        let called: <PrincipalProfile as Channel>::Payload = read_as(Value::Object(emit.payload))
-            .unwrap_or_else(|fault| panic!("a profile that is not its shape: {fault}"));
-        shared.did(format!("called itself {}", called.name));
-        let accepted = BusEmitAccepted { subscribers: None };
-        let accepted = serde_json::to_value(accepted).expect("an answer is written");
-        answered_as(connection, &EMIT_ON_BUS, 202, accepted).await;
-        return;
-    }
     let correlation_id = emit
         .correlation_id
         .expect("a request names its correlation id");

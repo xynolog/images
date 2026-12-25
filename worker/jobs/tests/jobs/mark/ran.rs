@@ -11,7 +11,7 @@ use xynolog_worker_jobs::mark::mark;
 use xynolog_worker_jobs::work::{AtWork, Ended, Stood};
 
 use super::model::Model;
-use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, quoted, sent_between_threads};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, instrument, quoted, sent_between_threads};
 
 /// How a job a test ran ended, and where it stood.
 pub struct Ran {
@@ -101,12 +101,12 @@ impl DoesMarkJobs for Rig {
     }
 
     async fn done(&self, held: &HeldMarkJob, model: &Model) -> Ran {
-        let generator = generator();
+        let instrument = instrument();
         let at = AtWork {
             client: &self.client,
             kb: &self.kb,
             model,
-            generator: &generator,
+            instrument: &instrument,
         };
         let stood = Stood::of(held.record());
         let ended = sent_between_threads(mark(&at, held, &stood)).await;
@@ -118,12 +118,12 @@ impl DoesMarkJobs for Rig {
 
     async fn given_up_after(&self, bound: Duration, params: Value, model: &Model) -> Value {
         let (_claims, held) = self.claimed(params, json!({})).await;
-        let generator = generator();
+        let instrument = instrument();
         let at = AtWork {
             client: &self.client,
             kb: &self.kb,
             model,
-            generator: &generator,
+            instrument: &instrument,
         };
         let stood = Stood::of(held.record());
         timeout(bound, mark(&at, &held, &stood))

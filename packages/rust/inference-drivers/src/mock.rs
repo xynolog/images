@@ -129,6 +129,10 @@ impl InferenceClient for MockInferenceClient {
         false
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Ok(self.limits.clone())
     }

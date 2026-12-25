@@ -267,7 +267,8 @@ fn it_says_it_is_ollamas_mock_model_asked_one_call_at_a_time_and_not_counted() {
             client.model_id(),
             client.max_concurrency(),
             client.verify_detection_yield(),
+            client.sends_temperature(),
         ),
-        (InferenceProvider::Ollama, "mock-model", 1, false)
+        (InferenceProvider::Ollama, "mock-model", 1, false, true)
     );
 }

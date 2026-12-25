@@ -1,6 +1,5 @@
 //! A resource's view: what the events of its stream add up to.
 
-use crate::agents::attribution;
 use crate::index::place_of;
 use crate::shard::shard_path;
 use crate::{Object, RecordError, ids, indented, read_object, write_whole};
@@ -29,6 +28,29 @@ fn place(into: &mut Object, key: &str, value: Option<&Value>) {
     if let Some(value) = value.filter(|v| !v.is_null()) {
         into.insert(key.into(), value.clone());
     }
+}
+
+/// A value that new content states anew: where its event leaves it out, there
+/// is none.
+fn restate(into: &mut Object, key: &str, value: Option<&Value>) {
+    match value.filter(|v| !v.is_null()) {
+        Some(value) => {
+            into.insert(key.into(), value.clone());
+        }
+        None => {
+            into.shift_remove(key);
+        }
+    }
+}
+
+/// `made`, a thing `event` holds in its payload, with what the event says it
+/// was made with. The payload does not say that.
+fn made_with(made: &Value, event: &Object) -> Value {
+    let mut made = made.clone();
+    if let Some(made) = made.as_object_mut() {
+        place(made, "instrument", event.get("instrument"));
+    }
+    made
 }
 
 /// A view no event has been applied to.
@@ -135,7 +157,8 @@ pub fn places(view: &Object) -> BTreeSet<String> {
         .collect()
 }
 
-fn representation(payload: &Object) -> Value {
+/// The display a new resource's event makes.
+fn representation(event: &Object, payload: &Object) -> Value {
     let mut representation = Object::new();
     place(&mut representation, "mediaType", payload.get("format"));
     place(
@@ -151,6 +174,7 @@ fn representation(payload: &Object) -> Value {
     representation.insert("rel".into(), json!(RepresentationRel::Display));
     place(&mut representation, "language", payload.get("language"));
     place(&mut representation, "storageUri", payload.get("storageUri"));
+    place(&mut representation, "instrument", event.get("instrument"));
     Value::Object(representation)
 }
 
@@ -179,23 +203,6 @@ fn begin(resource: &mut Object, event: &Object, payload: &Object) {
     place(resource, "dateCreated", event.get("timestamp"));
 }
 
-fn attribute(resource: &mut Object, event: &Object, payload: &Object) {
-    let attributed = payload
-        .get("wasAttributedTo")
-        .filter(|v| !v.is_null())
-        .cloned()
-        .unwrap_or_else(|| {
-            let sender = text(event, "userId").unwrap_or_default();
-            match attribution(sender, sender, None) {
-                Ok(attribution) => {
-                    serde_json::to_value(attribution.was_attributed_to).expect("agents serialize")
-                }
-                Err(_) => json!([]),
-            }
-        });
-    resource.insert("wasAttributedTo".into(), attributed);
-}
-
 /// Apply one event of a resource's stream to its view.
 pub fn apply(view: &mut Object, event: &Object) {
     let kind = text(event, "type").unwrap_or_default().to_owned();
@@ -210,8 +217,8 @@ pub fn apply(view: &mut Object, event: &Object) {
         match kind.as_str() {
             YieldCreated::NAME => {
                 begin(resource, event, payload);
-                attribute(resource, event, payload);
-                representations(resource).push(representation(payload));
+                place(resource, "wasAttributedTo", payload.get("wasAttributedTo"));
+                representations(resource).push(representation(event, payload));
                 place(resource, "isDraft", payload.get("isDraft"));
                 place(
                     resource,
@@ -222,6 +229,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                 );
                 place(resource, "generator", payload.get("generator"));
                 place(resource, "originatedFrom", payload.get("originatedFrom"));
+                place(resource, "instrument", event.get("instrument"));
             }
             YieldCloned::NAME => {
                 begin(resource, event, payload);
@@ -230,20 +238,16 @@ pub fn apply(view: &mut Object, event: &Object) {
                     "sourceResourceId",
                     payload.get("parentResourceId"),
                 );
-                attribute(resource, event, payload);
-                representations(resource).push(representation(payload));
+                place(resource, "wasAttributedTo", payload.get("wasAttributedTo"));
+                place(resource, "generator", payload.get("generator"));
+                representations(resource).push(representation(event, payload));
+                place(resource, "instrument", event.get("instrument"));
             }
             YieldUpdated::NAME => {
                 if let Some(display) = one_of(resource, is_display) {
                     place(display, "checksum", payload.get("contentChecksum"));
-                    match payload.get("contentByteSize").filter(|v| !v.is_null()) {
-                        Some(size) => {
-                            display.insert("byteSize".into(), size.clone());
-                        }
-                        None => {
-                            display.shift_remove("byteSize");
-                        }
-                    }
+                    restate(display, "byteSize", payload.get("contentByteSize"));
+                    restate(display, "instrument", event.get("instrument"));
                 }
                 resource.insert("dateModified".into(), timestamp.clone());
             }
@@ -263,7 +267,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                         .iter()
                         .any(|r| r.get("checksum") == added.get("checksum"))
                     {
-                        held.push(added.clone());
+                        held.push(made_with(added, event));
                     }
                 }
             }
@@ -310,7 +314,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                     if let Some(added) = payload.get("annotation")
                         && !held.iter().any(|a| a.get("id") == added.get("id"))
                     {
-                        held.push(added.clone());
+                        held.push(made_with(added, event));
                     }
                 }
                 MarkRemoved::NAME => {
@@ -463,6 +467,7 @@ impl Views {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::a_text_made_by;
     use xynolog::channels::JobCancelled;
 
     fn link(source: &str, purpose: Option<&str>) -> Value {
@@ -489,12 +494,93 @@ mod tests {
     }
 
     fn created(more: Value) -> Object {
-        let mut payload =
-            json!({ "name": "One", "format": "text/plain", "contentChecksum": "ab12" });
+        const ALICE: &str = "did:web:kb.example:users:alice";
+        let mut payload = a_text_made_by(ALICE, "One");
         for (name, value) in more.as_object().expect("an object") {
             payload[name] = value.clone();
         }
         event(1, YieldCreated::NAME, payload)
+    }
+
+    /// `event`, whose sender says they did it with `instrument`.
+    fn done_with(instrument: &Value, mut event: Object) -> Object {
+        event.insert("instrument".into(), instrument.clone());
+        event
+    }
+
+    /// A resource shows who made it and what they made it with, whether it was
+    /// created or is a copy, and its content shows what it was made with.
+    #[test]
+    fn a_resource_shows_who_made_it_and_with_what() {
+        let pencil = json!([{ "name": "A pencil" }]);
+        let mut copied = created(json!({ "parentResourceId": "res-0" }));
+        copied["type"] = json!(YieldCloned::NAME);
+        for made in [created(json!({})), copied] {
+            let kind = &made["type"];
+            let view = build("res-1", &[done_with(&pencil, made.clone())]).expect("a view");
+            let resource = &view["resource"];
+            for member in ["generator", "wasAttributedTo"] {
+                let recorded = made["payload"].get(member);
+                assert_eq!(resource.get(member), recorded, "{kind}: {member}");
+            }
+            assert_eq!(resource.get("instrument"), Some(&pencil), "{kind}");
+            let display = &resource["representations"][0];
+            assert_eq!(display.get("instrument"), Some(&pencil), "{kind}");
+        }
+    }
+
+    /// New content shows what it was made with, and shows nothing where that
+    /// is not said. What the resource was made with stays as it was.
+    #[test]
+    fn new_content_shows_what_it_was_made_with_and_not_what_the_last_was() {
+        let pencil = json!([{ "name": "A pencil" }]);
+        let pen = json!([{ "name": "A pen" }]);
+        let updated = |sequence| {
+            let payload = json!({ "contentChecksum": "cd34", "contentByteSize": 4 });
+            event(sequence, YieldUpdated::NAME, payload)
+        };
+        let events = [
+            done_with(&pencil, created(json!({}))),
+            done_with(&pen, updated(2)),
+            updated(3),
+        ];
+        for (applied, content) in [(1, Some(&pencil)), (2, Some(&pen)), (3, None)] {
+            let view = build("res-1", &events[..applied]).expect("a view");
+            let resource = &view["resource"];
+            let display = &resource["representations"][0];
+            assert_eq!(display.get("instrument"), content, "after {applied}");
+            let made = resource.get("instrument");
+            assert_eq!(made, Some(&pencil), "after {applied}");
+        }
+    }
+
+    /// A file added to a resource and an annotation on it each show what they
+    /// were made with. What anything else was done with is only in the log.
+    #[test]
+    fn an_added_file_and_an_annotation_show_what_they_were_made_with() {
+        let pencil = json!([{ "name": "A pencil" }]);
+        let pen = json!([{ "name": "A pen" }]);
+        let file = json!({
+            "representation": { "mediaType": "text/html", "checksum": "cd34", "rel": "source" },
+        });
+        let annotation = json!({ "annotation": { "id": "ann-1", "motivation": "tagging" } });
+        let bound = json!({ "annotationId": "ann-1", "operations": add(tag("Animal")) });
+        let events = [
+            created(json!({})),
+            done_with(&pencil, event(2, YieldRepresentationAdded::NAME, file)),
+            done_with(&pencil, event(3, MarkAdded::NAME, annotation)),
+            done_with(&pen, event(4, MarkBodyUpdated::NAME, bound)),
+            done_with(&pen, event(5, MarkArchived::NAME, json!({}))),
+        ];
+        let view = build("res-1", &events).expect("a view");
+        let resource = &view["resource"];
+        assert_eq!(resource.get("instrument"), None);
+        let files = &resource["representations"];
+        assert_eq!(files[0].get("instrument"), None);
+        assert_eq!(files[1].get("instrument"), Some(&pencil));
+        let annotation = &view["annotations"]["annotations"][0];
+        assert_eq!(annotation["body"], json!([tag("Animal")]));
+        assert_eq!(annotation.get("instrument"), Some(&pencil));
     }
 
     /// Where a resource came from is said when it is created, and new content

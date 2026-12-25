@@ -89,9 +89,10 @@ async fn a_field_that_is_not_what_it_should_be_is_refused_by_its_name() {
         .chain([
             ("originatedFrom", address),
             ("originatedFrom", ""),
-            ("generator", "not json"),
-            ("generator", r#"{"name":"x"}"#),
-            ("generator", ""),
+            ("instrument", "not json"),
+            ("instrument", r#"{"name":"A pencil"}"#),
+            ("instrument", "[]"),
+            ("instrument", ""),
             ("entityTypes", "not json"),
             ("entityTypes", r#"[1]"#),
             ("entityTypes", ""),
@@ -102,15 +103,32 @@ async fn a_field_that_is_not_what_it_should_be_is_refused_by_its_name() {
     }
 }
 
+/// The refusal of a setting names it, and does not repeat what it is.
+#[tokio::test]
+async fn a_setting_that_is_refused_is_named_without_its_value() {
+    for (setting, value) in [
+        ("apiKey", json!("kept to oneself")),
+        ("hardness", json!(["kept to oneself"])),
+        ("hardness", json!("kept to oneself ".repeat(20))),
+    ] {
+        let instrument = json!([{ "name": "A pencil", "settings": { setting: value } }]);
+        let error = recorded(&[("instrument", &instrument.to_string())])
+            .await
+            .expect_err("it is refused");
+        assert!(error.starts_with("instrument is not"), "{error}");
+        assert!(error.contains(setting), "{setting}: {error}");
+        assert!(!error.contains("kept to oneself"), "{error}");
+    }
+}
+
 /// The whole command of an upload that sends every field, and of one that
-/// sends a clone token with them: a copy is asked for with four, and the
-/// rest are not read.
+/// sends a clone token with them: what a copy's command does not hold of
+/// those is not read.
 #[tokio::test]
 async fn each_field_of_an_upload_is_where_its_command_holds_it() {
     let origin = json!({ "address": "https://example.org/article", "learned": "stated" });
-    let generator =
-        json!({ "@type": "Software", "@id": "did:web:kb.example:agents:worker", "name": "Worker" });
-    let (origin_sent, generator_sent) = (origin.to_string(), generator.to_string());
+    let instrument = json!([{ "name": "A pencil", "settings": { "hardness": 2 } }]);
+    let (origin_sent, instrument_sent) = (origin.to_string(), instrument.to_string());
     let mut sent = vec![
         ("language", "en"),
         ("entityTypes", r#"["Person","Place"]"#),
@@ -118,7 +136,7 @@ async fn each_field_of_an_upload_is_where_its_command_holds_it() {
         ("sourceResourceId", "res-1"),
         ("generationPrompt", "Write it"),
         ("originatedFrom", &origin_sent),
-        ("generator", &generator_sent),
+        ("instrument", &instrument_sent),
         ("jobId", "job-1"),
         ("isDraft", "true"),
         ("archiveOriginal", "true"),
@@ -135,7 +153,7 @@ async fn each_field_of_an_upload_is_where_its_command_holds_it() {
         "generatedFrom": { "resourceId": "res-1", "annotationId": "ann-1" },
         "generationPrompt": "Write it",
         "originatedFrom": origin,
-        "generator": generator,
+        "instrument": instrument,
         "jobId": "job-1",
         "isDraft": true,
     });
@@ -149,6 +167,7 @@ async fn each_field_of_an_upload_is_where_its_command_holds_it() {
         "name": "Kept",
         "storageUri": "file://docs/kept.md",
         "format": "text/markdown",
+        "instrument": instrument,
         "token": "a-token",
         "archiveOriginal": true,
     });

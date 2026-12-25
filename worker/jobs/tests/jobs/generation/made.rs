@@ -13,7 +13,7 @@ use xynolog_worker_jobs::work::{AtWork, Ended};
 
 use super::compiler::Compiler;
 use super::writer::Writer;
-use xynolog_worker_jobs::testing::{Rig, SOURCE, generator, report, sent_between_threads};
+use xynolog_worker_jobs::testing::{Rig, SOURCE, instrument, report, sent_between_threads};
 
 /// The id the gateway's double gives the first resource uploaded to it.
 pub const NEW: &str = "test-content-1";
@@ -199,12 +199,12 @@ impl DoesYieldJobs for Rig {
     }
 
     async fn generated(&self, held: &HeldYieldJob, writer: &Writer, compiler: &Compiler) -> Made {
-        let generator = generator();
+        let instrument = instrument();
         let at = AtWork {
             client: &self.client,
             kb: &self.kb,
             model: writer,
-            generator: &generator,
+            instrument: &instrument,
         };
         Made(sent_between_threads(generate(&at, held, &compiler.program)).await)
     }

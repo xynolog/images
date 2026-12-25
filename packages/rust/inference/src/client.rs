@@ -111,6 +111,14 @@ pub trait InferenceClient: Send + Sync {
     /// said by the client.
     fn verify_detection_yield(&self) -> bool;
 
+    /// Whether the request for a generation carries the temperature its
+    /// caller states, known with nothing asked of the provider.
+    ///
+    /// Not where the model refuses one, or is not known to take one: what the
+    /// caller states is then said to nobody. It is stated here because a
+    /// service that says what it did a thing with does nothing by provider.
+    fn sends_temperature(&self) -> bool;
+
     /// The model's ceilings, asked of the provider at the first call and
     /// kept.
     ///
@@ -184,6 +192,10 @@ impl<Client: InferenceClient> InferenceClient for Arc<Client> {
 
     fn verify_detection_yield(&self) -> bool {
         (**self).verify_detection_yield()
+    }
+
+    fn sends_temperature(&self) -> bool {
+        (**self).sends_temperature()
     }
 
     fn limits(&self) -> impl Future<Output = Result<Limits, InferenceError>> + Send {

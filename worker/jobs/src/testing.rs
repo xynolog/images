@@ -34,10 +34,10 @@ use xynolog::transport::{
     ResourceHold, Transport, Upload,
 };
 use xynolog::types::{
-    AddRepresentationResponse, Agent, AnchoredTextAnswer, Annotation, Binary,
-    BrowseAnnotationRequest, BusFrame, ClaimOptions, ConnectionState, CreateResourceResponse,
-    Envelope, GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse, InferenceLimits,
-    JobClaimCommand, KbDid, PutBinaryRequest, PutRepresentationRequest, ResourceId,
+    AddRepresentationResponse, AnchoredTextAnswer, Annotation, Binary, BrowseAnnotationRequest,
+    BusFrame, ClaimOptions, ConnectionState, CreateResourceResponse, Envelope,
+    GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse, InferenceLimits,
+    Instrument, JobClaimCommand, KbDid, PutBinaryRequest, PutRepresentationRequest, ResourceId,
     ResourceRepresentation, ResourceRepresentationStream,
 };
 use xynolog_inference::client::Limits;
@@ -51,14 +51,12 @@ pub const JOB: &str = "job-1";
 /// How long the gateway takes over a reply, and a model over an answer.
 pub const A_MOMENT: Duration = Duration::from_millis(1);
 
-pub fn generator() -> Agent {
-    serde_json::from_value(json!({
-        "@type": "Software",
-        "@id": "did:web:test.local:agents:xynolog-worker",
-        "provider": "test",
-        "model": "test",
-    }))
-    .expect("an agent")
+/// What a job that a test has done is said to be done with.
+pub fn instrument() -> Vec<Instrument> {
+    vec![Instrument {
+        provider: Some("test".to_owned()),
+        ..Instrument::new("test")
+    }]
 }
 
 /// A model's one window, for its prompt and its answer.
@@ -652,6 +650,15 @@ impl Rig {
             .collect()
     }
 
+    /// What each message the job sent on `channel` says it was done with, in
+    /// order: null of one that does not say.
+    pub fn instruments(&self, channel: &str) -> Vec<Value> {
+        self.sent(channel)
+            .iter()
+            .map(|said| said["instrument"].clone())
+            .collect()
+    }
+
     /// Each report the job made.
     pub fn reports(&self) -> Vec<Value> {
         self.sent("job:report-progress")
@@ -693,6 +700,23 @@ pub fn report(percentage: u64, message: Value, extra: Value) -> Value {
     };
     said.as_object_mut().expect("an object").extend(extra);
     said
+}
+
+/// Holds that `annotation` says neither who made it, nor with what, nor that
+/// it was changed (D11).
+pub fn says_nothing_of_its_making(annotation: &Value) {
+    for unsaid in [
+        "creator",
+        "generator",
+        "wasAttributedTo",
+        "instrument",
+        "modified",
+    ] {
+        assert!(
+            annotation.get(unsaid).is_none(),
+            "an annotation says `{unsaid}`: {annotation}"
+        );
+    }
 }
 
 /// The selector of `kind` an annotation's target has.

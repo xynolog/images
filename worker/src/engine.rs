@@ -10,10 +10,10 @@ use xynolog::client::XynologClient;
 use xynolog::errors::BusRequestErrorCode;
 use xynolog::prelude::JobNamespace;
 use xynolog::types::{
-    Agent, AgentSoftware, ClaimOptions, Engine, HeldJobStall, KbDid, UserId, WorkerEngineConfig,
-    WorkerEngineHealth,
+    ClaimOptions, Engine, HeldJobStall, KbDid, WorkerEngineConfig, WorkerEngineHealth,
 };
 use xynolog_inference::client::InferenceClient;
+use xynolog_worker_jobs::instrument::instrument;
 use xynolog_worker_jobs::work::AtWork;
 use xynolog_worker_typst::TypstCompiler;
 
@@ -21,15 +21,13 @@ use crate::held_job::hold;
 use crate::said;
 use crate::unserved::Unserved;
 
-/// Where an engine works, and as whom: what every engine of one life of the
-/// agent at a knowledge base has in common.
+/// Where an engine works: what every engine of one life of the agent at a
+/// knowledge base has in common.
 pub(crate) struct There {
     /// The client over the agent's stream there.
     pub(crate) client: Arc<XynologClient>,
     pub(crate) kb: KbDid,
     pub(crate) domain: String,
-    /// The agent's DID, as the gateway there names it.
-    pub(crate) agent: UserId,
     pub(crate) compiler: Arc<TypstCompiler>,
 }
 
@@ -80,19 +78,6 @@ impl<Model: InferenceClient> EngineAtWork<Model> {
         there: &There,
         stopping: &CancellationToken,
     ) -> Result<(), Unserved> {
-        // What everything the engine makes says made it: the agent, by its DID, and the engine.
-        let generator = Agent::AgentSoftware(AgentSoftware {
-            id: Some(there.agent.to_string()),
-            provider: Some(self.engine.provider.as_str().to_owned()),
-            model: Some(self.engine.model.clone()),
-            ..AgentSoftware::new()
-        });
-        let at = AtWork {
-            client: &there.client,
-            kb: &there.kb,
-            model: &*self.model,
-            generator: &generator,
-        };
         let mut interrupted = pin!(self.interrupted(stopping));
         loop {
             let handed = tokio::select! {
@@ -103,6 +88,14 @@ impl<Model: InferenceClient> EngineAtWork<Model> {
             match handed {
                 None => return Err(nothing_more()),
                 Some(Ok(job)) => {
+                    // Each job's own: a generation states how its model is to be set.
+                    let instrument = instrument(&*self.model, &job);
+                    let at = AtWork {
+                        client: &there.client,
+                        kb: &there.kb,
+                        model: &*self.model,
+                        instrument: &instrument,
+                    };
                     let left = hold(
                         &at,
                         &there.compiler,

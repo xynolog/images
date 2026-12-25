@@ -66,11 +66,12 @@ Three things, and nothing else:
 ## A claim is authorized, not just authenticated
 
 `job:claim` is admitted only when the caller's token carries the `xynolog-worker` role. The
-issuer's realm grants that role to worker clients; the gateway forwards the roles the caller's
+issuer grants that role to workers' accounts; the gateway forwards the roles the caller's
 token carries on the frame as `_roles` — set or cleared on every emit, so a caller cannot supply
-it. Every sidecar (a service with its own service account) carries `xynolog-service`; that is the
-floor, not the discriminator, so the Archivist's or the Smelter's token is refused here exactly as
-a person's is.
+it. A worker's account carries `xynolog-worker` and no other role. Each of the knowledge base's
+other services carries `xynolog-service`, which admits no claim, so the Archivist's or the
+Smelter's token is refused here exactly as a person's is
+([RBAC.md](https://github.com/xynolog/protocol/blob/main/contract/RBAC.md#two-roles)).
 
 That is what makes the seam foreign-worker-shaped: admitting a worker that is not ours means
 granting its client the role at the issuer, and nothing in this service changes.
@@ -84,9 +85,8 @@ two verdicts a worker's claim loop must tell apart travel as `CommandError.code`
 A refusal carrying neither is unclassified — a malformed record or a missing injection — and
 the consumer logs it.
 
-A realm whose worker client lacks the role stamps only `xynolog-service` on it; such a worker
-authenticates but can never claim. `xynolog start` refuses that realm by name, and
-`xynolog identity sync` reconciles the client's roles mapper.
+A worker whose account lacks the role signs in, and can never claim: each of its claims is
+declined `unauthorized`.
 
 ## Exactly one per knowledge base
 

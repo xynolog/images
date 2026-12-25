@@ -98,6 +98,7 @@ async fn the_temperature_a_caller_states_is_sent_on_neither_path() {
         let played = Anthropic::stood_in().await;
         played.script([reply("ok"), reply("[]")]);
         let client = driver(&played);
+        assert!(!client.sends_temperature());
         let text = client.generate_text("p", 100, temperature).await;
         assert_eq!(text.expect("text").text, "ok");
         let array = client

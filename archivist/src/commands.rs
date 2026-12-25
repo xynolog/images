@@ -8,41 +8,38 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use xynolog::Held;
 use xynolog::channels::{
-    Channel, Empty, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded,
+    BindUpdateBody, Channel, Empty, FrameAddEntityType, FrameAddTagSchema, FrameEntityTypeAdded,
     FrameTagSchemaAdded, JobAssign, JobAssigned, JobCancelled, JobComplete, JobCompleted,
     JobConclude, JobFailed, JobStart, JobStarted, MarkAdded, MarkArchive, MarkArchived,
     MarkBodyUpdated, MarkCommit, MarkCreateRequest, MarkDelete, MarkEntityTagAdded,
-    MarkEntityTagRemoved, MarkRemoved, MarkUnarchive, MarkUnarchived, MarkUpdateEntityTypes,
-    PrincipalProfile, PrincipalProfiled, Response, YieldCloneCreate, YieldClonePersist,
-    YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCloned, YieldCreate, YieldCreated,
-    YieldUpdate, YieldUpdated,
+    MarkEntityTagRemoved, MarkRemoved, MarkUnarchive, MarkUnarchived, MarkUpdateBody,
+    MarkUpdateEntityTypes, PrincipalProfile, PrincipalProfiled, Response, YieldCloneCreate,
+    YieldClonePersist, YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCloned,
+    YieldCreate, YieldCreated, YieldUpdate, YieldUpdated,
 };
 use xynolog::media_types::{AnchoringModel, capabilities_of};
 use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::service_texts::{
-    archivist_messages_refusals_annotation_with_creator,
+    archivist_messages_refusals_annotation_with_provenance,
     archivist_messages_refusals_clone_content_not_found,
     archivist_messages_refusals_clone_source_not_found,
     archivist_messages_refusals_entity_type_not_registered,
-    archivist_messages_refusals_executor_not_software,
-    archivist_messages_refusals_generator_not_executor, archivist_messages_refusals_invalid_token,
-    archivist_messages_refusals_multi_agent_annotation,
-    archivist_messages_refusals_multi_agent_create, archivist_messages_refusals_not_annotatable,
+    archivist_messages_refusals_invalid_token, archivist_messages_refusals_not_annotatable,
     archivist_messages_refusals_not_the_holder, archivist_messages_refusals_sourceless_create,
     archivist_messages_refusals_token_expired, archivist_messages_refusals_token_source_not_found,
     archivist_messages_refusals_unassigned_job, archivist_messages_refusals_uncited_worker,
     archivist_messages_refusals_update_not_the_display,
 };
 use xynolog::types::{
-    Agent, Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
-    CloneResourceWithTokenResponse, CreateAnnotationRequest, GetResourceByTokenResponse,
-    JobCancelledPayload, JobConclusion, JobFailedPayload, JobId, MarkCommitOk,
-    MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse,
-    OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
-    ResourceCreatedPayloadGeneratedFrom, ResourceId, ResourceUpdatedPayload, YieldCloneCreated,
-    YieldClonePersistOk, YieldCreateOk, YieldUpdateOk, YieldedResource,
+    Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
+    BindBodyUpdated, CloneResourceWithTokenResponse, CreateAnnotationRequest,
+    GetResourceByTokenResponse, Instrument, JobCancelledPayload, JobConclusion, JobFailedPayload,
+    JobId, MarkCommitOk, MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk,
+    MarkDeleteOkResponse, OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
+    ResourceCreatedPayloadGeneratedFrom, ResourceId, ResourceUpdatedPayload, UserId,
+    YieldCloneCreated, YieldClonePersistOk, YieldCreateOk, YieldUpdateOk, YieldedResource,
 };
-use xynolog_archivist_record::agents::{Attribution, Unattributable, attribution};
+use xynolog_archivist_record::agents::{Attribution, attribution};
 use xynolog_archivist_record::{Object, ids, log};
 
 /// Who sent a command: the DID the gateway stamped it with.
@@ -87,24 +84,10 @@ fn member_required<T: Held + DeserializeOwned>(
     member(channel, sent, key)?.ok_or_else(|| Refusal::from(format!("{channel} missing {key}")))
 }
 
-/// The attribution of what `requester` asked for on `channel` and
-/// `executor` sent, or the refusal of its supplied generator.
-fn attributed(
-    channel: &str,
-    requester: &str,
-    executor: &str,
-    supplied: Option<&Agent>,
-) -> Result<Attribution, Refusal> {
-    attribution(requester, executor, supplied).map_err(|unattributable| {
-        Refusal::from(match unattributable {
-            Unattributable::NotSoftware => {
-                archivist_messages_refusals_executor_not_software(channel, executor)
-            }
-            Unattributable::NotTheExecutor { generator } => {
-                archivist_messages_refusals_generator_not_executor(channel, &generator, executor)
-            }
-        })
-    })
+/// What the sender of `command` says they did it with, when they say. It is
+/// their own word, and each event the command appends has it.
+fn instrument_of(channel: &str, command: &Object) -> Result<Option<Vec<Instrument>>, Refusal> {
+    member(channel, command, "instrument")
 }
 
 /// Copy a field a command may leave out.
@@ -129,17 +112,28 @@ fn requester_of(
         e.get("type") == Some(&json!(JobAssigned::NAME)) && e["payload"]["jobId"] == job_id
     });
     if let Some(assigned) = assigned {
-        let holder = assigned["payload"]["holder"].as_str().unwrap_or_default();
-        if holder != writer {
+        // These two alone are read: a job of an earlier release has a type that none has now.
+        let named = |member: &str| {
+            assigned["payload"][member]
+                .as_str()
+                .and_then(|did| UserId::new(did).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "refused: the job:assigned of {job_id} on {resource_id} names no {member}"
+                    )
+                })
+        };
+        let holder = named("holder")?;
+        if holder.as_str() != writer {
             return Err(archivist_messages_refusals_not_the_holder(
-                channel, job_id, holder, writer,
+                channel,
+                job_id,
+                holder.as_str(),
+                writer,
             )
             .into());
         }
-        return Ok(assigned["payload"]["requester"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned());
+        return Ok(named("requester")?.to_string());
     }
     let made = events.first().filter(|e| {
         e.get("type") == Some(&json!(YieldCreated::NAME)) && e["payload"]["jobId"] == job_id
@@ -161,9 +155,7 @@ fn requester_of(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| {
-            Refusal::from(format!(
-                "refused: the yield:created of {resource_id} names no creator"
-            ))
+            format!("refused: the yield:created of {resource_id} names no creator").into()
         })
 }
 
@@ -197,15 +189,7 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
         }
         None => user.to_owned(),
     };
-    if command.get("generator").is_some_and(Value::is_array) {
-        return Err(archivist_messages_refusals_multi_agent_create().into());
-    }
-    let derived = attributed(
-        CHANNEL,
-        &requester,
-        user,
-        member(CHANNEL, command, "generator")?.as_ref(),
-    )?;
+    let derived = attribution(&requester, user);
     let uri = required(CHANNEL, command, "storageUri")?;
     archivist.content.resolve_sent(uri)?;
     Ok(Creating {
@@ -254,9 +238,9 @@ fn created(
         generated_from,
         generation_prompt: member(CHANNEL, command, "generationPrompt")?,
         originated_from: member(CHANNEL, command, "originatedFrom")?,
-        generator: derived.generator.map(OneOrMoreAgents::Agent),
-        creator: Some(derived.creator),
-        was_attributed_to: Some(OneOrMoreAgents::List(derived.was_attributed_to)),
+        generator: derived.generator,
+        creator: derived.creator,
+        was_attributed_to: OneOrMoreAgents::List(derived.was_attributed_to),
     })
 }
 
@@ -268,6 +252,7 @@ pub async fn yield_create(
     resource_id: &str,
 ) -> Result<YieldCreateOk, Refusal> {
     let resource = ResourceId::new(resource_id)?;
+    let instrument = instrument_of(YieldCreate::NAME, command)?;
     let creating = creating(archivist, command)?;
     let checksum = archivist
         .content
@@ -279,7 +264,12 @@ pub async fn yield_create(
         creating.source_annotation,
     );
     let payload = created(command, creating, &checksum)?;
-    archivist.append(recorded::<YieldCreated>(Some(resource_id), user, &payload))?;
+    archivist.append(recorded::<YieldCreated>(
+        Some(resource_id),
+        user,
+        instrument.as_deref(),
+        &payload,
+    ))?;
 
     // The new resource is linked from the annotation it was generated for.
     if let Some((resource, annotation)) = source_resource.zip(source_annotation) {
@@ -289,9 +279,13 @@ pub async fn yield_create(
             "operations".into(),
             json!([{ "op": "add", "item": { "type": "SpecificResource", "source": resource_id, "purpose": "linking" } }]),
         );
-        if let Err(refusal) =
-            archivist.append(event(MarkBodyUpdated::NAME, Some(resource), user, link))
-        {
+        if let Err(refusal) = archivist.append(event(
+            MarkBodyUpdated::NAME,
+            Some(resource),
+            user,
+            instrument.as_deref(),
+            link,
+        )) {
             xynolog_logging::warn(
                 "A generated resource was not linked from its annotation",
                 json!({ "component": "archivist", "resourceId": resource_id, "annotationId": annotation, "error": refusal.message }),
@@ -315,7 +309,7 @@ fn cloned(
     checksum: &str,
 ) -> Result<ResourceClonedPayload, Refusal> {
     let user = sender(channel, command)?;
-    let derived = attributed(channel, user, user, None)?;
+    let derived = attribution(user, user);
     Ok(ResourceClonedPayload {
         name: member_required(channel, command, "name")?,
         format: member_required(channel, command, "format")?,
@@ -325,8 +319,9 @@ fn cloned(
         parent_resource_id: ResourceId::new(parent)?,
         entity_types: Some(types),
         language: text(command, "language").map(str::to_owned),
-        creator: Some(derived.creator),
-        was_attributed_to: Some(OneOrMoreAgents::List(derived.was_attributed_to)),
+        generator: derived.generator,
+        creator: derived.creator,
+        was_attributed_to: OneOrMoreAgents::List(derived.was_attributed_to),
     })
 }
 
@@ -341,6 +336,7 @@ async fn clone_persist_as(
     resource_id: &str,
 ) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
+    let instrument = instrument_of(channel, command)?;
     let uri = required(channel, command, "storageUri")?;
     archivist.content.resolve_sent(uri)?;
     let checksum = archivist
@@ -348,7 +344,12 @@ async fn clone_persist_as(
         .register(uri, text(command, "contentChecksum"))
         .await?;
     let payload = cloned(channel, command, parent, types, &checksum)?;
-    archivist.append(recorded::<YieldCloned>(Some(resource_id), user, &payload))?;
+    archivist.append(recorded::<YieldCloned>(
+        Some(resource_id),
+        user,
+        instrument.as_deref(),
+        &payload,
+    ))?;
     Ok(())
 }
 
@@ -381,6 +382,7 @@ pub async fn yield_update(
 ) -> Result<YieldUpdateOk, Refusal> {
     const CHANNEL: &str = YieldUpdate::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
     let place = archivist.content.resolve_sent(uri)?;
@@ -401,13 +403,25 @@ pub async fn yield_update(
         content_checksum: checksum,
         content_byte_size: member(CHANNEL, command, "byteSize")?,
     };
-    archivist.append(recorded::<YieldUpdated>(Some(&resource_id), user, &payload))?;
+    archivist.append(recorded::<YieldUpdated>(
+        Some(&resource_id),
+        user,
+        instrument.as_deref(),
+        &payload,
+    ))?;
     Ok(YieldUpdateOk {
         response: YieldedResource { resource_id },
     })
 }
 
-/// Record one annotation as sent, attributed to `requester` and the sender.
+/// The members of an annotation that the knowledge base sets, in the order one
+/// that is sent with any of them is asked for each.
+const SET_BY_THE_KNOWLEDGE_BASE: [&str; 4] =
+    ["creator", "generator", "wasAttributedTo", "instrument"];
+
+/// Record one annotation as sent, attributed to `requester` and the sender,
+/// who says they made it with `instrument`: that is the event's to say, and
+/// the view shows it on the annotation.
 fn record_annotation(
     archivist: &Archivist,
     channel: &str,
@@ -415,36 +429,34 @@ fn record_annotation(
     user: &str,
     requester: &str,
     annotation: &Object,
+    instrument: Option<&[Instrument]>,
 ) -> Result<(), Refusal> {
     let id = annotation
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if annotation.contains_key("creator") {
-        return Err(archivist_messages_refusals_annotation_with_creator(channel, id).into());
+    if let Some(member) = SET_BY_THE_KNOWLEDGE_BASE
+        .into_iter()
+        .find(|member| annotation.contains_key(*member))
+    {
+        return Err(
+            archivist_messages_refusals_annotation_with_provenance(channel, member, id).into(),
+        );
     }
-    if annotation.get("generator").is_some_and(Value::is_array) {
-        return Err(archivist_messages_refusals_multi_agent_annotation(channel, id).into());
-    }
-    let derived = attributed(
-        channel,
-        requester,
-        user,
-        member(channel, annotation, "generator")?.as_ref(),
-    )?;
-    let agent = |agent: &Agent| serde_json::to_value(agent).expect("an agent serializes");
+    let derived = attribution(requester, user);
     let mut annotation = annotation.clone();
-    annotation.insert("creator".into(), agent(&derived.creator));
-    if let Some(generator) = &derived.generator {
-        annotation.insert("generator".into(), agent(generator));
-    }
-    annotation.insert(
-        "wasAttributedTo".into(),
-        Value::Array(derived.was_attributed_to.iter().map(agent).collect()),
-    );
+    annotation.insert("creator".into(), json!(derived.creator));
+    annotation.insert("generator".into(), json!(derived.generator));
+    annotation.insert("wasAttributedTo".into(), json!(derived.was_attributed_to));
     let mut payload = Object::new();
     payload.insert("annotation".into(), Value::Object(annotation));
-    archivist.append(event(MarkAdded::NAME, Some(resource_id), user, payload))?;
+    archivist.append(event(
+        MarkAdded::NAME,
+        Some(resource_id),
+        user,
+        instrument,
+        payload,
+    ))?;
     Ok(())
 }
 
@@ -457,6 +469,7 @@ pub async fn mark_create_request(
     let Some(user) = text(command, "_userId") else {
         return Err("_userId is required (injected by bus gateway)".into());
     };
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = ids::safe(required(CHANNEL, command, "resourceId")?)?;
 
     let view = archivist.held_view(resource_id)?;
@@ -489,13 +502,22 @@ pub async fn mark_create_request(
         modified: Some(now),
         generator: None,
         was_attributed_to: None,
+        instrument: None,
     };
     let Value::Object(annotation) =
         serde_json::to_value(&annotation).expect("an annotation serializes")
     else {
         unreachable!("an annotation is an object")
     };
-    record_annotation(archivist, CHANNEL, resource_id, user, user, &annotation)?;
+    record_annotation(
+        archivist,
+        CHANNEL,
+        resource_id,
+        user,
+        user,
+        &annotation,
+        instrument.as_deref(),
+    )?;
     Ok(MarkCreateOk {
         response: MarkCreateOkResponse { annotation_id },
     })
@@ -505,6 +527,7 @@ pub async fn mark_create_request(
 pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<MarkCommitOk, Refusal> {
     const CHANNEL: &str = MarkCommit::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     let annotations: Vec<&Object> = command
         .get("annotations")
@@ -545,6 +568,7 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
             user,
             &requester,
             annotation,
+            instrument.as_deref(),
         )?;
         present.push(id.clone());
     }
@@ -560,21 +584,30 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
 pub async fn mark_delete(archivist: &Archivist, command: &Object) -> Result<MarkDeleteOk, Refusal> {
     const CHANNEL: &str = MarkDelete::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     let annotation_id = AnnotationId::new(required(CHANNEL, command, "annotationId")?)?;
     let mut payload = Object::new();
     carry(&mut payload, "annotationId", command.get("annotationId"));
-    archivist.append(event(MarkRemoved::NAME, Some(resource_id), user, payload))?;
+    archivist.append(event(
+        MarkRemoved::NAME,
+        Some(resource_id),
+        user,
+        instrument.as_deref(),
+        payload,
+    ))?;
     Ok(MarkDeleteOk {
         response: MarkDeleteOkResponse { annotation_id },
     })
 }
 
-/// `mark:update-body` and `bind:update-body`: record body operations.
-pub async fn update_body(
+/// Record the body operations of a command on `channel`, whose sender says
+/// they did it with `instrument`.
+fn update_body(
     archivist: &Archivist,
     channel: &str,
     command: &Object,
+    instrument: Option<&[Instrument]>,
 ) -> Result<(), Refusal> {
     let Some(user) = text(command, "_userId") else {
         return Err("_userId is required (injected by bus gateway)".into());
@@ -587,9 +620,26 @@ pub async fn update_body(
         MarkBodyUpdated::NAME,
         Some(resource_id),
         user,
+        instrument,
         payload,
     ))?;
     Ok(())
+}
+
+/// `mark:update-body`, which takes no instrument.
+pub async fn mark_update_body(archivist: &Archivist, command: &Object) -> Result<(), Refusal> {
+    update_body(archivist, MarkUpdateBody::NAME, command, None)
+}
+
+/// `bind:update-body`.
+pub async fn bind_update_body(
+    archivist: &Archivist,
+    command: &Object,
+) -> Result<BindBodyUpdated, Refusal> {
+    const CHANNEL: &str = BindUpdateBody::NAME;
+    let instrument = instrument_of(CHANNEL, command)?;
+    update_body(archivist, CHANNEL, command, instrument.as_deref())?;
+    Ok(BindBodyUpdated {})
 }
 
 /// `frame:add-entity-type`.
@@ -597,10 +647,18 @@ pub async fn frame_add_entity_type(
     archivist: &Archivist,
     command: &Object,
 ) -> Result<Empty, Refusal> {
-    let user = sender(FrameAddEntityType::NAME, command)?;
+    const CHANNEL: &str = FrameAddEntityType::NAME;
+    let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "entityType", command.get("tag"));
-    archivist.append(event(FrameEntityTypeAdded::NAME, None, user, payload))?;
+    archivist.append(event(
+        FrameEntityTypeAdded::NAME,
+        None,
+        user,
+        instrument.as_deref(),
+        payload,
+    ))?;
     Ok(Empty {})
 }
 
@@ -609,10 +667,18 @@ pub async fn frame_add_tag_schema(
     archivist: &Archivist,
     command: &Object,
 ) -> Result<Empty, Refusal> {
-    let user = sender(FrameAddTagSchema::NAME, command)?;
+    const CHANNEL: &str = FrameAddTagSchema::NAME;
+    let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "schema", command.get("schema"));
-    archivist.append(event(FrameTagSchemaAdded::NAME, None, user, payload))?;
+    archivist.append(event(
+        FrameTagSchemaAdded::NAME,
+        None,
+        user,
+        instrument.as_deref(),
+        payload,
+    ))?;
     Ok(Empty {})
 }
 
@@ -620,11 +686,13 @@ pub async fn frame_add_tag_schema(
 pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkArchive::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     archivist.append(event(
         MarkArchived::NAME,
         Some(resource_id),
         user,
+        instrument.as_deref(),
         Object::new(),
     ))?;
     Ok(Empty {})
@@ -634,11 +702,13 @@ pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Result<Emp
 pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkUnarchive::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     archivist.append(event(
         MarkUnarchived::NAME,
         Some(resource_id),
         user,
+        instrument.as_deref(),
         Object::new(),
     ))?;
     Ok(Empty {})
@@ -651,6 +721,7 @@ pub async fn mark_update_entity_types(
 ) -> Result<Empty, Refusal> {
     const CHANNEL: &str = MarkUpdateEntityTypes::NAME;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
     let list = |key: &str| -> Vec<Value> {
         command
@@ -683,13 +754,20 @@ pub async fn mark_update_entity_types(
         for entity_type in types {
             let mut payload = Object::new();
             payload.insert("entityType".into(), entity_type.clone());
-            archivist.append(event(kind, Some(resource_id), user, payload))?;
+            archivist.append(event(
+                kind,
+                Some(resource_id),
+                user,
+                instrument.as_deref(),
+                payload,
+            ))?;
         }
     }
     Ok(Empty {})
 }
 
-/// `principal:profile`: record the sender's name, when it is new.
+/// `principal:profile`: record what its sender is called, when it is new. The
+/// gateway publishes it for a principal, by the name their token carries.
 pub async fn principal_profile(archivist: &Archivist, command: &Object) -> Result<(), Refusal> {
     let user = sender(PrincipalProfile::NAME, command)?;
     let profiles = tokio::task::block_in_place(|| archivist.record().projections.profiles())?;
@@ -698,7 +776,7 @@ pub async fn principal_profile(archivist: &Archivist, command: &Object) -> Resul
     }
     let mut payload = Object::new();
     carry(&mut payload, "name", command.get("name"));
-    archivist.append(event(PrincipalProfiled::NAME, None, user, payload))?;
+    archivist.append(event(PrincipalProfiled::NAME, None, user, None, payload))?;
     Ok(())
 }
 
@@ -727,7 +805,8 @@ fn recorded_verb(
 /// its verb's: one that states another verb than the stream records for the
 /// job is not that job's completion, and is not recorded. A completion of a
 /// job the stream records nothing of is recorded, since nothing here says
-/// which verb's it is.
+/// which verb's it is. What a worker did its part with is recorded as it says;
+/// the dispatcher, whose `job:assign` is, does none of the work.
 pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
     let resource_id = required(channel, command, "resourceId")?;
@@ -747,14 +826,20 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
         );
         return Ok(());
     }
-    let (kind, fields): (&str, &[&str]) = match channel {
-        JobStart::NAME => (JobStarted::NAME, &["jobId", "jobType", "annotationId"]),
+    let (kind, takes_instrument, fields): (&str, bool, &[&str]) = match channel {
+        JobStart::NAME => (
+            JobStarted::NAME,
+            true,
+            &["jobId", "jobType", "annotationId"],
+        ),
         JobAssign::NAME => (
             JobAssigned::NAME,
+            false,
             &["jobId", "jobType", "resourceId", "holder", "requester"],
         ),
         JobComplete::NAME => (
             JobCompleted::NAME,
+            true,
             &[
                 "jobId",
                 "jobType",
@@ -766,6 +851,7 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
         ),
         _ => (
             JobFailed::NAME,
+            true,
             &[
                 "jobId",
                 "jobType",
@@ -778,11 +864,22 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
             ],
         ),
     };
+    let instrument = if takes_instrument {
+        instrument_of(channel, command)?
+    } else {
+        None
+    };
     let mut payload = Object::new();
     for field in fields {
         carry(&mut payload, field, command.get(*field));
     }
-    archivist.append(event(kind, Some(resource_id), user, payload))?;
+    archivist.append(event(
+        kind,
+        Some(resource_id),
+        user,
+        instrument.as_deref(),
+        payload,
+    ))?;
     Ok(())
 }
 
@@ -795,6 +892,7 @@ fn concluded(user: &str, conclusion: JobConclusion) -> Object {
         JobConclusion::CancelledJobConclusion(job) => recorded::<JobCancelled>(
             Some(&job.resource_id),
             user,
+            None,
             &JobCancelledPayload {
                 cancelled_by: job.cancelled_by,
                 ..JobCancelledPayload::new(job.job_id, job.job_type, job.requester)
@@ -803,6 +901,7 @@ fn concluded(user: &str, conclusion: JobConclusion) -> Object {
         JobConclusion::FailedJobConclusion(job) => recorded::<JobFailed>(
             Some(&job.resource_id),
             user,
+            None,
             &JobFailedPayload {
                 attempt: Some(job.attempt),
                 failure_class: Some(job.failure_class),
@@ -926,6 +1025,7 @@ pub async fn clone_create(
     const CHANNEL: &str = YieldCloneCreate::NAME;
     let resource = ResourceId::new(resource_id)?;
     let user = sender(CHANNEL, command)?;
+    let instrument = instrument_of(CHANNEL, command)?;
     let token = required(CHANNEL, command, "token")?;
     let (source_id, _) = token_of(archivist, token)?;
     let Some(source) = archivist.held_view(&source_id)? else {
@@ -953,6 +1053,7 @@ pub async fn clone_create(
             MarkArchived::NAME,
             Some(&source_id),
             user,
+            instrument.as_deref(),
             Object::new(),
         ))?;
     }
@@ -966,7 +1067,9 @@ pub async fn clone_create(
 
 /// Whether `command`, an upload whose key names a resource already recorded,
 /// is the upload that recorded it: whether it would record what `made`, the
-/// event that made the resource, holds. Its content's checksum is the
+/// event that made the resource, holds, and says it was made with the same
+/// instrument. Two instruments are the same whatever order their settings are
+/// in, and a number is its value: `0` is `0.0`. The content's checksum is the
 /// command's `contentChecksum`. A clone token is spent once its copy is made,
 /// so a copy sent again is held to the parent and entity types its copy was
 /// recorded with, and its token is not compared.
@@ -1003,25 +1106,34 @@ pub fn repeats(
     } else {
         event_payload::<YieldCreated>(&created(command, creating(archivist, command)?, checksum)?)
     };
-    Ok(&would == recorded)
+    Ok(&would == recorded && instrument_of(kind, command)? == instrument_of(kind, made)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Creating, attributed, clone_create, clone_token, cloned, concluded, created, mark_archive,
-        mark_unarchive, yield_clone_persist, yield_create, yield_update,
+        Creating, SET_BY_THE_KNOWLEDGE_BASE, clone_create, clone_token, cloned, concluded, created,
+        job, mark_archive, mark_commit, mark_unarchive, yield_clone_persist, yield_create,
+        yield_update,
     };
     use crate::archivist::{Archivist, event_payload};
+    use crate::bus;
     use serde_json::{Value, json};
     use std::path::Path;
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+    use xynolog::bus::operation;
     use xynolog::channels::{
-        Channel, MarkArchived, MarkUnarchived, YieldCloneCreate, YieldCloned, YieldCreate,
-        YieldCreated,
+        Channel, FrameAddEntityType, JobAssign, MarkArchived, MarkCommit, MarkUnarchived,
+        MarkUpdateEntityTypes, YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated,
     };
-    use xynolog::service_texts::archivist_messages_refusals_storage_uri_hidden;
+    use xynolog::protocol_data::bus_registry;
+    use xynolog::service_tables::archivist_messages;
+    use xynolog::service_texts::{
+        archivist_messages_refusals_annotation_with_provenance,
+        archivist_messages_refusals_storage_uri_hidden,
+    };
+    use xynolog_archivist_record::agents::attribution;
     use xynolog_archivist_record::kb::Committed;
     use xynolog_archivist_record::record::Record;
     use xynolog_archivist_record::{Object, ids};
@@ -1037,11 +1149,10 @@ mod tests {
         object
     }
 
-    /// What `yield:create` recorded before its payload was the SDK's type,
-    /// built by hand from the same command, is what it records now: an
-    /// upload sent again of a resource recorded then still repeats it.
+    /// What `yield:create` records, in full: an upload sent again repeats the
+    /// one that was recorded only where all of it is the same.
     #[test]
-    fn a_created_payload_is_what_the_hand_built_one_was() {
+    fn a_created_payload_holds_what_its_command_says_and_who_is_behind_it() {
         let command = object(json!({
             "_userId": SOFTWARE,
             "name": "Overview",
@@ -1058,7 +1169,7 @@ mod tests {
             job_id: None,
             source_resource: Some("res-1"),
             source_annotation: Some("ann-1"),
-            derived: attributed(YieldCreate::NAME, SOFTWARE, SOFTWARE, None).expect("attributed"),
+            derived: attribution(SOFTWARE, SOFTWARE),
         };
         let payload = created(&command, creating, "ab12").expect("created");
         let worker = json!({ "@type": "Software", "@id": SOFTWARE });
@@ -1083,7 +1194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cloned_payload_is_what_the_hand_built_one_was() {
+    fn a_cloned_payload_holds_what_its_command_says_and_who_is_behind_it() {
         let command = object(json!({
             "_userId": PERSON,
             "name": "Overview (copy)",
@@ -1110,6 +1221,7 @@ mod tests {
                 "storageUri": "file://docs/overview-copy.md",
                 "parentResourceId": "res-1",
                 "entityTypes": ["Person"],
+                "generator": alice,
                 "creator": alice,
                 "wasAttributedTo": [alice],
             })
@@ -1135,7 +1247,7 @@ mod tests {
             job_id: None,
             source_resource: None,
             source_annotation: None,
-            derived: attributed(YieldCreate::NAME, PERSON, PERSON, None).expect("attributed"),
+            derived: attribution(PERSON, PERSON),
         };
         let payload = created(&command, creating, "ab12").expect("created");
         assert_eq!(
@@ -1214,10 +1326,34 @@ mod tests {
             job_id: None,
             source_resource: None,
             source_annotation: None,
-            derived: attributed(YieldCreate::NAME, PERSON, PERSON, None).expect("attributed"),
+            derived: attribution(PERSON, PERSON),
         };
         let refusal = created(&command, creating, "ab12").expect_err("refused");
         assert_eq!(refusal.message, "yield:create missing name");
+    }
+
+    /// What the knowledge base sets on an annotation, and the order one that
+    /// arrives with any of it is asked for each, is what Protocol's row of that
+    /// refusal says.
+    #[test]
+    fn what_the_knowledge_base_sets_on_an_annotation_is_what_protocol_names() {
+        let refusals = archivist_messages().expect("the table reads").refusals;
+        let row = refusals
+            .iter()
+            .find(|row| row.name == "annotation-with-provenance")
+            .expect("the refusal's row");
+        let (_, named) = row
+            .situation
+            .split_once("the first it has of ")
+            .expect("the row lists the members");
+        let (named, _) = named
+            .split_once(", in that order")
+            .expect("the row says that they are in order");
+        let named: Vec<&str> = named
+            .split(", ")
+            .map(|member| member.trim_matches('`'))
+            .collect();
+        assert_eq!(named, SET_BY_THE_KNOWLEDGE_BASE);
     }
 
     const SHOWN: &str = "file://docs/page.md";
@@ -1267,6 +1403,272 @@ mod tests {
         let mut command = object(json!({ "_userId": PERSON, "storageUri": uri }));
         command.extend(object(more));
         command
+    }
+
+    /// An annotation as a writer sends one.
+    fn annotation(id: &str) -> Value {
+        json!({
+            "@context": "http://www.w3.org/ns/anno.jsonld",
+            "type": "Annotation",
+            "id": id,
+            "motivation": "highlighting",
+            "target": { "source": "res-1" },
+            "created": "2026-01-01T00:00:00.000Z",
+        })
+    }
+
+    /// An annotation that arrives with a member the knowledge base sets is
+    /// refused by the first it has, and nothing of it is recorded.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_annotation_that_says_who_or_what_made_it_is_refused() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, published) = with_two_files(&base).await;
+        for (at, first) in SET_BY_THE_KNOWLEDGE_BASE.into_iter().enumerate() {
+            let mut sent = annotation("ann-1");
+            for member in SET_BY_THE_KNOWLEDGE_BASE[at..].iter().rev() {
+                sent[*member] = json!("whoever");
+            }
+            let command = object(json!({
+                "_userId": PERSON,
+                "resourceId": "res-1",
+                "annotations": [sent],
+            }));
+            let refusal = mark_commit(&archivist, &command).await;
+            assert_eq!(
+                refusal.expect_err("a refusal").message,
+                archivist_messages_refusals_annotation_with_provenance(
+                    MarkCommit::NAME,
+                    first,
+                    "ann-1"
+                )
+            );
+        }
+        assert!(published.is_empty(), "something was recorded");
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// What a worker makes for a person is the person's, made by the worker. So
+    /// is what the job then writes on the resource it made: that resource's
+    /// record says who it was for. A `generator` that a command holds is no
+    /// member of it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_job_makes_is_attributed_to_who_asked_for_it_and_who_did_it() {
+        const MADE: &str = "file://docs/summary.md";
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let alice = json!({ "@type": "Person", "@id": PERSON });
+        let worker = json!({ "@type": "Software", "@id": SOFTWARE });
+        let behind =
+            |made: &Value| json!([made["creator"], made["generator"], made["wasAttributedTo"]]);
+        let by_alice = json!([alice, alice, [alice]]);
+        let by_the_worker_for_alice = json!([alice, worker, [alice, worker]]);
+
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        let event = published.try_recv().expect("the source's creation");
+        assert_eq!(behind(&event["payload"]), by_alice);
+
+        let assigned = json!({
+            "_userId": "did:web:kb.example:agents:xynolog-dispatcher",
+            "resourceId": source,
+            "jobId": "job-1",
+            "jobType": "yield",
+            "holder": SOFTWARE,
+            "requester": PERSON,
+        });
+        let assigned = job(&archivist, JobAssign::NAME, &object(assigned)).await;
+        assert!(assigned.is_ok(), "{assigned:?}");
+        published.try_recv().expect("the job's assignment");
+
+        let stored = archivist.content.store(MADE, b"what was made").await;
+        assert_eq!(stored, Ok(()));
+        let made = ids::mint();
+        let command = json!({
+            "_userId": SOFTWARE,
+            "storageUri": MADE,
+            "name": "Summary",
+            "format": "text/markdown",
+            "jobId": "job-1",
+            "generatedFrom": { "resourceId": source },
+            "generator": { "@type": "Software", "@id": "did:web:kb.example:agents:another" },
+        });
+        let created = yield_create(&archivist, &object(command), &made).await;
+        assert!(created.is_ok(), "{created:?}");
+        let event = published.try_recv().expect("the made resource's creation");
+        assert_eq!(behind(&event["payload"]), by_the_worker_for_alice);
+
+        for (written_on, id) in [(&source, "ann-1"), (&made, "ann-2")] {
+            let command = json!({
+                "_userId": SOFTWARE,
+                "resourceId": written_on,
+                "jobId": "job-1",
+                "annotations": [annotation(id)],
+            });
+            let written = mark_commit(&archivist, &object(command)).await;
+            assert!(written.is_ok(), "{id}: {written:?}");
+            let event = published.try_recv().expect("the annotation");
+            let annotation = &event["payload"]["annotation"];
+            assert_eq!(behind(annotation), by_the_worker_for_alice, "{id}");
+        }
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// Whose a job is, and who asked for it, is read off its assignment
+    /// alone, whatever a job of its type was called when it was recorded.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_assignment_says_whose_a_job_is_by_its_holder_and_who_asked() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, _published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+
+        for (job_id, holder, requester, unnamed) in [
+            ("job-1", SOFTWARE, PERSON, None),
+            ("job-2", "a worker", PERSON, Some("holder")),
+            ("job-3", SOFTWARE, "somebody", Some("requester")),
+        ] {
+            let assigned = json!({
+                "_userId": "did:web:kb.example:agents:xynolog-dispatcher",
+                "resourceId": source,
+                "jobId": job_id,
+                "jobType": "highlight-annotation",
+                "holder": holder,
+                "requester": requester,
+            });
+            let assigned = job(&archivist, JobAssign::NAME, &object(assigned)).await;
+            assert!(assigned.is_ok(), "{assigned:?}");
+            let command = json!({
+                "_userId": SOFTWARE,
+                "resourceId": source,
+                "jobId": job_id,
+                "annotations": [annotation(&format!("ann-of-{job_id}"))],
+            });
+            let written = mark_commit(&archivist, &object(command)).await;
+            assert_eq!(
+                written.err().map(|refusal| refusal.message),
+                unnamed.map(|member| format!(
+                    "refused: the job:assigned of {job_id} on {source} names no {member}"
+                ))
+            );
+        }
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// Send `command` of `PERSON`'s on `channel`, and hold that it is not
+    /// refused: a channel that is an operation's request is answered with its
+    /// result, and any other with nothing.
+    async fn done(archivist: &Archivist, channel: &str, command: &Object) {
+        let (replied, payload) = bus::handle(archivist, channel, command)
+            .await
+            .map(|reply| (reply.channel, reply.payload))
+            .unzip();
+        assert_eq!(
+            replied,
+            operation(channel).map(|operation| operation.result),
+            "{channel}: {payload:?}"
+        );
+    }
+
+    /// Each command whose channel Protocol says takes an instrument records it
+    /// on every event it appends, and never in a payload. Each other records
+    /// none, though it is sent one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_command_was_done_with_is_on_every_event_it_appends() {
+        let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../protocol");
+        let registry = bus_registry(&protocol).expect("bus/registry.json is read as its type");
+        let (field, takes) = (&registry.instrument.field, &registry.instrument.takes);
+        for channel in takes {
+            assert!(
+                bus::COMMANDS.contains(&channel.as_str()),
+                "{channel} takes an instrument, and is no command of the Archivist's"
+            );
+        }
+
+        for channel in bus::COMMANDS {
+            let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+            let (archivist, mut published) = with_two_files(&base).await;
+            let id = ids::mint();
+            let new = json!({ "name": "Page", "format": "text/markdown" });
+            let created = yield_create(&archivist, &naming(SHOWN, new), &id).await;
+            assert!(created.is_ok(), "{created:?}");
+            let token = clone_token(&archivist, &object(json!({ "resourceId": id }))).await;
+            let token = token.expect("a token").response.token;
+
+            // What a command on any channel may hold, all of it at once. Two of
+            // the lists are there for a command that appends an event for each.
+            let instrument = json!([{ "name": "A pencil", "settings": { "hardness": 2 } }]);
+            let mut command = object(json!({
+                "_userId": PERSON,
+                "resourceId": id,
+                "parentResourceId": id,
+                "token": token,
+                "archiveOriginal": true,
+                "storageUri": SHOWN,
+                "name": "Page",
+                "format": "text/markdown",
+                "generatedFrom": { "resourceId": id, "annotationId": "ann-1" },
+                "request": { "motivation": "highlighting", "target": { "source": id } },
+                "annotations": [annotation("ann-1"), annotation("ann-2")],
+                "annotationId": "ann-1",
+                "operations": [{
+                    "op": "add",
+                    "item": { "type": "TextualBody", "value": "A note" },
+                }],
+                "currentEntityTypes": ["Person"],
+                "updatedEntityTypes": ["Place", "Event"],
+                "tag": "Place",
+                "schema": {
+                    "id": "irac",
+                    "name": "IRAC",
+                    "description": "The parts of a case",
+                    "domain": "legal",
+                    "tags": [],
+                },
+                "jobId": "job-1",
+                "jobType": "mark",
+                "holder": PERSON,
+                "requester": PERSON,
+                "outcome": "cancelled",
+            }));
+            done(&archivist, JobAssign::NAME, &command).await;
+            for entity_type in ["Place", "Event"] {
+                let known = json!({ "_userId": PERSON, "tag": entity_type });
+                done(&archivist, FrameAddEntityType::NAME, &object(known)).await;
+            }
+            while published.try_recv().is_ok() {}
+
+            command.insert(field.clone(), instrument.clone());
+            done(&archivist, channel, &command).await;
+            let mut appended = Vec::new();
+            while let Ok(event) = published.try_recv() {
+                appended.push(event);
+            }
+            let expected = match channel {
+                // Its link from the annotation it was generated for.
+                YieldCreate::NAME => 2,
+                // Its original's archive.
+                YieldCloneCreate::NAME => 2,
+                MarkCommit::NAME => 2,
+                // Two added, and one removed.
+                MarkUpdateEntityTypes::NAME => 3,
+                _ => 1,
+            };
+            assert_eq!(appended.len(), expected, "{channel}: {appended:?}");
+            let said = takes
+                .iter()
+                .any(|taking| taking == channel)
+                .then_some(&instrument);
+            for event in &appended {
+                assert_eq!(event.get(field), said, "{channel}: {event:?}");
+                let payload = event["payload"].to_string();
+                assert!(!payload.contains("A pencil"), "{channel}: {payload}");
+            }
+            std::fs::remove_dir_all(base).expect("the directory is removed");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

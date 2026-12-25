@@ -320,6 +320,10 @@ impl<M: InferenceClient> InferenceClient for AskedModel<M> {
         self.model.verify_detection_yield()
     }
 
+    fn sends_temperature(&self) -> bool {
+        self.model.sends_temperature()
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Box::pin(self.model.limits()).await
     }

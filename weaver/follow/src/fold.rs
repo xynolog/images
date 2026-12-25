@@ -13,11 +13,12 @@
 //!
 //! The graph says what the record says. A resource is dated when its event
 //! was recorded and is by whom the event records; an annotation is by the
-//! creator its event records; a changed annotation is dated as changed when
-//! the change was recorded. Nothing here reads a clock (`clippy.toml`), and
-//! nothing derives who a thing is by from who sent its event
-//! (`tests/census.rs`): for work a person asked a worker for, the sender is
-//! the worker.
+//! creator its event records, and was made with what that event says it was;
+//! a changed annotation is dated as changed when the change was recorded, and
+//! what it was changed with is not the graph's. Nothing here reads a clock
+//! (`clippy.toml`), and nothing derives who a thing is by from who sent its
+//! event (`tests/census.rs`): for work a person asked a worker for, the
+//! sender is the worker.
 //!
 //! Every event is folded so that folding it again changes nothing. A frame
 //! can be delivered twice, and a history is replayed from its beginning
@@ -86,9 +87,10 @@ pub enum Write {
 
 /// An event on an annotation, which the fold answers once it has seen what
 /// the graph holds of that annotation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Annotated {
-    /// `mark:added`, with the annotation as the record holds it.
+    /// `mark:added`: the annotation as the record holds it, with what the
+    /// event says it was made with on it.
     Added(Box<Annotation>),
     /// `mark:body-updated`: its operations, in order, and when the record
     /// says the body changed.
@@ -189,8 +191,6 @@ pub enum Unfolded {
 pub enum Refused {
     /// An event of a resource's that names no resource.
     NoResource,
-    /// A `yield:created` that records no `wasAttributedTo`.
-    NoAttribution,
     /// A `mark:added` whose annotation, this one, records no creator.
     NoCreator(AnnotationId),
 }
@@ -199,7 +199,6 @@ impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refused::NoResource => f.write_str("it names no resource"),
-            Refused::NoAttribution => f.write_str("it records no wasAttributedTo"),
             Refused::NoCreator(annotation_id) => {
                 write!(f, "it records annotation {annotation_id} with no creator")
             }
@@ -231,7 +230,11 @@ pub fn fold(event: &StoredEventResponse) -> Result<Fold, Unfolded> {
             ResourceChange::Archived(false),
         )),
         Folded::Added => {
-            let annotation = own::<MarkAdded>(event)?.annotation;
+            // What it was made with is said by the event, and never by the annotation in its payload.
+            let annotation = Annotation {
+                instrument: event.instrument.clone(),
+                ..own::<MarkAdded>(event)?.annotation
+            };
             Fold::OnAnnotation(
                 annotation.id.clone(),
                 Annotated::Added(Box::new(annotation)),
@@ -279,16 +282,12 @@ fn resource_of(event: &StoredEventResponse) -> Result<ResourceId, Unfolded> {
 
 /// The resource a `yield:created` records, as the graph is given it: named
 /// and typed by its payload, with the one representation it was created
-/// with, dated when the event was recorded, and by whom the record says.
+/// with, dated when the event was recorded, and by whom the record says. Who
+/// made it and what it was made with are the views' to keep.
 fn described(
     event: &StoredEventResponse,
     created: ResourceCreatedPayload,
 ) -> Result<ResourceDescriptor, Unfolded> {
-    // Who it is by is the record's to say, derived when the event was
-    // recorded. The graph makes none up.
-    let Some(attributed) = created.was_attributed_to else {
-        return Err(Unfolded::Refused(Refused::NoAttribution));
-    };
     let mut representation = Representation::new(created.format.0);
     representation.checksum = Some(created.content_checksum);
     representation.rel = Some(RepresentationRel::Display);
@@ -303,7 +302,7 @@ fn described(
     resource.entity_types = created.entity_types;
     resource.archived = Some(false);
     resource.date_created = Some(event.timestamp.clone());
-    resource.was_attributed_to = Some(attributed);
+    resource.was_attributed_to = Some(created.was_attributed_to);
     Ok(resource)
 }
 

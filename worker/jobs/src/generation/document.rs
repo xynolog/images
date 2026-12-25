@@ -27,10 +27,16 @@ pub(super) struct Written {
 
 /// How long a document `params` asks for, in tokens: the job's `maxTokens`, or
 /// the length the spec assumes of a job that states none.
-pub(super) fn tokens_asked(params: &GenerationJobParams) -> u64 {
+pub(crate) fn tokens_asked(params: &GenerationJobParams) -> u64 {
     params
         .max_tokens
         .unwrap_or(GENERATION_STALL_ASSUMED_TOKENS_COUNT as u64)
+}
+
+/// The temperature the document `params` asks for is written at: the job's, or
+/// the one of a job that states none.
+pub(crate) fn temperature_asked(params: &GenerationJobParams) -> f64 {
+    params.temperature.unwrap_or(DEFAULT_TEMPERATURE)
 }
 
 /// The document `params` describes, as `at`'s model writes it in `written_as`.
@@ -50,7 +56,7 @@ pub(super) async fn written<Model: InferenceClient>(
     repair: Option<&Repair>,
 ) -> Result<Written, WorkError> {
     let max_tokens = tokens_asked(params);
-    let temperature = params.temperature.unwrap_or(DEFAULT_TEMPERATURE);
+    let temperature = temperature_asked(params);
     said::generating(params, written_as);
     let prompt = generation_prompt(params, written_as, repair)?;
 

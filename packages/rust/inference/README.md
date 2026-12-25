@@ -9,7 +9,7 @@ that this crate links no HTTP crate, no NATS crate, and no drivers.
 
 | Module | What it holds |
 |---|---|
-| `client` | `InferenceClient`, the client every driver is, and what it answers: a text, a structured generation's elements, the tokens a call cost, a model's `Limits`, and whether the model holds a reply to a schema, which a service can ask at its start. A service's tests implement it too, where the factory's clients go. |
+| `client` | `InferenceClient`, the client every driver is, and what it answers: a text, a structured generation's elements, the tokens a call cost, a model's `Limits`, whether a request carries the temperature its caller states, and whether the model holds a reply to a schema, which a service can ask at its start. A service's tests implement it too, where the factory's clients go. |
 | `error` | How a call fails: the four failures Protocol's `worker/failure-class-cases.json` names of a driver, each in the words of `worker/messages.json`; and the three with no status: a request that went unanswered, which keeps what ended it as its source, limits a provider did not state, and a generation over its model's window, which is not asked for. |
 | `structured` | A reply read as the JSON array it was asked for, and the failure of one that is not. |
 | `schema` | `array_schema`: an element schema rewritten into one of the three `Dialect`s providers take one in, as what is sent for an array of such elements, and the provider's answer read back so that an element is the same whichever provider wrote it. A schema it does not know how to rewrite is refused, by the keyword and where it is. |

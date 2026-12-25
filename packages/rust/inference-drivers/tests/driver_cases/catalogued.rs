@@ -276,7 +276,15 @@ pub async fn posts<P: Provider>(case: &InferenceDriverCasesRequestsItem) {
     );
     let path = case.path.as_deref().expect("a path");
     assert_eq!(played.whats(), [format!("POST {path}")], "{name}");
-    assert_eq!(played.generations(), [json!(case.body)], "{name}");
+    let posted = played.generations();
+    assert_eq!(posted, [json!(case.body)], "{name}");
+    // Google has a generation's settings in a member of their own, and the others beside the prompt.
+    let settings = posted[0].get("generationConfig").unwrap_or(&posted[0]);
+    assert_eq!(
+        client.sends_temperature(),
+        settings.get("temperature").is_some(),
+        "{name}"
+    );
     each_carries_what_it_states(&played);
 }
 

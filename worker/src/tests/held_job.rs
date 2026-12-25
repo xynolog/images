@@ -11,7 +11,7 @@ use xynolog::prelude::JobNamespace;
 use xynolog::service_texts::{worker_messages_errors_not_served, worker_messages_job_mark};
 use xynolog::types::ClaimOptions;
 use xynolog_logging::testing::logging;
-use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator};
+use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, instrument};
 use xynolog_worker_jobs::work::AtWork;
 
 use crate::agent::channels;
@@ -41,12 +41,12 @@ async fn held<Why>(
     let Some(Ok(job)) = handed else {
         panic!("no job was handed over")
     };
-    let generator = generator();
+    let instrument = instrument();
     let at = AtWork {
         client: &rig.client,
         kb: &rig.kb,
         model,
-        generator: &generator,
+        instrument: &instrument,
     };
     hold(&at, &no_compiler(), &claims, job, pin!(interrupted)).await
 }
@@ -62,6 +62,14 @@ fn with_a_job() -> Rig {
     let rig = knowledge_base();
     rig.queue(marking(JOB, "highlighting"));
     rig
+}
+
+/// Holds that the one message of the job sent on each of `channels` says what
+/// it was done with.
+fn says_what_it_was_done_with(rig: &Rig, channels: &[&str]) {
+    for channel in channels {
+        assert_eq!(rig.instruments(channel), [json!(instrument())], "{channel}");
+    }
 }
 
 fn refused(status: u16, said: &str) -> TransportError {
@@ -92,9 +100,17 @@ async fn a_mark_job_is_started_read_committed_checkpointed_and_completed_in_that
             "jobType": "mark",
             "attempt": 1,
             "result": { "found": 1, "persisted": 1 },
+            "instrument": instrument(),
             "durability": "acknowledged",
         })]
     );
+    says_what_it_was_done_with(&rig, &["job:start", "mark:commit"]);
+    // Where the job stands says nothing of what it is done with.
+    for channel in ["job:checkpoint", "job:report-progress"] {
+        let said = rig.instruments(channel);
+        assert!(!said.is_empty(), "{channel}");
+        assert!(said.iter().all(Value::is_null), "{channel}: {said:?}");
+    }
     let [(resource, annotations)] = &rig.commits()[..] else {
         panic!("one batch is committed")
     };
@@ -117,6 +133,7 @@ async fn a_yield_job_is_started_and_completes_with_the_resource_it_made() {
     };
     assert_eq!(completion["jobType"], "yield");
     assert_eq!(completion["result"]["resourceName"], "Generated");
+    says_what_it_was_done_with(&rig, &["job:start", "mark:commit", "job:complete"]);
 }
 
 /// What the gateway refuses is the settle: the job is released all the same,
@@ -205,6 +222,7 @@ async fn a_failure_is_said_with_its_class() {
             "error": null,
             "failureClass": "deterministic",
             "willRetry": false,
+            "instrument": instrument(),
         })
     );
 }
@@ -253,6 +271,7 @@ async fn a_job_its_claim_does_not_accept_is_started_and_fails_for_good_unread() 
     held_to_its_end(&rig, &Model::finding(&[])).await;
 
     assert_eq!(sequence(&rig), ["job:claim", "job:start", "job:fail"]);
+    says_what_it_was_done_with(&rig, &["job:start", "job:fail"]);
     let failures = rig.sent("job:fail");
     let [failure] = &failures[..] else {
         panic!("it fails once")

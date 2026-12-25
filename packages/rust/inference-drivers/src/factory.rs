@@ -270,6 +270,10 @@ impl InferenceClient for InferenceDriver {
         of_the_client!(self, client => client.verify_detection_yield())
     }
 
+    fn sends_temperature(&self) -> bool {
+        of_the_client!(self, client => client.sends_temperature())
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         of_the_client!(self, client => client.limits().await)
     }

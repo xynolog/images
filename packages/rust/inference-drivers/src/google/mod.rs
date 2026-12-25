@@ -103,7 +103,7 @@ impl GoogleInferenceClient {
     /// whatever the key's project is set to.
     fn request(&self, prompt: &str, max_tokens: u64, temperature: f64) -> Value {
         let mut config = json!({"maxOutputTokens": max_tokens});
-        if self.api.accepts_temperature == Some(true) {
+        if self.sends_temperature() {
             config["temperature"] = json!(temperature);
         }
         if let Some(thinking) = &self.thinking {
@@ -132,6 +132,10 @@ impl InferenceClient for GoogleInferenceClient {
 
     fn verify_detection_yield(&self) -> bool {
         true
+    }
+
+    fn sends_temperature(&self) -> bool {
+        self.api.accepts_temperature == Some(true)
     }
 
     async fn limits(&self) -> Result<Limits, InferenceError> {

@@ -538,7 +538,9 @@ async fn a_reconcile_that_fails_is_said_by_the_health_and_the_weaver_goes_on_fol
 async fn a_graph_the_weaver_has_just_built_is_not_divergent() {
     let mut generated = added("res-1", 2, "ann-1", &[tag("Person"), link("res-2")]);
     generated["payload"]["annotation"]["generator"] =
-        json!({"@type": "Software", "@id": "did:web:x:agents:a", "name": "a b"});
+        json!({"@type": "Software", "@id": "did:web:x:agents:a"});
+    generated["instrument"] =
+        json!([{"name": "gemma3:27b", "provider": "ollama", "settings": {"temperature": 0}}]);
     let adding = json!({"op": "add", "item": tag("Place")});
     let lasting = Lasting::new();
     let recorded = [
@@ -605,6 +607,48 @@ async fn a_graph_changed_behind_the_weaver_is_found_and_healed_from_the_record()
         let third = Rig::start_on(second.stop().await).await;
         assert_eq!(third.reconciled(), summary(2, 0, 0, 0, 0), "{changed}");
         third.stop().await;
+    }
+}
+
+/// As a graph holds what was written before its shape changed: a resource, or
+/// an annotation.
+#[tokio::test(start_paused = true)]
+async fn what_reads_back_as_none_is_healed_and_holds_no_other_resource_up() {
+    for (annotation, cursors, found) in [
+        (None, "kept", summary(3, 3, 3, 0, 0)),
+        (Some("ann-of-res-2"), "kept", summary(3, 3, 3, 0, 0)),
+        // Its whole record taken again, the others are there when they are compared.
+        (None, "lost", summary(3, 1, 1, 0, 0)),
+        (Some("ann-of-res-2"), "lost", summary(3, 1, 1, 0, 0)),
+    ] {
+        let case = format!("{annotation:?}, cursors {cursors}");
+        let resources = ["res-1", "res-2", "res-3"];
+        let first = Rig::start().await;
+        for resource in resources {
+            let annotation = format!("ann-of-{resource}");
+            first
+                .happened(&[created(resource, &[]), added(resource, 2, &annotation, &[])])
+                .await;
+        }
+        let mut lasting = first.stop().await;
+        lasting.graph.hold_unreadably("res-2", annotation);
+        for other in ["res-1", "res-3"] {
+            lasting.graph.lost(other).await;
+        }
+        if cursors == "lost" {
+            lasting = lasting.with_no_cursors();
+        }
+
+        let second = Rig::start_on(lasting).await;
+
+        assert_eq!(second.reconciled(), found, "{case}");
+        assert_eq!(second.health().following.stopped, 0, "{case}");
+        for resource in resources {
+            let annotation = format!("ann-of-{resource}");
+            assert_eq!(second.annotations(resource).await, [annotation], "{case}");
+        }
+        second.same_as_the_views().await;
+        second.stop().await;
     }
 }
 

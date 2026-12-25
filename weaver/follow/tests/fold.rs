@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 use xynolog::read_as;
 use xynolog::types::{
-    Annotation, AnnotationId, ResourceDescriptor, ResourceId, StoredEventResponse,
+    Annotation, AnnotationId, Instrument, ResourceDescriptor, ResourceId, StoredEventResponse,
 };
 use xynolog_weaver_follow::fold::{Become, Fold, Refused, Tagged, Unfolded, Write, fold};
 
@@ -25,6 +25,20 @@ fn event(event_type: &str, resource: Option<&str>, payload: Value) -> StoredEven
         event["resourceId"] = Value::from(resource);
     }
     read_as(event).expect("the event is a stored event")
+}
+
+/// What a `yield:created` records of a resource, made by the person who asked
+/// for it.
+fn created() -> Value {
+    let ada = json!({"@type": "Person", "@id": "did:web:example.org:users:ada"});
+    json!({
+        "name": "Name of res-1",
+        "format": "text/markdown",
+        "contentChecksum": "sha256:res-1",
+        "generator": ada,
+        "creator": ada,
+        "wasAttributedTo": ada,
+    })
 }
 
 fn annotation_id() -> AnnotationId {
@@ -75,14 +89,8 @@ fn updates(body: Value) -> Map<String, Value> {
 
 #[test]
 fn an_event_of_a_resource_that_names_no_resource_is_refused() {
-    let attributed = json!({
-        "name": "Name of res-1",
-        "format": "text/markdown",
-        "contentChecksum": "sha256:res-1",
-        "wasAttributedTo": {"@type": "Person", "@id": "did:web:example.org:users:ada"},
-    });
     for (event_type, payload) in [
-        ("yield:created", attributed),
+        ("yield:created", created()),
         ("mark:archived", json!({})),
         ("mark:unarchived", json!({})),
         ("mark:entity-tag-added", json!({"entityType": "Place"})),
@@ -118,6 +126,35 @@ fn an_annotation_the_graph_holds_already_is_not_made_again_even_where_its_event_
         annotated.given(None),
         Err(Refused::NoCreator(self::annotation_id()))
     );
+}
+
+#[test]
+fn what_an_annotation_was_made_with_is_what_its_event_says_and_not_what_its_payload_does() {
+    let of_payload = Annotation {
+        instrument: Some(vec![Instrument::new("gemma3:27b")]),
+        ..held_reference()
+    };
+    for said in [None, Some(vec![Instrument::new("Apple Pencil")])] {
+        let added = StoredEventResponse {
+            instrument: said.clone(),
+            ..event(
+                "mark:added",
+                Some("res-1"),
+                json!({"annotation": of_payload}),
+            )
+        };
+        let Ok(Fold::OnAnnotation(_, annotated)) = fold(&added) else {
+            panic!("an annotation added turns on whether the graph holds it");
+        };
+        let stored = Annotation {
+            instrument: said,
+            ..held_reference()
+        };
+        assert_eq!(
+            annotated.given(None),
+            Ok(Become::Written(Write::StoreAnnotation(Box::new(stored))))
+        );
+    }
 }
 
 #[test]
@@ -211,10 +248,17 @@ fn a_tag_the_resource_holds_already_added_or_one_it_does_not_hold_removed_change
 
 #[test]
 fn an_event_whose_payload_is_not_its_type_s_is_unread_and_not_refused() {
-    let removed = event("mark:removed", Some("res-1"), json!({}));
-    assert!(
-        matches!(fold(&removed), Err(Unfolded::Unread(_))),
-        "{:?}",
-        fold(&removed)
-    );
+    // One of them is of a resource that does not say who it is by: the graph makes no one up.
+    let mut by_nobody = created();
+    by_nobody
+        .as_object_mut()
+        .expect("a payload is an object")
+        .remove("wasAttributedTo");
+    for (event_type, payload) in [("mark:removed", json!({})), ("yield:created", by_nobody)] {
+        let folded = fold(&event(event_type, Some("res-1"), payload));
+        assert!(
+            matches!(folded, Err(Unfolded::Unread(_))),
+            "{event_type}: {folded:?}"
+        );
+    }
 }

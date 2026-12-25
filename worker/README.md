@@ -62,23 +62,31 @@ The worker is **an agent at each knowledge base** of its document: there, the ac
 entry's `identity` names at that knowledge base's issuer, signed in once. The token the issuer
 grants is its bearer at that gateway, and the DID the gateway names it by
 (`GET /api/users/me`) is what that bus stamps on every event it emits. Each knowledge base has
-its own sign-in, stream, claims, profile and limits, and none waits on another.
+its own sign-in, stream, claims and limits, and none waits on another.
 
 At each it runs **one engine for each entry of that knowledge base's `engines`**: a provider
 and a model, and the jobs it does with that engine there. The engines of one knowledge base
 work at once, over the agent's one stream there, and each holds one job at a time. Two
-knowledge bases that name one engine share its provider's client. An engine is no part of who
-the agent is: the `generator` on everything a job makes names the agent by its DID at the
-knowledge base the job came from and the engine that made it, so `_userId` on the bus and the
-`generator` on every annotation refer to the same agent.
+knowledge bases that name one engine share its provider's client.
 
-What the agent is called is its profile. At each knowledge base, once it has signed in, it
-first asks which knowledge base it is (`browse:kb-requested`), as every Xynolog service does:
-on a stream that names nothing the agent answers, and again while the Archivist is not there to
-answer. It goes on only at the domain its entry names. Then it opens its own stream there, and,
-before any engine claims, says it is called by that knowledge base's `identity.clientId`, on
-`principal:profile`, and readers name it from that, as they name a person. The `generator`
-carries no name.
+An engine is no part of who the agent is. It is what the agent does a job with, which the
+worker states as the job's `instrument`: the engine's model and provider, the temperature where
+the requests to the model carry one, and, of a generation, the length asked for in tokens. It
+is stated as the job starts, with each batch of annotations, with the document uploaded, and as
+its work is completed or fails. A job failed because the worker stops, because its work at the
+knowledge base ends, or because its params are not its type's states none. Who did the job is
+the agent whose token each of those is sent under. An annotation the worker sends names neither
+the agent nor the engine: the knowledge base sets its `generator` as it records it, and shows
+on it the `instrument` its commit stated.
+
+What the agent is called at a knowledge base is that issuer's to say: it is the `name` in the
+agent's token, which the gateway passes on to the record when the agent first claims, and
+readers name the agent from it, as they name a person. The worker says no name.
+
+At each knowledge base, once it has signed in, it first asks which knowledge base it is
+(`browse:kb-requested`), as every Xynolog service does: on a stream that names nothing the agent
+answers, and again while the Archivist is not there to answer. It goes on only at the domain its
+entry names. Then it opens its own stream there, and its engines claim.
 
 ## One knowledge base's trouble is its own
 

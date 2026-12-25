@@ -16,7 +16,9 @@ use super::made::{
     generating, pdf_job,
 };
 use super::writer::Writer;
-use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, quoted, selector};
+use xynolog_worker_jobs::testing::{
+    JOB, Rig, SOURCE, instrument, quoted, says_nothing_of_its_making, selector,
+};
 
 /// What a model writes, what is compiled of it, and its claims.
 struct Written {
@@ -156,10 +158,7 @@ async fn a_citation_is_anchored_where_the_claim_is_on_the_page_and_quotes_the_te
         citation["body"],
         json!({ "type": "SpecificResource", "source": "ctx-9", "purpose": "linking" })
     );
-    assert_eq!(
-        citation["generator"],
-        serde_json::to_value(generator()).expect("an agent")
-    );
+    says_nothing_of_its_making(citation);
     // A rectangle for each of the two lines the claim is on, and then its quote: no offset into anything.
     let selectors = citation["target"]["selector"]
         .as_array()
@@ -175,6 +174,10 @@ async fn a_citation_is_anchored_where_the_claim_is_on_the_page_and_quotes_the_te
     let commits = rig.commits();
     let resources: Vec<&str> = commits.iter().map(|(on, _)| on.as_str()).collect();
     assert_eq!(resources, [SOURCE, NEW]);
+    assert_eq!(
+        rig.instruments("mark:commit"),
+        [json!(instrument()), json!(instrument())]
+    );
     // The text is asked for once the job has said it is complete, and that is said once.
     assert_eq!(rig.reports(), [generating(), creating(), complete(false)]);
 }

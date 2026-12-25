@@ -509,7 +509,8 @@ mod tests {
 
     /// Every channel, with who may emit it as the registry's `mayEmit` says:
     /// each channel its lists name, each operation's result and failure (the
-    /// role `mayEmit.replies` names), and each in-process channel (nobody).
+    /// role that lists it, or where none does the one `mayEmit.replies`
+    /// names), and each in-process channel (nobody).
     fn decided(registry: &BusRegistry) -> Vec<(String, Stated)> {
         let may_emit = &registry.may_emit;
         let mut decided: Vec<(String, Stated)> = Vec::new();
@@ -525,7 +526,13 @@ mod tests {
         decided.extend(may_emit.nobody.iter().map(|c| (c.clone(), Stated::Nobody)));
         for operation in &registry.operations {
             for reply in [&operation.result, &operation.failure] {
-                decided.push((reply.clone(), Stated::Role(may_emit.replies.clone())));
+                let listed = may_emit
+                    .roles
+                    .iter()
+                    .any(|listed| listed.channels.contains(reply));
+                if !listed {
+                    decided.push((reply.clone(), Stated::Role(may_emit.replies.clone())));
+                }
             }
         }
         decided.extend(
@@ -637,6 +644,19 @@ mod tests {
                         &channel,
                         &role,
                         &emit_on(&composition, &unroled, &channel).await,
+                    );
+                    let others: Vec<String> = every_role
+                        .iter()
+                        .filter(|other| **other != role)
+                        .cloned()
+                        .collect();
+                    let lacking =
+                        holding(agent_did(DOMAIN, &format!("holds-all-but-{role}")), &others);
+                    forbidden(
+                        &format!("{channel}, by an agent holding every role but {role}"),
+                        &channel,
+                        &role,
+                        &emit_on(&composition, &lacking, &channel).await,
                     );
                     let holder = holding(
                         agent_did(DOMAIN, &format!("holds-{role}")),

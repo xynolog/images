@@ -8,5 +8,6 @@
 #![cfg(feature = "testing")]
 
 mod generation;
+mod instrument;
 mod mark;
 mod reports;

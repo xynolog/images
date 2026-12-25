@@ -212,6 +212,7 @@ async fn the_temperature_is_always_sent() {
     let client = llama3(&ollama);
     let limits = client.limits().await.expect("its limits");
     assert_eq!(limits.wire.accepts_temperature, Some(true));
+    assert!(client.sends_temperature());
     client.generate_text("p", 100, 0.3).await.expect("a text");
     client
         .generate_structured("p", 100, 0.9, &element())

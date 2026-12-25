@@ -548,26 +548,20 @@ fn done_at(done: Vec<String>) -> Vec<String> {
 }
 
 /// Hold a Worker to what it does at a knowledge base it works at: it asks
-/// which that is on a stream it closes, and only then opens the agent's, says
-/// what the agent is called, and claims. The stream and the saying are side by
-/// side, so which of the two is first is not held.
+/// which that is on a stream it closes, and only then opens the agent's and
+/// claims.
 fn assert_worked(done: Vec<String>) {
     let done = done_at(done);
     let (asking, working) = done.split_at(having_asked().len().min(done.len()));
     assert_eq!(asking, having_asked());
-    let called = "called itself xynolog-worker";
-    let opened = "opened the agent's stream";
-    let claimed = "asked job:claim";
-    assert!(
-        working == [called, opened, claimed, "closed"]
-            || working == [opened, called, claimed, "closed"],
-        "{working:?}"
+    assert_eq!(
+        working,
+        ["opened the agent's stream", "asked job:claim", "closed"]
     );
 }
 
 #[tokio::test]
-async fn it_confirms_the_knowledge_base_then_answers_for_its_health_says_what_it_is_called_and_claims()
- {
+async fn it_confirms_the_knowledge_base_then_answers_for_its_health_and_claims() {
     let there = stood_in(KnowledgeBase::as_domain("a.example")).await;
     let port = free_port();
     let document = document(&[served_at("a.example", &there)], port);

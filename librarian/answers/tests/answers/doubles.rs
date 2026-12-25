@@ -523,6 +523,10 @@ impl InferenceClient for Model {
         false
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         match &self.limits {
             Some(wire) => Ok(Limits {

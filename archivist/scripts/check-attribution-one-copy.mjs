@@ -34,9 +34,10 @@
  * assigned in one place too. The record's `did_to_agent` leaves a person and
  * an agent unnamed — the subject is an opaque identifier, and printing it was
  * how every artifact came to read "By 59523dd4-…" — and the name is filled in
- * when a reply is READ, from the profiles projection: what each principal last
- * said it is called. The Archivist and the Librarian each name what they
- * answer by the one resolver (`packages/rust/core/src/naming.rs`), which
+ * when a reply is READ, from the profiles projection: the name each
+ * principal's token carries, which the gateway publishes. Nobody says their
+ * own. The Archivist and the Librarian each name what they answer by the one
+ * resolver (`packages/rust/core/src/naming.rs`), which
  * `protocol/specs/src/principals/naming-cases.json` holds to the rule. A second
  * place that names a principal is a second answer to "what is this principal
  * called", and the one that wins would be whichever ran last.

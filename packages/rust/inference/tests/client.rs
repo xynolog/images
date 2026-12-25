@@ -27,6 +27,10 @@ impl InferenceClient for Echo {
         true
     }
 
+    fn sends_temperature(&self) -> bool {
+        false
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         Ok(Limits {
             wire: InferenceLimits {
@@ -77,6 +81,7 @@ async fn heard(client: impl InferenceClient) -> String {
         client.model_id().to_owned(),
         client.max_concurrency(),
         client.verify_detection_yield(),
+        client.sends_temperature(),
         client.limits().await.expect("its limits"),
         client.holds_to_a_schema().await.expect_err("no schema"),
         client

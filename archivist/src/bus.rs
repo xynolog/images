@@ -28,7 +28,7 @@ use xynolog::service_texts::{
 };
 use xynolog::transport::{Frame, Frames, Transport};
 use xynolog::types::Envelope;
-use xynolog::types::{BindBodyUpdated, BrowseDirectoryFailed, CommandError, ResourceId};
+use xynolog::types::{BrowseDirectoryFailed, CommandError, ResourceId};
 use xynolog_archivist_record::{Object, ids};
 
 /// The commands: each channel's frames are handled one at a time, in the
@@ -112,7 +112,7 @@ pub async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> O
             return None;
         }
         MarkUpdateBody::NAME => {
-            return match commands::update_body(archivist, channel, payload).await {
+            return match commands::mark_update_body(archivist, payload).await {
                 Ok(()) => None,
                 Err(refusal) => Some(Reply {
                     channel: MarkBodyUpdateFailed::NAME,
@@ -182,11 +182,7 @@ pub async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> O
         MarkCreateRequest::NAME => replied(commands::mark_create_request(archivist, payload).await),
         MarkCommit::NAME => replied(commands::mark_commit(archivist, payload).await),
         MarkDelete::NAME => replied(commands::mark_delete(archivist, payload).await),
-        BindUpdateBody::NAME => replied(
-            commands::update_body(archivist, channel, payload)
-                .await
-                .map(|()| BindBodyUpdated {}),
-        ),
+        BindUpdateBody::NAME => replied(commands::bind_update_body(archivist, payload).await),
         MarkArchive::NAME => replied(commands::mark_archive(archivist, payload).await),
         MarkUnarchive::NAME => replied(commands::mark_unarchive(archivist, payload).await),
         MarkUpdateEntityTypes::NAME => {

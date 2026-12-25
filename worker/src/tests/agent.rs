@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
-use xynolog::errors::TransportError;
 use xynolog_http_transport::agent::AgentSignInError;
 use xynolog_http_transport::service_account::SignInError;
 use xynolog_worker_jobs::testing::Rig;
@@ -18,8 +17,6 @@ use crate::tests::{
     sequence,
 };
 use crate::unserved::Unserved;
-
-const CALLED: &str = "xynolog-worker-of-test-local";
 
 /// Two engines of the agent, one for highlighting and one for commenting.
 fn two_engines(rig: &Rig, models: [&Arc<Model>; 2]) -> Vec<Arc<EngineAtWork<Model>>> {
@@ -56,37 +53,30 @@ fn the_agent_s_stream_names_the_replies_it_awaits_the_two_broadcasts_it_reads_an
     );
 }
 
+/// What the agent is called is its issuer's to say, and not its own (G5).
 #[tokio::test(start_paused = true)]
-async fn the_agent_says_what_it_is_called_before_any_engine_claims() {
+async fn all_that_is_sent_before_a_job_is_handed_over_is_each_engine_s_claim() {
     let rig = knowledge_base();
     let model = Model::finding(&[]);
     let engines = two_engines(&rig, [&model, &model]);
     let (there, stopping) = (at(&rig), CancellationToken::new());
-    let taken = rig.hold("principal:profile");
     let stop = async {
         a_little_passes().await;
-        assert_eq!(sequence(&rig), [] as [&str; 0]);
-        taken.send_replace(true);
-        a_little_passes().await;
-        assert_eq!(
-            sequence(&rig),
-            ["principal:profile", "job:claim", "job:claim"]
-        );
-        assert_eq!(rig.sent("principal:profile"), [json!({ "name": CALLED })]);
+        assert_eq!(sequence(&rig), ["job:claim", "job:claim"]);
         stopping.cancel();
     };
-    let working = async { tokio::join!(work(&there, CALLED, &engines, &stopping), stop) };
+    let working = async { tokio::join!(work(&there, &engines, &stopping), stop) };
     assert_eq!(before_long(working).await.0, Ok(()));
 }
 
 /// A client may ask as soon as the agent is confirmed.
 #[tokio::test(start_paused = true)]
-async fn the_engines_limits_are_answered_from_before_the_agent_says_what_it_is_called() {
+async fn the_engines_limits_are_answered_from_before_any_claim_is_taken() {
     let rig = knowledge_base();
     let models = [Model::called("model-1"), Model::called("model-2")];
     let engines = two_engines(&rig, [&models[0], &models[1]]);
     let (there, stopping) = (at(&rig), CancellationToken::new());
-    let _never_taken = rig.hold("principal:profile");
+    let _never_taken = rig.hold("job:claim");
     let asking = async {
         tokio::task::yield_now().await;
         rig.deliver("job:limits-requested", json!({}), Some("asked-1"));
@@ -119,27 +109,8 @@ async fn the_engines_limits_are_answered_from_before_the_agent_says_what_it_is_c
         );
         stopping.cancel();
     };
-    let working = async { tokio::join!(work(&there, CALLED, &engines, &stopping), asking) };
+    let working = async { tokio::join!(work(&there, &engines, &stopping), asking) };
     assert_eq!(before_long(working).await.0, Ok(()));
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_agent_that_cannot_say_what_it_is_called_is_in_trouble_and_claims_nothing() {
-    let rig = knowledge_base();
-    rig.refuse(
-        "principal:profile",
-        TransportError::of_status("/bus/emit 503: not now", 503, None),
-    );
-    let model = Model::finding(&[]);
-    let engines = two_engines(&rig, [&model, &model]);
-    let stopping = CancellationToken::new();
-    assert_eq!(
-        before_long(work(&at(&rig), CALLED, &engines, &stopping)).await,
-        Err(Unserved::Trouble(
-            "what the agent is called could not be said there: /bus/emit 503: not now".to_owned()
-        ))
-    );
-    assert_eq!(sequence(&rig), [] as [&str; 0]);
 }
 
 /// The commenter's job never starts, and stalls. The highlighter holds one too,
@@ -151,7 +122,7 @@ async fn what_ends_one_engine_ends_every_other_each_failing_the_job_it_holds_fir
     let model = Model::silent();
     let engines = two_engines(&rig, [&model, &model]);
     let (there, stopping) = (at(&rig), CancellationToken::new());
-    let working = work(&there, CALLED, &engines, &stopping);
+    let working = work(&there, &engines, &stopping);
     let losing = async {
         model.asked(1).await;
         rig.refuse_claims(Some(
@@ -183,7 +154,7 @@ async fn told_to_stop_every_engine_fails_the_job_it_holds_before_the_agent_s_wor
         model.asked(2).await;
         stopping.cancel();
     };
-    let working = async { tokio::join!(work(&there, CALLED, &engines, &stopping), stop) };
+    let working = async { tokio::join!(work(&there, &engines, &stopping), stop) };
     assert_eq!(before_long(working).await.0, Ok(()));
     let mut failed = jobs_of(&rig, "job:fail");
     failed.sort();

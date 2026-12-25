@@ -198,6 +198,10 @@ impl InferenceClient for Client {
         true
     }
 
+    fn sends_temperature(&self) -> bool {
+        true
+    }
+
     async fn limits(&self) -> Result<Limits, InferenceError> {
         let _waiting = Waiting::begun(&self.waiting);
         match &self.source {
