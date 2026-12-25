@@ -32,12 +32,13 @@ use xynolog::service_texts::{
 };
 use xynolog::types::{
     Annotation, AnnotationContext, AnnotationId, AnnotationTargetValue, AnnotationType,
-    BindBodyUpdated, CloneResourceWithTokenResponse, CreateAnnotationRequest,
-    GetResourceByTokenResponse, Instrument, JobCancelledPayload, JobConclusion, JobFailedPayload,
-    JobId, MarkCommitOk, MarkCommitOkResponse, MarkCreateOk, MarkCreateOkResponse, MarkDeleteOk,
-    MarkDeleteOkResponse, OneOrMoreAgents, ResourceClonedPayload, ResourceCreatedPayload,
-    ResourceCreatedPayloadGeneratedFrom, ResourceId, ResourceUpdatedPayload, UserId,
-    YieldCloneCreated, YieldClonePersistOk, YieldCreateOk, YieldUpdateOk, YieldedResource,
+    BindBodyUpdated, CloneResourceWithTokenResponse, CreateAnnotationRequest, FrameAddOk,
+    FrameAddOkResponse, GetResourceByTokenResponse, Instrument, JobCancelledPayload, JobConclusion,
+    JobFailedPayload, JobId, MarkCommitOk, MarkCommitOkResponse, MarkCreateOk,
+    MarkCreateOkResponse, MarkDeleteOk, MarkDeleteOkResponse, OneOrMoreAgents,
+    ResourceClonedPayload, ResourceCreatedPayload, ResourceCreatedPayloadGeneratedFrom, ResourceId,
+    ResourceUpdatedPayload, UserId, YieldCloneCreated, YieldClonePersistOk, YieldCreateOk,
+    YieldUpdateOk, YieldedResource,
 };
 use xynolog_archivist_record::agents::{Attribution, attribution};
 use xynolog_archivist_record::{Object, ids, log};
@@ -642,44 +643,52 @@ pub async fn bind_update_body(
     Ok(BindBodyUpdated {})
 }
 
+/// Record an addition to the vocabulary, and answer whether it changed it.
+fn added_to_the_vocabulary(archivist: &Archivist, event: Object) -> Result<FrameAddOk, Refusal> {
+    let changed = archivist.append_unless_repeated(event)?;
+    Ok(FrameAddOk {
+        response: FrameAddOkResponse { changed },
+    })
+}
+
 /// `frame:add-entity-type`.
 pub async fn frame_add_entity_type(
     archivist: &Archivist,
     command: &Object,
-) -> Result<Empty, Refusal> {
+) -> Result<FrameAddOk, Refusal> {
     const CHANNEL: &str = FrameAddEntityType::NAME;
     let user = sender(CHANNEL, command)?;
     let instrument = instrument_of(CHANNEL, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "entityType", command.get("tag"));
-    archivist.append(event(
+    let added = event(
         FrameEntityTypeAdded::NAME,
         None,
         user,
         instrument.as_deref(),
         payload,
-    ))?;
-    Ok(Empty {})
+    );
+    added_to_the_vocabulary(archivist, added)
 }
 
 /// `frame:add-tag-schema`.
 pub async fn frame_add_tag_schema(
     archivist: &Archivist,
     command: &Object,
-) -> Result<Empty, Refusal> {
+) -> Result<FrameAddOk, Refusal> {
     const CHANNEL: &str = FrameAddTagSchema::NAME;
     let user = sender(CHANNEL, command)?;
     let instrument = instrument_of(CHANNEL, command)?;
     let mut payload = Object::new();
     carry(&mut payload, "schema", command.get("schema"));
-    archivist.append(event(
+    let added = event(
         FrameTagSchemaAdded::NAME,
         None,
         user,
         instrument.as_deref(),
         payload,
-    ))?;
-    Ok(Empty {})
+    );
+    added_to_the_vocabulary(archivist, added)
 }
 
 /// `mark:archive`: the resource's files stay where they are.
@@ -766,17 +775,15 @@ pub async fn mark_update_entity_types(
     Ok(Empty {})
 }
 
-/// `principal:profile`: record what its sender is called, when it is new. The
-/// gateway publishes it for a principal, by the name their token carries.
+/// `principal:profile`: record what its sender is called, unless it is the
+/// name last recorded of them. The gateway publishes it for a principal, by
+/// the name their token carries. From one who is no principal, the knowledge
+/// base itself among them, it is refused.
 pub async fn principal_profile(archivist: &Archivist, command: &Object) -> Result<(), Refusal> {
     let user = sender(PrincipalProfile::NAME, command)?;
-    let profiles = tokio::task::block_in_place(|| archivist.record().projections.profiles())?;
-    if profiles.get(user).and_then(|profile| profile.get("name")) == command.get("name") {
-        return Ok(());
-    }
     let mut payload = Object::new();
     carry(&mut payload, "name", command.get("name"));
-    archivist.append(event(PrincipalProfiled::NAME, None, user, None, payload))?;
+    archivist.append_unless_repeated(event(PrincipalProfiled::NAME, None, user, None, payload))?;
     Ok(())
 }
 
@@ -1113,8 +1120,8 @@ pub fn repeats(
 mod tests {
     use super::{
         Creating, SET_BY_THE_KNOWLEDGE_BASE, clone_create, clone_token, cloned, concluded, created,
-        job, mark_archive, mark_commit, mark_unarchive, yield_clone_persist, yield_create,
-        yield_update,
+        frame_add_entity_type, frame_add_tag_schema, job, mark_archive, mark_commit,
+        mark_unarchive, principal_profile, yield_clone_persist, yield_create, yield_update,
     };
     use crate::archivist::{Archivist, event_payload};
     use crate::bus;
@@ -1124,8 +1131,9 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use xynolog::bus::operation;
     use xynolog::channels::{
-        Channel, FrameAddEntityType, JobAssign, MarkArchived, MarkCommit, MarkUnarchived,
-        MarkUpdateEntityTypes, YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated,
+        Channel, FrameAddEntityType, FrameEntityTypeAdded, FrameTagSchemaAdded, JobAssign,
+        MarkArchived, MarkCommit, MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfiled,
+        YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated,
     };
     use xynolog::protocol_data::bus_registry;
     use xynolog::service_tables::archivist_messages;
@@ -1447,6 +1455,81 @@ mod tests {
         std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 
+    /// The facts queued to be published since they were last taken.
+    fn facts(published: &mut UnboundedReceiver<Object>) -> Vec<Value> {
+        std::iter::from_fn(|| published.try_recv().ok())
+            .map(|fact| json!([fact["type"], fact.get("resourceId"), fact["payload"]]))
+            .collect()
+    }
+
+    /// Of the same type sent twice, the second is answered that it changed
+    /// nothing, and queues no fact. So is the same schema, and another under
+    /// its id is a change.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_addition_the_vocabulary_holds_changes_nothing_and_is_not_published() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let tag = |tag: &str| object(json!({ "_userId": PERSON, "tag": tag }));
+        for (sent, changed) in [("Person", true), ("Person", false), ("person", true)] {
+            let answer = frame_add_entity_type(&archivist, &tag(sent)).await;
+            assert_eq!(answer.expect("it is answered").response.changed, changed);
+        }
+        let schema = |name: &str| json!({ "id": "one", "name": name });
+        for (name, changed) in [("A", true), ("A", false), ("B", true), ("A", true)] {
+            let command = object(json!({ "_userId": SOFTWARE, "schema": schema(name) }));
+            let answer = frame_add_tag_schema(&archivist, &command).await;
+            assert_eq!(answer.expect("it is answered").response.changed, changed);
+        }
+        let added = |tag: &str| json!([FrameEntityTypeAdded::NAME, null, { "entityType": tag }]);
+        let schema_added =
+            |name: &str| json!([FrameTagSchemaAdded::NAME, null, { "schema": schema(name) }]);
+        assert_eq!(
+            facts(&mut published),
+            [
+                added("Person"),
+                added("person"),
+                schema_added("A"),
+                schema_added("B"),
+                schema_added("A"),
+            ]
+        );
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// Only a person or an agent has a name recorded, and only when it is not
+    /// the one they have.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_name_is_recorded_when_it_is_new_and_a_principals() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let called = |who: &str, name: &str| object(json!({ "_userId": who, "name": name }));
+        for (who, name) in [
+            (PERSON, "Alice"),
+            (PERSON, "Alice"),
+            (SOFTWARE, "Alice"),
+            (PERSON, "Alice A."),
+            (PERSON, "Alice"),
+        ] {
+            let recorded = principal_profile(&archivist, &called(who, name)).await;
+            assert!(recorded.is_ok(), "{who} is a principal");
+        }
+        for nobody in ["did:web:kb.example", "alice"] {
+            let recorded = principal_profile(&archivist, &called(nobody, "Alice")).await;
+            assert!(recorded.is_err(), "{nobody} is no principal");
+        }
+        let named = |name: &str| json!([PrincipalProfiled::NAME, null, { "name": name }]);
+        assert_eq!(
+            facts(&mut published),
+            [
+                named("Alice"),
+                named("Alice"),
+                named("Alice A."),
+                named("Alice")
+            ]
+        );
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
     /// What a worker makes for a person is the person's, made by the worker. So
     /// is what the job then writes on the resource it made: that resource's
     /// record says who it was for. A `generator` that a command holds is no
@@ -1620,7 +1703,7 @@ mod tests {
                 }],
                 "currentEntityTypes": ["Person"],
                 "updatedEntityTypes": ["Place", "Event"],
-                "tag": "Place",
+                "tag": "Date",
                 "schema": {
                     "id": "irac",
                     "name": "IRAC",

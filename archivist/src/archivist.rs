@@ -24,8 +24,9 @@ use xynolog::types::{ArchivistConfig, CommandErrorCode, Instrument, InvalidIdent
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::view;
-use xynolog_archivist_record::{Object, SYSTEM};
+use xynolog_archivist_record::{Object, RecordError};
 use xynolog_archivist_staging::Staging;
+use xynolog_core::streams::StreamName;
 
 /// A clone token: the resource it lets its holder copy, and until when.
 pub struct CloneToken {
@@ -111,8 +112,8 @@ impl From<&str> for Refusal {
     }
 }
 
-impl From<xynolog_archivist_record::RecordError> for Refusal {
-    fn from(error: xynolog_archivist_record::RecordError) -> Refusal {
+impl From<RecordError> for Refusal {
+    fn from(error: RecordError) -> Refusal {
         Refusal::from(error.to_string())
     }
 }
@@ -244,33 +245,49 @@ impl Archivist {
     /// changed, and queue its fact, carrying its annotation when its type
     /// calls for one. Answers the stored event.
     pub fn append(&self, event: Object) -> Result<Object, Refusal> {
+        tokio::task::block_in_place(|| self.append_to(&mut self.record(), event))
+    }
+
+    /// Append an event of the vocabulary or of a principal, unless it says
+    /// what its stream said last of the same thing: compared and appended with
+    /// the record held once, so that of two alike sent at once, one is
+    /// appended. Answers whether it was.
+    pub fn append_unless_repeated(&self, event: Object) -> Result<bool, Refusal> {
         tokio::task::block_in_place(|| {
             let mut record = self.record();
-            let recorded = record.append(event)?;
-            for path in &recorded.changed {
-                self.staging.stage(path);
+            if record.repeats(&event)? {
+                return Ok(false);
             }
-            let stored = recorded.event;
-            let mut published = stored.clone();
-            let annotation_id = match stored.get("type").and_then(Value::as_str) {
-                Some(MarkAdded::NAME) => stored["payload"]["annotation"].get("id").cloned(),
-                Some(MarkBodyUpdated::NAME) => stored["payload"].get("annotationId").cloned(),
-                _ => None,
-            };
-            if let (Some(annotation_id), Some(resource_id)) = (
-                annotation_id,
-                stored.get("resourceId").and_then(Value::as_str),
-            ) && let Some(view) = record.views.get(resource_id)?
-                && let Some(annotation) = view["annotations"]["annotations"]
-                    .as_array()
-                    .and_then(|held| held.iter().find(|a| a.get("id") == Some(&annotation_id)))
-            {
-                published.insert("annotation".into(), annotation.clone());
-            }
-            self.unpublished.fetch_add(1, Ordering::SeqCst);
-            let _ = self.facts.send(published);
-            Ok(stored)
+            self.append_to(&mut record, event)?;
+            Ok(true)
         })
+    }
+
+    fn append_to(&self, record: &mut Record, event: Object) -> Result<Object, Refusal> {
+        let recorded = record.append(event)?;
+        for path in &recorded.changed {
+            self.staging.stage(path);
+        }
+        let stored = recorded.event;
+        let mut published = stored.clone();
+        let annotation_id = match stored.get("type").and_then(Value::as_str) {
+            Some(MarkAdded::NAME) => stored["payload"]["annotation"].get("id").cloned(),
+            Some(MarkBodyUpdated::NAME) => stored["payload"].get("annotationId").cloned(),
+            _ => None,
+        };
+        if let (Some(annotation_id), Some(resource_id)) = (
+            annotation_id,
+            stored.get("resourceId").and_then(Value::as_str),
+        ) && let Some(view) = record.views.get(resource_id)?
+            && let Some(annotation) = view["annotations"]["annotations"]
+                .as_array()
+                .and_then(|held| held.iter().find(|a| a.get("id") == Some(&annotation_id)))
+        {
+            published.insert("annotation".into(), annotation.clone());
+        }
+        self.unpublished.fetch_add(1, Ordering::SeqCst);
+        let _ = self.facts.send(published);
+        Ok(stored)
     }
 
     /// A resource's view as held, or none.
@@ -280,29 +297,18 @@ impl Archivist {
         })?)
     }
 
-    /// Every event of a stream, oldest first.
-    pub fn events(&self, stream: &str) -> Result<Vec<Object>, Refusal> {
-        Ok(tokio::task::block_in_place(|| self.record().log.read(stream))?.events)
-    }
-
-    /// Every event of a resource, oldest first: none for the knowledge
-    /// base's own stream, which is no resource's.
-    pub fn resource_events(&self, resource_id: &str) -> Result<Vec<Object>, Refusal> {
+    /// Every event of a resource, oldest first.
+    pub fn events(&self, resource_id: &str) -> Result<Vec<Object>, Refusal> {
         Ok(tokio::task::block_in_place(|| {
             self.record().resource_events(resource_id)
         })?)
-    }
-
-    /// Every event of the knowledge base's own stream.
-    pub fn system_events(&self) -> Result<Vec<Object>, Refusal> {
-        self.events(SYSTEM)
     }
 
     /// A stream's events from sequence `from` on, at most `at_most` of them,
     /// and the sequence number of its last event, read together.
     pub fn events_from(
         &self,
-        stream: &str,
+        stream: &StreamName,
         from: u64,
         at_most: usize,
     ) -> Result<(Vec<Object>, u64), Refusal> {
@@ -310,26 +316,27 @@ impl Archivist {
             let record = self.record();
             let read = record.log.read_from(stream, from, at_most)?;
             let last = record.log.last_sequence(stream)?;
-            Ok::<_, xynolog_archivist_record::RecordError>((read.events, last))
+            Ok::<_, RecordError>((read.events, last))
         })?)
     }
 
-    /// Every stream of the log, the knowledge base's own among them, each
-    /// with the sequence number of its last event.
-    pub fn streams(&self) -> Result<Vec<(String, u64)>, Refusal> {
+    /// Every stream of the log that has an event, each with the sequence
+    /// number of its last.
+    pub fn streams(&self) -> Result<Vec<(StreamName, u64)>, Refusal> {
         Ok(tokio::task::block_in_place(|| {
             let record = self.record();
-            let (mut streams, _) = record.log.streams()?;
-            if record.log.stream_dir(SYSTEM)?.is_dir() {
-                streams.push(SYSTEM.to_owned());
+            let streams = record.log.streams()?;
+            if let Some((_, error)) = streams.unread.into_iter().next() {
+                return Err(error);
             }
-            streams
-                .into_iter()
-                .map(|stream| {
-                    let last = record.log.last_sequence(&stream)?;
-                    Ok((stream, last))
-                })
-                .collect::<Result<Vec<_>, xynolog_archivist_record::RecordError>>()
+            let mut listed = Vec::new();
+            for stream in streams.names {
+                match record.log.last_sequence(&stream)? {
+                    0 => {}
+                    last => listed.push((stream, last)),
+                }
+            }
+            Ok(listed)
         })?)
     }
 }

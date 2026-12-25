@@ -1,12 +1,17 @@
-//! The events of the record the Smelter applies (protocol/contract/SMELTER.md
-//! § What it follows): Protocol's `specs/src/smelter/applied.json` lists them,
-//! and `tests/applied.rs` holds this list to it. Every other event of the
-//! record is taken as nothing.
+//! The logs of the record the Smelter follows, and the events of them it
+//! applies (protocol/contract/SMELTER.md § What it follows): Protocol's
+//! `specs/src/smelter/applied.json` lists them, and `tests/applied.rs` holds
+//! these lists to it. Every other event of a log it follows is taken as
+//! nothing.
 
 use xynolog::channels::{
     Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
     MarkRemoved, MarkUnarchived, YieldCloned, YieldCreated, YieldRepresentationAdded, YieldUpdated,
 };
+use xynolog_core::streams::StreamKind;
+
+/// The kinds of log the Smelter follows.
+pub const FOLLOWS: [StreamKind; 1] = [StreamKind::Resource];
 
 /// An event of the record the Smelter applies, by its type. What applying
 /// each one does is matched on it, with no arm for a type not named: an

@@ -31,11 +31,12 @@ use proptest::sample::{Index as Pick, select, subsequence};
 use proptest::test_runner::Config;
 use serde_json::{Value, json};
 use xynolog::resources::resource_entity_types;
+use xynolog_core::streams::StreamName;
 use xynolog_service::follower::Cursors;
 
 use rig::{
-    Lasting, Rig, added, annotations_on, archived, at, body_updated, created, link, removed,
-    resources_of, summary, tag, tagged, unarchived, untagged,
+    Lasting, Rig, added, annotations_on, archived, at, body_updated, created, link,
+    log_of_resource, removed, resources_of, summary, tag, tagged, unarchived, untagged,
 };
 
 const RESOURCES: [&str; 3] = ["res-a", "res-b", "res-c"];
@@ -113,11 +114,11 @@ struct History {
 }
 
 impl History {
-    /// The sequence number of each resource's last event.
-    fn last(&self) -> BTreeMap<String, u64> {
+    /// The sequence number of the last event of each resource's log.
+    fn last(&self) -> BTreeMap<StreamName, u64> {
         self.recorded
             .iter()
-            .map(|step| (step.resource.to_owned(), step.sequence))
+            .map(|step| (log_of_resource(step.resource), step.sequence))
             .collect()
     }
 
@@ -521,7 +522,8 @@ proptest! {
             as_the_record_says(&rig, &history).await;
             // How far each resource's log was taken was signalled as it rose, to its last event and never back.
             let signalled = rig.signalled();
-            let last = signalled.iter().map(|(log, marks)| (log.clone(), marks[marks.len() - 1]));
+            let last =
+                signalled.iter().map(|(resource, marks)| (log_of_resource(resource), marks[marks.len() - 1]));
             assert_eq!(last.collect::<BTreeMap<_, _>>(), history.last());
             for marks in signalled.values() {
                 assert!(marks.is_sorted_by(|one, next| one < next), "{marks:?}");

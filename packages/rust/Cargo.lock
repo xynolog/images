@@ -3236,7 +3236,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.5-dev.20261225072310.gcda7fdc"
+version = "0.8.5-dev.20261225153418.gd70d752"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.5-dev.20261225072310.gcda7fdc"
+version = "0.8.5-dev.20261225153418.gd70d752"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3611,6 +3611,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-http-transport",
  "xynolog-logging",
 ]
@@ -3672,6 +3673,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
@@ -3718,7 +3720,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.5-dev.20261225072310.gcda7fdc"
+version = "0.8.5-dev.20261225153418.gd70d752"
 dependencies = [
  "opentelemetry",
  "xynolog",
@@ -3793,6 +3795,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-logging",

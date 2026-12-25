@@ -23,7 +23,7 @@ use xynolog::service_texts::{
 use xynolog::types::{AgentSoftwareType, UserId};
 use xynolog_archivist_record::agents::attribution;
 use xynolog_archivist_record::log::{Log, event_in};
-use xynolog_archivist_record::{Object, RecordError, SYSTEM, failed};
+use xynolog_archivist_record::{Object, RecordError, failed};
 use xynolog_core::spec::problems;
 
 const CONFIRM: &str = "--confirm";
@@ -399,14 +399,16 @@ impl Found {
 /// Read the whole log under `root`, and work out what each file that changes is to hold.
 fn read(root: &Path) -> Result<Found, RecordError> {
     let log = Log::new(root);
-    let (mut streams, notes) = log.streams()?;
-    streams.push(SYSTEM.to_owned());
+    let streams = log.streams()?;
+    if let Some((_, error)) = streams.unread.into_iter().next() {
+        return Err(error);
+    }
     let mut found = Found {
-        notes,
+        notes: streams.notes,
         ..Found::default()
     };
-    for stream in &streams {
-        let dir = log.stream_dir(stream)?;
+    for stream in &streams.names {
+        let dir = log.stream_dir(stream);
         for number in log.files(&dir)? {
             let path = dir.join(archivist_layout_event_file_name(number));
             let held = std::fs::read(&path).map_err(|e| failed("cannot read", &path, e))?;
@@ -541,8 +543,9 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, chown};
     use xynolog::channels::{MarkArchived, MarkBodyUpdated, PERSISTED_EVENT_TYPES};
-    use xynolog::types::ResourceView;
+    use xynolog::types::{ResourceId, ResourceView};
     use xynolog_archivist_record::record::Record;
+    use xynolog_core::streams::StreamName;
 
     const ADA: &str = "did:web:kb.example:users:ada";
     const BOB: &str = "did:web:kb.example:users:bob";
@@ -566,27 +569,26 @@ mod tests {
     }
 
     impl Kb {
-        /// One whose log holds these streams, each a file.
+        /// One whose log holds the streams of these resources, each a file.
         fn of(streams: &[(&str, &str)]) -> Kb {
             let name = format!("xynolog-convert-{}", uuid::Uuid::new_v4());
             let kb = Kb {
                 root: std::env::temp_dir().join(name),
             };
-            for (stream, held) in streams {
-                put(&kb.file(stream), held.as_bytes());
+            for (resource, held) in streams {
+                put(&kb.file(resource), held.as_bytes());
             }
             kb
         }
 
-        fn file(&self, stream: &str) -> PathBuf {
+        fn file(&self, resource: &str) -> PathBuf {
             Log::new(&self.root)
-                .stream_dir(stream)
-                .expect("a stream is filed by its id")
+                .stream_dir(&stream_of(resource))
                 .join(archivist_layout_event_file_name(1))
         }
 
-        fn holds(&self, stream: &str) -> String {
-            std::fs::read_to_string(self.file(stream)).expect("the stream's file is read")
+        fn holds(&self, resource: &str) -> String {
+            std::fs::read_to_string(self.file(resource)).expect("the stream's file is read")
         }
     }
 
@@ -594,6 +596,10 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    fn stream_of(resource: &str) -> StreamName {
+        StreamName::Resource(ResourceId::new(resource).expect("an id"))
     }
 
     fn put(path: &Path, bytes: &[u8]) {
@@ -1404,7 +1410,7 @@ mod tests {
             let found = read(&kb.root).expect("the log is read");
             let event = event_in(archived.as_bytes()).expect("the line is an event");
             Log::new(&kb.root)
-                .append(appended_to, event)
+                .append(&stream_of(appended_to), event)
                 .expect("the event is appended");
             let before = files_under(&kb.root);
             let written = write(&kb.root, &found);

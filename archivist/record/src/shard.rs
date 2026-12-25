@@ -1,8 +1,12 @@
 //! Where a key is filed: the two directory levels under which a resource's
-//! stream and view, a storage-uri entry and an anchored-text entry are kept.
+//! stream and view, a principal's stream, a storage-uri entry and an
+//! anchored-text entry are kept, and what stands for a key that no file or
+//! directory can be named by.
 //!
 //! The arithmetic is the one every reader and writer of those files shares,
 //! in any language; protocol/specs/src/archivist/shard-cases.json holds each to it.
+
+use ring::digest::{SHA256, digest};
 
 /// How many shards there are: one for each value of four hex digits.
 const SHARDS: u32 = 65536;
@@ -24,6 +28,16 @@ fn shard(key: &str) -> u32 {
 pub fn shard_path(key: &str) -> String {
     let hex = format!("{:04x}", shard(key));
     format!("{}/{}", &hex[..2], &hex[2..])
+}
+
+/// The SHA-256 of a key's UTF-8 bytes, in lowercase hex.
+pub fn hashed(key: &str) -> String {
+    let digest = digest(&SHA256, key.as_bytes());
+    digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]

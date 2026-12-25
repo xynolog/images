@@ -39,15 +39,18 @@ Cloning makes a new, editable resource from an existing one, and records where i
    const { data, contentType } = await client.browse.resourceRepresentation(source['@id']);
    ```
 
-4. **Save.** Saving creates the new resource from the token:
+4. **Save.** The page proposes a free name beside the source's file, and saves over no file or
+   folder that is there already. Saving creates the new resource from the token:
 
    ```ts
    declare const token: string;
    declare const name: string; // the copy's name, as edited
+   declare const storageUri: string; // where its file goes, such as file://notes/plan-2.md
 
    const { resourceId } = await client.yield.createFromToken({
      token,
      name,
+     storageUri,
      content,
      archiveOriginal: true,   // archive the source once the copy exists — the Compose page's default
    });

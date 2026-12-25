@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use rig::{Index, directory};
 use serde_json::{Value, json};
 use xynolog::types::{EmbeddingConfig, ResourceId, SmelterChunking, SmelterHealthIndexStamp};
+use xynolog_core::streams::StreamName;
 use xynolog_service::follower::Cursors;
 use xynolog_smelter_follow::index_stamp::{NotHeld, hold_to, stamp_of, written};
 use xynolog_vectors::store::{EmbeddingChunk, VectorStore};
@@ -75,8 +76,9 @@ async fn with_a_point(stamp: Option<&SmelterHealthIndexStamp>) -> MemoryVectorSt
 }
 
 /// What a Smelter had taken, as its cursors say.
-fn taken() -> BTreeMap<String, u64> {
-    BTreeMap::from([("res-1".to_owned(), 2)])
+fn taken() -> BTreeMap<StreamName, u64> {
+    let id = ResourceId::new("res-1").expect("a resource's id");
+    BTreeMap::from([(StreamName::Resource(id), 2)])
 }
 
 /// The cursors of a Smelter that had taken `taken`.

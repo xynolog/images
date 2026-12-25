@@ -20,13 +20,16 @@ use tokio::sync::{Notify, mpsc, watch};
 use xynolog::types::{
     ConnectionState, FollowerFollowing, FollowerFollowingSweep, StoredEventResponse,
 };
+use xynolog_core::streams::{StreamKind, StreamName};
 use xynolog_service::follower::{
-    Cursors, Failure, Followed, Follower, Projection, Record, RecordUnread, Retaken, SYSTEM,
-    Unfinished, WithNoCursor, log_of,
+    Cursors, Failure, Follower, Projection, Record, RecordUnread, Retaken, Unfinished,
+    WithNoCursor, log_of,
 };
 
 #[path = "support/directory.rs"]
 mod directory;
+#[path = "support/logs.rs"]
+mod logs;
 #[path = "support/pass_time.rs"]
 mod pass_time;
 #[path = "support/record.rs"]
@@ -34,6 +37,7 @@ mod record;
 #[path = "support/turns.rs"]
 mod turns;
 use directory::directory;
+use logs::log_of_resource;
 use pass_time::pass_time;
 use record::stored;
 use turns::turns;
@@ -41,7 +45,7 @@ use turns::turns;
 /// A record of each log's events, by sequence. While `unanswered` it is not
 /// there; every listing is counted.
 struct Kept {
-    logs: Mutex<BTreeMap<String, Vec<StoredEventResponse>>>,
+    logs: Mutex<BTreeMap<StreamName, Vec<StoredEventResponse>>>,
     unanswered: AtomicBool,
     listed: AtomicU64,
 }
@@ -52,7 +56,7 @@ impl Kept {
             .iter()
             .map(|&(log, last)| {
                 let events = (1..=last).map(|at| marked(log, at)).collect();
-                (log.to_owned(), events)
+                (log_of_resource(log), events)
             })
             .collect();
         Arc::new(Kept {
@@ -64,7 +68,7 @@ impl Kept {
 
     fn add(&self, log: &str) {
         let mut logs = self.logs.lock().expect("the record");
-        let events = logs.entry(log.to_owned()).or_default();
+        let events = logs.entry(log_of_resource(log)).or_default();
         let next = events.len() as u64 + 1;
         events.push(marked(log, next));
     }
@@ -78,11 +82,11 @@ impl Kept {
 }
 
 fn marked(log: &str, sequence: u64) -> StoredEventResponse {
-    stored(log, sequence, "mark:added")
+    stored(&log_of_resource(log), sequence, "mark:added")
 }
 
 impl Record for Kept {
-    async fn logs(&self) -> Result<BTreeMap<String, u64>, RecordUnread> {
+    async fn logs(&self) -> Result<BTreeMap<StreamName, u64>, RecordUnread> {
         self.listed.fetch_add(1, Ordering::SeqCst);
         self.answers()?;
         let logs = self.logs.lock().expect("the record");
@@ -94,7 +98,7 @@ impl Record for Kept {
 
     async fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> Result<Vec<StoredEventResponse>, RecordUnread> {
         self.answers()?;
@@ -107,9 +111,9 @@ impl Record for Kept {
 /// forgotten.
 #[derive(Default)]
 struct Projected {
-    taken: BTreeMap<String, Vec<u64>>,
-    forgotten: Vec<String>,
-    failing: BTreeSet<(String, u64)>,
+    taken: BTreeMap<StreamName, Vec<u64>>,
+    forgotten: Vec<StreamName>,
+    failing: BTreeSet<(StreamName, u64)>,
 }
 
 #[derive(Default)]
@@ -126,11 +130,11 @@ impl Projector {
         let_go
     }
 
-    fn taken(&self) -> BTreeMap<String, Vec<u64>> {
+    fn taken(&self) -> BTreeMap<StreamName, Vec<u64>> {
         self.projected.lock().expect("the projection").taken.clone()
     }
 
-    fn forgotten(&self) -> Vec<String> {
+    fn forgotten(&self) -> Vec<StreamName> {
         self.projected
             .lock()
             .expect("the projection")
@@ -147,7 +151,8 @@ impl Projection for Projector {
         }
         let mut projected = self.projected.lock().expect("the projection");
         for (taken, event) in run.iter().enumerate() {
-            let place = (log_of(event).to_owned(), event.metadata.sequence_number);
+            let log = log_of(event).expect("an event of a log");
+            let place = (log, event.metadata.sequence_number);
             if projected.failing.contains(&place) {
                 let cause: Failure = format!("the store did not answer for {place:?}").into();
                 return Err(Unfinished {
@@ -161,16 +166,16 @@ impl Projection for Projector {
         Ok(0)
     }
 
-    async fn forget(&self, log: &str) -> Result<(), Failure> {
+    async fn forget(&self, log: &StreamName) -> Result<(), Failure> {
         let mut projected = self.projected.lock().expect("the projection");
-        projected.forgotten.push(log.to_owned());
+        projected.forgotten.push(log.clone());
         Ok(())
     }
 }
 
 /// An own start that ends when a test says, and as it says.
 struct Started {
-    begun: Mutex<Vec<BTreeSet<String>>>,
+    begun: Mutex<Vec<BTreeSet<StreamName>>>,
     ends: mpsc::UnboundedSender<Result<(), Failure>>,
     ending: tokio::sync::Mutex<mpsc::UnboundedReceiver<Result<(), Failure>>>,
 }
@@ -199,7 +204,7 @@ impl Started {
     }
 
     /// The logs each start was begun of, in order.
-    fn begun(&self) -> Vec<BTreeSet<String>> {
+    fn begun(&self) -> Vec<BTreeSet<StreamName>> {
         self.begun.lock().expect("begun").clone()
     }
 
@@ -217,15 +222,15 @@ fn following(
     Follower::new(
         record.clone(),
         projector.clone(),
-        BTreeSet::from([Followed::Resources]),
+        BTreeSet::from([StreamKind::Resource]),
         with_no_cursor,
         Cursors::new(cursors),
     )
 }
 
-fn taken(logs: &[(&str, &[u64])]) -> BTreeMap<String, Vec<u64>> {
+fn taken(logs: &[(&str, &[u64])]) -> BTreeMap<StreamName, Vec<u64>> {
     logs.iter()
-        .map(|(log, taken)| ((*log).to_owned(), taken.to_vec()))
+        .map(|(log, taken)| (log_of_resource(log), taken.to_vec()))
         .collect()
 }
 
@@ -301,7 +306,7 @@ async fn a_sweep_the_record_does_not_answer_is_tried_again() {
 async fn a_log_the_record_has_gone_behind_is_forgotten_and_taken_again_from_its_first_event() {
     let path = directory().join("cursors.json");
     Cursors::new(path.clone())
-        .keep(&BTreeMap::from([("res-1".to_owned(), 5)]))
+        .keep(&BTreeMap::from([(log_of_resource("res-1"), 5)]))
         .expect("the cursors are written");
     let (record, projector) = (Kept::new(&[("res-1", 2)]), Arc::new(Projector::default()));
     let follower = following(
@@ -312,12 +317,12 @@ async fn a_log_the_record_has_gone_behind_is_forgotten_and_taken_again_from_its_
     );
     follower.start();
     follower.settled().await;
-    assert_eq!(projector.forgotten(), ["res-1"]);
+    assert_eq!(projector.forgotten(), [log_of_resource("res-1")]);
     assert_eq!(projector.taken(), taken(&[("res-1", &[1, 2])]));
     follower.aclose().await;
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-1".to_owned(), 2)])
+        BTreeMap::from([(log_of_resource("res-1"), 2)])
     );
 }
 
@@ -336,7 +341,10 @@ async fn a_log_is_taken_again_on_purpose_and_says_whether_it_reached_its_end() {
     follower.start();
     follower.settled().await;
 
-    let again = follower.again("res-1").await.expect("res-1 is taken again");
+    let again = follower
+        .again(&log_of_resource("res-1"))
+        .await
+        .expect("res-1 is taken again");
     assert_eq!(
         again,
         Retaken {
@@ -344,7 +352,7 @@ async fn a_log_is_taken_again_on_purpose_and_says_whether_it_reached_its_end() {
             stopped: false
         }
     );
-    assert_eq!(projector.forgotten(), ["res-1"]);
+    assert_eq!(projector.forgotten(), [log_of_resource("res-1")]);
     assert_eq!(
         projector.taken(),
         taken(&[("res-1", &[1, 2, 3, 1, 2, 3]), ("res-2", &[1])])
@@ -355,8 +363,11 @@ async fn a_log_is_taken_again_on_purpose_and_says_whether_it_reached_its_end() {
         .lock()
         .expect("the projection")
         .failing
-        .insert(("res-1".to_owned(), 2));
-    let stopped = follower.again("res-1").await.expect("res-1 is taken again");
+        .insert((log_of_resource("res-1"), 2));
+    let stopped = follower
+        .again(&log_of_resource("res-1"))
+        .await
+        .expect("res-1 is taken again");
     assert_eq!(
         stopped,
         Retaken {
@@ -364,7 +375,10 @@ async fn a_log_is_taken_again_on_purpose_and_says_whether_it_reached_its_end() {
             stopped: true
         }
     );
-    assert_eq!(follower.stopped(), BTreeSet::from(["res-1".to_owned()]));
+    assert_eq!(
+        follower.stopped(),
+        BTreeSet::from([log_of_resource("res-1")])
+    );
 
     projector
         .projected
@@ -404,7 +418,12 @@ async fn work_done_in_a_log_s_turn_answers_what_it_answers() {
         directory().join("cursors.json"),
         WithNoCursor::FromTheFirst,
     );
-    assert_eq!(follower.in_turn("res-1", async { 7 }).await, Ok(7));
+    assert_eq!(
+        follower
+            .in_turn(&log_of_resource("res-1"), async { 7 })
+            .await,
+        Ok(7)
+    );
     follower.aclose().await;
 }
 
@@ -435,7 +454,7 @@ async fn an_own_start_that_fails_is_started_again_by_the_next_sweep() {
 
     pass_time(Duration::from_secs(2), Duration::from_millis(500)).await;
     follower.settled().await;
-    let res_1 = BTreeSet::from(["res-1".to_owned()]);
+    let res_1 = BTreeSet::from([log_of_resource("res-1")]);
     assert_eq!(
         *started.lock().expect("started"),
         [res_1.clone(), res_1.clone()]
@@ -447,7 +466,7 @@ async fn an_own_start_that_fails_is_started_again_by_the_next_sweep() {
     follower.aclose().await;
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-1".to_owned(), 2)])
+        BTreeMap::from([(log_of_resource("res-1"), 2)])
     );
 }
 
@@ -457,7 +476,7 @@ async fn an_own_start_that_fails_is_started_again_by_the_next_sweep() {
 async fn starting_res_1(started: &Arc<Started>) -> (Follower<Kept, Projector>, PathBuf) {
     let path = directory().join("cursors.json");
     Cursors::new(path.clone())
-        .keep(&BTreeMap::from([("res-2".to_owned(), 1)]))
+        .keep(&BTreeMap::from([(log_of_resource("res-2"), 1)]))
         .expect("the cursors are written");
     let follower = following(
         &Kept::new(&[("res-1", 2), ("res-2", 2)]),
@@ -467,7 +486,10 @@ async fn starting_res_1(started: &Arc<Started>) -> (Follower<Kept, Projector>, P
     );
     follower.start();
     turns().await;
-    assert_eq!(started.begun(), [BTreeSet::from(["res-1".to_owned()])]);
+    assert_eq!(
+        started.begun(),
+        [BTreeSet::from([log_of_resource("res-1")])]
+    );
     (follower, path)
 }
 
@@ -481,7 +503,7 @@ async fn the_cursors_written_while_an_own_start_is_under_way_do_not_name_its_log
 
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-2".to_owned(), 2)])
+        BTreeMap::from([(log_of_resource("res-2"), 2)])
     );
     follower.aclose().await;
 }
@@ -495,7 +517,7 @@ async fn the_cursors_written_at_a_close_do_not_name_a_log_whose_own_start_was_un
 
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-2".to_owned(), 2)])
+        BTreeMap::from([(log_of_resource("res-2"), 2)])
     );
 }
 
@@ -519,7 +541,7 @@ async fn a_log_is_followed_from_its_last_event_while_its_own_start_is_under_way_
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-1".to_owned(), 3)])
+        BTreeMap::from([(log_of_resource("res-1"), 3)])
     );
     assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
     follower.aclose().await;
@@ -546,7 +568,7 @@ async fn an_own_start_that_fails_while_an_event_of_its_log_is_being_taken_is_sta
     assert_eq!(projector.taken(), taken(&[("res-1", &[3])]));
 
     pass_time(Duration::from_secs(2), Duration::from_millis(500)).await;
-    let res_1 = BTreeSet::from(["res-1".to_owned()]);
+    let res_1 = BTreeSet::from([log_of_resource("res-1")]);
     assert_eq!(started.begun(), [res_1.clone(), res_1]);
     started.end(Ok(()));
     follower.settled().await;
@@ -554,7 +576,7 @@ async fn an_own_start_that_fails_while_an_event_of_its_log_is_being_taken_is_sta
     follower.aclose().await;
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-1".to_owned(), 3)])
+        BTreeMap::from([(log_of_resource("res-1"), 3)])
     );
 }
 
@@ -563,11 +585,19 @@ fn the_cursors_file_holds_each_log_s_cursor_and_what_cannot_be_read_as_one_is_no
     let path = directory().join("state").join("cursors.json");
     let cursors = Cursors::new(path.clone());
     assert_eq!(cursors.held(), BTreeMap::new());
-    let kept = BTreeMap::from([("res-1".to_owned(), 3), (SYSTEM.to_owned(), 1)]);
+    let of_ada = "principals/did:web:example.org:users:ada%40example.org";
+    let kept = ["resources/res-1", "vocabulary", of_ada]
+        .map(|name| name.parse().expect("a log's name"))
+        .into_iter()
+        .zip(1..)
+        .collect();
     cursors.keep(&kept).expect("the cursors are written");
     let written: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).expect("the file")).expect("JSON");
-    assert_eq!(written, serde_json::json!({"res-1": 3, SYSTEM: 1}));
+    assert_eq!(
+        written,
+        serde_json::json!({"resources/res-1": 1, "vocabulary": 2, of_ada: 3})
+    );
     assert_eq!(Cursors::new(path.clone()).held(), kept);
 
     for written in ["", "{", "[1, 2]", "\"text\"", "null"] {
@@ -580,11 +610,12 @@ fn the_cursors_file_holds_each_log_s_cursor_and_what_cannot_be_read_as_one_is_no
     }
     std::fs::write(
         &path,
-        r#"{"res-1": 3, "res-2": "four", "res-3": true, "res-4": 2.5}"#,
+        r#"{"resources/res-1": 3, "resources/res-2": "four", "resources/res-3": true, "resources/res-4": 2.5,
+            "res-5": 5, "resources/": 6, "principals/ada": 7}"#,
     )
     .expect("the file is written");
     assert_eq!(
         Cursors::new(path).held(),
-        BTreeMap::from([("res-1".to_owned(), 3)])
+        BTreeMap::from([(log_of_resource("res-1"), 3)])
     );
 }

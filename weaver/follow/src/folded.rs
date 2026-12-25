@@ -1,12 +1,17 @@
-//! The events of the record the Weaver's fold applies (protocol/contract/WEAVER.md
-//! § The fold): Protocol's `specs/src/weaver/folded.json` lists them, and
-//! `tests/folded.rs` holds this list to it. Every other event of the record
-//! is taken as nothing.
+//! The logs of the record the Weaver follows, and the events its fold applies
+//! (protocol/contract/WEAVER.md § The fold): Protocol's
+//! `specs/src/weaver/folded.json` lists them, and `tests/folded.rs` holds
+//! these lists to it. Every other event of a log it follows is taken as
+//! nothing.
 
 use xynolog::channels::{
     Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
     MarkRemoved, MarkUnarchived, YieldCreated,
 };
+use xynolog_core::streams::StreamKind;
+
+/// The kinds of log the Weaver follows.
+pub const FOLLOWS: [StreamKind; 1] = [StreamKind::Resource];
 
 /// An event of the record the Weaver's fold applies, by its type. What the
 /// fold does with each one is matched on it, with no arm for a type not

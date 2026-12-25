@@ -19,7 +19,7 @@
  * crash the Smelter, and keeping them preserves history.
  *
  * Where the streams are filed is read from Protocol's tables in the checkout
- * named first: `layout.json` (the streams' directory, the system stream, the
+ * named first: `layout.json` (the directory of the resources' streams, the
  * event files' names) and `shard-cases.json` (how many levels a shard is).
  *
  * Usage:
@@ -37,8 +37,7 @@ interface ParsedEvent {
 
 /** What this tool reads of `archivist/layout.json`. */
 interface Layout {
-  eventStream: { path: string };
-  systemStream: { path: string };
+  streams: { resource: { path: string } };
   eventFile: { name: string; digits: number };
 }
 
@@ -47,12 +46,10 @@ interface ShardCases {
   cases: { shard: string }[];
 }
 
-/** Where the Archivist files its streams, under the knowledge base's root. */
+/** Where the Archivist files the resources' streams, under the knowledge base's root. */
 interface Streams {
-  /** The directory every stream is filed under. */
+  /** The directory every one is filed under. */
   dir: string;
-  /** The system stream's directory, within `dir`. */
-  system: string;
   /** How many directories a shard is. */
   shardLevels: number;
   /** An event file's name. */
@@ -63,19 +60,16 @@ function escaped(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** The streams' layout, as the Protocol checkout at `protocol` states it. */
+/** The layout of the resources' streams, as the Protocol checkout at `protocol` states it. */
 async function streams(protocol: string): Promise<Streams> {
   const tables = join(protocol, 'specs', 'src', 'archivist');
   const layout = JSON.parse(await fs.readFile(join(tables, 'layout.json'), 'utf-8')) as Layout;
   const shards = JSON.parse(await fs.readFile(join(tables, 'shard-cases.json'), 'utf-8')) as ShardCases;
 
-  const [dir, filed, ...more] = layout.eventStream.path.split('/{shard}/');
+  const path = layout.streams.resource.path;
+  const [dir, filed, ...more] = path.split('/{shard}/');
   if (filed !== '{resourceId}' || more.length > 0) {
-    throw new Error(`layout.json's eventStream.path is not <directory>/{shard}/{resourceId}: ${layout.eventStream.path}`);
-  }
-  const system = layout.systemStream.path.slice(dir.length + 1);
-  if (!layout.systemStream.path.startsWith(`${dir}/`) || system.includes('/')) {
-    throw new Error(`layout.json's systemStream.path is not a directory of ${dir}: ${layout.systemStream.path}`);
+    throw new Error(`layout.json's streams.resource.path is not <directory>/{shard}/{resourceId}: ${path}`);
   }
   const levels = new Set(shards.cases.map(c => c.shard.split('/').length));
   if (levels.size !== 1) {
@@ -87,7 +81,6 @@ async function streams(protocol: string): Promise<Streams> {
   }
   return {
     dir,
-    system,
     shardLevels: [...levels][0],
     eventFile: new RegExp(`^${escaped(before)}\\d{${layout.eventFile.digits}}${escaped(after)}$`),
   };
@@ -103,12 +96,11 @@ async function directories(path: string): Promise<string[]> {
 }
 
 async function listResourceDirs(eventsRoot: string, layout: Streams): Promise<string[]> {
-  // Each resource's stream is filed under its shard's directories; the system
-  // stream, where the Archivist files the knowledge base's own events, is
-  // skipped. This walks the disk, so it reads a DIRECTORY NAME.
+  // Each resource's stream is filed under its shard's directories. This walks
+  // the disk, so it reads a DIRECTORY NAME.
   let level: string[];
   try {
-    level = (await directories(eventsRoot)).filter(name => name !== layout.system).map(name => join(eventsRoot, name));
+    level = (await directories(eventsRoot)).map(name => join(eventsRoot, name));
   } catch {
     return [];
   }

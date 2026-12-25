@@ -2,9 +2,8 @@
 //! working tree.
 
 use crate::names::Ways;
-use crate::shard::shard_path;
+use crate::shard::{hashed, shard_path};
 use crate::{Object, RecordError, failed, indented, read_object, write_whole};
-use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
@@ -18,10 +17,6 @@ pub struct UriIndex {
     /// The places there are entries for, by what all names of each have in
     /// common. An entry is found on disk by one name alone.
     alike: HashMap<String, BTreeSet<String>>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The one URI of the path a storage URI names, however it spells it:
@@ -52,7 +47,7 @@ impl UriIndex {
     fn path(&self, place: &str) -> PathBuf {
         self.state_dir.join(archivist_layout_storage_uri_index_path(
             &shard_path(place),
-            &hex(digest(&SHA256, place.as_bytes()).as_ref()),
+            &hashed(place),
         ))
     }
 

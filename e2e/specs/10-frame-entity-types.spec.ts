@@ -6,9 +6,8 @@ import { test, expect } from '../fixtures/auth';
  * Two things are exercised:
  *
  * 1. **Server bootstrap.** On startup the Archivist
- *    seeds the KB with its `DEFAULT_ENTITY_TYPES` by
- *    emitting `frame:add-entity-type` for each type missing from the
- *    `__system__` event log. After that runs, `browse.entityTypes()`
+ *    seeds the KB's vocabulary with the default entity types, recording
+ *    each one the vocabulary lacks. After that runs, `browse.entityTypes()`
  *    must return all defaults. We assert the moderate-entity-tags page
  *    renders the 9 default chips on load.
  *
@@ -44,7 +43,7 @@ test.describe('frame entity-type vocabulary', () => {
 
     // ── Bootstrap assertion ─────────────────────────────────────────────
     //
-    // The 9 defaults: the Archivist's DEFAULT_ENTITY_TYPES (archivist/src/main.rs).
+    // The 9 defaults: Protocol's specs/src/archivist/default-entity-types.json.
     // If the bootstrap hadn't fired, none of these would render.
     const DEFAULT_ENTITY_TYPES = [
       'Person',

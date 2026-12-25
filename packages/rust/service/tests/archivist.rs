@@ -13,9 +13,12 @@
 //! event, and one answer's worth of a stream's events after a sequence number.
 //! Whatever keeps it from being read is a `RecordUnread`.
 
+#[path = "support/logs.rs"]
+mod logs;
 #[path = "support/record.rs"]
 mod record;
 
+use logs::log_of_resource;
 use record::stored;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -26,14 +29,17 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
-use xynolog::archivist_http::GET_RESOURCE_EVENTS;
+use xynolog::archivist_http::{
+    ArchivistRoute, GET_PRINCIPAL_EVENTS, GET_RESOURCE_EVENTS, GET_VOCABULARY_EVENTS,
+};
 use xynolog::protocol_data::archivist_openapi;
 use xynolog::read_as;
-use xynolog::types::{GetAnnotationsResponse, ResourceId};
+use xynolog::types::{GetAnnotationsResponse, PrincipalDid, ResourceId};
+use xynolog_core::streams::StreamName;
 use xynolog_http_transport::service_account::SignInError;
 use xynolog_service::archivist::{AnnotationReads, Archivist, Authorizes};
 use xynolog_service::content::{Content, ContentReads};
-use xynolog_service::follower::{Record, SYSTEM};
+use xynolog_service::follower::Record;
 
 const TOKEN: &str = "Bearer the-services-own-token";
 /// The word of the service that reads, where a test does not say another.
@@ -522,7 +528,7 @@ async fn an_answer_that_is_no_list_of_annotations_is_unread() {
 
 /// What the reader hands over of one answer to a listing of the streams, and
 /// the Archivist that gave it.
-async fn logs_of(says: Said) -> (Result<BTreeMap<String, u64>, String>, PlayedArchivist) {
+async fn logs_of(says: Said) -> (Result<BTreeMap<StreamName, u64>, String>, PlayedArchivist) {
     let archivist = PlayedArchivist::new(says).await;
     let record = reader(SERVICE, archivist.port, Account::signing_in());
     let logs = record.logs().await.map_err(|unread| unread.to_string());
@@ -533,7 +539,7 @@ async fn logs_of(says: Said) -> (Result<BTreeMap<String, u64>, String>, PlayedAr
 /// `sequence`, and the Archivist that gave it.
 async fn after_of(
     says: Said,
-    log: &str,
+    log: &StreamName,
     sequence: u64,
 ) -> (Result<Vec<Value>, String>, PlayedArchivist) {
     let archivist = PlayedArchivist::new(says).await;
@@ -554,8 +560,9 @@ async fn after_of(
 #[tokio::test]
 async fn the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_last_sequence() {
     let streams = json!({"streams": [
-        {"resourceId": "res-1", "lastSequence": 3},
-        {"resourceId": SYSTEM, "lastSequence": 7},
+        {"name": "resources/res-1", "lastSequence": 3},
+        {"name": "vocabulary", "lastSequence": 7},
+        {"name": format!("principals/{ADA}"), "lastSequence": 1},
     ]});
     let (logs, archivist) = logs_of(answered(streams)).await;
     let [asked] = &archivist.asked()[..] else {
@@ -569,18 +576,25 @@ async fn the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_
     assert_eq!(
         logs,
         Ok(BTreeMap::from([
-            ("res-1".to_owned(), 3),
-            (SYSTEM.to_owned(), 7)
+            (log_of_resource("res-1"), 3),
+            (StreamName::Vocabulary, 7),
+            (ada(), 1),
         ]))
     );
 }
 
+const ADA: &str = "did:web:example.org:users:ada%40example.org";
+
+fn ada() -> StreamName {
+    StreamName::Principal(PrincipalDid::new(ADA).expect("a principal's DID"))
+}
+
 /// The query a log is read from a sequence number with, as the Archivist's
-/// document names it: the one query parameter of the route that reads a log.
-fn from_sequence() -> String {
+/// document names it: the one query parameter of `route`, which reads a log.
+fn from_sequence(route: ArchivistRoute) -> String {
     let protocol = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol");
     let document = archivist_openapi(&protocol).expect("the Archivist's document is read");
-    let file = document["paths"][GET_RESOURCE_EVENTS.path]["$ref"]
+    let file = document["paths"][route.path]["$ref"]
         .as_str()
         .expect("the route's file");
     let route: Value = serde_json::from_str(
@@ -604,22 +618,33 @@ fn from_sequence() -> String {
 
 #[tokio::test]
 async fn a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_handed_over() {
-    for log in ["res-1", SYSTEM] {
+    // A DID is one segment of the path, its own percent signs encoded again.
+    let of_ada = "/events/principals/did%3Aweb%3Aexample.org%3Ausers%3Aada%2540example.org";
+    for (log, path, route) in [
+        (
+            log_of_resource("res-1"),
+            "/events/resources/res-1",
+            GET_RESOURCE_EVENTS,
+        ),
+        (
+            StreamName::Vocabulary,
+            "/events/vocabulary",
+            GET_VOCABULARY_EVENTS,
+        ),
+        (ada(), of_ada, GET_PRINCIPAL_EVENTS),
+    ] {
         let page = vec![
-            serde_json::to_value(stored(log, 4, "mark:archived")).expect("JSON"),
-            serde_json::to_value(stored(log, 5, "mark:archived")).expect("JSON"),
+            serde_json::to_value(stored(&log, 4, "mark:archived")).expect("JSON"),
+            serde_json::to_value(stored(&log, 5, "mark:archived")).expect("JSON"),
         ];
-        let (events, archivist) =
-            after_of(answered(json!({"events": page, "lastSequence": 9})), log, 3).await;
+        let answer = json!({"events": page, "lastSequence": 9});
+        let (events, archivist) = after_of(answered(answer), &log, 3).await;
         let [asked] = &archivist.asked()[..] else {
             panic!("one request: {:?}", archivist.asked());
         };
         assert_eq!(
             (asked.method.as_str(), asked.path.as_str()),
-            (
-                "GET",
-                format!("/events/{log}?{}=4", from_sequence()).as_str()
-            )
+            ("GET", format!("{path}?{}=4", from_sequence(route)).as_str())
         );
         assert_eq!(asked.headers["authorization"], TOKEN);
         assert_eq!(events, Ok(page));
@@ -630,7 +655,7 @@ async fn a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_h
 async fn a_log_with_none_after_the_sequence_is_read_as_none() {
     let (events, _) = after_of(
         answered(json!({"events": [], "lastSequence": 3})),
-        "res-1",
+        &log_of_resource("res-1"),
         3,
     )
     .await;
@@ -651,9 +676,9 @@ async fn the_record_answered_with_a_failing_status_is_unread_and_states_the_stat
             ))
         );
         assert_eq!(
-            after_of(failing(), "res-1", 0).await.0,
+            after_of(failing(), &log_of_resource("res-1"), 0).await.0,
             Err(format!(
-                "the Archivist answered {status} for the events of res-1"
+                "the Archivist answered {status} for the events of resources/res-1"
             ))
         );
     }
@@ -671,12 +696,26 @@ async fn an_answer_that_is_no_listing_or_no_page_is_unread() {
         ),
         "{listing}"
     );
-    let page = after_of(answered(json!({"events": []})), "res-1", 0)
-        .await
-        .0
-        .expect_err("no page");
+    let unnamed = json!({"streams": [{"name": "res-1", "lastSequence": 3}]});
+    let unnamed = logs_of(answered(unnamed)).await.0.expect_err("no name");
     assert!(
-        page.starts_with("the Archivist's answer for the events of res-1 is no page of events: "),
+        unnamed.starts_with(
+            "the Archivist's answer for the streams of the record is no list of streams: "
+        ),
+        "{unnamed}"
+    );
+    let page = after_of(
+        answered(json!({"events": []})),
+        &log_of_resource("res-1"),
+        0,
+    )
+    .await
+    .0
+    .expect_err("no page");
+    assert!(
+        page.starts_with(
+            "the Archivist's answer for the events of resources/res-1 is no page of events: "
+        ),
         "{page}"
     );
 }
@@ -688,12 +727,12 @@ async fn a_record_the_archivist_does_not_answer_for_or_the_account_cannot_ask_fo
         unlisted.starts_with("the Archivist did not answer for the streams of the record: "),
         "{unlisted}"
     );
-    let unread_page = after_of(Said::hanging_up(), "res-1", 0)
+    let unread_page = after_of(Said::hanging_up(), &log_of_resource("res-1"), 0)
         .await
         .0
         .expect_err("no page");
     assert!(
-        unread_page.starts_with("the Archivist did not answer for the events of res-1: "),
+        unread_page.starts_with("the Archivist did not answer for the events of resources/res-1: "),
         "{unread_page}"
     );
     let archivist = PlayedArchivist::new(Said::ok(vec![], b"")).await;
@@ -703,12 +742,14 @@ async fn a_record_the_archivist_does_not_answer_for_or_the_account_cannot_ask_fo
         Account::refused("Client-credentials grant for xynolog-weaver failed (HTTP 401)"),
     );
     let said = record
-        .after("res-1", 0)
+        .after(&log_of_resource("res-1"), 0)
         .await
         .expect_err("no page")
         .to_string();
     assert!(
-        said.starts_with("the events of res-1 were not asked for: the weaver could not sign in "),
+        said.starts_with(
+            "the events of resources/res-1 were not asked for: the weaver could not sign in "
+        ),
         "{said}"
     );
     assert!(archivist.asked().is_empty());

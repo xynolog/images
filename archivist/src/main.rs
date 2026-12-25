@@ -19,22 +19,24 @@ mod serve;
 mod surface;
 
 use archivist::Archivist;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 use xynolog::bus::reply_channels_for;
-use xynolog::channels::{Channel, FrameEntityTypeAdded};
 use xynolog::identity::{kb_did, kb_resource};
+use xynolog::service_tables::{archivist_default_entity_types, archivist_messages};
 use xynolog::service_texts::{
     archivist_messages_boot_gateway_elsewhere, archivist_messages_boot_gateway_silent,
-    archivist_messages_boot_no_project_file, service_environment_boot_refusals_line,
+    archivist_messages_boot_misplaced_events, archivist_messages_boot_no_project_file,
+    service_environment_boot_refusals_line,
 };
 use xynolog::timing::TransportTiming;
 use xynolog::transport::{GatewayOperations, Transport};
 use xynolog::types::{ArchivistConfig, KbDid};
+use xynolog_archivist_record::log::Log;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::{Object, kb};
 use xynolog_archivist_staging::{Bounds, staging_for};
@@ -53,19 +55,6 @@ const DOCUMENT: Document = Document {
     service: "archivist",
     schema: "ArchivistConfig",
 };
-
-/// The entity types every knowledge base begins with.
-const DEFAULT_ENTITY_TYPES: [&str; 9] = [
-    "Person",
-    "Organization",
-    "Location",
-    "Event",
-    "Concept",
-    "Product",
-    "Technology",
-    "Date",
-    "Author",
-];
 
 /// When the issuer's keys are fetched to verify a caller's token.
 const KEY_TIMINGS: KeyTimings = KeyTimings {
@@ -98,6 +87,13 @@ fn boot() -> Result<(), String> {
     let Some(domain) = committed.domain.clone() else {
         return Err(archivist_messages_boot_no_project_file());
     };
+    // Events where no stream is would be in no view and in no read, and nothing else would say so.
+    if let Some(file) = Log::new(&root).misplaced().map_err(|e| e.to_string())? {
+        return Err(archivist_messages_boot_misplaced_events(
+            &document.root,
+            &file,
+        ));
+    }
     let kb = kb_did(&domain).map_err(|e| e.to_string())?;
     telemetry::initialize(
         DOCUMENT.service,
@@ -171,8 +167,8 @@ async fn serve(
             tokio::task::block_in_place(|| record.rebuild()).map_err(|e| e.to_string())?;
         for (stream, why) in &rebuilt.failed {
             xynolog_logging::error(
-                "A resource's view was not rebuilt",
-                json!({ "component": "archivist", "resourceId": stream, "error": why }),
+                "A stream of the event log was not replayed",
+                json!({ "component": "archivist", "stream": stream, "error": why }),
             );
         }
         for note in &rebuilt.notes {
@@ -208,29 +204,22 @@ async fn serve(
     ));
 
     // The vocabulary a knowledge base begins with, added as itself.
-    let recorded: Vec<Value> = archivist
-        .system_events()
-        .map_err(|e| e.message)?
-        .iter()
-        .filter(|e| e.get("type") == Some(&json!(FrameEntityTypeAdded::NAME)))
-        .filter_map(|e| e["payload"].get("entityType").cloned())
-        .collect();
+    let defaults = archivist_default_entity_types()
+        .map_err(|e| format!("archivist/default-entity-types.json cannot be read: {e}"))?
+        .entity_types;
     let mut seeded = 0;
-    for entity_type in DEFAULT_ENTITY_TYPES {
-        if recorded.contains(&json!(entity_type)) {
-            continue;
-        }
+    for entity_type in &defaults {
         let mut command = Object::new();
         command.insert("tag".into(), json!(entity_type));
         command.insert("_userId".into(), json!(kb));
-        commands::frame_add_entity_type(&archivist, &command)
+        let added = commands::frame_add_entity_type(&archivist, &command)
             .await
             .map_err(|e| format!("cannot seed the vocabulary: {}", e.message))?;
-        seeded += 1;
+        seeded += usize::from(added.response.changed);
     }
     xynolog_logging::info(
         "Entity types bootstrap completed",
-        json!({ "component": "archivist", "added": seeded, "total": DEFAULT_ENTITY_TYPES.len() }),
+        json!({ "component": "archivist", "added": seeded, "total": defaults.len() }),
     );
 
     // The stream names what this service answers, and nothing else.
@@ -282,7 +271,7 @@ async fn serve(
         verifier: IssuerVerifier::new(issuer, kb_resource(&domain), KEY_TIMINGS, http),
         limits: surface::Limits::of(&xynolog_core::spec::spec().archivist)?,
         unauthorized: surface::Unauthorized::of(
-            xynolog::service_tables::archivist_messages()
+            archivist_messages()
                 .map_err(|e| format!("archivist/messages.json cannot be read: {e}"))?
                 .unauthorized,
         )?,

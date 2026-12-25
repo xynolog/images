@@ -1,4 +1,4 @@
-//! Planned work: the pieces a plan is done in, and each piece done in its lane,
+//! Planned work: the pieces a plan is done in, and each piece done in its turn,
 //! looked at again where the record has moved since.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use futures::future::join_all;
 use serde_json::json;
 use xynolog::types::{Annotation, AnnotationId, ResourceId};
+use xynolog_core::streams::StreamName;
 use xynolog_vectors::store::AnnotationStamp;
 
 use super::concluded::Concluded;
@@ -16,9 +17,8 @@ use crate::failed::Failed;
 use crate::reconcile::{Work, classify_embeddable, quotes_text};
 use crate::said;
 
-/// One piece of planned work: what it is about, and what it does. Its lane is
-/// what it is about: a resource, or an annotation whose point names no
-/// resource.
+/// One piece of planned work: what it is about, and what it does. It is about
+/// a resource, or an annotation whose point names no resource.
 pub(super) enum Piece {
     Index(ResourceId),
     Restamp(ResourceId),
@@ -44,8 +44,9 @@ impl Piece {
         }
     }
 
-    /// The lane it takes its turn in.
-    fn lane(&self) -> String {
+    /// The id of what it is about, and the log it takes its turn in the lane
+    /// of: none where no log is there to order it against.
+    fn about(&self) -> (String, Option<StreamName>) {
         match self {
             Piece::Index(resource)
             | Piece::Restamp(resource)
@@ -53,10 +54,11 @@ impl Piece {
             | Piece::Purge(resource)
             | Piece::IndexAnnotations(resource, _)
             | Piece::RestampAnnotations(resource, _)
-            | Piece::Unindex(Some(resource), _) => resource.as_str().to_owned(),
-            // A point that names no resource is no resource's to order it against: the annotation's own id
-            // names its lane.
-            Piece::Unindex(None, annotation) => annotation.as_str().to_owned(),
+            | Piece::Unindex(Some(resource), _) => (
+                resource.as_str().to_owned(),
+                Some(StreamName::Resource(resource.clone())),
+            ),
+            Piece::Unindex(None, annotation) => (annotation.as_str().to_owned(), None),
         }
     }
 }
@@ -183,7 +185,7 @@ impl<K: Kit> Inner<K> {
             .any(|held| held.id == *annotation && quotes_text(held)))
     }
 
-    /// Do planned work, at most `WAVE` pieces at a time, each in its lane,
+    /// Do planned work, at most `WAVE` pieces at a time, each in its turn,
     /// and answer what each came to, in their order. One plan's work is done
     /// at a time: a rebuild that is commanded while a reconcile's work is
     /// being done waits for it, and the other way about.
@@ -198,21 +200,27 @@ impl<K: Kit> Inner<K> {
         came
     }
 
-    /// Do one piece of planned work in its lane, among the resource's runs.
-    /// One that fails is logged and answered as failed.
+    /// Do one piece of planned work, in its resource's lane, among the
+    /// resource's runs, where it is about one. One that fails is logged and
+    /// answered as failed.
     async fn do_piece(self: &Arc<Self>, piece: Piece) -> Came {
-        let (kind, lane) = (piece.kind(), piece.lane());
-        let smelter = self.clone();
-        let done = self
-            .following
-            .in_turn(&lane, async move { smelter.done(piece).await })
-            .await
-            .unwrap_or(Err(Failed::Stopping));
+        let kind = piece.kind();
+        let (about, log) = piece.about();
+        let done = match log {
+            Some(log) => {
+                let smelter = self.clone();
+                self.following
+                    .in_turn(&log, async move { smelter.done(piece).await })
+                    .await
+                    .unwrap_or(Err(Failed::Stopping))
+            }
+            None => self.done(piece).await,
+        };
         match done {
             Ok(came) => came,
             Err(failure) => {
                 let mut said =
-                    json!({"kind": kind, "about": lane, "error": said::words_of(&failure)});
+                    json!({"kind": kind, "about": about, "error": said::words_of(&failure)});
                 if let Failed::Embedding(xynolog_vectors::embedding::EmbeddingError::Provider(
                     refused,
                 )) = &failure

@@ -35,6 +35,7 @@ use xynolog::types::{
     ResourceDescriptor, ResourceId, StoredEventResponse, WeaverHealth,
     WeaverHealthReconcileSummary,
 };
+use xynolog_core::streams::StreamName;
 use xynolog_graph::codec::{Codec, CodecError};
 use xynolog_graph::store::{
     EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
@@ -42,7 +43,7 @@ use xynolog_graph::store::{
 };
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
-use xynolog_service::follower::{Cursors, Record, RecordUnread, SYSTEM};
+use xynolog_service::follower::{Cursors, Record, RecordUnread, log_of};
 use xynolog_weaver_follow::apply::{Unapplied, apply};
 use xynolog_weaver_follow::fold::Refused;
 use xynolog_weaver_follow::weaver::{Parts, Weaver, channels};
@@ -273,10 +274,10 @@ impl Held {
 #[derive(Default)]
 struct Kept {
     /// Each log's events, in the order they were recorded.
-    record: BTreeMap<String, Vec<StoredEventResponse>>,
+    record: BTreeMap<StreamName, Vec<StoredEventResponse>>,
     /// The annotations the record states no creator of, by resource. A view
     /// keeps one, and a graph cannot.
-    nobodys: BTreeMap<String, Vec<Annotation>>,
+    nobodys: BTreeMap<ResourceId, Vec<Annotation>>,
     /// Whether the Archivist's own surface does not answer for the record.
     unread: bool,
     /// The operations the bus answers with a failure, and the failure.
@@ -307,13 +308,13 @@ impl World {
                 Err(Unapplied::Refused(Refused::NoCreator(_))) => {
                     let annotation = read_as(stated["payload"]["annotation"].clone())
                         .expect("a scenario's annotations are annotations");
-                    let log = log_of(&event).to_owned();
-                    kept.nobodys.entry(log).or_default().push(annotation);
+                    let resource = event.resource_id.clone().expect("it is on a resource");
+                    kept.nobodys.entry(resource).or_default().push(annotation);
                 }
                 Err(unfolded) => panic!("the views take every other event: {unfolded}"),
             }
             kept.record
-                .entry(log_of(&event).to_owned())
+                .entry(log_of(&event).expect("an event of a log"))
                 .or_default()
                 .push(event);
         }
@@ -322,7 +323,7 @@ impl World {
     /// Put an event in the record that no view is made from.
     pub fn recorded_alone(&self, stated: &Value) {
         let event = read(stated);
-        let log = log_of(&event).to_owned();
+        let log = log_of(&event).expect("an event of a log");
         locked(&self.kept)
             .record
             .entry(log)
@@ -333,7 +334,7 @@ impl World {
     /// Lose a log, and keep the view of it: one the record cannot account
     /// for.
     pub fn lose_the_log_of(&self, resource: &str) {
-        locked(&self.kept).record.remove(resource);
+        locked(&self.kept).record.remove(&log_of_resource(resource));
     }
 
     /// Put the record of a resource back to where it was after its first
@@ -342,7 +343,7 @@ impl World {
         let record = {
             let mut kept = locked(&self.kept);
             kept.record
-                .get_mut(resource)
+                .get_mut(&log_of_resource(resource))
                 .expect("a resource of the record")
                 .truncate(events);
             kept.record.clone()
@@ -413,15 +414,13 @@ impl World {
     }
 }
 
-fn log_of(event: &StoredEventResponse) -> &str {
-    event
-        .resource_id
-        .as_ref()
-        .map_or(SYSTEM, ResourceId::as_str)
+/// The log of the resource `id`.
+pub fn log_of_resource(id: &str) -> StreamName {
+    StreamName::Resource(ResourceId::new(id).expect("a resource's id"))
 }
 
 impl Record for World {
-    async fn logs(&self) -> Result<BTreeMap<String, u64>, RecordUnread> {
+    async fn logs(&self) -> Result<BTreeMap<StreamName, u64>, RecordUnread> {
         // A real read waits on a request, and so gives up its turn.
         yield_now().await;
         let kept = locked(&self.kept);
@@ -439,7 +438,7 @@ impl Record for World {
 
     async fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> Result<Vec<StoredEventResponse>, RecordUnread> {
         yield_now().await;
@@ -466,7 +465,7 @@ impl AnnotationReads for World {
         let mut annotations = annotations_on(&self.views, resource_id).await;
         let holding = {
             let mut kept = locked(&self.kept);
-            let nobodys = kept.nobodys.get(resource_id.as_str());
+            let nobodys = kept.nobodys.get(resource_id);
             annotations.extend(nobodys.into_iter().flatten().cloned());
             kept.holding.take()
         };
@@ -947,7 +946,7 @@ impl Rig {
 
     /// Each log's cursor, as the Weaver kept them: the last event of it
     /// taken.
-    pub fn applied(&self) -> BTreeMap<String, u64> {
+    pub fn applied(&self) -> BTreeMap<StreamName, u64> {
         Cursors::new(self.cursors.clone()).held()
     }
 

@@ -282,7 +282,7 @@ xynolog.mark.annotation({                    // Promise<{ annotationId }>
 xynolog.mark.delete(rId, aId);               // Promise<void>
 const context = await xynolog.gather.resource(resourceId);                      // Promise<GatheredContext>
 xynolog.yield.delegate({ title: 'Summary', storageUri: 'file://summary.md', context });  // DelegationObservable<YieldJobCompleteCommand>
-xynolog.frame.addEntityType('Person');       // Promise<void>
+xynolog.frame.addEntityType('Person');       // Promise<boolean>: whether it was new
 ```
 
 `StreamObservable<T>` extends RxJS `Observable<T>` and is also `PromiseLike<T>`, so both `.subscribe()` and `await` work without any wrapper. `DelegationObservable` is the same for a delegated job: `.subscribe()` gives the job's events, and `await` its completion. `CacheObservable<T>` extends `Observable<CacheState<T>>` — subscribe (or `useObservable`) for the live pending/ready/failed view, or call `.fresh()` for a one-shot `Promise<T>`. See [`@xynolog/sdk` Usage.md](https://github.com/xynolog/docs/blob/main/builder/Usage.md) for the full namespace API.

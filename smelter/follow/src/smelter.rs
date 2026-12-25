@@ -76,10 +76,11 @@ use xynolog::types::{
     SmelterHealthIndex, SmelterHealthReconcile, SmelterHealthReconcilePhase,
     SmelterReconcileSummary, StoredEventResponse,
 };
+use xynolog_core::streams::StreamName;
 use xynolog_service::archivist::AnnotationReads;
 use xynolog_service::content::{ContentReads, ContentUnread};
 use xynolog_service::follower::{
-    Cursors, Failure, Followed, Follower, OwnStart, Projection, Record, Unfinished, WithNoCursor,
+    Cursors, Failure, Follower, OwnStart, Projection, Record, Unfinished, WithNoCursor,
 };
 use xynolog_smelter_extraction::extraction::PdfExtractor;
 use xynolog_smelter_extraction::ocr_engine::OcrEngine;
@@ -89,6 +90,7 @@ use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::VectorStore;
 
 use crate::anchored::AnchoredTexts;
+use crate::applied::FOLLOWS;
 use crate::failed::Failed;
 use crate::record::{Reads, read_replies};
 use crate::said;
@@ -211,7 +213,7 @@ impl<K: Kit> Projection for Projector<K> {
         smelter.take(run).await
     }
 
-    async fn forget(&self, log: &str) -> Result<(), Failure> {
+    async fn forget(&self, log: &StreamName) -> Result<(), Failure> {
         let smelter = self
             .smelter
             .upgrade()
@@ -255,7 +257,7 @@ impl<K: Kit> Smelter<K> {
         let reads = Reads::new(bus, archivist.clone(), stopping.clone());
         let inner = Arc::new_cyclic(|smelter: &Weak<Inner<K>>| {
             let starting = smelter.clone();
-            let own_start: OwnStart = Box::new(move |logs: BTreeSet<String>| {
+            let own_start: OwnStart = Box::new(move |logs: BTreeSet<StreamName>| {
                 let starting = starting.clone();
                 async move {
                     let smelter = starting
@@ -285,12 +287,10 @@ impl<K: Kit> Smelter<K> {
                 extractor,
                 reads,
                 chunking,
-                // The logs a Smelter follows: every resource's. The knowledge base's own holds nothing the
-                // index is made of.
                 following: Follower::new(
                     archivist,
                     projector,
-                    BTreeSet::from([Followed::Resources]),
+                    BTreeSet::from(FOLLOWS),
                     WithNoCursor::OwnStart(own_start),
                     cursors,
                 ),

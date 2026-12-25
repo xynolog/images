@@ -10,6 +10,7 @@ use xynolog::types::{
     RepresentationAddedPayload, RepresentationRel, ResourceId, StoredEventResponse,
 };
 use xynolog::{Held, read_as};
+use xynolog_core::streams::StreamName;
 use xynolog_service::follower::{self, Unfinished};
 use xynolog_vectors::store::VectorStore;
 
@@ -87,11 +88,13 @@ impl<K: Kit> Inner<K> {
 
     /// Take out every point of a resource and of the annotations on it,
     /// before its record is taken again from its first event.
-    pub(super) async fn forget(&self, log: &str) -> Result<(), Failed> {
-        let resource = ResourceId::new(log).map_err(|_| Failed::NoResource)?;
-        self.index.delete_resource_vectors(&resource).await?;
+    pub(super) async fn forget(&self, log: &StreamName) -> Result<(), Failed> {
+        let StreamName::Resource(resource) = log else {
+            return Err(Failed::NoResource);
+        };
+        self.index.delete_resource_vectors(resource).await?;
         self.index
-            .delete_annotation_vectors_for_resource(&resource)
+            .delete_annotation_vectors_for_resource(resource)
             .await?;
         xynolog_logging::info(
             "Took out a resource's points, to take its record again from its first event",
