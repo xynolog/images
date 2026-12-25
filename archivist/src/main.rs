@@ -158,6 +158,8 @@ async fn serve(
 
     // The state volume is this knowledge base's alone: an Archivist serves one.
     let mut record = Record::new(&root, Path::new(&document.state_home));
+    // The process before this one may have ended between a write and its flush.
+    tokio::task::block_in_place(|| record.log.flush()).map_err(|e| e.to_string())?;
     if !document.skip_rebuild {
         xynolog_logging::info(
             "Rebuilding materialized views from the event log",

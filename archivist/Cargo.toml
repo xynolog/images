@@ -40,4 +40,5 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sig
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+xynolog-archivist-record = { workspace = true, features = ["testing"] }
 xynolog-logging = { workspace = true, features = ["testing"] }

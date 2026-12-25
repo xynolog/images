@@ -10,12 +10,13 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use xynolog::service_texts::{
     archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_hidden,
     archivist_messages_refusals_storage_uri_outside,
     archivist_messages_refusals_storage_uri_scheme,
 };
+use xynolog_archivist_record::disk;
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_staging::Staging;
 
@@ -90,9 +91,9 @@ pub fn checksum(bytes: &[u8]) -> String {
 }
 
 /// Write `bytes`, which are for `target`, the file at `uri`, to a file of
-/// another name in its directory, which is made when it is not there. The
-/// name is hidden, and no longer than any other's, however long the target's
-/// is.
+/// another name in its directory, which is made when it is not there, and
+/// flush them. The name is hidden, and no longer than any other's, however
+/// long the target's is.
 async fn written_beside(uri: &str, target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let directory = target
         .parent()
@@ -101,7 +102,14 @@ async fn written_beside(uri: &str, target: &Path, bytes: &[u8]) -> Result<PathBu
         .await
         .map_err(|e| format!("cannot make the directory of {uri}: {e}"))?;
     let beside = directory.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    if let Err(error) = tokio::fs::write(&beside, bytes).await {
+    let written = async {
+        let mut file = tokio::fs::File::create_new(&beside).await?;
+        file.write_all(bytes).await?;
+        file.flush().await?;
+        file.sync_data().await
+    }
+    .await;
+    if let Err(error) = written {
         let _ = tokio::fs::remove_file(&beside).await;
         return Err(format!("cannot write {uri}: {error}"));
     }
@@ -252,7 +260,9 @@ impl Content {
         Some(format!("file://{}", relative.to_string_lossy()))
     }
 
-    /// Put `bytes`, whose checksum is `checksum`, at `uri` where nothing is.
+    /// Put `bytes`, whose checksum is `checksum`, at `uri` where nothing is. A
+    /// file whose name cannot be flushed is taken back, so that the next one is
+    /// given it anew.
     pub async fn store_new(
         &self,
         uri: &str,
@@ -269,12 +279,23 @@ impl Content {
                 };
             }
         };
+        let place = target.clone();
         let named = self
-            .while_none_is_named(move || give_name(&beside, &target))
+            .while_none_is_named(move || give_name(&beside, &place))
             .await
             .map_err(|e| format!("cannot write {uri}: {e}"))?;
         match named {
-            Ok(()) => Ok(Stored::New),
+            Ok(()) => {
+                let root = self.root.clone();
+                let flushed = tokio::task::spawn_blocking(move || disk::flush_name(&root, &target))
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()));
+                if let Err(error) = flushed {
+                    let _ = self.take_back(uri, checksum).await;
+                    return Err(format!("cannot flush the name of {uri}: {error}"));
+                }
+                Ok(Stored::New)
+            }
             // Something has it, whatever a look says: only its bytes tell what.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if self
@@ -328,7 +349,8 @@ impl Content {
     }
 
     /// Take the file already at `uri` into the record: it must be the
-    /// checksum expected, and is then staged. Answers its checksum.
+    /// checksum expected, and is then flushed, with its name, and staged.
+    /// Answers its checksum.
     pub async fn register(&self, uri: &str, expected: Option<&str>) -> Result<String, String> {
         let checksum = self.checksum_at(uri).await?;
         if let Some(expected) = expected
@@ -341,6 +363,11 @@ impl Content {
                 &head(&checksum),
             ));
         }
+        let path = self.resolve(uri)?;
+        tokio::task::block_in_place(|| {
+            disk::flush_file(&path).and_then(|()| disk::flush_name(&self.root, &path))
+        })
+        .map_err(|e| format!("cannot flush {uri}: {e}"))?;
         self.staging.stage(self.place(uri)?.path());
         Ok(checksum)
     }

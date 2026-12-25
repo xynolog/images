@@ -6,17 +6,26 @@ publish = false
 license = "Apache-2.0"
 description = "The Archivist's record, as protocol/contract/ARCHIVIST.md states it: the event log, the views and the projections, and where each is filed. It reaches no network and runs no other program."
 
+[features]
+# What another crate's tests watch the disk with.
+testing = []
+
 [dependencies]
 icu_properties = { workspace = true, features = ["compiled_data"] }
 jiff = { workspace = true, features = ["std"] }
 jsonschema.workspace = true
+libc.workspace = true
 ring.workspace = true
 xynolog.workspace = true
 xynolog-core.workspace = true
+xynolog-logging.workspace = true
 serde-saphyr.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 unicode-normalization.workspace = true
 uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+xynolog-logging = { workspace = true, features = ["testing"] }
 
 # Run by hand, as archivist/tools/README.md says, and in no image.
 [[example]]

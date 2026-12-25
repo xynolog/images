@@ -2,7 +2,7 @@
 //! and a rebuild makes the views what the log says.
 
 use crate::index::UriIndex;
-use crate::log::{Appended, Log};
+use crate::log::{Appended, Log, NotAppended};
 use crate::names::Ways;
 use crate::projections::Projections;
 use crate::view::{self, Views};
@@ -31,14 +31,6 @@ pub struct Rebuilt {
     pub failed: Vec<(String, String)>,
     /// Lines and directories of the log that were passed over.
     pub notes: Vec<String>,
-}
-
-/// An appended event, and what it left to do.
-pub struct Recorded {
-    /// The stored event.
-    pub event: Object,
-    /// The paths of the working tree the append changed.
-    pub changed: Vec<PathBuf>,
 }
 
 /// The stream `event` is in, by its type.
@@ -74,30 +66,43 @@ impl Record {
         }
     }
 
-    /// Append `event` to the stream it is in. The line is written, then the
-    /// views changed.
-    pub fn append(&mut self, event: Object) -> Result<Recorded, RecordError> {
-        let stream = stream_of(&event)?;
-        let Appended { event, changed } = self.log.append(&stream, event)?;
-        if let StreamName::Resource(id) = &stream {
+    /// Append `events`, which are of one stream. They are put on the disk, and
+    /// then the views are changed.
+    pub fn append(&mut self, events: Vec<Object>) -> Result<Appended, NotAppended> {
+        let mut streams = Vec::with_capacity(events.len());
+        for event in &events {
+            streams.push(stream_of(event).map_err(RecordError::from)?);
+        }
+        streams.dedup();
+        let stream = match streams.as_slice() {
+            [] => return Ok(Appended::default()),
+            [stream] => stream,
+            _ => panic!("events of several streams are not appended together"),
+        };
+        let appended = self.log.append(stream, events)?;
+        if let StreamName::Resource(id) = stream {
             let mut view = match self.views.get(id)? {
                 Some(view) => view,
                 None => {
-                    let mut earlier = self.log.read(&stream)?.events;
-                    earlier.retain(|held| held.get("metadata") != event.get("metadata"));
+                    let mut earlier = self.log.read(stream)?.events;
+                    earlier.truncate(earlier.len().saturating_sub(appended.events.len()));
                     view::build(id, &earlier).unwrap_or_else(|| view::empty(id))
                 }
             };
             let before = view::places(&view);
-            view::apply(&mut view, &event);
+            for event in &appended.events {
+                view::apply(&mut view, event);
+            }
             self.views.save(id, &view)?;
             let after = view::places(&view);
             self.index
                 .follow(id, &before, &after, &mut Ways::default())?;
         } else {
-            self.projections.apply(&event)?;
+            for event in &appended.events {
+                self.projections.apply(event)?;
+            }
         }
-        Ok(Recorded { event, changed })
+        Ok(appended)
     }
 
     /// Whether `event`, of the vocabulary or of a principal, says what its
@@ -217,7 +222,7 @@ mod tests {
     use super::*;
     use crate::agents::a_text_made_by;
     use serde_json::json;
-    use xynolog::channels::{PrincipalProfiled, YieldCreated};
+    use xynolog::channels::{MarkEntityTagAdded, PrincipalProfiled, YieldCreated};
 
     const ALICE: &str = "did:web:kb.example:users:alice%40kb.example";
     const BOB: &str = "did:web:kb.example:users:bob";
@@ -238,7 +243,9 @@ mod tests {
         }
 
         fn append(&mut self, event: &Object) {
-            self.record.append(event.clone()).expect("it is appended");
+            self.record
+                .append(vec![event.clone()])
+                .expect("it is appended");
         }
 
         /// What a repeat of `event` is taken for.
@@ -468,8 +475,32 @@ mod tests {
             event(YieldCreated::NAME, ALICE, Some("../../res"), json!({})),
             event("no:such-event", ALICE, Some("res-1"), json!({})),
         ] {
-            assert!(kept.record.append(refused).is_err());
+            assert!(kept.record.append(vec![refused]).is_err());
         }
         assert!(!kept.root.exists());
+    }
+
+    /// One view held before, and one that is not there and is built first.
+    #[test]
+    fn a_view_takes_in_every_event_appended_together() {
+        let mut kept = Kept::new();
+        kept.append(&created("res-1"));
+        let tagged = |entity_type: &str| {
+            let payload = json!({ "entityType": entity_type });
+            event(MarkEntityTagAdded::NAME, ALICE, Some("res-1"), payload)
+        };
+        for types in [["Person", "Place"], ["Date", "Author"]] {
+            let record = &mut kept.record;
+            record.append(types.map(tagged).to_vec()).expect("appended");
+            let view = record.views.get("res-1").expect("read").expect("a view");
+            let events = record.resource_events("res-1").expect("read");
+            assert_eq!(Some(&view), view::build("res-1", &events).as_ref());
+            assert_eq!(
+                view["resource"]["entityTypes"].as_array().map(Vec::len),
+                Some(events.len() - 1)
+            );
+            let state = kept.root.join("state");
+            std::fs::remove_dir_all(state).expect("the views are deleted");
+        }
     }
 }

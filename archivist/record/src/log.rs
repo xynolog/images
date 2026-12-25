@@ -2,12 +2,12 @@
 //! vocabulary and one for each principal, each line a stored event.
 
 use crate::shard::{hashed, shard_path};
-use crate::{Object, RecordError, failed};
+use crate::{Object, RecordError, disk, failed};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::{DirEntry, File};
-use std::io::{BufRead, ErrorKind, Write};
+use std::io::{BufRead, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use xynolog::service_tables;
@@ -40,13 +40,83 @@ pub struct Log {
 }
 
 /// What an append wrote.
+#[derive(Debug, Default)]
 pub struct Appended {
-    /// The stored event: the event as given, then its id, timestamp and
-    /// sequence number.
-    pub event: Object,
+    /// The stored events: each as given, then its id, timestamp and sequence
+    /// number.
+    pub events: Vec<Object>,
     /// What is to be staged: the stream's directory when it is new, and the
-    /// file appended to.
+    /// files appended to.
     pub changed: Vec<PathBuf>,
+}
+
+/// Why events were not appended.
+#[derive(Debug)]
+pub enum NotAppended {
+    /// They are refused, and the process goes on.
+    Refused(RecordError),
+    /// The log may hold some that the disk does not. The process is to end, and
+    /// to read nothing more of the log before it does.
+    Unsure(RecordError),
+}
+
+impl From<RecordError> for NotAppended {
+    fn from(why: RecordError) -> NotAppended {
+        NotAppended::Refused(why)
+    }
+}
+
+/// The lines an append has for one file.
+struct Part {
+    path: PathBuf,
+    /// Whether the file is this append's to make.
+    begun: bool,
+    lines: Vec<u8>,
+}
+
+/// A file being appended to.
+struct Written {
+    path: PathBuf,
+    file: File,
+    /// How long it was before.
+    held: u64,
+}
+
+impl Written {
+    fn open(path: &Path) -> Result<Written, RecordError> {
+        let opened = std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .and_then(|file| Ok((file.metadata()?.len(), file)));
+        let (held, file) = opened.map_err(|e| failed("cannot append to", path, e))?;
+        Ok(Written {
+            path: path.to_path_buf(),
+            file,
+            held,
+        })
+    }
+
+    /// Take out again what was appended, and say whether no event of it is
+    /// left. Part of a line may be: the next append ends it.
+    fn taken_back(&self) -> bool {
+        self.file.set_len(self.held).is_ok() || self.appended().is_ok_and(|left| !left)
+    }
+
+    /// Whether an event is in the file after what it held.
+    fn appended(&self) -> std::io::Result<bool> {
+        let left = self.file.metadata()?.len().saturating_sub(self.held);
+        let mut file = File::open(&self.path)?;
+        file.seek(SeekFrom::Start(self.held))?;
+        let mut lines = Vec::new();
+        file.take(left).read_to_end(&mut lines)?;
+        Ok(lines
+            .split(|byte| *byte == b'\n')
+            .any(|line| event_in(line).is_some()))
+    }
+}
+
+fn cannot_flush(path: &Path, error: std::io::Error) -> RecordError {
+    failed("cannot flush", path, error)
 }
 
 /// A stream as read: its events, oldest first, and a note for each line that
@@ -108,17 +178,6 @@ fn listed(dir: &Path) -> Result<Vec<DirEntry>, RecordError> {
     entries
         .collect::<Result<_, _>>()
         .map_err(|error| failed("cannot list", dir, error))
-}
-
-/// Write `line` at the end of the file at `path`, or leave the file as it was.
-fn append_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
-    let held = file.metadata()?.len();
-    file.write_all(line).inspect_err(|_| {
-        // Where this fails too, part of the line is there. The next append
-        // ends it.
-        let _ = file.set_len(held);
-    })
 }
 
 /// The time an event is appended: UTC, to the millisecond.
@@ -488,82 +547,163 @@ impl Log {
         }))
     }
 
-    /// Append `event` to `stream`: give it an id, the time and the stream's
-    /// next sequence number, and write it as one line.
-    pub fn append(&mut self, stream: &StreamName, event: Object) -> Result<Appended, RecordError> {
+    /// Append `events` to `stream`: give each an id, the time and the stream's
+    /// next sequence number, and write it as one line. They are on the disk
+    /// when this returns them.
+    pub fn append(
+        &mut self,
+        stream: &StreamName,
+        events: Vec<Object>,
+    ) -> Result<Appended, NotAppended> {
+        if events.is_empty() {
+            return Ok(Appended::default());
+        }
         let dir = self.stream_dir(stream);
-        let mut changed = Vec::new();
-        // Put back once the event is there: after an append that failed, the
+        let fresh = !dir.exists();
+        // Put back once the events are there: after an append that failed, the
         // next one looks where the stream stands.
-        let mut position = match self.positions.remove(stream) {
-            Some(position) => position,
-            None => match self.position(&dir)? {
-                Some(found) => found,
-                None => {
-                    let fresh = !dir.exists();
-                    std::fs::create_dir_all(&dir).map_err(|e| failed("cannot create", &dir, e))?;
-                    let first = dir.join(archivist_layout_event_file_name(1));
-                    File::create_new(&first).map_err(|e| failed("cannot create", &first, e))?;
-                    if fresh {
-                        changed.push(dir.clone());
-                    }
-                    Position {
-                        sequence: 0,
-                        file: 1,
-                        lines: 0,
-                    }
-                }
-            },
+        let found = match self.positions.remove(stream) {
+            Some(position) => Some(position),
+            None => self.position(&dir)?,
         };
-        if position.lines >= *EVENTS_PER_FILE {
-            let next = dir.join(archivist_layout_event_file_name(position.file + 1));
-            File::create_new(&next).map_err(|e| failed("cannot create", &next, e))?;
-            position.file += 1;
-            position.lines = 0;
+        let begun = found.is_none();
+        let mut position = found.unwrap_or(Position {
+            sequence: 0,
+            file: 1,
+            lines: 0,
+        });
+        let part = |file: u64, begun: bool| Part {
+            path: dir.join(archivist_layout_event_file_name(file)),
+            begun,
+            lines: Vec::new(),
+        };
+        let mut parts = Vec::new();
+        let mut current = part(position.file, begun);
+        let mut stored = Vec::with_capacity(events.len());
+        for mut event in events {
+            if position.lines >= *EVENTS_PER_FILE {
+                position.file += 1;
+                position.lines = 0;
+                parts.push(std::mem::replace(&mut current, part(position.file, true)));
+            }
+            position.sequence += 1;
+            position.lines += 1;
+            event.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
+            event.insert("timestamp".into(), json!(now()));
+            event.insert(
+                "metadata".into(),
+                json!({ "sequenceNumber": position.sequence }),
+            );
+            let line = serde_json::to_vec(&event).expect("a JSON object serializes");
+            // One nested too deeply to be read again would be lost once written.
+            if event_in(&line).is_none() {
+                let why = "the event could not be read back";
+                return Err(failed("cannot append to", &current.path, why).into());
+            }
+            current.lines.extend(line);
+            current.lines.push(b'\n');
+            stored.push(event);
         }
+        parts.push(current);
+        parts.retain(|part| !part.lines.is_empty());
 
-        let mut stored = event;
-        stored.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
-        stored.insert("timestamp".into(), json!(now()));
-        stored.insert(
-            "metadata".into(),
-            json!({ "sequenceNumber": position.sequence + 1 }),
-        );
-        let mut line = serde_json::to_string(&stored).expect("a JSON object serializes");
-        let path = dir.join(archivist_layout_event_file_name(position.file));
-        // One nested too deeply to be read again would be lost once written.
-        if event_in(line.as_bytes()).is_none() {
-            return Err(failed(
-                "cannot append to",
-                &path,
-                "the event could not be read back",
-            ));
-        }
-        line.push('\n');
-        append_line(&path, line.as_bytes()).map_err(|e| failed("cannot append to", &path, e))?;
-        position.sequence += 1;
-        position.lines += 1;
+        self.write(&dir, &parts)?;
         self.positions.insert(stream.clone(), position);
-        changed.push(path);
+        let mut changed: Vec<PathBuf> = fresh.then_some(dir).into_iter().collect();
+        changed.extend(parts.into_iter().map(|part| part.path));
         Ok(Appended {
-            event: stored,
+            events: stored,
             changed,
+        })
+    }
+
+    /// Write `parts` of the stream in `dir`, one after another, and flush them,
+    /// or take them out again.
+    fn write(&self, dir: &Path, parts: &[Part]) -> Result<(), NotAppended> {
+        let mut written = Vec::with_capacity(parts.len());
+        let outcome = parts
+            .iter()
+            .try_for_each(|part| {
+                if part.begun {
+                    std::fs::create_dir_all(dir).map_err(|e| failed("cannot create", dir, e))?;
+                    File::create_new(&part.path)
+                        .map_err(|e| failed("cannot create", &part.path, e))?;
+                    disk::flush_name(&self.root, &part.path)
+                        .map_err(|e| NotAppended::Unsure(cannot_flush(&part.path, e)))?;
+                }
+                written.push(Written::open(&part.path)?);
+                let mut file = &written.last().expect("it was just opened").file;
+                file.write_all(&part.lines)
+                    .map_err(|e| failed("cannot append to", &part.path, e).into())
+            })
+            .and_then(|()| {
+                written.iter().try_for_each(|part| {
+                    part.file
+                        .sync_data()
+                        .map_err(|e| NotAppended::Unsure(cannot_flush(&part.path, e)))
+                })
+            });
+        outcome.map_err(|why| {
+            let left = written.iter().filter(|part| !part.taken_back()).count();
+            match why {
+                NotAppended::Refused(why) if left > 0 => NotAppended::Unsure(why),
+                why => why,
+            }
+        })
+    }
+
+    /// Flush what there is of the log: its files, and the directories they are
+    /// in from the root on. A directory of which nothing says whose stream it
+    /// is counts too: an append may have begun it and gone no further, and the
+    /// next one goes on with the file it finds. What is in a file's place and
+    /// is no file is passed over, and so is what cannot be opened: reading it
+    /// says why.
+    pub fn flush(&self) -> Result<(), RecordError> {
+        let mut streams = vec![self.stream_dir(&StreamName::Vocabulary)];
+        for base in [self.resources(), self.principals()] {
+            streams.extend(Log::sharded(&base, &mut Vec::new())?);
+        }
+        let mut directories = BTreeSet::from([self.root.clone()]);
+        for dir in streams {
+            let Ok(files) = self.files(&dir) else {
+                continue;
+            };
+            for number in files {
+                let path = dir.join(archivist_layout_event_file_name(number));
+                if path.is_file()
+                    && let Ok(file) = File::open(&path)
+                {
+                    file.sync_data().map_err(|e| cannot_flush(&path, e))?;
+                }
+            }
+            directories.extend(
+                dir.ancestors()
+                    .take_while(|directory| *directory != self.root)
+                    .filter(|directory| directory.is_dir())
+                    .map(Path::to_path_buf),
+            );
+        }
+        directories.iter().try_for_each(|directory| {
+            disk::flush_directory(directory).map_err(|e| cannot_flush(directory, e))
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EVENTS_PER_FILE, Log, StreamName, append_line};
+    use super::{EVENTS_PER_FILE, Log, NotAppended, StreamName};
     use crate::Object;
     use crate::agents::a_text_made_by;
     use crate::record::Record;
+    use crate::traced::{self, Seen};
     use serde_json::{Map, json};
+    use std::collections::BTreeSet;
     use std::ops::RangeInclusive;
     use std::path::{Path, PathBuf};
     use xynolog::channels::{
         Channel, MarkArchived, MarkUnarchived, PrincipalProfiled, YieldCreated,
     };
+    use xynolog::service_tables::archivist_messages;
     use xynolog::service_texts::{
         archivist_layout_event_file_name, archivist_messages_logged_not_an_event_fields_what,
     };
@@ -619,7 +759,7 @@ mod tests {
         let read = log.read(stream).expect("the stream is read");
         let mut next = Map::new();
         next.insert("type".into(), json!(MarkUnarchived::NAME));
-        let appended = log.append(stream, next);
+        let appended = log.append(stream, vec![next]);
         std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
         let types: Vec<_> = read
@@ -638,7 +778,7 @@ mod tests {
         // A line that is not an event gives the stream no sequence number:
         // the next event follows the last one read.
         assert_eq!(
-            appended.expect("the event is appended").event["metadata"],
+            appended.expect("the event is appended").events[0]["metadata"],
             json!({ "sequenceNumber": 2 })
         );
     }
@@ -652,7 +792,8 @@ mod tests {
                 let root = a_place();
                 let mut log = Log::new(&root);
                 let stream = &of("a-stream");
-                log.append(stream, event.clone()).expect("it is appended");
+                log.append(stream, vec![event.clone()])
+                    .expect("it is appended");
                 let dir = log.stream_dir(stream);
                 let path = dir.join(archivist_layout_event_file_name(1));
                 let whole = std::fs::read(&path).expect("the file is read");
@@ -663,13 +804,13 @@ mod tests {
                 // while it writes: part of the line is there.
                 std::fs::remove_file(&path).expect("the file is moved away");
                 std::os::unix::fs::symlink("/dev/full", &path).expect("a full disk is there");
-                let failed = log.append(stream, event.clone()).is_err();
+                let failed = log.append(stream, vec![event.clone()]).is_err();
                 std::fs::remove_file(&path).expect("the full disk is removed");
                 std::fs::write(&path, [&whole, &whole[..cut]].concat()).expect("it is put back");
                 if restarted {
                     log = Log::new(&root);
                 }
-                let appended = log.append(stream, event.clone());
+                let appended = log.append(stream, vec![event.clone()]);
                 let read = log.read(stream);
                 std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
@@ -684,37 +825,252 @@ mod tests {
         }
     }
 
-    /// Run again in a process whose files may grow to a few KiB and no more: a
-    /// write past that ends part-way and fails, as on a disk that fills.
+    /// A process whose files may grow to a few KiB and no more: a write past
+    /// that ends part-way and fails, as on a disk that fills.
     #[test]
     fn a_line_that_cannot_be_written_whole_leaves_the_file_as_it_was() {
-        const AGAIN: &str = "in-a-process-of-small-files";
-        if !std::env::args().any(|argument| argument == AGAIN) {
-            let ran = std::process::Command::new("sh")
-                .args(["-c", r#"trap '' XFSZ; ulimit -f 8; exec "$0" "$@""#])
-                .arg(std::env::current_exe().expect("this program"))
-                .args([
-                    "--exact",
-                    "log::tests::a_line_that_cannot_be_written_whole_leaves_the_file_as_it_was",
-                    AGAIN,
-                ])
-                .output()
-                .expect("this program runs");
-            let wrote = String::from_utf8_lossy(&ran.stdout);
-            assert!(
-                ran.status.success() && wrote.contains("1 passed"),
-                "{wrote}"
-            );
+        let small_files = ["sh", "-c", r#"trap '' XFSZ; ulimit -f 8; exec "$0" "$@""#];
+        let test = "log::tests::a_line_that_cannot_be_written_whole_leaves_the_file_as_it_was";
+        if traced::passed_again(test, &small_files) {
             return;
         }
-        let path = a_place();
-        std::fs::write(&path, "held\n").expect("the file is written");
-        let wrote = append_line(&path, &[b'x'; 10_000]);
+        let root = a_place();
+        let mut log = Log::new(&root);
+        let stream = &of("a-stream");
+        log.append(stream, vec![an_event()])
+            .expect("it is appended");
+        let dir = log.stream_dir(stream);
+        let path = dir.join(archivist_layout_event_file_name(1));
+        let held = std::fs::read(&path).expect("the file is read");
+        let mut long = an_event();
+        long.insert("note".into(), json!("x".repeat(10_000)));
+        let refused = log.append(stream, vec![an_event(), long]);
         let left = std::fs::read(&path);
-        std::fs::remove_file(&path).expect("the test's file is removed");
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
-        assert!(wrote.is_err(), "the file grew past what it may");
-        assert_eq!(left.expect("the file is read"), b"held\n");
+        assert!(
+            matches!(refused, Err(NotAppended::Refused(_))),
+            "{refused:?}"
+        );
+        assert_eq!(left.expect("the file is read"), held);
+    }
+
+    /// A link to `/dev/null` takes every write, and cannot be flushed.
+    #[test]
+    fn a_file_that_cannot_be_flushed_leaves_the_log_unsure() {
+        let root = a_place();
+        let mut log = Log::new(&root);
+        let stream = &of("a-stream");
+        log.append(stream, vec![an_event()])
+            .expect("it is appended");
+        let dir = log.stream_dir(stream);
+        let path = dir.join(archivist_layout_event_file_name(1));
+        std::fs::remove_file(&path).expect("the file is taken away");
+        std::os::unix::fs::symlink("/dev/null", &path).expect("a link is put there");
+        let unsure = log.append(stream, vec![an_event()]);
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        assert!(matches!(unsure, Err(NotAppended::Unsure(_))), "{unsure:?}");
+    }
+
+    /// The second of two files is the one whose flush fails.
+    #[test]
+    fn events_whose_flush_fails_are_taken_out_of_every_file_and_can_be_appended_again() {
+        let failing = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            "/dev/null",
+            "-e",
+            "trace=fdatasync",
+            "-e",
+            "inject=fdatasync:error=EIO:when=2",
+        ];
+        let test = "log::tests::events_whose_flush_fails_are_taken_out_of_every_file_and_can_be_appended_again";
+        if traced::passed_again(test, &failing) {
+            return;
+        }
+        let most = *EVENTS_PER_FILE;
+        let root = a_place();
+        let mut log = Log::new(&root);
+        let stream = &of("a-full-stream");
+        let dir = log.stream_dir(stream);
+        std::fs::create_dir_all(&dir).expect("the stream's directory is made");
+        let file = |number: u64| dir.join(archivist_layout_event_file_name(number));
+        std::fs::write(file(1), lines(1..=most - 1)).expect("the first file is written");
+        let unsure = log.append(stream, vec![an_event(); 3]);
+        let left = [1, 2].map(|number| std::fs::read_to_string(file(number)));
+        let again = Log::new(&root).append(stream, vec![an_event(); 3]);
+        let read = log.read(stream);
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        assert!(matches!(unsure, Err(NotAppended::Unsure(_))), "{unsure:?}");
+        let left = left.map(|held| held.expect("the file is read"));
+        assert!(left == [lines(1..=most - 1), String::new()]);
+        assert_eq!(again.expect("they are appended").events.len(), 3);
+        let read = read.expect("the stream is read");
+        let sequences = read.events.iter().filter_map(super::sequence_of);
+        assert!(sequences.eq(1..=most + 2));
+    }
+
+    /// As VirtualBox's shared folders and AFS are. A start flushes the root
+    /// first, so that is the directory logged, and no other is.
+    #[test]
+    fn storage_that_cannot_flush_a_directory_refuses_nothing_and_is_logged_once() {
+        let refusing = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            "/dev/null",
+            "-e",
+            "trace=fsync",
+            "-e",
+            "inject=fsync:error=EINVAL",
+        ];
+        let test =
+            "log::tests::storage_that_cannot_flush_a_directory_refuses_nothing_and_is_logged_once";
+        let root = a_place();
+        std::fs::create_dir_all(&root).expect("the test's directory is made");
+        let Some(ran) = traced::again(test, &refusing, &root) else {
+            xynolog_logging::testing::logging();
+            let mut log = Log::new(&std::env::temp_dir());
+            log.flush().expect("the log is flushed");
+            log.append(&of("a-stream"), vec![an_event()])
+                .expect("it is appended");
+            return;
+        };
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{printed}");
+        let mut lines = printed.lines().filter(|line| line.starts_with('{'));
+        let line: Object = serde_json::from_str(lines.next().expect("a line is logged"))
+            .expect("a line logged as JSON is an object");
+        assert_eq!(lines.next(), None);
+        let messages = archivist_messages().expect("the table reads");
+        let row = messages
+            .logged
+            .iter()
+            .find(|row| row.name == "directory-not-flushed")
+            .expect("the table has the row");
+        assert_eq!(line["level"], row.level.as_str());
+        assert_eq!(line["message"], row.message);
+        assert_eq!(line["directory"], json!(root));
+    }
+
+    #[test]
+    fn a_directory_whose_flush_fails_otherwise_leaves_the_log_unsure() {
+        let failing = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            "/dev/null",
+            "-e",
+            "trace=fsync",
+            "-e",
+            "inject=fsync:error=EIO",
+        ];
+        let test = "log::tests::a_directory_whose_flush_fails_otherwise_leaves_the_log_unsure";
+        if traced::passed_again(test, &failing) {
+            return;
+        }
+        let root = a_place();
+        let mut log = Log::new(&root);
+        let unsure = log.append(&of("a-stream"), vec![an_event()]);
+        let read = log.read(&of("a-stream"));
+        let flushed = log.flush();
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        assert!(matches!(unsure, Err(NotAppended::Unsure(_))), "{unsure:?}");
+        assert_eq!(
+            read.expect("the stream is read").events,
+            Vec::<Object>::new()
+        );
+        assert!(flushed.is_err());
+    }
+
+    /// The events of one append are written once and flushed once, with the
+    /// names of what was made for them, before the append answers. A start
+    /// flushes them all again, though nothing in these events says whose the
+    /// principal's stream is.
+    #[test]
+    fn an_append_answers_once_its_events_and_the_names_of_their_files_are_on_the_disk() {
+        let test = "log::tests::an_append_answers_once_its_events_and_the_names_of_their_files_are_on_the_disk";
+        let somebodys = StreamName::Principal(PrincipalDid::new(SOMEBODY).expect("a DID"));
+        let streams = [StreamName::Vocabulary, of("a-stream"), somebodys];
+        let root = a_place();
+        std::fs::create_dir_all(&root).expect("the test's directory is made");
+        let Some(seen) = traced::seen(test, &root) else {
+            let mut log = Log::new(&std::env::temp_dir());
+            for stream in &streams {
+                for appended in ["first", "second"] {
+                    log.append(stream, vec![an_event(); 3])
+                        .expect("they are appended");
+                    traced::say(appended);
+                }
+            }
+            log.flush().expect("it is flushed");
+            return;
+        };
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        let on = |name: &str, path: &Path| {
+            let path = path.to_str().expect("a path of letters");
+            traced::call(name, path.trim_end_matches('/'))
+        };
+        let mut expected = Vec::new();
+        let mut files = Vec::new();
+        let mut directories = BTreeSet::new();
+        for stream in &streams {
+            let dir = Log::new(Path::new("/")).stream_dir(stream);
+            let file = dir.join(archivist_layout_event_file_name(1));
+            expected.extend(dir.ancestors().map(|name| on("fsync", name)));
+            for appended in ["first", "second"] {
+                expected.extend([on("write", &file), on("fdatasync", &file)]);
+                expected.push(Seen::Said(appended.to_owned()));
+            }
+            directories.extend(dir.ancestors().map(Path::to_path_buf));
+            files.push(file);
+        }
+        expected.extend(files.iter().map(|file| on("fdatasync", file)));
+        expected.extend(directories.iter().map(|name| on("fsync", name)));
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
+    fn events_appended_together_go_on_in_the_next_file() {
+        let most = *EVENTS_PER_FILE;
+        let root = a_place();
+        let mut log = Log::new(&root);
+        let stream = &of("a-full-stream");
+        let dir = log.stream_dir(stream);
+        std::fs::create_dir_all(&dir).expect("the stream's directory is made");
+        let file = |number: u64| dir.join(archivist_layout_event_file_name(number));
+        std::fs::write(file(1), lines(1..=most - 1)).expect("the first file is written");
+        let appended = log.append(stream, vec![an_event(); 3]);
+        let nothing = log.append(&of("no-such-stream"), Vec::new());
+        let held = [1, 2].map(|number| std::fs::read_to_string(file(number)));
+        let begun = log.stream_dir(&of("no-such-stream")).exists();
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        let appended = appended.expect("they are appended");
+        let sequences: Vec<_> = appended
+            .events
+            .iter()
+            .filter_map(super::sequence_of)
+            .collect();
+        assert_eq!(sequences, [most, most + 1, most + 2]);
+        assert_eq!(appended.changed, [file(1), file(2)]);
+        let counted = held.map(|held| held.expect("the file is read").lines().count() as u64);
+        assert_eq!(counted, [most, 2]);
+        assert_eq!(
+            nothing.expect("nothing is appended").changed,
+            Vec::<PathBuf>::new()
+        );
+        assert!(!begun);
     }
 
     #[test]
@@ -722,11 +1078,12 @@ mod tests {
         let root = a_place();
         let mut log = Log::new(&root);
         let stream = &of("a-stream");
-        log.append(stream, an_event()).expect("it is appended");
+        log.append(stream, vec![an_event()])
+            .expect("it is appended");
         let dir = log.stream_dir(stream);
         let path = dir.join(archivist_layout_event_file_name(1));
         std::fs::remove_file(&path).expect("the file is taken away");
-        let refused = log.append(stream, an_event()).is_err();
+        let refused = log.append(stream, vec![an_event()]).is_err();
         let begun = path.exists();
         std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
@@ -742,14 +1099,14 @@ mod tests {
         let mut deep = an_event();
         let nested = (0..127).fold(json!(1), |inner, _| json!([inner]));
         deep.insert("payload".into(), nested);
-        let refused = log.append(stream, deep).is_err();
-        let appended = log.append(stream, an_event());
+        let refused = log.append(stream, vec![deep]).is_err();
+        let appended = log.append(stream, vec![an_event()]);
         let read = log.read(stream);
         std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
         assert!(refused);
         assert_eq!(
-            appended.expect("it is appended").event["metadata"],
+            appended.expect("it is appended").events[0]["metadata"],
             json!({ "sequenceNumber": 1 })
         );
         let read = read.expect("the stream is read");
@@ -771,7 +1128,8 @@ mod tests {
             std::fs::write(&first, lines(1..=most - 1) + last).expect("the first file is written");
 
             for _ in 0..3 {
-                log.append(stream, an_event()).expect("it is appended");
+                log.append(stream, vec![an_event()])
+                    .expect("it is appended");
             }
             let count = |path: &Path| {
                 let held = std::fs::read_to_string(path).expect("the file is read");
@@ -807,13 +1165,13 @@ mod tests {
             std::fs::write(file(2), begun).expect("the second file is begun");
 
             let last = log.last_sequence(stream);
-            let appended = log.append(stream, an_event());
+            let appended = log.append(stream, vec![an_event()]);
             let a_third = file(3).exists();
             std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
             assert_eq!(last.expect("the stream stands somewhere"), most, "{begun}");
             assert_eq!(
-                appended.expect("it is appended").event["metadata"],
+                appended.expect("it is appended").events[0]["metadata"],
                 json!({ "sequenceNumber": most + 1 }),
                 "{begun}"
             );
@@ -831,14 +1189,15 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("the stream's directory is made");
         let file = |number: u64| dir.join(archivist_layout_event_file_name(number));
         std::fs::write(file(1), lines(1..=most - 1)).expect("the first file is written");
-        log.append(stream, an_event()).expect("it fills the file");
+        log.append(stream, vec![an_event()])
+            .expect("it fills the file");
         // The log now takes the first file for the last, and it is full.
         let theirs = lines(most + 1..=most + 1);
         std::fs::write(file(2), &theirs).expect("another file is put there");
 
-        let refused = log.append(stream, an_event()).is_err();
+        let refused = log.append(stream, vec![an_event()]).is_err();
         let kept = std::fs::read_to_string(file(2)).expect("the file is read");
-        let appended = log.append(stream, an_event());
+        let appended = log.append(stream, vec![an_event()]);
         let read = log.read(stream);
         std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
@@ -863,7 +1222,9 @@ mod tests {
                 "payload": a_text_made_by(SOMEBODY, resource),
             });
             let created = created.as_object().expect("an event is an object");
-            record.append(created.clone()).expect("it is appended");
+            record
+                .append(vec![created.clone()])
+                .expect("it is appended");
         }
         let looped = record.log.stream_dir(&of("other"));
         std::fs::remove_dir_all(&looped).expect("its directory is taken away");

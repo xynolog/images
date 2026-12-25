@@ -14,6 +14,7 @@ use xynolog::service_texts::{
     archivist_messages_refusals_storage_uri_scheme,
 };
 use xynolog_archivist_record::names::Place;
+use xynolog_archivist_record::traced::{self, Seen};
 use xynolog_archivist_staging::{Bounds, staging_for};
 
 const STROKES: &[u8] = b"a sketch, as its strokes";
@@ -108,6 +109,65 @@ fn names_beside(path: &Path) -> Vec<OsString> {
         .collect();
     names.sort();
     names
+}
+
+/// The bytes are there before the name is, and the name before the file is
+/// answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_file_is_flushed_before_it_is_given_its_name_and_after() {
+    let test = "content::tests::a_new_file_is_flushed_before_it_is_given_its_name_and_after";
+    let (tree, path) = Tree::with_sketches();
+    let Some(seen) = traced::seen(test, &tree.root) else {
+        let root = std::env::temp_dir();
+        let bounds = Bounds {
+            flush: Duration::ZERO,
+            max_wait: Duration::ZERO,
+        };
+        let content = Content::new(&root, staging_for(&root, false, bounds));
+        let stored = content.store_new(PLACE, STROKES, &checksum(STROKES)).await;
+        assert_eq!(stored, Ok(Stored::New));
+        traced::say("stored");
+        return;
+    };
+    assert_eq!(read(&path), STROKES);
+
+    let place = PLACE.strip_prefix("file:/").expect("a place in the tree");
+    let on_its_way = |seen: &Seen| match seen {
+        Seen::Call(name, path) if path.ends_with(".tmp") => traced::call(name, "the hidden file"),
+        seen => seen.clone(),
+    };
+    assert_eq!(
+        seen.iter().map(on_its_way).collect::<Vec<_>>(),
+        [
+            traced::call("write", "the hidden file"),
+            traced::call("fdatasync", "the hidden file"),
+            traced::call("rename", place),
+            traced::call("fsync", "/sketches"),
+            traced::call("fsync", ""),
+            Seen::Said("stored".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_file_whose_name_cannot_be_flushed_is_not_left_there() {
+    let test = "content::tests::a_new_file_whose_name_cannot_be_flushed_is_not_left_there";
+    let failing = [
+        "strace",
+        "-f",
+        "-qq",
+        "-o",
+        "/dev/null",
+        "-e",
+        "inject=fsync:error=EIO",
+    ];
+    if traced::passed_again(test, &failing) {
+        return;
+    }
+    let (tree, path) = Tree::with_sketches();
+    let stored = tree.store_new().await;
+    assert!(stored.is_err(), "{stored:?}");
+    assert_eq!(names_beside(&path), Vec::<OsString>::new());
 }
 
 #[tokio::test]
