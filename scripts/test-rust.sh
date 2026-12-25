@@ -21,7 +21,8 @@
 # as the crates job and the Rust images stage them. The container is the
 # toolchain's (rust:<channel>-bookworm, the channel rust-toolchain.toml names)
 # with the `typst` compiler the worker's image ships, which the tests of
-# worker/typst run. Every check runs, and the run fails if any did.
+# worker/typst run, and `strace`, which the Archivist's tests of its flushes
+# run. Every check runs, and the run fails if any did.
 #
 # Cargo's registry and target directory outlive the container, under the XDG
 # cache's xynolog-images/rust, so a run compiles only what changed since the

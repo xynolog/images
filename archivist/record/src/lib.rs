@@ -14,6 +14,7 @@
 
 pub mod agents;
 pub mod anchored_text;
+pub mod disk;
 pub mod ids;
 pub mod index;
 pub mod kb;
@@ -22,6 +23,8 @@ pub mod names;
 pub mod projections;
 pub mod record;
 pub mod shard;
+#[cfg(any(test, feature = "testing"))]
+pub mod traced;
 pub mod view;
 
 use serde_json::{Map, Value};

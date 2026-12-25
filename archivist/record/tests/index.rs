@@ -105,7 +105,9 @@ impl Kb {
     }
 
     fn append(&mut self, event: Object) {
-        self.record.append(event).expect("the event is appended");
+        self.record
+            .append(vec![event])
+            .expect("the event is appended");
     }
 
     fn holder(&self, uri: &str) -> Option<String> {

@@ -27,9 +27,14 @@ The binary ([src](src)) composes two crates of its own and the crates the Rust s
 
 Its five jobs move together on purpose:
 
-- **It appends events** to the event log. It is the only process that does.
-- **It writes content** to the working tree, and lets no caller name a hidden place there: the event
-  log, the project file and git's own files are in such places.
+- **It appends events** to the event log. It is the only process that does. A command's events for one
+  stream are written together and flushed to the disk before a view holds them, any is published or the
+  command is answered. When the log cannot be flushed, what was written is taken back and the process
+  ends with status 1. Storage that cannot flush a directory stops nothing: each start there logs that
+  a power cut may take new files.
+- **It writes content** to the working tree, flushed before the event that names it, and lets no
+  caller name a hidden place there: the event log, the project file and git's own files are in such
+  places.
 - **It stages change** where a person can commit it.
 - **It keeps the materialized views** up to date with the log, and rebuilds them at startup. A
   resource's view is what the events of its stream add up to.
@@ -147,8 +152,9 @@ the gateway, and it requires a token of the same kind on its own surface.
 **`skipRebuild`** in the document skips the startup view rebuild, and with it the reap: the views
 and the storage-uri index are served as they are found, whichever version of the Archivist wrote
 them, and views the log no longer justifies survive, until a rebuild runs or
-`xynolog clean --store state` clears them. After changing the image, start it once without
-`skipRebuild`.
+`xynolog clean --store state` clears them. The log is flushed at every start, and the views never
+are: after changing the image, or after the machine has stopped without warning, start it once
+without `skipRebuild`.
 
 ## What the image carries
 

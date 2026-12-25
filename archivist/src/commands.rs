@@ -265,12 +265,12 @@ pub async fn yield_create(
         creating.source_annotation,
     );
     let payload = created(command, creating, &checksum)?;
-    archivist.append(recorded::<YieldCreated>(
+    archivist.append(vec![recorded::<YieldCreated>(
         Some(resource_id),
         user,
         instrument.as_deref(),
         &payload,
-    ))?;
+    )])?;
 
     // The new resource is linked from the annotation it was generated for.
     if let Some((resource, annotation)) = source_resource.zip(source_annotation) {
@@ -280,13 +280,13 @@ pub async fn yield_create(
             "operations".into(),
             json!([{ "op": "add", "item": { "type": "SpecificResource", "source": resource_id, "purpose": "linking" } }]),
         );
-        if let Err(refusal) = archivist.append(event(
+        if let Err(refusal) = archivist.append(vec![event(
             MarkBodyUpdated::NAME,
             Some(resource),
             user,
             instrument.as_deref(),
             link,
-        )) {
+        )]) {
             xynolog_logging::warn(
                 "A generated resource was not linked from its annotation",
                 json!({ "component": "archivist", "resourceId": resource_id, "annotationId": annotation, "error": refusal.message }),
@@ -345,12 +345,12 @@ async fn clone_persist_as(
         .register(uri, text(command, "contentChecksum"))
         .await?;
     let payload = cloned(channel, command, parent, types, &checksum)?;
-    archivist.append(recorded::<YieldCloned>(
+    archivist.append(vec![recorded::<YieldCloned>(
         Some(resource_id),
         user,
         instrument.as_deref(),
         &payload,
-    ))?;
+    )])?;
     Ok(())
 }
 
@@ -404,12 +404,12 @@ pub async fn yield_update(
         content_checksum: checksum,
         content_byte_size: member(CHANNEL, command, "byteSize")?,
     };
-    archivist.append(recorded::<YieldUpdated>(
+    archivist.append(vec![recorded::<YieldUpdated>(
         Some(&resource_id),
         user,
         instrument.as_deref(),
         &payload,
-    ))?;
+    )])?;
     Ok(YieldUpdateOk {
         response: YieldedResource { resource_id },
     })
@@ -420,18 +420,17 @@ pub async fn yield_update(
 const SET_BY_THE_KNOWLEDGE_BASE: [&str; 4] =
     ["creator", "generator", "wasAttributedTo", "instrument"];
 
-/// Record one annotation as sent, attributed to `requester` and the sender,
-/// who says they made it with `instrument`: that is the event's to say, and
-/// the view shows it on the annotation.
-fn record_annotation(
-    archivist: &Archivist,
+/// The event that adds one annotation as sent, attributed to `requester` and
+/// the sender, who says they made it with `instrument`: that is the event's to
+/// say, and the view shows it on the annotation.
+fn annotation_added(
     channel: &str,
     resource_id: &str,
     user: &str,
     requester: &str,
     annotation: &Object,
     instrument: Option<&[Instrument]>,
-) -> Result<(), Refusal> {
+) -> Result<Object, Refusal> {
     let id = annotation
         .get("id")
         .and_then(Value::as_str)
@@ -451,14 +450,13 @@ fn record_annotation(
     annotation.insert("wasAttributedTo".into(), json!(derived.was_attributed_to));
     let mut payload = Object::new();
     payload.insert("annotation".into(), Value::Object(annotation));
-    archivist.append(event(
+    Ok(event(
         MarkAdded::NAME,
         Some(resource_id),
         user,
         instrument,
         payload,
-    ))?;
-    Ok(())
+    ))
 }
 
 /// `mark:create-request`: assemble an annotation from its parts and record it.
@@ -510,15 +508,14 @@ pub async fn mark_create_request(
     else {
         unreachable!("an annotation is an object")
     };
-    record_annotation(
-        archivist,
+    archivist.append(vec![annotation_added(
         CHANNEL,
         resource_id,
         user,
         user,
         &annotation,
         instrument.as_deref(),
-    )?;
+    )?])?;
     Ok(MarkCreateOk {
         response: MarkCreateOkResponse { annotation_id },
     })
@@ -555,24 +552,26 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
         .iter()
         .filter_map(|held| held.get("id").cloned())
         .collect();
-    for annotation in &annotations {
-        let Some(id) = annotation.get("id") else {
-            continue;
-        };
-        if present.contains(id) {
-            continue;
+    let mut added = Vec::new();
+    let all_added = annotations.iter().try_for_each(|annotation| {
+        if let Some(id) = annotation.get("id")
+            && !present.contains(id)
+        {
+            added.push(annotation_added(
+                CHANNEL,
+                resource_id,
+                user,
+                &requester,
+                annotation,
+                instrument.as_deref(),
+            )?);
+            present.push(id.clone());
         }
-        record_annotation(
-            archivist,
-            CHANNEL,
-            resource_id,
-            user,
-            &requester,
-            annotation,
-            instrument.as_deref(),
-        )?;
-        present.push(id.clone());
-    }
+        Ok::<_, Refusal>(())
+    });
+    // The annotations before one that is refused are recorded all the same.
+    archivist.append(added)?;
+    all_added?;
     Ok(MarkCommitOk {
         response: MarkCommitOkResponse {
             persisted: annotations.len() as u64,
@@ -590,13 +589,13 @@ pub async fn mark_delete(archivist: &Archivist, command: &Object) -> Result<Mark
     let annotation_id = AnnotationId::new(required(CHANNEL, command, "annotationId")?)?;
     let mut payload = Object::new();
     carry(&mut payload, "annotationId", command.get("annotationId"));
-    archivist.append(event(
+    archivist.append(vec![event(
         MarkRemoved::NAME,
         Some(resource_id),
         user,
         instrument.as_deref(),
         payload,
-    ))?;
+    )])?;
     Ok(MarkDeleteOk {
         response: MarkDeleteOkResponse { annotation_id },
     })
@@ -617,13 +616,13 @@ fn update_body(
     let mut payload = Object::new();
     carry(&mut payload, "annotationId", command.get("annotationId"));
     carry(&mut payload, "operations", command.get("operations"));
-    archivist.append(event(
+    archivist.append(vec![event(
         MarkBodyUpdated::NAME,
         Some(resource_id),
         user,
         instrument,
         payload,
-    ))?;
+    )])?;
     Ok(())
 }
 
@@ -697,13 +696,13 @@ pub async fn mark_archive(archivist: &Archivist, command: &Object) -> Result<Emp
     let user = sender(CHANNEL, command)?;
     let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
-    archivist.append(event(
+    archivist.append(vec![event(
         MarkArchived::NAME,
         Some(resource_id),
         user,
         instrument.as_deref(),
         Object::new(),
-    ))?;
+    )])?;
     Ok(Empty {})
 }
 
@@ -713,13 +712,13 @@ pub async fn mark_unarchive(archivist: &Archivist, command: &Object) -> Result<E
     let user = sender(CHANNEL, command)?;
     let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = required(CHANNEL, command, "resourceId")?;
-    archivist.append(event(
+    archivist.append(vec![event(
         MarkUnarchived::NAME,
         Some(resource_id),
         user,
         instrument.as_deref(),
         Object::new(),
-    ))?;
+    )])?;
     Ok(Empty {})
 }
 
@@ -756,22 +755,22 @@ pub async fn mark_update_entity_types(
             .into());
         }
     }
-    for (kind, types) in [
-        (MarkEntityTagAdded::NAME, added),
-        (MarkEntityTagRemoved::NAME, removed),
-    ] {
-        for entity_type in types {
-            let mut payload = Object::new();
-            payload.insert("entityType".into(), entity_type.clone());
-            archivist.append(event(
-                kind,
-                Some(resource_id),
-                user,
-                instrument.as_deref(),
-                payload,
-            ))?;
-        }
-    }
+    let tagged = |kind: &str, entity_type: &Value| {
+        let mut payload = Object::new();
+        payload.insert("entityType".into(), entity_type.clone());
+        event(
+            kind,
+            Some(resource_id),
+            user,
+            instrument.as_deref(),
+            payload,
+        )
+    };
+    let added = added.iter().map(|t| tagged(MarkEntityTagAdded::NAME, t));
+    let removed = removed
+        .iter()
+        .map(|t| tagged(MarkEntityTagRemoved::NAME, t));
+    archivist.append(added.chain(removed).collect())?;
     Ok(Empty {})
 }
 
@@ -880,13 +879,13 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
     for field in fields {
         carry(&mut payload, field, command.get(*field));
     }
-    archivist.append(event(
+    archivist.append(vec![event(
         kind,
         Some(resource_id),
         user,
         instrument.as_deref(),
         payload,
-    ))?;
+    )])?;
     Ok(())
 }
 
@@ -926,7 +925,7 @@ pub async fn job_conclude(archivist: &Archivist, command: &Object) -> Result<(),
     let user = sender(CHANNEL, command)?;
     let conclusion = xynolog::read_as(Value::Object(command.clone()))
         .map_err(|fault| Refusal::from(format!("{CHANNEL} is refused: {fault}")))?;
-    archivist.append(concluded(user, conclusion))?;
+    archivist.append(vec![concluded(user, conclusion)])?;
     Ok(())
 }
 
@@ -1056,13 +1055,13 @@ pub async fn clone_create(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if archive && source["resource"]["archived"] != true {
-        archivist.append(event(
+        archivist.append(vec![event(
             MarkArchived::NAME,
             Some(&source_id),
             user,
             instrument.as_deref(),
             Object::new(),
-        ))?;
+        )])?;
     }
     locked(&archivist.tokens).remove(token);
     Ok(YieldCloneCreated {
@@ -1138,14 +1137,17 @@ mod tests {
     use xynolog::protocol_data::bus_registry;
     use xynolog::service_tables::archivist_messages;
     use xynolog::service_texts::{
-        archivist_messages_refusals_annotation_with_provenance,
+        archivist_layout_event_file_name, archivist_messages_refusals_annotation_with_provenance,
         archivist_messages_refusals_storage_uri_hidden,
     };
     use xynolog_archivist_record::agents::attribution;
     use xynolog_archivist_record::kb::Committed;
+    use xynolog_archivist_record::log::Log;
     use xynolog_archivist_record::record::Record;
+    use xynolog_archivist_record::traced::{self, Seen};
     use xynolog_archivist_record::{Object, ids};
     use xynolog_archivist_staging::{Bounds, staging_for};
+    use xynolog_core::streams::StreamName;
 
     const PERSON: &str = "did:web:kb.example:users:alice%40kb.example";
     const SOFTWARE: &str = "did:web:kb.example:agents:xynolog-worker";
@@ -1822,5 +1824,169 @@ mod tests {
             assert_eq!(event["type"], MarkUnarchived::NAME, "{uri}");
         }
         std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The annotations before the one a batch is refused for are recorded, each
+    /// once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_records_the_annotations_before_the_one_it_refuses() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let id = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &id).await;
+        assert!(created.is_ok(), "{created:?}");
+        published.try_recv().expect("the resource's creation");
+
+        let mut by_another = annotation("third");
+        by_another["creator"] = json!({ "type": "Person", "name": "Somebody" });
+        let sent = [
+            annotation("first"),
+            annotation("second"),
+            annotation("first"),
+            by_another,
+            annotation("fourth"),
+        ];
+        let command = object(json!({ "_userId": PERSON, "resourceId": id, "annotations": sent }));
+        let refusal = mark_commit(&archivist, &command)
+            .await
+            .expect_err("a refusal");
+        assert_eq!(
+            refusal.message,
+            archivist_messages_refusals_annotation_with_provenance(
+                MarkCommit::NAME,
+                "creator",
+                "third"
+            )
+        );
+        for expected in ["first", "second"] {
+            let fact = published.try_recv().expect("an annotation's fact");
+            assert_eq!(fact["annotation"]["id"], expected);
+            assert_eq!(fact["annotation"], fact["payload"]["annotation"]);
+        }
+        assert!(published.is_empty(), "more was recorded");
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    fn res_1() -> StreamName {
+        "resources/res-1".parse().expect("a stream's name")
+    }
+
+    /// A file is on the disk before the event that names it, and that event
+    /// before any view has it and before it is published. A batch is written
+    /// once and flushed once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_is_recorded_is_on_the_disk_before_it_is_viewed_or_published() {
+        let test =
+            "commands::tests::what_is_recorded_is_on_the_disk_before_it_is_viewed_or_published";
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        std::fs::create_dir_all(&base).expect("the directory is made");
+        let Some(seen) = traced::seen(test, &base) else {
+            let (archivist, mut published) = with_two_files(&std::env::temp_dir()).await;
+            traced::say("stored");
+            let new = json!({ "name": "Page", "format": "text/markdown" });
+            let created = yield_create(&archivist, &naming(SHOWN, new), "res-1").await;
+            assert!(created.is_ok(), "{created:?}");
+            published.try_recv().expect("the resource's creation");
+            traced::say("created");
+            let sent = [
+                annotation("first"),
+                annotation("second"),
+                annotation("third"),
+            ];
+            let command = json!({ "_userId": PERSON, "resourceId": "res-1", "annotations": sent });
+            let committed = mark_commit(&archivist, &object(command)).await;
+            assert!(committed.is_ok(), "{committed:?}");
+            traced::say("committed");
+            return;
+        };
+        std::fs::remove_dir_all(&base).expect("the directory is removed");
+
+        let dir = Log::new(Path::new("/kb")).stream_dir(&res_1());
+        let name = |path: &Path| traced::call("fsync", path.to_str().expect("a path of letters"));
+        let events = dir.join(archivist_layout_event_file_name(1));
+        let events = events.to_str().expect("a path of letters");
+        let recorded = [
+            traced::call("write", events),
+            traced::call("fdatasync", events),
+        ];
+        let between = |from: &str, to: &str| {
+            let at = |what: &str| {
+                let said = Seen::Said(what.to_owned());
+                seen.iter()
+                    .position(|seen| *seen == said)
+                    .expect("it was said")
+            };
+            seen[at(from) + 1..at(to)].to_vec()
+        };
+
+        let mut creating = vec![
+            traced::call("fdatasync", "/kb/docs/page.md"),
+            traced::call("fsync", "/kb/docs"),
+            traced::call("fsync", "/kb"),
+        ];
+        creating.extend(
+            dir.ancestors()
+                .take_while(|path| *path != Path::new("/"))
+                .map(name),
+        );
+        creating.extend(recorded.clone());
+        for (done, expected) in [
+            (between("stored", "created"), creating),
+            (between("created", "committed"), recorded.to_vec()),
+        ] {
+            let (on_the_disk, viewed) = done.split_at(expected.len());
+            assert_eq!(on_the_disk, expected);
+            assert!(!viewed.is_empty(), "its view is written after");
+            for seen in viewed {
+                let of_the_state =
+                    matches!(seen, Seen::Call(_, path) if path.starts_with("/state/"));
+                assert!(of_the_state, "{seen:?}");
+            }
+        }
+    }
+
+    /// The log's flush fails, and no other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_event_that_cannot_be_flushed_ends_the_process_and_is_recorded_when_sent_again() {
+        let test = "commands::tests::an_event_that_cannot_be_flushed_ends_the_process_and_is_recorded_when_sent_again";
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        std::fs::create_dir_all(&base).expect("the directory is made");
+        let new = naming(SHOWN, json!({ "name": "Page", "format": "text/markdown" }));
+        let log = Log::new(&base.join("kb"));
+        let dir = log.stream_dir(&res_1());
+        let events = dir.join(archivist_layout_event_file_name(1));
+        let failing = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            "/dev/null",
+            "-P",
+            events.to_str().expect("a path of letters"),
+            "-e",
+            "inject=fdatasync:error=EIO",
+        ];
+        let Some(ended) = traced::again(test, &failing, &base) else {
+            let (archivist, _published) = with_two_files(&std::env::temp_dir()).await;
+            let answer = yield_create(&archivist, &new, "res-1").await;
+            panic!("it was answered: {answer:?}");
+        };
+        let left = log.read(&res_1()).expect("the stream is read").events;
+        let (archivist, mut published) = with_two_files(&base).await;
+        let again = yield_create(&archivist, &new, "res-1").await;
+        let held = log.read(&res_1()).expect("the stream is read").events;
+        std::fs::remove_dir_all(&base).expect("the directory is removed");
+
+        let printed = [ended.stdout, ended.stderr].concat();
+        let printed = String::from_utf8_lossy(&printed);
+        assert_eq!(ended.status.code(), Some(1), "{printed}");
+        assert_eq!(left, Vec::<Object>::new());
+        assert!(again.is_ok(), "{again:?}");
+        assert_eq!(held.len(), 1);
+        assert_eq!(
+            published.try_recv().expect("its fact")["type"],
+            YieldCreated::NAME
+        );
     }
 }

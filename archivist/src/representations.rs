@@ -246,12 +246,12 @@ impl Put {
             ..
         } = self.addition;
         let payload = RepresentationAddedPayload { representation };
-        archivist.append(recorded::<YieldRepresentationAdded>(
+        archivist.append(vec![recorded::<YieldRepresentationAdded>(
             Some(resource_id),
             user,
             instrument.as_deref(),
             &payload,
-        ))?;
+        )])?;
         Ok(Representation {
             instrument,
             ..payload.representation

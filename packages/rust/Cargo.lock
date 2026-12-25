@@ -3297,6 +3297,7 @@ dependencies = [
  "icu_properties",
  "jiff",
  "jsonschema",
+ "libc",
  "ring",
  "serde-saphyr",
  "serde_json",
@@ -3304,6 +3305,7 @@ dependencies = [
  "uuid",
  "xynolog",
  "xynolog-core",
+ "xynolog-logging",
 ]
 
 [[package]]

@@ -1410,7 +1410,7 @@ mod tests {
             let found = read(&kb.root).expect("the log is read");
             let event = event_in(archived.as_bytes()).expect("the line is an event");
             Log::new(&kb.root)
-                .append(&stream_of(appended_to), event)
+                .append(&stream_of(appended_to), vec![event])
                 .expect("the event is appended");
             let before = files_under(&kb.root);
             let written = write(&kb.root, &found);

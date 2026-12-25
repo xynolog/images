@@ -1,6 +1,6 @@
 //! The Archivist's state: the record and what stands around it. One lock
-//! holds the record, so an event is appended, its views changed and its fact
-//! queued before the next is begun.
+//! holds the record, so a command's events for a stream are on the disk, their
+//! views changed and their facts queued before the next append is begun.
 
 use crate::anchored::SmeltProgress;
 use crate::content::Content;
@@ -22,6 +22,7 @@ use xynolog::service_texts::{
 };
 use xynolog::types::{ArchivistConfig, CommandErrorCode, Instrument, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
+use xynolog_archivist_record::log::NotAppended;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::view;
 use xynolog_archivist_record::{Object, RecordError};
@@ -193,6 +194,16 @@ pub fn event(
     event
 }
 
+/// The id of the annotation `event` adds or changes the body of, whose fact
+/// carries it.
+fn annotation_changed(event: &Object) -> Option<&Value> {
+    match event.get("type").and_then(Value::as_str) {
+        Some(MarkAdded::NAME) => event["payload"]["annotation"].get("id"),
+        Some(MarkBodyUpdated::NAME) => event["payload"].get("annotationId"),
+        _ => None,
+    }
+}
+
 impl Archivist {
     pub fn new(
         config: ArchivistConfig,
@@ -241,11 +252,11 @@ impl Archivist {
         locked(&self.record)
     }
 
-    /// Append an event: write its line, change the views, stage what
-    /// changed, and queue its fact, carrying its annotation when its type
-    /// calls for one. Answers the stored event.
-    pub fn append(&self, event: Object) -> Result<Object, Refusal> {
-        tokio::task::block_in_place(|| self.append_to(&mut self.record(), event))
+    /// Append events of one stream: put them on the disk, change the views,
+    /// stage what changed, and queue the fact of each, carrying its annotation
+    /// when its type calls for one.
+    pub fn append(&self, events: Vec<Object>) -> Result<(), Refusal> {
+        tokio::task::block_in_place(|| self.append_to(&mut self.record(), events))
     }
 
     /// Append an event of the vocabulary or of a principal, unless it says
@@ -258,36 +269,51 @@ impl Archivist {
             if record.repeats(&event)? {
                 return Ok(false);
             }
-            self.append_to(&mut record, event)?;
+            self.append_to(&mut record, vec![event])?;
             Ok(true)
         })
     }
 
-    fn append_to(&self, record: &mut Record, event: Object) -> Result<Object, Refusal> {
-        let recorded = record.append(event)?;
-        for path in &recorded.changed {
+    /// Append to the record while it is held. Where the disk may not have what
+    /// the log holds the process ends, before anything reads the record again.
+    fn append_to(&self, record: &mut Record, events: Vec<Object>) -> Result<(), Refusal> {
+        let appended = match record.append(events) {
+            Ok(appended) => appended,
+            Err(NotAppended::Refused(why)) => return Err(why.into()),
+            Err(NotAppended::Unsure(why)) => {
+                xynolog_logging::error(
+                    "The disk may not have what was written to the event log: the Archivist ends",
+                    json!({ "component": "archivist", "error": why.to_string() }),
+                );
+                std::process::exit(1);
+            }
+        };
+        for path in &appended.changed {
             self.staging.stage(path);
         }
-        let stored = recorded.event;
-        let mut published = stored.clone();
-        let annotation_id = match stored.get("type").and_then(Value::as_str) {
-            Some(MarkAdded::NAME) => stored["payload"]["annotation"].get("id").cloned(),
-            Some(MarkBodyUpdated::NAME) => stored["payload"].get("annotationId").cloned(),
-            _ => None,
+        let annotated = appended
+            .events
+            .iter()
+            .find(|event| annotation_changed(event).is_some())
+            .and_then(|event| event.get("resourceId")?.as_str());
+        let view = match annotated {
+            Some(resource_id) => record.views.get(resource_id)?,
+            None => None,
         };
-        if let (Some(annotation_id), Some(resource_id)) = (
-            annotation_id,
-            stored.get("resourceId").and_then(Value::as_str),
-        ) && let Some(view) = record.views.get(resource_id)?
-            && let Some(annotation) = view["annotations"]["annotations"]
-                .as_array()
-                .and_then(|held| held.iter().find(|a| a.get("id") == Some(&annotation_id)))
-        {
-            published.insert("annotation".into(), annotation.clone());
+        let annotations = view
+            .as_ref()
+            .and_then(|view| view["annotations"]["annotations"].as_array());
+        for mut fact in appended.events {
+            let annotation = annotation_changed(&fact)
+                .zip(annotations)
+                .and_then(|(id, held)| held.iter().find(|a| a.get("id") == Some(id)));
+            if let Some(annotation) = annotation {
+                fact.insert("annotation".into(), annotation.clone());
+            }
+            self.unpublished.fetch_add(1, Ordering::SeqCst);
+            let _ = self.facts.send(fact);
         }
-        self.unpublished.fetch_add(1, Ordering::SeqCst);
-        let _ = self.facts.send(published);
-        Ok(stored)
+        Ok(())
     }
 
     /// A resource's view as held, or none.
