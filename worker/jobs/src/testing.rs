@@ -322,6 +322,7 @@ pub fn job(id: &str, job_type: &str, params: Value, metadata: Value) -> Value {
             "userId": "did:web:test.local:users:requester",
             "created": "2026-01-01T00:00:00.000Z",
             "retryCount": 0,
+            "revision": 1,
             "maxRetries": 1,
         },
         "params": { "resourceId": SOURCE },

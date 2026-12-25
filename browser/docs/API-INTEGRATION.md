@@ -313,6 +313,11 @@ cancelled, or that its worker went silent. All four reach every
 client; the SDK keeps the frames that carry its job's `jobId` and delivers
 them as the verb's delegation: the job's events, then its completion.
 
+The dispatcher also announces each job, whole, on `job:announce` whenever it
+changes, and that reaches every client too. The SDK's `createJobsStateUnit`
+lists the jobs once and then follows it, so one value holds every job of the
+knowledge base, whoever asked for it.
+
 [`protocol/contract/EVENT-BUS.md`](https://github.com/xynolog/protocol/blob/main/contract/EVENT-BUS.md) and
 [`protocol/contract/TRANSPORT-HTTP.md`](https://github.com/xynolog/protocol/blob/main/contract/TRANSPORT-HTTP.md)
 specify the emit and the correlated reply;

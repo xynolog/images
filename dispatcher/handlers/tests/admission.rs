@@ -2,8 +2,8 @@
 //! § `job:queued`): what the dispatcher itself makes of a job description,
 //! whatever a gateway refused before it. A job's parameters are its
 //! motivation's and no others; the job is held with them as they came, and
-//! with what the dispatcher adds; and its announcement carries the
-//! description without what was added and without the job's input.
+//! with what the dispatcher adds; and workers are woken for it with the
+//! description, without what was added and without the job's input.
 
 use serde_json::{Value, json};
 use xynolog::job_filter::job_matches_filter;
@@ -13,7 +13,7 @@ use xynolog::service_texts::{
     dispatcher_messages_refusals_yield_parameter,
 };
 use xynolog::types::{JobFilter, JobParams, JobPending, TagSchema};
-use xynolog_dispatcher_handlers::admission::{Refusal, Vocabulary, admit, announcement};
+use xynolog_dispatcher_handlers::admission::{Refusal, Vocabulary, admit, wake_up};
 
 /// A knowledge base that registers two entity types and one tag schema.
 struct Registered;
@@ -82,9 +82,9 @@ fn as_sent(job: &JobPending) -> Value {
     Value::Object(job.params.rest.clone())
 }
 
-fn announced(job: &JobPending) -> Value {
-    serde_json::to_value(announcement(&job.metadata, &job.params).expect("an announcement"))
-        .expect("an announcement serializes")
+/// What workers are woken for `job` with.
+fn woken(job: &JobPending) -> Value {
+    json!(wake_up(&job.metadata, &job.params).expect("a wake-up"))
 }
 
 #[tokio::test]
@@ -93,11 +93,12 @@ async fn a_mark_job_is_held_with_its_parameters_as_they_came_and_its_resource() 
     let job = admitted(mark(params.clone())).await;
     assert_eq!(job.metadata.r#type.as_str(), "mark");
     assert_eq!(job.metadata.max_retries, 1);
+    assert_eq!(job.metadata.revision, 1);
     assert_eq!(job.params.resource_id, "res-1");
     assert_eq!(as_sent(&job), params);
     assert_eq!(job.params.schema, None);
     assert_eq!(
-        announced(&job)["params"],
+        woken(&job)["params"],
         json!({ "motivation": "assessing", "tone": "critical", "density": 3 })
     );
 }
@@ -146,7 +147,8 @@ async fn a_mark_job_that_lacks_what_its_motivation_needs_or_states_none_is_refus
 }
 
 #[tokio::test]
-async fn a_tagging_job_is_held_with_its_schema_beside_its_schema_id_and_announced_without_it() {
+async fn a_tagging_job_is_held_with_its_schema_beside_its_schema_id_and_workers_are_woken_without_it()
+ {
     let params = json!({ "motivation": "tagging", "schemaId": "irac", "categories": ["Issue"] });
     let job = admitted(mark(params.clone())).await;
     assert_eq!(job.params.resource_id, "res-1");
@@ -154,10 +156,10 @@ async fn a_tagging_job_is_held_with_its_schema_beside_its_schema_id_and_announce
     // What the caller sent is held as it came, its `schemaId` with it.
     assert_eq!(as_sent(&job), params);
 
-    let announced = announced(&job);
-    assert_eq!(announced["params"], params);
-    assert_eq!(announced["resourceId"], "res-1");
-    assert_eq!(announced["jobType"], "mark");
+    let woken = woken(&job);
+    assert_eq!(woken["params"], params);
+    assert_eq!(woken["resourceId"], "res-1");
+    assert_eq!(woken["jobType"], "mark");
 
     assert_eq!(
         refused(mark(
@@ -217,7 +219,7 @@ async fn a_linking_jobs_entity_types_are_the_knowledge_bases() {
 }
 
 #[tokio::test]
-async fn a_yield_job_is_about_its_contexts_focus_and_is_announced_without_its_context() {
+async fn a_yield_job_is_about_its_contexts_focus_and_workers_are_woken_without_its_context() {
     let job = admitted(yielding(
         json!({ "prompt": "in one page", "maxTokens": 800 }),
     ))
@@ -225,16 +227,43 @@ async fn a_yield_job_is_about_its_contexts_focus_and_is_announced_without_its_co
     assert_eq!(job.metadata.r#type.as_str(), "yield");
     assert_eq!(job.metadata.max_retries, 0);
     assert_eq!(job.params.resource_id, "res-focus");
+    assert_eq!(job.params.annotation_id, None);
     assert_eq!(job.params.schema, None);
     assert_eq!(job.params.rest["context"], context());
     assert_eq!(job.params.rest["maxTokens"], 800);
 
-    let announced = announced(&job);
+    let woken = woken(&job);
     assert_eq!(
-        announced["params"],
+        woken["params"],
         json!({ "title": "Ouranos", "storageUri": "file://ouranos.md", "prompt": "in one page", "maxTokens": 800 })
     );
-    assert_eq!(announced["resourceId"], "res-focus");
+    assert_eq!(woken["resourceId"], "res-focus");
+}
+
+/// The annotation is the reference the resource is made for. It is added, so
+/// workers are not woken with it.
+#[tokio::test]
+async fn a_yield_job_whose_context_focuses_on_an_annotation_is_held_with_its_id() {
+    let job = admitted(yielding(json!({ "context": {
+        "focus": {
+            "kind": "annotation",
+            "annotation": {
+                "@context": "http://www.w3.org/ns/anno.jsonld", "type": "Annotation",
+                "id": "ann-1", "motivation": "linking", "target": "res-focus",
+                "created": "2026-10-07T00:00:00.000Z",
+            },
+            "sourceResource": context()["focus"]["resource"],
+        },
+        "graph": { "nodes": [], "edges": [] },
+        "metadata": {},
+    } })))
+    .await;
+    assert_eq!(job.params.resource_id, "res-focus");
+    assert_eq!(json!(job.params)["annotationId"], "ann-1");
+    assert_eq!(
+        woken(&job)["params"],
+        json!({ "title": "Ouranos", "storageUri": "file://ouranos.md" })
+    );
 }
 
 #[tokio::test]
@@ -263,10 +292,10 @@ async fn a_parameter_a_yield_job_does_not_take_is_refused_by_name() {
     );
 }
 
-/// A claim is matched against what is announced, so a job is taken by the
+/// A claim is matched against what workers are woken with, so a job is taken by the
 /// filter that names its type and, for a `mark` job, its motivation.
 #[tokio::test]
-async fn an_announcement_is_what_a_claims_filters_are_matched_against() {
+async fn a_wake_up_is_what_a_claims_filters_are_matched_against() {
     let filter = |stated: Value| -> JobFilter { serde_json::from_value(stated).expect("a filter") };
     let tagging = filter(json!({ "jobType": "mark", "params": { "motivation": "tagging" } }));
     let linking = filter(json!({ "jobType": "mark", "params": { "motivation": "linking" } }));
@@ -276,13 +305,13 @@ async fn an_announcement_is_what_a_claims_filters_are_matched_against() {
         json!({ "motivation": "tagging", "schemaId": "irac", "categories": ["Issue"] }),
     ))
     .await;
-    let tag = announcement(&tag.metadata, &tag.params).expect("an announcement");
+    let tag = wake_up(&tag.metadata, &tag.params).expect("a wake-up");
     assert!(job_matches_filter(&tagging, &tag));
     assert!(!job_matches_filter(&linking, &tag));
     assert!(!job_matches_filter(&yields, &tag));
 
     let made = admitted(yielding(json!({}))).await;
-    let made = announcement(&made.metadata, &made.params).expect("an announcement");
+    let made = wake_up(&made.metadata, &made.params).expect("a wake-up");
     assert!(job_matches_filter(&yields, &made));
     assert!(!job_matches_filter(&tagging, &made));
 }

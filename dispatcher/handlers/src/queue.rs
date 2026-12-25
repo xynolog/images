@@ -10,18 +10,26 @@
 //! - **Safe transitions.** Each transition reads the record, checks the state
 //!   it needs and writes only if nothing wrote in between; one of two racing
 //!   transitions wins and the other finds the job no longer in that state.
-//!   What a cancellation or a failure makes of the record is one rule for
-//!   every queue (`crate::transitions`).
-//! - **Redelivery of abandoned work.** A pending job the dispatcher was
-//!   holding when it stopped reaches the next dispatcher, which announces it.
-//! - **Announcements.** A pending job is announced (`job:queued`) when it is
-//!   delivered to the dispatcher, and again at every tick while it waits. A
-//!   job the sweep concludes is announced (`job:conclude`) once that is
-//!   written, and before the job is redelivered.
-//! - **The periodic work.** The tick re-announces and sweeps running jobs a
-//!   worker abandoned; retention deletes concluded jobs past their window,
-//!   and records that do not decode once that long has passed since each was
-//!   written.
+//!   What each makes of the record is one rule for every queue
+//!   (`crate::transitions`).
+//! - **Redelivery of abandoned work.** A job the dispatcher was holding when
+//!   it stopped reaches the next dispatcher, which wakes workers for it if it
+//!   is pending, and announces it.
+//! - **Announcements.** Everyone is told how a job stands (`job:announce`)
+//!   once each change of it but a checkpoint is written, and when a
+//!   dispatcher receives one it has not announced as it stands. What is not
+//!   taken is said again. A job that ended is held until its end has been
+//!   announced, and that the queue has let go of a job is the last said of it
+//!   (`Announcement`).
+//! - **Notices.** Workers are woken for a pending job (`job:queued`) when it
+//!   is delivered to the dispatcher, and again at every tick while it waits.
+//!   That the sweep concluded a job is said (`job:conclude`) once that is
+//!   written, and before the job is redelivered (`Notice`).
+//! - **The periodic work.** The tick wakes workers again and sweeps running
+//!   jobs a worker abandoned. Retention lets go of jobs that ended longer ago
+//!   than the queue keeps them (`crate::record::is_kept`), and of records
+//!   that do not decode once that long has passed since each was written: it
+//!   announces that, then deletes the record.
 //!
 //! What is private to a queue: how it stores and revisions a record, how it
 //! delivers and leases a job, what it names things on its broker, and how it
@@ -31,9 +39,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
+use tokio::sync::oneshot;
 use xynolog::types::{
-    FailureClass, Job, JobCancelled, JobConclusion, JobFilter, JobId, JobPending, JobQueuedEvent,
-    JobRunning, JobStoredProgress, JobStoredResult, UnitCursor, UserId,
+    FailureClass, Job, JobAnnouncement, JobCancelled, JobConclusion, JobFilter, JobId, JobPending,
+    JobQueuedEvent, JobRunning, JobStoredProgress, JobStoredResult, UnitCursor, UserId,
 };
 
 /// A queue operation that failed: the queue's own message, which a refusal carries.
@@ -69,13 +78,23 @@ pub enum CancelRequest {
     NotOpen,
 }
 
-/// What a queue has the dispatcher say on its own, in the order it says it.
+/// What a queue has the dispatcher say once, in the order it says it.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Announcement {
+pub enum Notice {
     /// A job is pending (`job:queued`).
     Queued(JobQueuedEvent),
     /// The dead-worker sweep concluded a running job (`job:conclude`).
     Concluded(JobConclusion),
+}
+
+/// How a job stands, for everyone to be told (`job:announce`).
+#[derive(Debug)]
+pub struct Announcement {
+    pub said: JobAnnouncement,
+    /// Answered with whether that is done: the gateway took it, or no message
+    /// can carry it. One that is not is said again, with the job as it stands
+    /// by then.
+    pub is_done: oneshot::Sender<bool>,
 }
 
 /// What a failure did to a running job.
@@ -87,8 +106,8 @@ pub enum FailOutcome {
     Failed,
 }
 
-/// How many jobs the queue holds, by status. The terminal counts are the
-/// retention window, not totals.
+/// How many jobs the queue holds, by status. The terminal counts are of the
+/// jobs retention has yet to delete, not totals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
     pub pending: u64,
@@ -109,7 +128,8 @@ pub trait JobQueue: Send + Sync + 'static {
     /// Store a new pending job and make it deliverable. Fails if the id exists.
     fn create_job(&self, job: JobPending) -> impl Future<Output = Result<(), QueueError>> + Send;
 
-    /// The job's record, if the queue holds one.
+    /// The job as its record states it, if the queue has it: until it has been
+    /// ended for as long as the queue keeps one (`crate::record::is_kept`).
     fn get_job(&self, id: &JobId) -> impl Future<Output = Result<Option<Job>, QueueError>> + Send;
 
     /// Move one pending job that matches any of `accepts` to running,
@@ -144,8 +164,10 @@ pub trait JobQueue: Send + Sync + 'static {
         checkpoint: Checkpoint,
     ) -> impl Future<Output = Result<(), QueueError>> + Send;
 
-    /// Replace a running job's progress, unless a report was written for it
-    /// within the progress window; a report written refreshes its liveness.
+    /// Replace a running job's progress, which refreshes its liveness. A
+    /// report that comes sooner after the last one written than the queue
+    /// writes them waits, in place of any that waits already, and is written
+    /// once that long has passed, unless the job stops running first.
     fn record_progress(
         &self,
         id: &JobId,
@@ -169,10 +191,10 @@ pub trait JobQueue: Send + Sync + 'static {
         id: &JobId,
     ) -> impl Future<Output = Result<Option<Box<JobCancelled>>, QueueError>> + Send;
 
-    /// Every pending and running job, in one pass over the records and in no
-    /// particular order: each is given to `keep` as it is read, and what that
-    /// makes of it is what is held.
-    fn open_jobs<T: Send>(
+    /// Every job the queue has (`get_job`), in one pass over the records and in
+    /// no particular order: each is given to `keep` as it is read, and what
+    /// that makes of it is what is held.
+    fn jobs<T: Send>(
         &self,
         keep: impl FnMut(Job) -> Option<T> + Send,
     ) -> impl Future<Output = Result<Vec<T>, QueueError>> + Send;

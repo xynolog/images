@@ -18,6 +18,7 @@ fn running(job_type: &str) -> Job {
             "type": job_type,
             "userId": "did:web:example.org:users:alice",
             "created": "2026-10-07T00:00:00.000Z",
+            "revision": 1,
             "retryCount": 0,
             "maxRetries": 1,
         },

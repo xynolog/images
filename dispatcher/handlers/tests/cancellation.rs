@@ -1,7 +1,7 @@
 //! Cancelling a job below the bus (protocol/contract/JOBS.md
 //! § `job:cancel-requested`, § `job:cancel`, § `job:conclude`): whether the
-//! queue acted on the job is what a request is answered with, and a job that
-//! is cancelled is announced, by whoever asked for it.
+//! queue acted on the job is what a request is answered with, and that a job
+//! is cancelled is said, and by whoever asked for it.
 
 mod support;
 
@@ -23,6 +23,7 @@ fn job(status: &str, more: Value) -> Job {
             "type": "mark",
             "userId": ALICE,
             "created": "2026-10-07T00:00:00.000Z",
+            "revision": 1,
             "retryCount": 0,
             "maxRetries": 1,
         },
@@ -185,7 +186,7 @@ async fn a_job_its_worker_stopped_is_cancelled_by_whoever_its_record_says_asked(
 }
 
 #[tokio::test]
-async fn a_worker_that_stops_a_job_that_is_not_open_is_not_answered_and_nothing_is_announced() {
+async fn a_worker_that_stops_a_job_that_is_not_open_is_not_answered_and_nothing_is_said() {
     assert_eq!(stopped(Ok(vec![])).await, []);
     for ended in ended() {
         assert_eq!(stopped(Ok(vec![ended])).await, []);

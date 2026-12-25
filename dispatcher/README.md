@@ -18,8 +18,17 @@ the gateway's [bus](https://github.com/xynolog/protocol/blob/main/contract/EVENT
 ## What it does
 
 It answers the `job:*` lifecycle commands — create, claim, progress, checkpoint, complete,
-fail, cancel, status — and lists the open jobs, a page at a time. It dispatches and records; it
+fail, cancel, status — and lists the jobs the queue has, a page at a time: every open one, and
+each that ended within the retention window (`timing.retentionMs`). It dispatches and records; it
 does not perform (that is the worker).
+
+**It tells everyone how each job stands.** Each change it writes of a job, but for a checkpoint,
+is announced on `job:announce` with the whole job, and so is the queue's letting go of one, which
+is the last said of it. A client that lists the jobs and then takes what it hears has them all as
+they are, and asks for none again. An announcement the gateway does not take is sent again, with the
+job as it stands by then, when the queue next extends its leases (`timing.ackWaitMs / 4`): the lease
+on a job that has ended is kept until its end is announced, so a dispatcher that starts in the
+place of one that stopped announces it.
 
 **A control plane, not a conduit.** The dispatcher answers *what work is available* and *what a
 worker has been assigned*. Content bytes and the resulting annotations never flow through it. A
@@ -38,8 +47,8 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 
 | Crate | Path | What |
 | --- | --- | --- |
-| `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the ten handlers, generic over the queue, and what a cancellation or a failure makes of a job's record, whatever queue holds it. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
-| `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). |
+| `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the ten handlers, generic over the queue, and what each change makes of a job's record, whatever queue holds it, and whether everyone is told. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
+| `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). It has the queue's clocks: the leases, the sweep, retention, and what is yet to be announced. |
 | `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and `xynolog-logging`'s log lines, and answers `GET /health` through `xynolog-service`'s health endpoint. |
 
 ## What it talks to
@@ -49,10 +58,10 @@ Three things, and nothing else:
 - **The gateway's bus**, in and out. SSE (server-sent events) in for the ten `job:*` command
   channels and the four that answer the two reads below; `POST /bus/emit` out for every reply, for the
   `job:assign` that follows a claim (the Stower records it as `job:assigned` on the
-  resource's stream), for `job:queued`, the queue's own broadcast that wakes parked workers,
-  and for `job:conclude`, which says that the dispatcher concluded a job itself: one it cancelled,
-  or one whose worker went silent, retried or not (the Stower records that as `job:cancelled` or
-  `job:failed`).
+  resource's stream), for `job:announce`, for `job:queued`, the queue's own broadcast that wakes
+  parked workers, and for `job:conclude`, which says that the dispatcher concluded a job itself:
+  one it cancelled, or one whose worker went silent, retried or not (the Stower records that as
+  `job:cancelled` or `job:failed`).
 - **The messaging broker (NATS JetStream), directly**, for the queue itself. Job state lives
   in JetStream, in the layout [protocol/specs/src/jobs/storage.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/jobs/storage.ml)
   states, so the dispatcher holds no state tree and mounts nothing.
@@ -131,10 +140,13 @@ The suite reaches the dispatcher through a gateway, which refuses a payload that
 channel's before it is published. What the dispatcher does with a frame, or a stored record, that
 does not decode is therefore held below the bus, by the crates' own tests:
 [`handlers/tests`](handlers/tests), the handlers over a queue that records what it is asked, and the
-unit tests of [`jetstream/src/lib.rs`](jetstream/src/lib.rs). So is what each cancellation, failure
-and sweep writes over a job's record, which decides who is said to have cancelled a job and whether
-its worker is still thought to live
-([`handlers/tests/transitions.rs`](handlers/tests/transitions.rs)).
+unit tests of [`jetstream/src/lib.rs`](jetstream/src/lib.rs). So is what each change writes over a
+job's record, which decides who is said to have cancelled a job, whether its worker is still thought
+to live, and whether everyone is told
+([`handlers/tests/transitions.rs`](handlers/tests/transitions.rs)); which job is announced next, and
+when a lease can be settled ([`jetstream/src/announcing.rs`](jetstream/src/announcing.rs)); and which
+of a job's progress reports is written
+([`jetstream/src/reports.rs`](jetstream/src/reports.rs)).
 
 ## Building it
 

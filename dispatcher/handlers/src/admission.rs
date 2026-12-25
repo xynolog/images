@@ -1,14 +1,15 @@
 //! Admitting a job (JOBS.md § `job:create`): the checks, in order, the first
 //! that fails being the refusal; the resource the job is recorded under; the
-//! two vocabulary reads; the record admitted; and what an announcement of it
-//! carries.
+//! two vocabulary reads; the record admitted; and what workers are woken for
+//! it with.
 //!
 //! A job description is its `jobType` and its parameters. What the dispatcher
 //! holds (`JobParams`) is those parameters as they came, and beside them what
-//! it adds, each a property of its own: the resource the job is about, and
-//! for a tagging job the schema its `schemaId` names, so that whoever holds
-//! the job needs no registry. An announcement carries the description alone,
-//! without the job's input.
+//! it adds, each a property of its own: the resource the job is about, for a
+//! tagging job the schema its `schemaId` names, so that whoever holds the job
+//! needs no registry, and for a `yield` job whose context focuses on an
+//! annotation that annotation's id. Workers are woken with the description
+//! alone, without the job's input.
 
 use crate::clock::now;
 use serde::Deserialize;
@@ -99,21 +100,27 @@ pub async fn admit(mut payload: Value, reads: &impl Vocabulary) -> Result<JobPen
     let Some(Value::Object(params)) = payload.get_mut("params").map(Value::take) else {
         return Err(unreadable(&"its params are not an object"));
     };
-    let (user_id, job_type, resource_id) = match &command {
+    let (user_id, job_type, resource_id, annotation_id) = match &command {
         JobCreateCommand::MarkJobCreateCommand(mark) => {
-            (&mark._user_id, JobType::Mark, &mark.resource_id)
+            (&mark._user_id, JobType::Mark, &mark.resource_id, None)
         }
         // The focus rule: the resource a gathered context is about.
-        JobCreateCommand::YieldJobCreateCommand(yielding) => (
-            &yielding._user_id,
-            JobType::Yield,
-            match &yielding.params.context.focus {
-                GatheredContextFocus::Resource(focus) => &focus.resource.id,
-                GatheredContextFocus::Annotation(focus) => &focus.source_resource.id,
-            },
-        ),
+        JobCreateCommand::YieldJobCreateCommand(yielding) => {
+            let (resource_id, annotation_id) = match &yielding.params.context.focus {
+                GatheredContextFocus::Resource(focus) => (&focus.resource.id, None),
+                GatheredContextFocus::Annotation(focus) => {
+                    (&focus.source_resource.id, Some(&focus.annotation.id))
+                }
+            };
+            (
+                &yielding._user_id,
+                JobType::Yield,
+                resource_id,
+                annotation_id,
+            )
+        }
     };
-    let (Some(user_id), resource_id) = (user_id.clone(), resource_id.clone()) else {
+    let Some(user_id) = user_id.clone() else {
         return Err(Refusal::new(
             dispatcher_messages_refusals_create_without_user(),
         ));
@@ -158,6 +165,7 @@ pub async fn admit(mut payload: Value, reads: &impl Vocabulary) -> Result<JobPen
             r#type: job_type,
             user_id,
             created: now(),
+            revision: 1,
             retry_count: 0,
             max_retries: match job_type {
                 JobType::Mark => 1,
@@ -167,7 +175,8 @@ pub async fn admit(mut payload: Value, reads: &impl Vocabulary) -> Result<JobPen
             unit_cursors: None,
         },
         params: JobParams {
-            resource_id,
+            resource_id: resource_id.clone(),
+            annotation_id: annotation_id.cloned(),
             schema,
             rest: params,
         },
@@ -185,11 +194,11 @@ fn stated<'a, T: Deserialize<'a>>(params: &'a JobParams) -> Result<T, serde_json
     ))
 }
 
-/// What an announcement of a job carries (JOBS.md § `job:queued`): its
-/// description less its input. A `mark` job's parameters are announced whole;
-/// a `yield` job's are the ones its request names, which its context is not.
+/// What workers are woken for a job with (JOBS.md § `job:queued`): its
+/// description less its input. A `mark` job's parameters are given whole; a
+/// `yield` job's are the ones its request names, which its context is not.
 /// It is also what a claim's filters are matched against.
-pub fn announcement(
+pub fn wake_up(
     metadata: &JobMetadata,
     params: &JobParams,
 ) -> Result<JobQueuedEvent, serde_json::Error> {
