@@ -4,6 +4,7 @@
 use crate::archivist::{
     Archivist, CloneToken, Refusal, display, event, event_payload, locked, read_as, recorded, text,
 };
+use crate::representations::is_held;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use xynolog::Held;
@@ -245,6 +246,29 @@ fn created(
     })
 }
 
+/// Refuse an upload whose resource the record would refuse whatever its files
+/// are: for its sender or the job it cites, or for its clone token.
+pub fn refuse_unrecordable(
+    archivist: &Archivist,
+    command: &Object,
+    is_clone: bool,
+) -> Result<(), Refusal> {
+    if is_clone {
+        copying(archivist, command).map(drop)
+    } else {
+        creating(archivist, command).map(drop)
+    }
+}
+
+/// Refuse a new resource the place `uri` names, when a resource holds it. The
+/// caller holds the place, so that none is given it meanwhile.
+fn refuse_if_held(archivist: &Archivist, uri: &str) -> Result<(), Refusal> {
+    match is_held(archivist, uri)? {
+        true => Err(format!("Another resource is at this storage URI: {uri}").into()),
+        false => Ok(()),
+    }
+}
+
 /// `yield:create`: record, as `resource_id`, a resource whose content is in
 /// the working tree.
 pub async fn yield_create(
@@ -255,6 +279,7 @@ pub async fn yield_create(
     let resource = ResourceId::new(resource_id)?;
     let instrument = instrument_of(YieldCreate::NAME, command)?;
     let creating = creating(archivist, command)?;
+    refuse_if_held(archivist, creating.uri)?;
     let checksum = archivist
         .content
         .register(creating.uri, text(command, "contentChecksum"))
@@ -340,6 +365,7 @@ async fn clone_persist_as(
     let instrument = instrument_of(channel, command)?;
     let uri = required(channel, command, "storageUri")?;
     archivist.content.resolve_sent(uri)?;
+    refuse_if_held(archivist, uri)?;
     let checksum = archivist
         .content
         .register(uri, text(command, "contentChecksum"))
@@ -1023,14 +1049,19 @@ fn clone_persisting(command: &Object) -> Object {
     persist
 }
 
-/// `yield:clone-create`: spend a token on a copy, recorded as `resource_id`.
-pub async fn clone_create(
-    archivist: &Archivist,
-    command: &Object,
-    resource_id: &str,
-) -> Result<YieldCloneCreated, Refusal> {
+/// What a `yield:clone-create` must pass before anything is recorded for it: who
+/// sends it and what with, its token, and the resource the token names with its
+/// view.
+struct Copying<'a> {
+    user: &'a str,
+    instrument: Option<Vec<Instrument>>,
+    token: &'a str,
+    source_id: String,
+    source: Object,
+}
+
+fn copying<'a>(archivist: &Archivist, command: &'a Object) -> Result<Copying<'a>, Refusal> {
     const CHANNEL: &str = YieldCloneCreate::NAME;
-    let resource = ResourceId::new(resource_id)?;
     let user = sender(CHANNEL, command)?;
     let instrument = instrument_of(CHANNEL, command)?;
     let token = required(CHANNEL, command, "token")?;
@@ -1038,13 +1069,36 @@ pub async fn clone_create(
     let Some(source) = archivist.held_view(&source_id)? else {
         return Err(archivist_messages_refusals_token_source_not_found().into());
     };
+    Ok(Copying {
+        user,
+        instrument,
+        token,
+        source_id,
+        source,
+    })
+}
+
+/// `yield:clone-create`: spend a token on a copy, recorded as `resource_id`.
+pub async fn clone_create(
+    archivist: &Archivist,
+    command: &Object,
+    resource_id: &str,
+) -> Result<YieldCloneCreated, Refusal> {
+    let resource = ResourceId::new(resource_id)?;
+    let Copying {
+        user,
+        instrument,
+        token,
+        source_id,
+        source,
+    } = copying(archivist, command)?;
     let types = read_as(
         source["resource"]["entityTypes"].clone(),
         "a resource's entityTypes",
     )?;
     clone_persist_as(
         archivist,
-        CHANNEL,
+        YieldCloneCreate::NAME,
         &clone_persisting(command),
         &source_id,
         types,
@@ -1125,7 +1179,9 @@ mod tests {
     };
     use crate::archivist::{Archivist, event_payload};
     use crate::bus;
+    use crate::content::{Stored, checksum};
     use serde_json::{Value, json};
+    use std::os::unix::fs::symlink;
     use std::path::Path;
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -1133,7 +1189,7 @@ mod tests {
     use xynolog::channels::{
         Channel, FrameAddEntityType, FrameEntityTypeAdded, FrameTagSchemaAdded, JobAssign,
         MarkArchived, MarkCommit, MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfiled,
-        YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated,
+        YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated, YieldUpdate,
     };
     use xynolog::protocol_data::bus_registry;
     use xynolog::service_tables::archivist_messages;
@@ -1366,6 +1422,7 @@ mod tests {
 
     const SHOWN: &str = "file://docs/page.md";
     const HIDDEN: &str = "file://.xynolog/config.yaml";
+    const MADE: &str = "file://docs/summary.md";
 
     /// The Archivist of a knowledge base under `base` that holds a file at `SHOWN` and one at
     /// `HIDDEN`, and what it publishes.
@@ -1400,10 +1457,19 @@ mod tests {
         let (facts, published) = unbounded_channel();
         let archivist = Archivist::new(config, root, committed, record, staging, facts, usize::MAX);
         for uri in [SHOWN, HIDDEN] {
-            let stored = archivist.content.store(uri, b"what is there").await;
-            assert_eq!(stored, Ok(()));
+            store(&archivist, uri).await;
         }
         (archivist, published)
+    }
+
+    /// Store a file at `uri`, where nothing is.
+    async fn store(archivist: &Archivist, uri: &str) {
+        let bytes = b"what is there";
+        let stored = archivist
+            .content
+            .store_new(uri, bytes, &checksum(bytes))
+            .await;
+        assert_eq!(stored, Ok(Stored::New));
     }
 
     /// A command of `PERSON`'s that names the file at `uri`, with the members `more` holds.
@@ -1536,7 +1602,6 @@ mod tests {
     /// member of it.
     #[tokio::test(flavor = "multi_thread")]
     async fn what_a_job_makes_is_attributed_to_who_asked_for_it_and_who_did_it() {
-        const MADE: &str = "file://docs/summary.md";
         let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
         let (archivist, mut published) = with_two_files(&base).await;
         let alice = json!({ "@type": "Person", "@id": PERSON });
@@ -1565,8 +1630,7 @@ mod tests {
         assert!(assigned.is_ok(), "{assigned:?}");
         published.try_recv().expect("the job's assignment");
 
-        let stored = archivist.content.store(MADE, b"what was made").await;
-        assert_eq!(stored, Ok(()));
+        store(&archivist, MADE).await;
         let made = ids::mint();
         let command = json!({
             "_userId": SOFTWARE,
@@ -1680,6 +1744,12 @@ mod tests {
             assert!(created.is_ok(), "{created:?}");
             let token = clone_token(&archivist, &object(json!({ "resourceId": id }))).await;
             let token = token.expect("a token").response.token;
+            store(&archivist, MADE).await;
+            let place = match channel {
+                // Its resource's own.
+                YieldUpdate::NAME => SHOWN,
+                _ => MADE,
+            };
 
             // What a command on any channel may hold, all of it at once. Two of
             // the lists are there for a command that appends an event for each.
@@ -1690,7 +1760,7 @@ mod tests {
                 "parentResourceId": id,
                 "token": token,
                 "archiveOriginal": true,
-                "storageUri": SHOWN,
+                "storageUri": place,
                 "name": "Page",
                 "format": "text/markdown",
                 "generatedFrom": { "resourceId": id, "annotationId": "ann-1" },
@@ -1793,6 +1863,51 @@ mod tests {
         }
         assert!(published.is_empty(), "something was recorded");
         assert_eq!(archivist.content.exists(HIDDEN).await, Ok(true));
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The place of a resource's file is that resource's, by whatever name, and
+    /// though the file is the one the command says it is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_resource_at_the_place_of_another_is_refused_and_changes_nothing() {
+        const AGAIN: &str = "file://docs/./page.md";
+        const LINKED: &str = "file://linked/page.md";
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        symlink("docs", base.join("kb/linked")).expect("the link is made");
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let id = ids::mint();
+        let first = yield_create(&archivist, &naming(SHOWN, new.clone()), &id).await;
+        assert!(first.is_ok(), "{first:?}");
+        published.try_recv().expect("the resource's creation");
+        let token = clone_token(&archivist, &object(json!({ "resourceId": id }))).await;
+        let token = token.expect("a token").response.token;
+
+        let mut copy = new.clone();
+        copy["parentResourceId"] = json!(id);
+        let mut by_token = new.clone();
+        by_token["token"] = json!(token);
+        for uri in [SHOWN, AGAIN, LINKED] {
+            let there = |more: &Value| naming(uri, more.clone());
+            let done = [
+                yield_create(&archivist, &there(&new), &ids::mint())
+                    .await
+                    .map(drop),
+                yield_clone_persist(&archivist, &there(&copy))
+                    .await
+                    .map(drop),
+                clone_create(&archivist, &there(&by_token), &ids::mint())
+                    .await
+                    .map(drop),
+            ];
+            for answer in done {
+                assert_eq!(
+                    answer.expect_err("a refusal").message,
+                    format!("Another resource is at this storage URI: {uri}")
+                );
+            }
+        }
+        assert!(published.is_empty(), "something was recorded");
         std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 

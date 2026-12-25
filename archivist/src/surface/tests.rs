@@ -7,7 +7,7 @@ mod fields;
 mod instrument;
 
 use super::{Sent, added, recorded};
-use crate::archivist::{Archivist, representations, text};
+use crate::archivist::{Archivist, locked, representations, text};
 use crate::content::tests::a_directory_none_is_written_in;
 use crate::{bus, content};
 use axum::body::Body;
@@ -323,12 +323,13 @@ async fn until<T>(mut work: Pin<&mut impl Future<Output = T>>, there: impl Fn() 
 /// the upload has put a file at `PLACE`, gone on with as far as it goes before
 /// the upload is refused, and to its end after. And whether it waited.
 async fn crossed<T>(kb: &Kb, other: impl Future<Output = T>) -> (T, bool) {
-    let fields = [
-        ("storageUri", "file://refused.png"),
-        ("format", "image/png"),
-        ("cloneToken", "nobody was given this one"),
-    ];
-    let upload = upload("refused", &fields, PICTURE, &[PLACE]);
+    let shown = "file://refused.png";
+    let fields = [("storageUri", shown), ("format", "image/png")];
+    // Its directory is not there, so only storing a file there shows that its
+    // name is too long.
+    let unstorable = format!("file://not-there/{}", "x".repeat(300));
+    let further = [(PLACE, STROKES), (&unstorable, b"others")];
+    let upload = upload_of("refused", &fields, PICTURE, &further);
     let mut upload = pin!(recorded(&kb.archivist, upload));
     until(upload.as_mut(), || kb.path(PLACE).exists()).await;
     let mut other = pin!(other);
@@ -337,6 +338,7 @@ async fn crossed<T>(kb: &Kb, other: impl Future<Output = T>) -> (T, bool) {
         .await
         .expect("the upload waits for nobody");
     assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!kb.path(shown).exists(), "its display is taken out too");
     match answer {
         Some(answer) => (answer, false),
         None => {
@@ -378,6 +380,54 @@ fn a_refused_upload_takes_out_no_file_another_upload_brought_by_its_other_name()
     }
 }
 
+/// An upload that makes a copy with `token`, at `uri`.
+fn copy(token: &str, uri: &str) -> Sent {
+    let fields = [
+        ("storageUri", uri),
+        ("format", "image/png"),
+        ("cloneToken", token),
+    ];
+    upload(uri, &fields, PICTURE, &[])
+}
+
+#[test]
+fn a_copy_whose_token_another_spends_meanwhile_leaves_no_file() {
+    by_hand(async {
+        let kb = Kb::new();
+        let source = kb.resource("file://a.png", PICTURE).await;
+        let token = kb.token(&source).await;
+        let (one, other) = ("file://one.png", "file://other.png");
+        let mut first = pin!(recorded(&kb.archivist, copy(&token, one)));
+        until(first.as_mut(), || kb.path(one).exists()).await;
+        let mut second = pin!(recorded(&kb.archivist, copy(&token, other)));
+        assert!(as_far_as_it_goes(second.as_mut()).await.is_none());
+        let first = as_far_as_it_goes(first).await.expect("it is answered");
+        assert_eq!(first.status(), StatusCode::OK);
+        let second = as_far_as_it_goes(second).await.expect("it is answered");
+        assert_eq!(second.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!kb.path(other).exists());
+    });
+}
+
+#[test]
+fn a_copy_whose_token_runs_out_as_its_file_is_stored_leaves_no_file() {
+    by_hand(async {
+        let kb = Kb::new();
+        let source = kb.resource("file://a.png", PICTURE).await;
+        let token = kb.token(&source).await;
+        let place = "file://one.png";
+        let mut upload = pin!(recorded(&kb.archivist, copy(&token, place)));
+        until(upload.as_mut(), || kb.path(place).exists()).await;
+        locked(&kb.archivist.tokens)
+            .get_mut(&token)
+            .expect("it is not spent yet")
+            .expires_at = jiff::Timestamp::UNIX_EPOCH;
+        let refused = as_far_as_it_goes(upload).await.expect("it is answered");
+        assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!kb.path(place).exists());
+    });
+}
+
 /// What follows the event that records it fails. Sent again, it records the
 /// file it left.
 #[test]
@@ -389,8 +439,12 @@ fn an_upload_takes_nothing_out_once_the_log_has_its_resource() {
             &shard_path(shown),
             &content::checksum(shown.as_bytes()),
         );
-        std::fs::create_dir_all(kb.base.join("state").join(entry))
-            .expect("a directory is where the display's index entry would be");
+        // Nothing is read there, and nothing can be written.
+        let entries = kb.base.join("state").join(entry);
+        let entries = entries.parent().expect("an entry is in a directory");
+        let index = entries.parent().expect("that is in another");
+        std::fs::create_dir_all(index).expect("the index's directory is made");
+        symlink("nothing-is-here", entries).expect("the link is made");
         let fields = [("storageUri", shown), ("format", "image/png")];
         let made = super::keyed_id(PERSON, "half recorded").to_string();
         for (answer, held) in [
@@ -551,6 +605,12 @@ fn an_upload_with_further_files_waits_for_what_is_taking_a_file_into_the_record(
         by_hand(async {
             let kb = Kb::new();
             let resource = kb.resource(shown, PICTURE).await;
+            std::fs::write(kb.path(elsewhere), PICTURE).expect("a file is there");
+            let named = if channel == YieldUpdate::NAME {
+                shown
+            } else {
+                elsewhere
+            };
             let command = json!({
                 "_userId": PERSON,
                 "resourceId": resource,
@@ -558,7 +618,7 @@ fn an_upload_with_further_files_waits_for_what_is_taking_a_file_into_the_record(
                 "token": kb.token(&resource).await,
                 "name": "A picture",
                 "format": "image/png",
-                "storageUri": shown,
+                "storageUri": named,
                 "contentChecksum": content::checksum(PICTURE),
                 "byteSize": PICTURE.len(),
             });
@@ -1103,10 +1163,10 @@ fn an_uploads_file_keeps_its_place_until_it_is_recorded() {
     }
 }
 
-/// A link to a file is no other name of the file's place: a file that is stored
-/// there replaces the link. Nor is a hard link, which leaves the file when it
-/// goes.
+/// A link to a file is no other name of the file's place, nor is a hard link:
+/// each is there still when the other goes.
 #[test]
+#[expect(clippy::disallowed_methods, reason = "somebody made the link")]
 fn a_link_to_a_file_is_a_place_of_its_own() {
     by_hand(async {
         let kb = Kb::new();
@@ -1118,9 +1178,12 @@ fn a_link_to_a_file_is_a_place_of_its_own() {
         let answer = added(&kb.archivist, &other, addition("file://hard.drawing")).await;
         assert_eq!(answer.status(), StatusCode::OK);
 
-        symlink("beside.drawing", kb.path("file://shown.png")).expect("the link is made");
-        let fields = [("storageUri", "file://shown.png"), ("format", "image/png")];
-        let sent = upload("links", &fields, PICTURE, &["file://beside.drawing"]);
+        symlink("a.drawing", kb.path("file://sketches/shown.drawing")).expect("the link is made");
+        let fields = [
+            ("storageUri", "file://sketches/shown.drawing"),
+            ("format", DRAWING),
+        ];
+        let sent = upload("links", &fields, STROKES, &[]);
         assert_eq!(recorded(&kb.archivist, sent).await.status(), StatusCode::OK);
         assert_eq!(kb.lost(), [""; 0]);
     });

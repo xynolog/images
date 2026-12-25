@@ -7,7 +7,7 @@ RUST_IMAGES := gateway archivist dispatcher smelter weaver librarian worker
 TYPESCRIPT_IMAGES := browser
 IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES)
 
-.PHONY: help build clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
+.PHONY: help build clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-no-hard-links test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -61,6 +61,10 @@ check-e2e:
 ## test-service-suites: Protocol's conformance suites for the smelter, gateway, dispatcher, archivist, weaver, worker and librarian images, each in a test image built FROM its service's, beside the broker and the stores it needs (Docker)
 test-service-suites:
 	@./scripts/test-service-suites.sh
+
+## test-no-hard-links: The Archivist's storing tests (archivist/src/content/tests/storing.rs), in its toolchain's container, on a FAT file system of the run's own, which has no hard links (Docker, on Linux)
+test-no-hard-links:
+	@./scripts/test-no-hard-links.sh
 
 ## test-qdrant-live: The Rust Qdrant store's and reader's live leg (vectors-drivers' examples/qdrant_live.rs), in its toolchain's container, against a Qdrant of the run's own, the image the launcher runs (Docker)
 test-qdrant-live:

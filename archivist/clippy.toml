@@ -1,0 +1,6 @@
+# The Archivist runs on any file system that can hold a git clone, and some of
+# them have no hard links: exFAT and some network shares among them.
+disallowed-methods = [
+  { path = "std::fs::hard_link", reason = "some file systems have none: give_name in archivist/src/content.rs takes a name only where nothing has it" },
+  { path = "tokio::fs::hard_link", reason = "some file systems have none: give_name in archivist/src/content.rs takes a name only where nothing has it" },
+]

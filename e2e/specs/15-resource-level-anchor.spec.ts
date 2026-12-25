@@ -7,6 +7,8 @@ import {
 } from '@xynolog/core';
 import { signInSession } from '../fixtures/sdk-session';
 
+const STAMP = `${Date.now().toString(36)}`;
+
 /**
  * Smoke test: a whole-resource (source-only, *selectorless*) annotation is a
  * first-class target — it is created, served by `browse.annotations`, and its
@@ -41,7 +43,7 @@ test.describe('resource-level anchor', () => {
       const a = (
         await client.yield.resource({
           name: 'Anchor Claim',
-          storageUri: 'file://e2e/anchor-claim.txt',
+          storageUri: `file://e2e/anchor-claim-${STAMP}.txt`,
           file: byteSourceOf(
             Buffer.from('A claim that needs a supporting source.', 'utf-8'),
           ),
@@ -52,7 +54,7 @@ test.describe('resource-level anchor', () => {
       const b = (
         await client.yield.resource({
           name: 'Anchor Source',
-          storageUri: 'file://e2e/anchor-source.txt',
+          storageUri: `file://e2e/anchor-source-${STAMP}.txt`,
           file: byteSourceOf(
             Buffer.from('The supporting source document.', 'utf-8'),
           ),

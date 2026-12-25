@@ -5,9 +5,11 @@ use icu_properties::CodePointSetData;
 use icu_properties::props::DefaultIgnorableCodePoint;
 use ring::digest::{Context, SHA256};
 use std::ffi::OsStr;
+use std::fs::{File, Metadata};
 use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use tokio::io::AsyncReadExt;
 use xynolog::service_texts::{
     archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_hidden,
@@ -24,12 +26,24 @@ pub enum Stored {
     /// A file of the same bytes was there, and is left there.
     There,
     /// Something else was, and is left there.
-    Barred,
+    Barred(InTheWay),
+}
+
+/// What keeps a file from its place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InTheWay {
+    /// An empty file, which an Archivist that ended as it stored one there may
+    /// have left.
+    Empty,
+    Another,
 }
 
 pub struct Content {
     root: PathBuf,
     staging: Arc<dyn Staging>,
+    /// Held while a file is given its name, so that the empty file that is there
+    /// for that moment is not taken for one that stays.
+    naming: Arc<Mutex<()>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -94,11 +108,55 @@ async fn written_beside(uri: &str, target: &Path, bytes: &[u8]) -> Result<PathBu
     Ok(beside)
 }
 
+/// Give the file at `beside` the name `target`, where nothing has it, or remove
+/// it. A rename replaces what has the name, so the name is taken first, by an
+/// empty file that is made only where nothing is. Git takes its own locks so,
+/// and a file system that holds a clone offers both; some offer no hard link.
+fn give_name(beside: &Path, target: &Path) -> std::io::Result<()> {
+    File::create_new(target)
+        .and_then(|made| replace_empty(beside, target, made))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(beside);
+        })
+}
+
+/// Rename the file at `beside` onto the one at `target`, where that is `made`
+/// still, and empty.
+fn replace_empty(beside: &Path, target: &Path, made: File) -> std::io::Result<()> {
+    let number = |file: &Metadata| (file.dev(), file.ino());
+    let ours = number(&made.metadata()?);
+    let is_there_still = || -> std::io::Result<bool> {
+        let there = std::fs::symlink_metadata(target)?;
+        Ok(there.len() == 0 && number(&there) == ours)
+    };
+    if !is_there_still()? {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    // Not before the look, or another file could have its number by then; and
+    // not after the renaming, which some file systems refuse while it is open.
+    drop(made);
+    std::fs::rename(beside, target).inspect_err(|_| {
+        if is_there_still().unwrap_or(false) {
+            let _ = std::fs::remove_file(target);
+        }
+    })
+}
+
+/// What the file at `target`, which is another than the one to go there, is in
+/// its way as.
+fn as_what_it_is_in_the_way(target: &Path) -> InTheWay {
+    match std::fs::symlink_metadata(target) {
+        Ok(there) if there.is_file() && there.len() == 0 => InTheWay::Empty,
+        _ => InTheWay::Another,
+    }
+}
+
 impl Content {
     pub fn new(root: &Path, staging: Arc<dyn Staging>) -> Content {
         Content {
             root: root.to_owned(),
             staging,
+            naming: Arc::default(),
         }
     }
 
@@ -130,25 +188,48 @@ impl Content {
         Ok(tokio::task::block_in_place(|| Place::of(&path)))
     }
 
-    /// Whether something is at `uri`, or in the way of it, that is not a file
-    /// of the bytes whose checksum is `checksum`.
-    pub async fn holds_other_than(&self, uri: &str, checksum: &str) -> Result<bool, String> {
+    /// What is at `uri`, or on the way to it, that is not a file of the bytes
+    /// whose checksum is `checksum`.
+    pub async fn in_the_way(&self, uri: &str, checksum: &str) -> Result<Option<InTheWay>, String> {
         let place = self.resolve(uri)?;
         match tokio::fs::metadata(&place).await {
-            Ok(there) if there.is_file() => Ok(self.checksum_at(uri).await? != checksum),
-            Ok(_) => Ok(true),
+            Ok(there) if there.is_file() => {
+                if self.checksum_at(uri).await? == checksum {
+                    return Ok(None);
+                }
+                self.while_none_is_named(move || as_what_it_is_in_the_way(&place))
+                    .await
+                    .map(Some)
+                    .map_err(|e| format!("cannot read {uri}: {e}"))
+            }
+            Ok(_) => Ok(Some(InTheWay::Another)),
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                Ok(self.has_a_link_to_nothing(&place).await)
+                let is_barred = self.has_a_link_to_nothing(&place).await;
+                Ok(is_barred.then_some(InTheWay::Another))
             }
             // A file is where a directory would be, or a link leads to itself.
             Err(error)
                 if error.kind() == ErrorKind::NotADirectory
                     || error.raw_os_error() == Some(libc::ELOOP) =>
             {
-                Ok(true)
+                Ok(Some(InTheWay::Another))
             }
             Err(error) => Err(format!("cannot read {uri}: {error}")),
         }
+    }
+
+    /// Do what must not meet a file that is just being given its name.
+    async fn while_none_is_named<T: Send + 'static>(
+        &self,
+        act: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, tokio::task::JoinError> {
+        let naming = self.naming.clone();
+        tokio::task::spawn_blocking(move || {
+            // It guards no value, so one who panicked with it left none broken.
+            let _alone = naming.lock().unwrap_or_else(PoisonError::into_inner);
+            act()
+        })
+        .await
     }
 
     /// Whether `place`, where nothing is found, is a link to nothing or is
@@ -171,17 +252,6 @@ impl Content {
         Some(format!("file://{}", relative.to_string_lossy()))
     }
 
-    /// Put `bytes` at `uri`: to a file beside the target, renamed onto it.
-    pub async fn store(&self, uri: &str, bytes: &[u8]) -> Result<(), String> {
-        let target = self.resolve(uri)?;
-        let beside = written_beside(uri, &target, bytes).await?;
-        if let Err(error) = tokio::fs::rename(&beside, &target).await {
-            let _ = tokio::fs::remove_file(&beside).await;
-            return Err(format!("cannot write {uri}: {error}"));
-        }
-        Ok(())
-    }
-
     /// Put `bytes`, whose checksum is `checksum`, at `uri` where nothing is.
     pub async fn store_new(
         &self,
@@ -193,32 +263,44 @@ impl Content {
         let beside = match written_beside(uri, &target, bytes).await {
             Ok(beside) => beside,
             Err(why) => {
-                return match self.holds_other_than(uri, checksum).await {
-                    Ok(true) => Ok(Stored::Barred),
+                return match self.in_the_way(uri, checksum).await {
+                    Ok(Some(what)) => Ok(Stored::Barred(what)),
                     _ => Err(why),
                 };
             }
         };
-        // A link takes a name only where nothing has it. A rename would replace.
-        let named = tokio::fs::hard_link(&beside, &target).await;
-        let _ = tokio::fs::remove_file(&beside).await;
+        let named = self
+            .while_none_is_named(move || give_name(&beside, &target))
+            .await
+            .map_err(|e| format!("cannot write {uri}: {e}"))?;
         match named {
             Ok(()) => Ok(Stored::New),
             // Something has it, whatever a look says: only its bytes tell what.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                match self.checksum_at(uri).await {
-                    Ok(there) if there == checksum => Ok(Stored::There),
-                    _ => Ok(Stored::Barred),
+                if self
+                    .checksum_at(uri)
+                    .await
+                    .is_ok_and(|there| there == checksum)
+                {
+                    return Ok(Stored::There);
+                }
+                match self.in_the_way(uri, checksum).await {
+                    Ok(Some(what)) => Ok(Stored::Barred(what)),
+                    _ => Ok(Stored::Barred(InTheWay::Another)),
                 }
             }
             Err(error) => Err(format!("cannot write {uri}: {error}")),
         }
     }
 
-    /// Take out the file [`Content::store_new`] put at `uri`. The caller has
-    /// had the working tree's files alone since before it was put there, and
-    /// has recorded nothing, so no resource holds it.
-    pub async fn take_back(&self, uri: &str) -> Result<(), String> {
+    /// Take out the file of this checksum that [`Content::store_new`] put at
+    /// `uri`, unless somebody has saved another there since. The caller has had
+    /// the working tree's files alone since before it was put there, and has
+    /// recorded nothing, so no resource holds it.
+    pub async fn take_back(&self, uri: &str, checksum: &str) -> Result<(), String> {
+        if self.checksum_at(uri).await? != checksum {
+            return Err(format!("another file is at {uri} by now"));
+        }
         tokio::fs::remove_file(self.resolve(uri)?)
             .await
             .map_err(|e| format!("cannot take back {uri}: {e}"))

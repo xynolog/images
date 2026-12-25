@@ -201,7 +201,8 @@ nor `gemma3:1b` answered them correctly within their timeouts.
   authenticates through `@xynolog/sdk` and uploads the fixtures the specs
   assume: text resources for the annotation specs, PDFs for the PDF specs.
   Each seed has a stable
-  storage URI, so a re-run against a seeded knowledge base skips it.
+  storage URI, so a re-run against a seeded knowledge base skips it. A seed
+  that somebody archived keeps its place, and fails the run.
 - **Real sign-in.** Connect leaves the Browser for the launcher-run
   Keycloak, and the `signIn` fixture types the credentials into its login
   page. An account's first sign-in asks for a name, which `xynolog useradd`

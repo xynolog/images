@@ -8,6 +8,8 @@ import {
 } from '@xynolog/core';
 import { signInSession } from '../fixtures/sdk-session';
 
+const STAMP = `${Date.now().toString(36)}`;
+
 /**
  * Smoke test: the KB's engines, `browse.engines()`, against a live stack — plus
  * the attribution loop (the engine a worker's work names is one of them).
@@ -143,7 +145,7 @@ test.describe('the engines (browse.engines)', () => {
         const rid = (
           await client.yield.resource({
             name: 'Engine Attribution',
-            storageUri: 'file://e2e/engine-attribution.txt',
+            storageUri: `file://e2e/engine-attribution-${STAMP}.txt`,
             file: byteSourceOf(
               Buffer.from(
                 'Photosynthesis converts sunlight into chemical energy. ' +
