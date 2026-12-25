@@ -68,6 +68,9 @@ schema cannot hold.
 | `GET /resources/{id}/jsonld` | The resource's JSON-LD description |
 | `GET /resources/{id}/annotations` | The resource's annotations, as the Archivist answers them |
 | `GET /resources/{id}/anchored-text` | The resource's anchored text, as the Archivist answers it |
+| `PUT /conversations/{conversationId}/turns/{turnId}` | A message, and the turn of the conversation it is: streamed to the Archivist, as an upload is |
+| `POST /given-texts` | A text a model is given: streamed to the Archivist in the same way |
+| `GET /conversations/{conversationId}`, `GET /conversations/{conversationId}/runs/{runId}` | A conversation's turns and runs, and one run with each tool it called, as the Archivist answers them |
 
 Every error, on every route, is a JSON `ErrorResponse`. Emitted payloads are
 validated against the schema the bus registry binds to each channel, so an

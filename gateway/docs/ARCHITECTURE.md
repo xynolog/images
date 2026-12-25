@@ -81,7 +81,7 @@ each way. Every error is an `ErrorResponse`. Handlers:
 |---|---|
 | [routes/meta.rs](../src/routes/meta.rs) | `GET /api/health`, `GET /`, `GET /api/openapi.json`, `GET /.well-known/oauth-protected-resource`, `GET /api/status`, `GET /api/users/me` |
 | [routes/tokens.rs](../src/routes/tokens.rs) | `POST /api/tokens/media` |
-| [routes/content.rs](../src/routes/content.rs) | `POST /resources`, `POST /resources/{id}/representations`, `GET /resources/{id}`, `GET /api/resources/{id}`, `GET /resources/{id}/jsonld`, `GET /resources/{id}/annotations`, `GET /resources/{id}/anchored-text` |
+| [routes/content.rs](../src/routes/content.rs) | `POST /resources`, `POST /resources/{id}/representations`, `GET /resources/{id}`, `GET /api/resources/{id}`, `GET /resources/{id}/jsonld`, `GET /resources/{id}/annotations`, `GET /resources/{id}/anchored-text`, `PUT /conversations/{conversationId}/turns/{turnId}`, `POST /given-texts`, `GET /conversations/{conversationId}`, `GET /conversations/{conversationId}/runs/{runId}` |
 | [routes/bus.rs](../src/routes/bus.rs) | `POST /bus/emit` |
 | [routes/stream.rs](../src/routes/stream.rs) | `POST /bus/subscribe` |
 
@@ -226,6 +226,8 @@ client-credentials grant, kept until shortly before it expires:
 | `GET /resources/{id}/jsonld` | `GET /resources/{id}/jsonld` |
 | `GET /resources/{id}/annotations` | `GET /resources/{id}/annotations`, streamed back unread |
 | `GET /resources/{id}/anchored-text` | `GET /resources/{id}/anchored-text`, streamed back unread |
+| `PUT /conversations/{conversationId}/turns/{turnId}`, `POST /given-texts` | the same path, the multipart body streamed unchanged, naming the caller in `Xynolog-Principal`; neither takes an `Idempotency-Key`, and the Archivist's 409, for a turn the conversation cannot take, comes back with its message |
+| `GET /conversations/{conversationId}`, `GET /conversations/{conversationId}/runs/{runId}` | the same path, streamed back unread; the Archivist's 404 says whether it is the conversation or the run that is not there |
 | `POST /bus/subscribe` with a watermark | `GET /events/resources/{resourceId}?fromSequence=N`, held to `ArchivistEventsResponse`, an answer at a time until the stream's `lastSequence` |
 
 The gateway waits for the Archivist as the Archivist's document states (its
