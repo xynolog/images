@@ -4,7 +4,7 @@
 use crate::archivist::{
     Archivist, Refusal, read_as, recorded, representation_of, representations, text,
 };
-use crate::content::{Goes, Stored, checksum};
+use crate::content::{Stored, checksum};
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -35,8 +35,6 @@ pub enum Unaddable {
     MediaType(String),
     /// Its storage URI names no place in the working tree: the refusal.
     NoPlace(String),
-    /// Its storage URI, which names a hidden place.
-    Hidden(String),
     /// Its storage URI, where another file is.
     Taken(String),
     /// It could not be stored or recorded.
@@ -66,11 +64,10 @@ impl Addition {
         if capabilities_of(&base).is_none() {
             return Err(Unaddable::MediaType(base));
         }
-        let place = match archivist.content.place_for_an_addition(uri) {
-            Goes::To(place) => place,
-            Goes::Hidden => return Err(Unaddable::Hidden(uri.to_owned())),
-            Goes::Nowhere(refusal) => return Err(Unaddable::NoPlace(refusal)),
-        };
+        let place = archivist
+            .content
+            .place_sent(uri)
+            .map_err(Unaddable::NoPlace)?;
         let checksum = tokio::task::block_in_place(|| checksum(&bytes));
         let mut representation = json!({
             "mediaType": format,

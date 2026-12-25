@@ -35,17 +35,15 @@ use xynolog::service_texts::{
     archivist_messages_http_events_bad_request, archivist_messages_http_jsonld_not_found,
     archivist_messages_http_representation_no_resource,
     archivist_messages_http_representation_not_multipart,
-    archivist_messages_http_representation_place_hidden,
     archivist_messages_http_representation_place_invalid,
     archivist_messages_http_representation_place_taken,
     archivist_messages_http_representation_refused,
     archivist_messages_http_representation_unattributed,
     archivist_messages_http_representation_unsupported_media,
     archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
-    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_hidden,
-    archivist_messages_http_upload_place_invalid, archivist_messages_http_upload_place_taken,
-    archivist_messages_http_upload_refused, archivist_messages_http_upload_unattributed,
-    archivist_messages_http_upload_unsupported_media,
+    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_invalid,
+    archivist_messages_http_upload_place_taken, archivist_messages_http_upload_refused,
+    archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
 };
 use xynolog::types::{
     AddRepresentationResponse, AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries,
@@ -762,7 +760,6 @@ fn upload_unaddable(why: Unaddable) -> Response {
         Unaddable::Fields(problems) => bad(format!("representationFields: {problems}")),
         Unaddable::MediaType(base) => bad(archivist_messages_http_upload_unsupported_media(&base)),
         Unaddable::NoPlace(refusal) => bad(archivist_messages_http_upload_place_invalid(&refusal)),
-        Unaddable::Hidden(uri) => bad(archivist_messages_http_upload_place_hidden(&uri)),
         Unaddable::Taken(uri) => error(
             StatusCode::CONFLICT,
             &archivist_messages_http_upload_place_taken(&uri),
@@ -807,6 +804,11 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
     if capabilities_of(&base).is_none() {
         return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
+    let shown_at = &fields[ResourceUploadField::StorageUri.name()];
+    let shown = match archivist.content.place_sent(shown_at) {
+        Ok(place) => place,
+        Err(why) => return bad(archivist_messages_http_upload_place_invalid(&why)),
+    };
     let (is_clone, mut command) = match recording(&fields, &sent.principal, sent.roles) {
         Ok(recording) => recording,
         Err(why) => return bad(why),
@@ -824,15 +826,13 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
     // first attempt recorded, and is held to it before anything is stored.
     let resource_id = keyed_id(&sent.principal, &sent.key);
     let _resource = archivist.resources.hold(&resource_id).await;
-    let shown_at = &fields[ResourceUploadField::StorageUri.name()];
-    let shown = archivist.content.place_sent(shown_at);
     let _places = archivist
         .places
         .hold_all(
             additions
                 .iter()
                 .map(Addition::place)
-                .chain(shown.as_ref().ok())
+                .chain([&shown])
                 .map(Place::key)
                 .collect(),
         )
@@ -852,7 +852,7 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
         let view = tokio::task::block_in_place(|| archivist.record().view(&resource_id))?;
         let display = Shown {
             uri: shown_at,
-            place: shown.as_ref().map_err(String::clone)?,
+            place: &shown,
             checksum: &checksum,
         };
         let put = put_beside(archivist, view.as_ref(), display, additions).await?;
@@ -906,7 +906,6 @@ fn unaddable(why: Unaddable) -> Response {
         Unaddable::NoPlace(refusal) => bad(archivist_messages_http_representation_place_invalid(
             &refusal,
         )),
-        Unaddable::Hidden(uri) => bad(archivist_messages_http_representation_place_hidden(&uri)),
         Unaddable::Taken(uri) => error(
             StatusCode::CONFLICT,
             &archivist_messages_http_representation_place_taken(&uri),

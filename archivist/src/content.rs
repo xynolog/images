@@ -10,21 +10,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 use xynolog::service_texts::{
-    archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_outside,
+    archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_hidden,
+    archivist_messages_refusals_storage_uri_outside,
     archivist_messages_refusals_storage_uri_scheme,
 };
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_staging::Staging;
-
-/// Where a storage URI would have a file added.
-pub enum Goes {
-    To(Place),
-    /// To a place with a hidden part, where the event log, the project file and
-    /// git's own files are.
-    Hidden,
-    /// To no place in the working tree: the refusal of the URI.
-    Nowhere(String),
-}
 
 /// What came of storing a file where nothing was to be.
 #[derive(Debug, PartialEq)]
@@ -122,9 +113,7 @@ impl Content {
     pub fn resolve_sent(&self, uri: &str) -> Result<PathBuf, String> {
         let below = below_the_root(uri)?;
         if below.iter().any(is_hidden) {
-            // The SDK's words for a hidden place are for an added file alone,
-            // until it carries Protocol's `storage-uri-hidden`.
-            return Err(archivist_messages_refusals_storage_uri_outside(uri));
+            return Err(archivist_messages_refusals_storage_uri_hidden(uri));
         }
         Ok(self.root.join(below))
     }
@@ -139,18 +128,6 @@ impl Content {
     pub fn place_sent(&self, uri: &str) -> Result<Place, String> {
         let path = self.resolve_sent(uri)?;
         Ok(tokio::task::block_in_place(|| Place::of(&path)))
-    }
-
-    /// Where a file added to a resource goes, by the URI it is sent with.
-    pub fn place_for_an_addition(&self, uri: &str) -> Goes {
-        match below_the_root(uri) {
-            Err(refusal) => Goes::Nowhere(refusal),
-            Ok(below) if below.iter().any(is_hidden) => Goes::Hidden,
-            Ok(below) => {
-                let path = self.root.join(below);
-                Goes::To(tokio::task::block_in_place(|| Place::of(&path)))
-            }
-        }
     }
 
     /// Whether something is at `uri`, or in the way of it, that is not a file
@@ -290,14 +267,6 @@ impl Content {
         Ok(tokio::fs::try_exists(self.resolve(uri)?)
             .await
             .unwrap_or(false))
-    }
-
-    /// Unstage the file at `uri`, and delete it unless told to keep it.
-    pub async fn remove(&self, uri: &str, keep_file: bool) -> Result<(), String> {
-        self.staging
-            .remove(self.place(uri)?.path(), keep_file)
-            .await
-            .map_err(|e| e.to_string())
     }
 }
 
