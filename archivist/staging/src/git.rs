@@ -2,21 +2,19 @@
 //! the index is for people who commit by hand, so it must be current within
 //! seconds, not after every change.
 //!
-//! Files are moved and deleted HERE, and git is told afterwards. Asking git to
-//! do the file operation makes it depend on git's view of the file: `git rm`
-//! refuses one that is staged and not yet committed, `git mv` an untracked
-//! one. A file operation happens or fails; only the staging is best-effort.
+//! Files are moved HERE, and git is told afterwards. Asking git to move one
+//! makes the move depend on git's view of the file: `git mv` refuses an
+//! untracked one. A move happens or fails; only the staging is best-effort.
 //!
 //! The driver refuses a tree git cannot stage into: `ready` fails at boot.
-//! Past boot it pays for no check. A move or a remove tells git itself, so it
-//! reports git's refusal; a stage is queued behind its caller, so a batch that
-//! fails is logged as a degradation and counted, and the caller has already
-//! succeeded.
+//! Past boot it pays for no check. A move tells git itself, so it reports git's
+//! refusal; a stage is queued behind its caller, so a batch that fails is
+//! logged as a degradation and counted, and the caller has already succeeded.
 //!
 //! Writes to the index are serialized per driver: the index is single-writer,
 //! and a concurrent `git add` fails on `index.lock` rather than waiting.
 
-use crate::{Bounds, Done, Staging, StagingError, rename, unlink};
+use crate::{Bounds, Done, Staging, StagingError, rename};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram};
 use serde_json::json;
@@ -409,19 +407,6 @@ impl Staging for GitStaging {
             rename(&inner.root, &from, &to).await?;
             inner.unstage(&from).await?;
             inner.tell(&args(["add", "--"], &[to.as_path()])).await
-        })
-    }
-
-    fn remove(&self, path: &Path, keep_file: bool) -> Done<'_, Result<(), StagingError>> {
-        let path = path.to_path_buf();
-        Box::pin(async move {
-            let inner = &self.inner;
-            let _index = inner.index.lock().await;
-            inner.drain().await;
-            if !keep_file {
-                unlink(&inner.root, &path).await?;
-            }
-            inner.unstage(&path).await
         })
     }
 

@@ -171,48 +171,8 @@ async fn relocate_renames_the_file_and_the_index_follows(case: Case) {
     case.expect_index(&["to.txt"]);
 }
 
-async fn remove_takes_the_file_off_disk_and_out_of_the_index(case: Case) {
-    case.staging.stage(&case.tree.write("gone.txt", "x"));
-
-    case.staging
-        .remove(&case.tree.at("gone.txt"), false)
-        .await
-        .expect("remove");
-
-    assert!(!exists(&case.tree.at("gone.txt")));
-    case.expect_index(&[]);
-}
-
-async fn remove_keeping_the_file_leaves_it_on_disk_out_of_the_index(case: Case) {
-    case.staging
-        .stage(&case.tree.write("kept.txt", "still here"));
-
-    case.staging
-        .remove(&case.tree.at("kept.txt"), true)
-        .await
-        .expect("remove");
-
-    assert_eq!(case.tree.read("kept.txt"), "still here");
-    case.expect_index(&[]);
-}
-
-// `git rm` refuses a file that is staged and not yet committed.
-async fn remove_deletes_a_file_no_one_has_committed(case: Case) {
-    case.staging.stage(&case.tree.write("uncommitted.txt", "x"));
-    case.staging.flush().await;
-    case.expect_index(&["uncommitted.txt"]);
-
-    case.staging
-        .remove(&case.tree.at("uncommitted.txt"), false)
-        .await
-        .expect("remove");
-
-    assert!(!exists(&case.tree.at("uncommitted.txt")));
-    case.expect_index(&[]);
-}
-
 // `git mv` refuses an untracked file.
-async fn relocate_and_remove_work_on_a_file_never_staged(case: Case) {
+async fn relocate_works_on_a_file_never_staged(case: Case) {
     case.tree.write("unstaged.txt", "never staged");
 
     case.staging
@@ -224,12 +184,6 @@ async fn relocate_and_remove_work_on_a_file_never_staged(case: Case) {
         .expect("relocate");
     assert!(!exists(&case.tree.at("unstaged.txt")));
     assert_eq!(case.tree.read("unstaged-moved.txt"), "never staged");
-
-    case.staging
-        .remove(&case.tree.at("unstaged-moved.txt"), false)
-        .await
-        .expect("remove");
-    assert!(!exists(&case.tree.at("unstaged-moved.txt")));
 }
 
 async fn relocate_of_a_file_that_is_not_there_fails(case: Case) {
@@ -253,13 +207,6 @@ async fn a_failed_relocate_leaves_the_driver_usable(case: Case) {
     case.expect_index(&["after.txt"]);
 }
 
-async fn removing_a_file_already_absent_is_not_an_error(case: Case) {
-    case.staging
-        .remove(&case.tree.at("never-was.txt"), false)
-        .await
-        .expect("remove");
-}
-
 // To git, a path with a `*` in it is a pattern unless it is told otherwise. Its
 // older versions take it for one only when no file has that name.
 async fn a_path_names_one_file_and_no_others(case: Case) {
@@ -274,12 +221,13 @@ async fn a_path_names_one_file_and_no_others(case: Case) {
     for other in &others {
         case.staging.stage(other);
     }
-    for _ in ["the file is there", "it is gone"] {
+    for _ in ["the index has that name", "it has not"] {
+        case.tree.write("*.txt", "x");
         case.staging
-            .remove(&case.tree.at("*.txt"), false)
+            .relocate(&case.tree.at("*.txt"), &case.tree.at("moved.txt"))
             .await
-            .expect("remove");
-        case.expect_index(&[".hidden.txt", "a.txt"]);
+            .expect("relocate");
+        case.expect_index(&[".hidden.txt", "a.txt", "moved.txt"]);
     }
 }
 
@@ -315,13 +263,6 @@ async fn paths_relative_to_the_root_are_the_roots(case: Case) {
         .expect("relocate");
     assert_eq!(case.tree.read("far.txt"), "here");
     case.expect_index(&["far.txt"]);
-
-    case.staging
-        .remove(Path::new("far.txt"), false)
-        .await
-        .expect("remove");
-    assert!(!exists(&case.tree.at("far.txt")));
-    case.expect_index(&[]);
 }
 
 macro_rules! contract {
@@ -345,13 +286,9 @@ contract!(
     is_ready,
     a_flush_leaves_a_staged_path_where_a_person_can_commit_it,
     relocate_renames_the_file_and_the_index_follows,
-    remove_takes_the_file_off_disk_and_out_of_the_index,
-    remove_keeping_the_file_leaves_it_on_disk_out_of_the_index,
-    remove_deletes_a_file_no_one_has_committed,
-    relocate_and_remove_work_on_a_file_never_staged,
+    relocate_works_on_a_file_never_staged,
     relocate_of_a_file_that_is_not_there_fails,
     a_failed_relocate_leaves_the_driver_usable,
-    removing_a_file_already_absent_is_not_an_error,
     a_path_names_one_file_and_no_others,
     flush_and_dispose_finish_with_nothing_pending,
     dispose_drains_what_was_staged,
@@ -369,10 +306,6 @@ async fn no_staging_never_touches_version_control() {
         .relocate(&case.tree.at("a.txt"), &case.tree.at("b.txt"))
         .await
         .expect("relocate");
-    case.staging
-        .remove(&case.tree.at("b.txt"), false)
-        .await
-        .expect("remove");
     case.staging.flush().await;
 
     assert!(!exists(&case.tree.at(".git")));
@@ -636,7 +569,7 @@ async fn will_not_start_where_git_cannot_be_run() {
 // While running, the driver does not go looking for trouble: a check before
 // each operation would cost a subprocess.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_tree_that_stops_being_a_checkout_a_move_and_a_remove_do_their_work_and_fail() {
+async fn a_tree_that_stops_being_a_checkout_a_move_does_its_work_and_fails() {
     let tree = Tree::checkout();
     let staging = staging_for(&tree.root, true, QUICK);
     staging.ready().await.expect("ready");
@@ -656,13 +589,6 @@ async fn a_tree_that_stops_being_a_checkout_a_move_and_a_remove_do_their_work_an
         .await
         .expect_err("current_branch reports the refusal");
     assert_refusal(&branch.0, &tree.root, why);
-
-    let removed = staging
-        .remove(&tree.at("b.txt"), false)
-        .await
-        .expect_err("remove reports the refusal");
-    assert_refusal(&removed.0, &tree.root, why);
-    assert!(!exists(&tree.at("b.txt")));
 
     staging.flush().await;
     staging.dispose().await;

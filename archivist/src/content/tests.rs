@@ -1,4 +1,4 @@
-use super::{Content, Goes, Stored, checksum};
+use super::{Content, Stored, checksum};
 use std::ffi::OsString;
 use std::fs::Permissions;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use xynolog::service_texts::{
-    archivist_messages_refusals_storage_uri_outside, archivist_messages_refusals_storage_uri_scheme,
+    archivist_messages_refusals_storage_uri_hidden,
+    archivist_messages_refusals_storage_uri_outside,
+    archivist_messages_refusals_storage_uri_scheme,
 };
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_staging::{Bounds, staging_for};
@@ -306,7 +308,7 @@ async fn a_place_we_may_not_look_at_is_an_error_and_not_another_files() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_is_staged_and_unstaged_by_a_name_that_leads_through_a_link() {
+async fn a_file_is_staged_by_a_name_that_leads_through_a_link() {
     let tree = Tree::staged(true);
     tree.git(&["init", "--quiet"]);
     let at = |name: &str| tree.root.join(name);
@@ -319,10 +321,6 @@ async fn a_file_is_staged_and_unstaged_by_a_name_that_leads_through_a_link() {
     assert_eq!(registered, Ok(checksum(STROKES)));
     tree.content.staging.flush().await;
     assert_eq!(tree.git(&["ls-files"]), "sketches/a.drawing\n");
-
-    assert_eq!(tree.content.remove(uri, true).await, Ok(()));
-    assert_eq!(tree.git(&["ls-files"]), "");
-    assert!(at("sketches/a.drawing").exists(), "it is kept");
 }
 
 // Paths are compared as text: as paths, one with a `/` at its end, an empty
@@ -361,21 +359,6 @@ fn a_uri_that_names_the_root_or_what_is_outside_it_names_no_file() {
     }
 }
 
-/// Why a file cannot be added at a URI.
-#[derive(Debug, PartialEq)]
-enum Refused {
-    Hidden,
-    NoPlace(String),
-}
-
-fn place_for_an_addition(tree: &Tree, uri: &str) -> Result<Place, Refused> {
-    match tree.content.place_for_an_addition(uri) {
-        Goes::To(place) => Ok(place),
-        Goes::Hidden => Err(Refused::Hidden),
-        Goes::Nowhere(refusal) => Err(Refused::NoPlace(refusal)),
-    }
-}
-
 #[test]
 fn a_file_is_added_at_the_one_path_of_its_place() {
     let tree = Tree::new();
@@ -386,7 +369,7 @@ fn a_file_is_added_at_the_one_path_of_its_place() {
         "file://a/./b.png",
     ] {
         assert_eq!(
-            place_for_an_addition(&tree, uri),
+            tree.content.place_sent(uri),
             Ok(Place::of(&tree.root.join("a/b.png"))),
             "{uri}"
         );
@@ -403,19 +386,11 @@ fn a_file_is_added_neither_at_the_root_nor_outside_it() {
         "file://sketches/../../outside.drawing",
     ] {
         let refusal = archivist_messages_refusals_storage_uri_outside(uri);
-        assert_eq!(
-            place_for_an_addition(&tree, uri),
-            Err(Refused::NoPlace(refusal)),
-            "{uri}"
-        );
+        assert_eq!(tree.content.place_sent(uri), Err(refusal), "{uri}");
     }
     for uri in ["sketches/a.drawing", "https://sketches/a.drawing"] {
         let refusal = archivist_messages_refusals_storage_uri_scheme(uri);
-        assert_eq!(
-            place_for_an_addition(&tree, uri),
-            Err(Refused::NoPlace(refusal)),
-            "{uri}"
-        );
+        assert_eq!(tree.content.place_sent(uri), Err(refusal), "{uri}");
     }
 }
 
@@ -433,11 +408,9 @@ fn a_caller_names_no_hidden_place() {
         ".git/config",
     ] {
         for uri in [format!("file://{path}"), format!("file:///./{path}")] {
-            assert_eq!(
-                tree.content.resolve_sent(&uri),
-                Err(archivist_messages_refusals_storage_uri_outside(&uri))
-            );
-            assert_eq!(place_for_an_addition(&tree, &uri), Err(Refused::Hidden));
+            let refusal = archivist_messages_refusals_storage_uri_hidden(&uri);
+            assert_eq!(tree.content.resolve_sent(&uri), Err(refusal.clone()));
+            assert_eq!(tree.content.place_sent(&uri), Err(refusal));
         }
     }
 }

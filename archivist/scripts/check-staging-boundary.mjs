@@ -88,7 +88,7 @@ for (const rule of RULES) {
 if (problems.length > 0) {
   console.error('✗ lint:staging-boundary — git is reached around its interface:');
   for (const p of problems) console.error(`    ${p}`);
-  console.error('  Stage, move and remove through Staging (archivist/staging/src/lib.rs).');
+  console.error('  Stage and move through Staging (archivist/staging/src/lib.rs).');
   process.exit(1);
 }
 console.log('✓ lint:staging-boundary — git is run, and spoken to in its own arguments, only in the git staging driver');

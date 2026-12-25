@@ -51,8 +51,6 @@ pub trait Staging: Send + Sync {
     fn stage(&self, path: &Path);
     /// Rename the file; what is staged follows it. Runs after everything staged before it.
     fn relocate(&self, from: &Path, to: &Path) -> Done<'_, Result<(), StagingError>>;
-    /// Unstage the path, and delete the file unless `keep_file`. An absent file is not an error.
-    fn remove(&self, path: &Path, keep_file: bool) -> Done<'_, Result<(), StagingError>>;
     /// The branch the tree is on, or none.
     fn current_branch(&self) -> Done<'_, Result<Option<String>, StagingError>>;
     /// Everything staged so far is where a person can commit it.
@@ -84,14 +82,4 @@ async fn rename(root: &Path, from: &Path, to: &Path) -> Result<(), StagingError>
             to.display()
         ))
     })
-}
-
-/// An absent file is already unlinked.
-async fn unlink(root: &Path, path: &Path) -> Result<(), StagingError> {
-    let path = resolve(root, path);
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(StagingError(format!("unlink {}: {error}", path.display()))),
-    }
 }

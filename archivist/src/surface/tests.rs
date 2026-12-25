@@ -454,23 +454,14 @@ fn files_that_are_not_taken_out_again_are_stored_beside_each_other() {
 
 #[test]
 fn a_command_that_takes_no_file_into_the_record_does_not_wait_for_an_upload() {
-    let file = "file://a.png";
-    for (channel, uri) in [
-        (MarkArchive::NAME, Some(file)),
-        (MarkArchive::NAME, None),
-        (MarkUnarchive::NAME, Some(file)),
-        (MarkUnarchive::NAME, None),
-    ] {
+    for channel in [MarkArchive::NAME, MarkUnarchive::NAME] {
         by_hand(async {
             let kb = Kb::new();
-            let resource = kb.resource(file, PICTURE).await;
-            let mut command = json!({ "_userId": PERSON, "resourceId": resource });
-            if let Some(uri) = uri {
-                command["storageUri"] = json!(uri);
-            }
+            let resource = kb.resource("file://a.png", PICTURE).await;
+            let command = json!({ "_userId": PERSON, "resourceId": resource });
             let (done, waited) = crossed(&kb, kb.done(channel, command)).await;
-            assert!(done, "{channel} {uri:?}");
-            assert!(!waited, "{channel} {uri:?}");
+            assert!(done, "{channel}");
+            assert!(!waited, "{channel}");
         });
     }
 }
@@ -1138,7 +1129,7 @@ fn an_upload_whose_display_names_a_hidden_place_stores_and_records_nothing() {
         for further in [&[][..], &[good][..]] {
             let fields = [("storageUri", uri), ("format", "image/png")];
             let answer = recorded(&kb.archivist, upload("hidden", &fields, PICTURE, further)).await;
-            assert_eq!(answer.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
         }
         for left in [".hidden", "sketches/good.drawing"] {
             assert!(!kb.base.join("kb").join(left).exists(), "{left}");
@@ -1158,7 +1149,7 @@ fn an_upload_under_a_used_key_whose_display_names_no_place_is_refused_for_the_pl
         let resource = kb.resource(key, PICTURE).await;
         let events = || kb.archivist.events(&resource).expect("its events are read");
         let before = events();
-        let refused = StatusCode::INTERNAL_SERVER_ERROR;
+        let refused = StatusCode::BAD_REQUEST;
         for (uri, status) in [
             ("file://b.png", StatusCode::UNPROCESSABLE_ENTITY),
             ("file://../a.png", refused),
@@ -1175,13 +1166,13 @@ fn an_upload_under_a_used_key_whose_display_names_no_place_is_refused_for_the_pl
 }
 
 #[test]
-fn a_key_used_for_another_kind_of_upload_is_refused_for_the_key_and_not_the_place() {
+fn a_key_used_for_another_kind_of_upload_is_refused() {
     by_hand(async {
         let kb = Kb::new();
         let key = "file://a.png";
         kb.resource(key, PICTURE).await;
         let fields = [
-            ("storageUri", "file://../a.png"),
+            ("storageUri", key),
             ("format", "image/png"),
             ("cloneToken", "nobody was given this one"),
         ];
