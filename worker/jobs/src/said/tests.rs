@@ -262,6 +262,20 @@ fn each_line_a_row_states_is_said_as_the_row_states_it_and_every_row_is_someone_
         &[("resourceId", "res-1")],
         none(),
     );
+    let cited = ResourceId::new("res-1").expect("a resource's id");
+    held(
+        "citation-repeated",
+        citation_repeated(&cited),
+        &[("resourceId", "res-1")],
+        none(),
+    );
+    let unread = AnnotationId::new("ann-1").expect("an annotation's id");
+    held(
+        "citation-passage-unread",
+        passage_unread(&cited, &unread, "Annotation not found"),
+        &[("resourceId", "res-1"), ("annotationId", "ann-1")],
+        json!({ "reason": "Annotation not found" }),
+    );
     held(
         "generation-out-of-time",
         ended_at_the_bound("ollama", "llama3"),
@@ -328,6 +342,7 @@ fn each_line_a_row_states_is_said_as_the_row_states_it_and_every_row_is_someone_
     );
     let unfound = PdfCitation {
         resource_id: id("cited-1"),
+        annotation_id: None,
         exact: claim,
         landed: Landed {
             page: 7,

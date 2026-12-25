@@ -304,7 +304,9 @@ deadline.
 (`mark.delegate`) and generation (`yield.delegate`). The verb emits
 `job:create`, itself a request/reply: the dispatcher admits the job and
 answers `job:created` with its `jobId`. The worker then reports on
-`job:report-progress`, `job:complete` and `job:fail`, which reach every
+`job:report-progress`, `job:complete` and `job:fail`, and the dispatcher
+announces on `job:conclude` what no worker reports: that a job was
+cancelled, or that its worker went silent. All four reach every
 client; the SDK keeps the frames that carry its job's `jobId` and delivers
 them as the verb's delegation: the job's events, then its completion.
 

@@ -43,6 +43,9 @@ pub struct Declared {
 pub struct Spec {
     pub document: Value,
     pub archivist: Value,
+    /// The most bytes a frame sent on the bus may be: `POST /bus/emit`'s
+    /// `x-xynolog-limits.maxBodyBytes`.
+    pub largest_message: usize,
     validators: ValidatorMap,
     channels: HashMap<&'static str, Declared>,
     correlated: HashSet<String>,
@@ -62,6 +65,11 @@ impl Spec {
         let document: Value = serde_json::from_str(GATEWAY_OPENAPI).map_err(|e| e.to_string())?;
         let archivist: Value =
             serde_json::from_str(ARCHIVIST_OPENAPI).map_err(|e| e.to_string())?;
+        let largest_message =
+            document["paths"]["/bus/emit"]["post"]["x-xynolog-limits"]["maxBodyBytes"]
+                .as_u64()
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or("the gateway's API states no maxBodyBytes for post /bus/emit")?;
         let schemas: Value = serde_json::from_str(SERVICE_SCHEMAS).map_err(|e| e.to_string())?;
         let validators = jsonschema::options()
             .with_draft(Draft::Draft7)
@@ -97,6 +105,7 @@ impl Spec {
         Ok(Spec {
             document,
             archivist,
+            largest_message,
             validators,
             channels,
             correlated,

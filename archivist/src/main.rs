@@ -186,7 +186,6 @@ async fn serve(
     let (facts, published) = tokio::sync::mpsc::unbounded_channel::<Object>();
     let port = document.port;
     let issuer = document.identity.issuer.clone();
-    let largest_bus_message = bus::largest_message(&xynolog_core::spec::spec().document)?;
     let archivist = Arc::new(Archivist::new(
         document,
         root,
@@ -194,7 +193,7 @@ async fn serve(
         record,
         staging.clone(),
         facts,
-        largest_bus_message,
+        xynolog_core::spec::spec().largest_message,
     ));
 
     // The vocabulary a knowledge base begins with, added as itself.

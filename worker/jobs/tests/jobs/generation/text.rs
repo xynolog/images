@@ -48,7 +48,10 @@ async fn the_document_is_uploaded_where_the_job_says_and_the_job_s_result_names_
     // Y8.
     assert_eq!(
         made.result(),
-        json!({ "resourceId": NEW, "resourceName": "Initial", "truncated": false })
+        json!({
+            "resourceId": NEW, "resourceName": "Initial", "truncated": false,
+            "citations": 0, "citationsDropped": 0,
+        })
     );
     assert_eq!(rig.reports(), [generating(), creating(), complete(false)]);
 }

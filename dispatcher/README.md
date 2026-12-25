@@ -18,7 +18,8 @@ the gateway's [bus](https://github.com/xynolog/protocol/blob/main/contract/EVENT
 ## What it does
 
 It answers the `job:*` lifecycle commands — create, claim, progress, checkpoint, complete,
-fail, cancel, status. It dispatches and records; it does not perform (that is the worker).
+fail, cancel, status — and lists the open jobs, a page at a time. It dispatches and records; it
+does not perform (that is the worker).
 
 **A control plane, not a conduit.** The dispatcher answers *what work is available* and *what a
 worker has been assigned*. Content bytes and the resulting annotations never flow through it. A
@@ -37,7 +38,7 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 
 | Crate | Path | What |
 | --- | --- | --- |
-| `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the nine handlers, generic over the queue. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
+| `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the ten handlers, generic over the queue, and what a cancellation or a failure makes of a job's record, whatever queue holds it. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
 | `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). |
 | `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and `xynolog-logging`'s log lines, and answers `GET /health` through `xynolog-service`'s health endpoint. |
 
@@ -45,11 +46,13 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 
 Three things, and nothing else:
 
-- **The gateway's bus**, in and out. SSE (server-sent events) in for the nine `job:*` command
-  channels plus the two reply channels below; `POST /bus/emit` out for every reply, for the
+- **The gateway's bus**, in and out. SSE (server-sent events) in for the ten `job:*` command
+  channels and the four that answer the two reads below; `POST /bus/emit` out for every reply, for the
   `job:assign` that follows a claim (the Stower records it as `job:assigned` on the
-  resource's stream), and for `job:queued`, the queue's own broadcast that wakes parked
-  workers.
+  resource's stream), for `job:queued`, the queue's own broadcast that wakes parked workers,
+  and for `job:conclude`, which says that the dispatcher concluded a job itself: one it cancelled,
+  or one whose worker went silent, retried or not (the Stower records that as `job:cancelled` or
+  `job:failed`).
 - **The messaging broker (NATS JetStream), directly**, for the queue itself. Job state lives
   in JetStream, in the layout [protocol/specs/src/jobs/storage.json](https://github.com/xynolog/protocol/blob/main/definitions/tables/jobs/storage.ml)
   states, so the dispatcher holds no state tree and mounts nothing.
@@ -127,8 +130,11 @@ a process on the wire (`make test-service-suites`).
 The suite reaches the dispatcher through a gateway, which refuses a payload that is not its
 channel's before it is published. What the dispatcher does with a frame, or a stored record, that
 does not decode is therefore held below the bus, by the crates' own tests:
-[`handlers/tests/bad_ids.rs`](handlers/tests/bad_ids.rs), the handlers over a queue that records
-what it is asked, and the unit tests of [`jetstream/src/lib.rs`](jetstream/src/lib.rs).
+[`handlers/tests`](handlers/tests), the handlers over a queue that records what it is asked, and the
+unit tests of [`jetstream/src/lib.rs`](jetstream/src/lib.rs). So is what each cancellation, failure
+and sweep writes over a job's record, which decides who is said to have cancelled a job and whether
+its worker is still thought to live
+([`handlers/tests/transitions.rs`](handlers/tests/transitions.rs)).
 
 ## Building it
 

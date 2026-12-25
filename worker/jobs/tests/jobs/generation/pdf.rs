@@ -15,7 +15,7 @@ use xynolog_worker_typst::TypstCompiler;
 
 use super::compiler::{Compiler, landing_of, pdf_of, refusal_of};
 use super::made::{
-    DoesYieldJobs, budget, complete, creating, generating, over_budget, params_of, pdf_job,
+    DoesYieldJobs, budget, complete, counted, creating, generating, over_budget, params_of, pdf_job,
 };
 use super::writer::Writer;
 use xynolog_worker_jobs::testing::{Rig, SOURCE};
@@ -267,8 +267,10 @@ async fn the_marks_are_taken_out_of_a_source_before_every_compile_and_a_repair_i
     let compiler = Compiler::recording();
     let job = pdf_job(json!({ "cite": true }));
 
-    rig.compiled(job.clone(), &writer, &compiler).await.result();
+    let result = rig.compiled(job.clone(), &writer, &compiler).await.result();
 
+    // Y12: the citations are the repaired source's alone, and the one of the source refused is not counted.
+    assert_eq!(counted(&result), (0, 2));
     let broken = "= Answer\n#let x = [ As Context Doc says, Paris is the capital.";
     let fixed = "= Answer\nAs Context Doc says, Paris is the capital of France.";
     assert_eq!(compiler.sources()[..2], [broken, fixed]);
@@ -330,13 +332,14 @@ const UNMARKABLE: &str = "#let n = 1 + [[ctx-9: 1]]\nThere are #n.";
 async fn logging_a_marked_source_the_compiler_refuses() {
     logging();
     let rig = Rig::for_a_job();
-    rig.compiled(
-        pdf_job(json!({ "cite": true })),
-        &Writer::writing(&[UNMARKABLE]),
-        &Compiler::recording(),
-    )
-    .await
-    .result();
+    let made = rig
+        .compiled(
+            pdf_job(json!({ "cite": true })),
+            &Writer::writing(&[UNMARKABLE]),
+            &Compiler::recording(),
+        )
+        .await;
+    assert_eq!(counted(&made.result()), (0, 1));
     // The PDF is the one that compiled without the marks, and cites nothing.
     assert!(rig.uploaded().1 == pdf_of("#let n = 1 + 1\nThere are #n.").await);
     assert_eq!(rig.text_asks(), 0);
@@ -389,14 +392,15 @@ async fn logging_a_claim_with_no_landing() {
     .expect("an answer");
     rig.answer_texts(vec![Ok(text)]);
 
-    rig.compiled(
-        pdf_job(json!({ "cite": true })),
-        &Writer::writing(&[&written]),
-        &Compiler::recording(),
-    )
-    .await
-    .result();
+    let made = rig
+        .compiled(
+            pdf_job(json!({ "cite": true })),
+            &Writer::writing(&[&written]),
+            &Compiler::recording(),
+        )
+        .await;
 
+    assert_eq!(counted(&made.result()), (1, 1));
     assert_eq!(
         super::made::cited(&rig.citations()),
         [(SOURCE, "Ice is cold")]

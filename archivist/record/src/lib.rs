@@ -49,7 +49,8 @@ pub fn dictionary_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// A JSON object whose keys keep their order.
 pub type Object = Map<String, Value>;
 
-/// The stream of events about the knowledge base itself.
+/// The stream of events about the knowledge base itself. It names no
+/// resource.
 pub const SYSTEM: &str = "__system__";
 
 /// Why the record could not do what it was asked.

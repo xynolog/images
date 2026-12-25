@@ -7,8 +7,7 @@ use serde_json::{Value, json};
 use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::service_texts::{
-    archivist_messages_refusals_annotation_not_found, archivist_messages_refusals_path_escapes,
-    archivist_messages_refusals_path_not_found,
+    archivist_messages_refusals_path_escapes, archivist_messages_refusals_path_not_found,
 };
 use xynolog::types::{
     Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
@@ -26,16 +25,15 @@ use xynolog_archivist_record::agents::did_to_agent;
 use xynolog_archivist_record::{Object, dictionary_order, kb};
 use xynolog_core::naming;
 
-const NOT_IN_VIEWS: &str = "not found in view storage";
-
 fn required<'a>(request: &'a Object, key: &str) -> Result<&'a str, Refusal> {
     text(request, key).ok_or_else(|| Refusal::from(format!("{key} is required")))
 }
 
+/// The view of the resource an annotation is asked for on.
 fn view_of(archivist: &Archivist, resource_id: &str) -> Result<Object, Refusal> {
     archivist
         .held_view(resource_id)?
-        .ok_or_else(|| Refusal::from(format!("Resource {resource_id} {NOT_IN_VIEWS}")))
+        .ok_or_else(|| Refusal::annotated_resource_not_found(resource_id))
 }
 
 /// A member every view holds.
@@ -231,7 +229,7 @@ fn annotation_in(view: &Object, annotation_id: &str) -> Result<Value, Refusal> {
     annotations_of(view)
         .into_iter()
         .find(|a| a.get("id").and_then(Value::as_str) == Some(annotation_id))
-        .ok_or_else(|| Refusal::from(archivist_messages_refusals_annotation_not_found()))
+        .ok_or_else(Refusal::annotation_not_found)
 }
 
 pub async fn annotation(
@@ -283,6 +281,8 @@ fn attributed(events: Vec<Object>, names: &Object) -> Result<Vec<AttributedEvent
         .collect()
 }
 
+/// A resource's events: those the request's filters leave, which may be
+/// none. A resource with no events at all is not there.
 pub async fn events(
     archivist: &Archivist,
     request: &Object,
@@ -290,8 +290,11 @@ pub async fn events(
     let resource_id = required(request, "resourceId")?;
     let kind = text(request, "type");
     let user = text(request, "userId");
-    let mut events: Vec<Object> = archivist
-        .events(resource_id)?
+    let recorded = archivist.resource_events(resource_id)?;
+    if recorded.is_empty() {
+        return Err(Refusal::resource_not_found());
+    }
+    let mut events: Vec<Object> = recorded
         .into_iter()
         .filter(|e| user.is_none_or(|u| e.get("userId").and_then(Value::as_str) == Some(u)))
         .filter(|e| kind.is_none_or(|k| e.get("type").and_then(Value::as_str) == Some(k)))
@@ -329,7 +332,7 @@ pub async fn annotation_history(
         named.and_then(Value::as_str) == Some(annotation_id)
     };
     let mut events: Vec<Object> = archivist
-        .events(resource_id)?
+        .resource_events(resource_id)?
         .into_iter()
         .filter(about)
         .collect();

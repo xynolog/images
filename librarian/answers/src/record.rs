@@ -38,13 +38,12 @@ impl BusRecord {
 
 /// What was read, and `None` for the one failure that says the record does
 /// not hold it.
-fn held<T>(
-    read: Result<T, RequestFailure>,
-    absent: BusRequestErrorCode,
-) -> Result<Option<T>, RecordUnread> {
+fn held<T>(read: Result<T, RequestFailure>) -> Result<Option<T>, RecordUnread> {
     match read {
         Ok(read) => Ok(Some(read)),
-        Err(RequestFailure::Bus(failure)) if failure.code == absent => Ok(None),
+        Err(RequestFailure::Bus(failure)) if failure.code == BusRequestErrorCode::NotFound => {
+            Ok(None)
+        }
         Err(failure) => Err(RecordUnread(failure.to_string())),
     }
 }
@@ -58,16 +57,12 @@ impl Record for BusRecord {
             .bus
             .request::<BrowseResourceRequested>(&asking, None)
             .await;
-        Ok(
-            held(read, BusRequestErrorCode::NotFound)?.map(|answered| Described {
-                resource: answered.response.resource,
-                last_sequence: answered.response.last_sequence,
-            }),
-        )
+        Ok(held(read)?.map(|answered| Described {
+            resource: answered.response.resource,
+            last_sequence: answered.response.last_sequence,
+        }))
     }
 
-    /// Of a resource the record holds, the Archivist's one refusal is that
-    /// the annotation is not in it. It states no code, so it is `Rejected`.
     async fn annotation(
         &self,
         resource_id: &ResourceId,
@@ -81,7 +76,7 @@ impl Record for BusRecord {
             .bus
             .request::<BrowseAnnotationRequested>(&asking, None)
             .await;
-        Ok(held(read, BusRequestErrorCode::Rejected)?.map(|answered| answered.response.annotation))
+        Ok(held(read)?.map(|answered| answered.response.annotation))
     }
 }
 

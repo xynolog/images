@@ -17,6 +17,7 @@ use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
+use xynolog::gateway_http::UploadField;
 use xynolog::media_types::{base_media_type, capabilities_of};
 use xynolog::roles::{XYNOLOG_SERVICE_ROLE, has_role};
 use xynolog::service_texts::{
@@ -477,70 +478,125 @@ fn keyed_id(principal: &str, key: &str) -> ResourceId {
         .expect("32 hexadecimal digits are a ResourceId")
 }
 
+/// An upload's parts: its text by the names it is sent under, a blank one too,
+/// and the bytes of its file. None where the body is not a multipart form.
+async fn form_parts(request: Request) -> Option<(HashMap<String, String>, Option<Bytes>)> {
+    let mut form = Multipart::from_request(request, &()).await.ok()?;
+    let mut fields = HashMap::new();
+    let mut file = None;
+    while let Some(part) = form.next_field().await.ok()? {
+        let name = part.name().unwrap_or_default().to_owned();
+        let is_file = part.file_name().is_some();
+        let bytes = part.bytes().await.ok()?;
+        if name == UploadField::File.name() && is_file {
+            file = Some(bytes);
+        } else {
+            fields.insert(name, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Some((fields, file))
+}
+
+/// The members that every upload sends and this one does not. One left blank
+/// is not sent.
+fn missing(fields: &HashMap<String, String>, file: Option<&Bytes>) -> Vec<&'static str> {
+    UploadField::ALL
+        .into_iter()
+        .filter(|member| member.required())
+        .filter(|member| match member {
+            UploadField::File => file.is_none(),
+            _ => fields.get(member.name()).is_none_or(String::is_empty),
+        })
+        .map(UploadField::name)
+        .collect()
+}
+
+/// What an upload says of `member`, as a command holds it: nothing where it
+/// has no part of that name, nor where a part that is text is blank. A part
+/// sent as JSON that is not what the member is refuses the upload, by the
+/// member's name. Every member of `ResourceUpload` is named here, so one that
+/// Protocol adds does not compile until it is read.
+fn stated(fields: &HashMap<String, String>, member: UploadField) -> Result<Option<Value>, String> {
+    let name = member.name();
+    let Some(sent) = fields.get(name) else {
+        return Ok(None);
+    };
+    let text = || (!sent.is_empty()).then_some(sent);
+    let json = || serde_json::from_str::<Value>(sent).map_err(|_| format!("{name} is not JSON"));
+    let held = |schema: &str, what: &str| {
+        let value = json()?;
+        match xynolog_core::spec::problems(schema, &value) {
+            Some(_) => Err(format!("{name} is not {what}")),
+            None => Ok(Some(value)),
+        }
+    };
+    match member {
+        // Its bytes are stored, and the record holds their checksum.
+        UploadField::File => Ok(None),
+        UploadField::Name
+        | UploadField::Format
+        | UploadField::StorageUri
+        | UploadField::Language
+        | UploadField::SourceAnnotationId
+        | UploadField::SourceResourceId
+        | UploadField::GenerationPrompt
+        | UploadField::JobId
+        | UploadField::CloneToken => Ok(text().map(|text| json!(text))),
+        UploadField::IsDraft | UploadField::ArchiveOriginal => {
+            Ok(text().map(|text| json!(text == "true")))
+        }
+        UploadField::EntityTypes => {
+            let names = json()?;
+            if !names
+                .as_array()
+                .is_some_and(|names| names.iter().all(Value::is_string))
+            {
+                return Err(format!("{name} is not a JSON array of names"));
+            }
+            Ok(Some(names))
+        }
+        UploadField::Generator => held("Agent", "an Agent"),
+        UploadField::OriginatedFrom => held("ResourceOrigin", "a ResourceOrigin"),
+    }
+}
+
 /// The command an upload's fields make: a copy when they carry a clone
 /// token, a new resource otherwise.
 fn recording(
     fields: &HashMap<String, String>,
     principal: &str,
     roles: Vec<String>,
-) -> Result<(bool, Object), &'static str> {
+) -> Result<(bool, Object), String> {
+    let copies = stated(fields, UploadField::CloneToken)?.is_some();
     let mut command = Object::new();
-    for key in ["name", "storageUri", "format"] {
-        command.insert(key.into(), json!(fields[key]));
-    }
     command.insert("_userId".into(), json!(principal));
-    if let Some(token) = fields.get("cloneToken") {
-        command.insert("token".into(), json!(token));
-        if let Some(archive) = fields.get("archiveOriginal") {
-            command.insert("archiveOriginal".into(), json!(archive == "true"));
-        }
-        return Ok((true, command));
-    }
-    if !roles.is_empty() {
+    if !copies && !roles.is_empty() {
         command.insert("_roles".into(), json!(roles));
     }
-    for key in ["language", "generationPrompt", "jobId"] {
-        if let Some(value) = fields.get(key) {
-            command.insert(key.into(), json!(value));
-        }
-    }
-    if let Some(types) = fields.get("entityTypes") {
-        let Ok(parsed) = serde_json::from_str::<Value>(types) else {
-            return Err("entityTypes is not JSON");
-        };
-        if !parsed
-            .as_array()
-            .is_some_and(|names| names.iter().all(Value::is_string))
-        {
-            return Err("entityTypes is not a JSON array of names");
-        }
-        command.insert("entityTypes".into(), parsed);
-    }
-    if let Some(generator) = fields.get("generator") {
-        let Ok(parsed) = serde_json::from_str::<Value>(generator) else {
-            return Err("generator is not JSON");
-        };
-        if xynolog_core::spec::problems("Agent", &parsed).is_some() {
-            return Err("generator is not an Agent");
-        }
-        command.insert("generator".into(), parsed);
-    }
     let mut source = Object::new();
-    for (field, key) in [
-        ("sourceResourceId", "resourceId"),
-        ("sourceAnnotationId", "annotationId"),
-    ] {
-        if let Some(value) = fields.get(field) {
-            source.insert(key.into(), json!(value));
+    for member in UploadField::ALL {
+        let read = match member {
+            UploadField::Name | UploadField::Format | UploadField::StorageUri => true,
+            UploadField::CloneToken | UploadField::ArchiveOriginal => copies,
+            _ => !copies,
+        };
+        if !read {
+            continue;
         }
+        let Some(value) = stated(fields, member)? else {
+            continue;
+        };
+        match member {
+            UploadField::CloneToken => command.insert("token".into(), value),
+            UploadField::SourceResourceId => source.insert("resourceId".into(), value),
+            UploadField::SourceAnnotationId => source.insert("annotationId".into(), value),
+            _ => command.insert(member.name().into(), value),
+        };
     }
     if !source.is_empty() {
         command.insert("generatedFrom".into(), Value::Object(source));
     }
-    if let Some(draft) = fields.get("isDraft") {
-        command.insert("isDraft".into(), json!(draft == "true"));
-    }
-    Ok((false, command))
+    Ok((copies, command))
 }
 
 async fn upload(State(surface): Shared, request: Request) -> Response {
@@ -588,33 +644,10 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         .map(str::to_owned)
         .collect();
 
-    let Ok(mut form) = Multipart::from_request(request, &()).await else {
+    let Some((fields, file)) = form_parts(request).await else {
         return bad(archivist_messages_http_upload_not_multipart());
     };
-    let mut fields: HashMap<String, String> = HashMap::new();
-    let mut file: Option<Bytes> = None;
-    loop {
-        let field = match form.next_field().await {
-            Ok(Some(field)) => field,
-            Ok(None) => break,
-            Err(_) => return bad(archivist_messages_http_upload_not_multipart()),
-        };
-        let name = field.name().unwrap_or_default().to_owned();
-        let is_file = field.file_name().is_some();
-        let Ok(bytes) = field.bytes().await else {
-            return bad(archivist_messages_http_upload_not_multipart());
-        };
-        if name == "file" && is_file {
-            file = Some(bytes);
-        } else if !bytes.is_empty() {
-            fields.insert(name, String::from_utf8_lossy(&bytes).into_owned());
-        }
-    }
-    let missing: Vec<&str> = ["name", "format", "storageUri"]
-        .into_iter()
-        .filter(|key| !fields.contains_key(*key))
-        .chain(file.is_none().then_some("file"))
-        .collect();
+    let missing = missing(&fields, file.as_ref());
     if !missing.is_empty() {
         return bad(format!(
             "root: missing required property {}",
@@ -622,12 +655,13 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         ));
     }
     let file = file.unwrap_or_default();
-    let base = base_media_type(&fields["format"]);
+    let base = base_media_type(&fields[UploadField::Format.name()]);
     if capabilities_of(&base).is_none() {
         return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
     let archivist = &surface.archivist;
-    if let Err(why) = archivist.content.resolve_sent(&fields["storageUri"]) {
+    let uri = &fields[UploadField::StorageUri.name()];
+    if let Err(why) = archivist.content.resolve_sent(uri) {
         return bad(why);
     }
     let (is_clone, mut command) = match recording(&fields, &principal, roles) {
@@ -645,10 +679,7 @@ async fn upload(State(surface): Shared, request: Request) -> Response {
         if let Some(made) = archivist.events(&resource_id)?.first() {
             return commands::repeats(archivist, &command, is_clone, made);
         }
-        archivist
-            .content
-            .store(&fields["storageUri"], &file)
-            .await?;
+        archivist.content.store(uri, &file).await?;
         if is_clone {
             commands::clone_create(archivist, &command, &resource_id).await?;
         } else {
@@ -883,4 +914,188 @@ pub fn router(surface: Arc<Surface>) -> Router {
         .method_not_allowed_fallback(not_found)
         .layer(DefaultBodyLimit::disable())
         .with_state(surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{form_parts, missing, recording};
+    use axum::body::{Body, Bytes};
+    use axum::extract::Request;
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+    use xynolog_archivist_record::Object;
+
+    const PERSON: &str = "did:web:kb.example:users:ada%40kb.example";
+
+    /// The parts of an upload that sends `sent`, read as they arrive.
+    async fn read(sent: &[(&str, &str)]) -> (HashMap<String, String>, Option<Bytes>) {
+        let parts: String = sent
+            .iter()
+            .map(|(name, value)| {
+                format!(
+                    "--part\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+            })
+            .collect();
+        let request = Request::builder()
+            .header("content-type", "multipart/form-data; boundary=part")
+            .body(Body::from(format!("{parts}--part--\r\n")))
+            .expect("a request");
+        form_parts(request).await.expect("a multipart form")
+    }
+
+    /// The command made of an upload that sends the text every upload does,
+    /// and `sent`.
+    async fn recorded(sent: &[(&str, &str)]) -> Result<(bool, Object), String> {
+        let every = [
+            ("name", "Kept"),
+            ("storageUri", "file://docs/kept.md"),
+            ("format", "text/markdown"),
+        ];
+        let (fields, _) = read(&[&every, sent].concat()).await;
+        recording(&fields, PERSON, Vec::new())
+    }
+
+    #[tokio::test]
+    async fn what_every_upload_sends_is_missing_when_it_is_left_out_or_blank() {
+        let (fields, file) = read(&[("name", "Kept"), ("format", "")]).await;
+        assert_eq!(
+            missing(&fields, file.as_ref()),
+            ["file", "format", "storageUri"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_upload_s_origin_is_recorded_as_it_is_given() {
+        for origin in [
+            json!({ "address": "https://example.org/article?id=7#second", "learned": "given" }),
+            json!({ "address": "message:%3Ckept@example.org%3E", "learned": "read" }),
+            json!({ "address": "HTTPS://Example.org:443/a/../b", "learned": "stated" }),
+        ] {
+            let (copies, command) = recorded(&[("originatedFrom", &origin.to_string())])
+                .await
+                .expect("an origin");
+            assert!(!copies);
+            assert_eq!(command.get("originatedFrom"), Some(&origin));
+        }
+        let (_, command) = recorded(&[]).await.expect("an upload");
+        assert_eq!(command.get("originatedFrom"), None);
+    }
+
+    /// A bad value of a field sent as JSON refuses the upload, in words that
+    /// begin with the field's name.
+    #[tokio::test]
+    async fn a_field_that_is_not_what_it_should_be_is_refused_by_its_name() {
+        let address = "https://example.org/article";
+        let not_origins = [
+            json!(address),
+            json!({ "address": address }),
+            json!({ "learned": "given" }),
+            json!({ "address": address, "learned": "guessed" }),
+            json!({ "address": "example.org/article", "learned": "given" }),
+            json!({ "address": address, "learned": "given", "title": "An article" }),
+        ]
+        .map(|value| value.to_string());
+        let refused = not_origins
+            .iter()
+            .map(|value| ("originatedFrom", value.as_str()))
+            .chain([
+                ("originatedFrom", address),
+                ("originatedFrom", ""),
+                ("generator", "not json"),
+                ("generator", r#"{"name":"x"}"#),
+                ("generator", ""),
+                ("entityTypes", "not json"),
+                ("entityTypes", r#"[1]"#),
+                ("entityTypes", ""),
+            ]);
+        for (field, value) in refused {
+            let error = recorded(&[(field, value)]).await.expect_err(value);
+            assert!(error.starts_with(&format!("{field} is not")), "{error}");
+        }
+    }
+
+    /// The whole command of an upload that sends every field, and of one that
+    /// sends a clone token with them: a copy is asked for with four, and the
+    /// rest are not read.
+    #[tokio::test]
+    async fn each_field_of_an_upload_is_where_its_command_holds_it() {
+        let origin = json!({ "address": "https://example.org/article", "learned": "stated" });
+        let generator = json!({ "@type": "Software", "@id": "did:web:kb.example:agents:worker", "name": "Worker" });
+        let (origin_sent, generator_sent) = (origin.to_string(), generator.to_string());
+        let mut sent = vec![
+            ("language", "en"),
+            ("entityTypes", r#"["Person","Place"]"#),
+            ("sourceAnnotationId", "ann-1"),
+            ("sourceResourceId", "res-1"),
+            ("generationPrompt", "Write it"),
+            ("originatedFrom", &origin_sent),
+            ("generator", &generator_sent),
+            ("jobId", "job-1"),
+            ("isDraft", "true"),
+            ("archiveOriginal", "true"),
+        ];
+        let (copies, command) = recorded(&sent).await.expect("an upload");
+        assert!(!copies);
+        let new = json!({
+            "_userId": PERSON,
+            "name": "Kept",
+            "storageUri": "file://docs/kept.md",
+            "format": "text/markdown",
+            "language": "en",
+            "entityTypes": ["Person", "Place"],
+            "generatedFrom": { "resourceId": "res-1", "annotationId": "ann-1" },
+            "generationPrompt": "Write it",
+            "originatedFrom": origin,
+            "generator": generator,
+            "jobId": "job-1",
+            "isDraft": true,
+        });
+        assert_eq!(Value::Object(command), new);
+
+        sent.push(("cloneToken", "a-token"));
+        let (copies, command) = recorded(&sent).await.expect("a copy");
+        assert!(copies);
+        let copy = json!({
+            "_userId": PERSON,
+            "name": "Kept",
+            "storageUri": "file://docs/kept.md",
+            "format": "text/markdown",
+            "token": "a-token",
+            "archiveOriginal": true,
+        });
+        assert_eq!(Value::Object(command), copy);
+    }
+
+    #[tokio::test]
+    async fn a_text_left_blank_is_as_one_not_sent() {
+        let blank = [
+            "language",
+            "sourceAnnotationId",
+            "sourceResourceId",
+            "generationPrompt",
+            "jobId",
+            "isDraft",
+            "cloneToken",
+            "archiveOriginal",
+        ]
+        .map(|field| (field, ""));
+        assert_eq!(recorded(&blank).await, recorded(&[]).await);
+    }
+
+    /// A clone has no origin, so what an upload that makes one says of it is
+    /// not read, whatever it is.
+    #[tokio::test]
+    async fn an_origin_sent_with_a_clone_token_is_not_read() {
+        let origin = json!({ "address": "https://example.org/article", "learned": "given" });
+        for sent in [origin.to_string(), "not json".to_owned()] {
+            let (copies, command) =
+                recorded(&[("cloneToken", "a-token"), ("originatedFrom", &sent)])
+                    .await
+                    .expect("a clone");
+            assert!(copies);
+            assert_eq!(command.get("token"), Some(&Value::from("a-token")));
+            assert_eq!(command.get("originatedFrom"), None);
+        }
+    }
 }

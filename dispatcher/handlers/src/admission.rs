@@ -10,6 +10,7 @@
 //! the job needs no registry. An announcement carries the description alone,
 //! without the job's input.
 
+use crate::clock::now;
 use serde::Deserialize;
 use serde::de::value::MapDeserializer;
 use serde_json::{Map, Value};
@@ -48,11 +49,6 @@ impl Refusal {
 pub trait Vocabulary: Send + Sync + 'static {
     fn entity_types(&self) -> impl Future<Output = Result<Vec<String>, Refusal>> + Send;
     fn tag_schemas(&self) -> impl Future<Output = Result<Vec<TagSchema>, Refusal>> + Send;
-}
-
-/// Now, as the record writes times: ISO 8601, milliseconds, UTC.
-pub fn now() -> String {
-    format!("{:.3}", jiff::Timestamp::now())
 }
 
 /// Refuses entity types the knowledge base does not register, naming each.

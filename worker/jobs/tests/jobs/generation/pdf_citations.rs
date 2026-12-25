@@ -11,7 +11,10 @@ use xynolog_logging::testing::{logged_by, logging};
 use xynolog_worker_typst::Landed;
 
 use super::compiler::{Compiler, landing_of};
-use super::made::{DoesYieldJobs, NEW, cited, complete, context, creating, generating, pdf_job};
+use super::made::{
+    DoesYieldJobs, NEW, cited, citing as citing_body, complete, context, context_showing, creating,
+    generating, pdf_job,
+};
 use super::writer::Writer;
 use xynolog_worker_jobs::testing::{JOB, Rig, SOURCE, generator, quoted, selector};
 
@@ -115,9 +118,13 @@ async fn cited_pdf(
     .result()
 }
 
-/// What completes a job whose resource was made.
-fn made_whole() -> Value {
-    json!({ "resourceId": NEW, "resourceName": "Generated", "truncated": false })
+/// What completes a job whose resource was made, of whose citations so many
+/// were made and so many were not.
+fn made_whole(citations: u64, dropped: u64) -> Value {
+    json!({
+        "resourceId": NEW, "resourceName": "Generated", "truncated": false,
+        "citations": citations, "citationsDropped": dropped,
+    })
 }
 
 /// The lines of `test` that say `message`.
@@ -139,7 +146,7 @@ async fn a_citation_is_anchored_where_the_claim_is_on_the_page_and_quotes_the_te
 
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(text)]).await;
 
-    assert_eq!(result, made_whole());
+    assert_eq!(result, made_whole(1, 0));
     assert_eq!(rig.text_asks(), 1);
     let [citation] = &rig.citations()[..] else {
         panic!("one citation")
@@ -215,6 +222,44 @@ async fn a_claim_the_pdf_has_twice_is_cited_at_the_place_the_compiler_says_it_en
 }
 
 #[tokio::test]
+async fn a_pdf_s_citation_names_the_passage_of_its_annotation_which_is_read_once_its_claim_is_found()
+ {
+    // Y7 and Y16. The text has the second claim alone, so the annotation of the first is not asked for.
+    let last = "Nothing else is said.";
+    let written = Written {
+        marked: format!("It is [[ctx-9/ann-1: old]] today. [[ctx-9/ann-2: {last}]]"),
+        source: format!("It is old today. {last}"),
+        claims: vec!["old".to_owned(), last.to_owned()],
+    };
+    let landed = landings(&written).await[1];
+    let text = extracted(last, &[item(&landed, (0, 21), 21, 10.0)]);
+    let rig = Rig::for_a_job();
+    let passage = json!({ "type": "TextQuoteSelector", "exact": "Water freezes" });
+    for annotation in ["ann-1", "ann-2"] {
+        let target = json!({ "source": "ctx-9", "selector": passage });
+        rig.annotate("ctx-9", annotation, target);
+    }
+    rig.answer_texts(vec![Ok(text)]);
+
+    let made = rig
+        .compiled(
+            pdf_job(json!({ "cite": true, "context": context_showing(&["ann-1", "ann-2"]) })),
+            &Writer::writing(&[&written.marked]),
+            &Compiler::recording(),
+        )
+        .await;
+
+    assert_eq!(made.result(), made_whole(1, 1));
+    let citations = rig.citations();
+    assert_eq!(cited(&citations), [("ctx-9", last)]);
+    assert_eq!(citations[0]["body"], citing_body("ctx-9", Some(&passage)));
+    assert_eq!(
+        rig.sent("browse:annotation-requested"),
+        [json!({ "resourceId": "ctx-9", "annotationId": "ann-2" })]
+    );
+}
+
+#[tokio::test]
 async fn a_name_the_worker_wrote_after_backslashes_is_found_as_the_pdf_has_it() {
     let mut named = context();
     named["graph"]["nodes"][1]["label"] = json!("Notes (1879)");
@@ -246,7 +291,7 @@ async fn logging_a_claim_the_text_does_not_have() {
     let last = landings(&written).await[1];
     let text = extracted("Nothing else is said.", &[item(&last, (0, 21), 21, 10.0)]);
     let result = cited_pdf(&rig, &written.marked, vec![Ok(text)]).await;
-    assert_eq!(result, made_whole());
+    assert_eq!(result, made_whole(1, 1));
     // The other claim's is made all the same.
     assert_eq!(cited(&rig.citations()), [(SOURCE, "Nothing else is said.")]);
 }
@@ -273,7 +318,7 @@ async fn logging_a_claim_that_is_elsewhere() {
     };
     let text = extracted(RENDERED, &[item(&elsewhere, (0, 64), 35, 5.0)]);
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(text)]).await;
-    assert_eq!(result, made_whole());
+    assert_eq!(result, made_whole(0, 1));
     assert!(rig.citations().is_empty());
 }
 
@@ -344,7 +389,7 @@ async fn logging_a_text_that_never_arrives() {
     rig.content
         .seed_anchored_text(&xynolog::testing::as_id(NEW), not_yet());
     let result = cited_pdf(&rig, &citing_twice("old").marked, vec![]).await;
-    assert_eq!(result, made_whole());
+    assert_eq!(result, made_whole(0, 2));
     // Asked for as many times as the timing table states, and no more.
     assert_eq!(rig.text_asks(), GENERATED_TEXT_ASKS_COUNT);
     assert!(rig.citations().is_empty());
@@ -356,7 +401,7 @@ async fn logging_a_text_the_smelter_declined() {
     let rig = Rig::for_a_job();
     let declined = answer(json!({ "kind": "declined", "declined": "too-large" }));
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(declined)]).await;
-    assert_eq!((result, rig.text_asks()), (made_whole(), 1));
+    assert_eq!((result, rig.text_asks()), (made_whole(0, 1), 1));
     assert!(rig.citations().is_empty());
 }
 
@@ -366,7 +411,7 @@ async fn logging_a_text_with_no_map() {
     let rig = Rig::for_a_job();
     let absent = answer(json!({ "kind": "no-map" }));
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(absent)]).await;
-    assert_eq!((result, rig.text_asks()), (made_whole(), 1));
+    assert_eq!((result, rig.text_asks()), (made_whole(0, 1), 1));
 }
 
 #[tokio::test]
@@ -375,7 +420,7 @@ async fn logging_a_text_of_a_resource_unknown() {
     let rig = Rig::for_a_job();
     let absent = answer(json!({ "kind": "unknown" }));
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(absent)]).await;
-    assert_eq!((result, rig.text_asks()), (made_whole(), 1));
+    assert_eq!((result, rig.text_asks()), (made_whole(0, 1), 1));
 }
 
 #[tokio::test]
@@ -385,7 +430,7 @@ async fn logging_a_text_that_could_not_be_asked_for() {
     let refused = TransportError::of_status("The Archivist cannot be reached", 503, None);
     // Failing the job would lose its resource to whoever asked for it. The refusal is not asked past.
     let result = cited_pdf(&rig, &citing().marked, vec![Ok(not_yet()), Err(refused)]).await;
-    assert_eq!((result, rig.text_asks()), (made_whole(), 2));
+    assert_eq!((result, rig.text_asks()), (made_whole(0, 1), 2));
     assert!(rig.citations().is_empty());
 }
 

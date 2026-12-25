@@ -299,8 +299,8 @@ impl Built {
         self.resources.push(resource_id);
     }
 
-    /// An annotation's node: the whole annotation, labelled by its
-    /// motivation and typed by its tagging bodies.
+    /// An annotation's node: the whole annotation as the graph holds it,
+    /// labelled by its motivation and typed by its tagging bodies.
     fn annotation(&mut self, annotation: Annotation) {
         self.seen.insert(annotation.id.to_string());
         let types = entity_types(&annotation)

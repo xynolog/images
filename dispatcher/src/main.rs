@@ -1,9 +1,10 @@
 //! The dispatcher: the knowledge base's job control plane, as
 //! protocol/contract/JOBS.md states it. It boots from the document its `--config`
 //! names, signs in as its service account, opens the job queue on the broker
-//! within its boot deadline, and then answers the nine job channels over the
-//! gateway's bus, announcing each pending job it is delivered on `job:queued`.
-//! It serves `GET /health` and nothing else.
+//! within its boot deadline, and then answers the ten job channels over the
+//! gateway's bus, announcing each pending job it is delivered on `job:queued`,
+//! and each job it concludes itself on `job:conclude`. It serves `GET /health`
+//! and nothing else.
 
 #![forbid(unsafe_code)]
 
@@ -28,7 +29,7 @@ use xynolog::types::{
 use xynolog_core::config::{self, Document};
 use xynolog_dispatcher_handlers::admission::{Refusal, Vocabulary};
 use xynolog_dispatcher_handlers::handlers::{COMMANDS, Handlers, Reply};
-use xynolog_dispatcher_handlers::queue::{JobQueue, Stats};
+use xynolog_dispatcher_handlers::queue::{Announcement, JobQueue, Stats};
 use xynolog_dispatcher_jetstream::{JetStreamQueue, Settings};
 use xynolog_http_transport::agent::AgentToken;
 use xynolog_http_transport::service_account::{Credential, SecretCredential, ServiceToken};
@@ -168,11 +169,19 @@ async fn serve(
         Arc::new(BusReads {
             bus: Bus::new(transport.clone(), ClientTiming::default()),
         }),
+        xynolog_core::spec::spec().largest_message,
     ));
 
     let announcer = transport.clone();
     tokio::spawn(async move {
-        while let Some(event) = announcements.recv().await {
+        while let Some(announcement) = announcements.recv().await {
+            let event = match announcement {
+                Announcement::Queued(event) => event,
+                Announcement::Concluded(conclusion) => {
+                    send(announcer.as_ref(), Reply::concluding(&conclusion)).await;
+                    continue;
+                }
+            };
             let sent = match payload_of(&event) {
                 Ok(payload) => {
                     let job_id = payload.get("jobId").cloned();
@@ -219,7 +228,7 @@ async fn serve(
             tokio::spawn(async move {
                 let trace = frame.trace.clone();
                 xynolog::trace::continuing(trace.as_ref(), async {
-                    for reply in handlers.handle(frame.bus_frame).await {
+                    for reply in handlers.handle(frame).await {
                         send(transport.as_ref(), reply).await;
                     }
                 })
@@ -242,25 +251,30 @@ async fn serve(
     Ok(())
 }
 
+/// Send `reply`, or, where it cannot be, what is sent in its place.
 async fn send(transport: &dyn Transport, reply: Reply) {
-    let envelope = Envelope {
-        correlation_id: reply.correlation_id.clone(),
-        scope: None,
-    };
-    let sent = match payload_of(&reply.payload) {
-        Ok(payload) => transport.emit(reply.channel, payload, envelope).await,
-        Err(error) => Err(error),
-    };
-    if let Err(error) = sent {
+    let mut unsent = Some(reply);
+    while let Some(mut reply) = unsent {
+        let envelope = Envelope {
+            correlation_id: reply.correlation_id.clone(),
+            scope: None,
+        };
+        let payload = std::mem::take(&mut reply.payload);
+        let Err(error) = transport.emit(reply.channel, payload, envelope).await else {
+            return;
+        };
+        let why = error.to_string();
         xynolog_logging::error(
             "A reply was not sent",
             json!({
                 "component": "dispatcher",
                 "channel": reply.channel,
                 "correlationId": reply.correlation_id,
-                "error": error.to_string(),
+                "jobId": reply.job_id,
+                "error": why,
             }),
         );
+        unsent = reply.unsent(&why);
     }
 }
 

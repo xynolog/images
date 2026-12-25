@@ -13,7 +13,7 @@ description = "What the Worker does of a job: what it asks a model for, the piec
 testing = ["dep:opentelemetry_sdk", "xynolog/testing"]
 
 [dependencies]
-# As many entity types with a model at once as its provider has room for, and the first failure ends them all.
+# As many entity types with a model at once as its provider has room for, and the first failure ends them all; and every annotation a document cites, read at once.
 futures.workspace = true
 # The meter of the counts and the spans' own failures, taken from whatever provider the process installed.
 opentelemetry = { workspace = true, features = ["metrics", "trace"] }

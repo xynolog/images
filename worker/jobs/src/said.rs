@@ -17,6 +17,9 @@ use xynolog::service_texts::{
     worker_messages_logged_anchored_in_doubt_fields_text,
     worker_messages_logged_citation_annotation_unshown_fields_annotation_id,
     worker_messages_logged_citation_annotation_unshown_fields_resource_id,
+    worker_messages_logged_citation_passage_unread_fields_annotation_id,
+    worker_messages_logged_citation_passage_unread_fields_resource_id,
+    worker_messages_logged_citation_repeated_fields_resource_id,
     worker_messages_logged_citation_unfound_fields_cited_resource_id,
     worker_messages_logged_citation_unfound_fields_job_id,
     worker_messages_logged_citation_unfound_fields_landed_page,
@@ -77,7 +80,8 @@ use xynolog::service_texts::{
 use xynolog::text_offsets::Offsets;
 use xynolog::timing::INFERENCE_TIMEOUT;
 use xynolog::types::{
-    AnchorMethod, GenerationJobParams, JobId, Motivation, ResourceId, SupportedMediaType,
+    AnchorMethod, AnnotationId, GenerationJobParams, JobId, Motivation, ResourceId,
+    SupportedMediaType,
 };
 use xynolog_inference::client::{InferenceResponse, StructuredResponse};
 use xynolog_inference::said::line;
@@ -489,6 +493,50 @@ pub(crate) fn citation_dropped(dropped: &DroppedCitation) -> Line {
             )],
         ),
     }
+}
+
+/// A citation that is another of its document's over again.
+pub(crate) fn citation_repeated(resource_id: &ResourceId) -> Line {
+    line(
+        "citation-repeated",
+        [(
+            "resourceId",
+            json!(worker_messages_logged_citation_repeated_fields_resource_id(
+                resource_id.as_str()
+            )),
+        )],
+    )
+}
+
+/// A citation of an annotation that could not be read, which names the
+/// annotation's resource and no passage of it.
+pub(crate) fn passage_unread(
+    resource_id: &ResourceId,
+    annotation_id: &AnnotationId,
+    reason: &str,
+) -> Line {
+    line(
+        "citation-passage-unread",
+        [
+            (
+                "resourceId",
+                json!(
+                    worker_messages_logged_citation_passage_unread_fields_resource_id(
+                        resource_id.as_str()
+                    )
+                ),
+            ),
+            (
+                "annotationId",
+                json!(
+                    worker_messages_logged_citation_passage_unread_fields_annotation_id(
+                        annotation_id.as_str()
+                    )
+                ),
+            ),
+            ("reason", json!(reason)),
+        ],
+    )
 }
 
 /// A call to a model given up at its bound.
