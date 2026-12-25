@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, fchown};
@@ -34,6 +35,10 @@ const RAN: [(&str, &str); 3] = [
     ("provider", "provider"),
     ("parameters", "settings"),
 ];
+
+/// What an old log says of software beside what it ran: which software it was. An instrument has no
+/// place for it.
+const WHICH: [&str; 4] = ["@type", "@id", "name", "worker"];
 
 /// Where an event that makes something says who made it.
 struct Made {
@@ -76,9 +81,33 @@ fn each(agents: &Value) -> &[Value] {
     }
 }
 
+/// Take what `agent` says it ran, as an `Instrument` says it.
+fn take_what_it_ran(agent: &mut Object) -> Object {
+    RAN.iter()
+        .filter_map(|&(was, is)| Some((is.to_owned(), agent.shift_remove(was)?)))
+        .collect()
+}
+
+/// Whether `event` is an annotation a person sent as their own, with software named as its maker and
+/// nothing else said of who made it, or with what. The person made it, and used the software.
+fn names_what_they_used(event: &Value, sender: &UserId) -> bool {
+    let annotation = &event["payload"]["annotation"];
+    let generator = &annotation["generator"];
+    let is_software = |did: &Value| did.as_str().map(kind_of) == Some(Kind::Software);
+    event["type"] == MarkAdded::NAME
+        && event.get("instrument").is_none()
+        && annotation.get("instrument").is_none()
+        && kind_of(sender) == Kind::Person
+        && annotation["creator"]["@id"] == sender.as_str()
+        && annotation.get("wasAttributedTo").is_none()
+        && generator["@type"] == json!(AgentSoftwareType::Software)
+        && generator.get("@id").is_none_or(is_software)
+}
+
 /// Move what the event's sender ran from its agent to the event, and name whom the event leaves out.
-/// Refused, with each reason and its place in the event, where the event does not say enough.
-fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
+/// Answers the sender where the event named software they used as the maker, in their place. Refused,
+/// with each reason and its place in the event, where the event does not say enough.
+fn attribute(event: &mut Value, made: Made) -> Result<Option<UserId>, Vec<String>> {
     let Made {
         at,
         schema,
@@ -91,6 +120,7 @@ fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
     else {
         return Err(vec!["/userId is no DID".to_owned()]);
     };
+    let they_used_it = names_what_they_used(event, &sender);
     let Some(thing) = event.pointer_mut(at).and_then(Value::as_object_mut) else {
         return Err(vec![format!("{at} is no object")]);
     };
@@ -99,6 +129,16 @@ fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
     let software = json!(AgentSoftwareType::Software);
     let sender_did = json!(sender);
     let mut ran: Option<(String, Object)> = None;
+    if they_used_it && let Some(Value::Object(mut used)) = thing.shift_remove("generator") {
+        let place = format!("{at}/generator");
+        let said = take_what_it_ran(&mut used);
+        for (member, held) in &used {
+            if !(WHICH.contains(&member.as_str()) && held.is_string()) {
+                refused.push(format!("{place} has a member no rule covers: {member}"));
+            }
+        }
+        ran = (!said.is_empty()).then_some((place, said));
+    }
     for member in members {
         let place = format!("{at}/{member}");
         let agents = match thing.get_mut(member) {
@@ -111,10 +151,7 @@ fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
             if agent.get("@type") != Some(&software) {
                 continue;
             }
-            let said: Object = RAN
-                .iter()
-                .filter_map(|&(was, is)| Some((is.to_owned(), agent.shift_remove(was)?)))
-                .collect();
+            let said = take_what_it_ran(agent);
             if said.is_empty() {
                 continue;
             }
@@ -195,8 +232,9 @@ fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
         return Err(refused);
     }
 
+    let maker = they_used_it.then(|| sender.clone());
     let Some((place, instrument)) = ran else {
-        return Ok(());
+        return Ok(maker);
     };
     let event = event.as_object_mut().expect("an event is an object");
     if event.contains_key("instrument") {
@@ -216,7 +254,7 @@ fn attribute(event: &mut Value, made: Made) -> Result<(), Vec<String>> {
         .expect("the event names its sender")
         + 1;
     event.shift_insert(after_the_sender, "instrument".to_owned(), instrument);
-    Ok(())
+    Ok(maker)
 }
 
 /// The place of each agent in `value` that says what it ran. `value` is itself at `at`.
@@ -241,19 +279,33 @@ fn that_ran(value: &Value, at: &str) -> Vec<String> {
     places
 }
 
-/// `event` in the present shape, which most have already. Refused, with each reason and its place in
-/// the event, where no rule here brings it there.
-fn converted(event: &Value) -> Result<Value, Vec<String>> {
+/// `event` in the present shape, which most have already, and its sender where they made the thing
+/// and the event named software they used. Refused, with each reason and its place in the event, where
+/// no rule here brings it there.
+fn converted(event: &Value) -> Result<(Value, Option<UserId>), Vec<String>> {
     let mut converted = event.clone();
-    if let Some(made) = made_by(&event["type"]) {
-        attribute(&mut converted, made)?;
-    }
+    let maker = match made_by(&event["type"]) {
+        Some(made) => attribute(&mut converted, made)?,
+        None => None,
+    };
     let left = that_ran(&converted, "");
     if left.is_empty() {
-        return Ok(converted);
+        return Ok((converted, maker));
     }
     let reason = |place: String| format!("{place} says what it ran, and no rule covers it there");
     Err(left.into_iter().map(reason).collect())
+}
+
+/// `maker`, with what `event` says they used, where it says it.
+fn with_what_they_used(maker: &UserId, event: &Value) -> String {
+    let Some(instrument) = event.pointer("/instrument/0") else {
+        return format!("{maker} with no model named");
+    };
+    let model = &instrument["name"];
+    match instrument.get("provider") {
+        Some(provider) => format!("{maker} with {model} of {provider}"),
+        None => format!("{maker} with {model}"),
+    }
 }
 
 /// A file of the log that changes.
@@ -290,6 +342,9 @@ impl Changed {
 struct Found {
     events: usize,
     changed: Vec<Changed>,
+    /// Each event that named software as the maker of what its sender made, and that sender with what
+    /// they used.
+    by_sender: Vec<(String, String)>,
     /// Each thing no rule here covers. While there is one, nothing is written.
     refused: Vec<String>,
     /// Each line that is no event, and each directory that is no stream.
@@ -312,9 +367,19 @@ impl Found {
         };
         self.events += 1;
         let event = Value::Object(event);
+        let which = format!(
+            "{} line {number}: {} {}",
+            path.display(),
+            event["type"],
+            event["id"]
+        );
         let reasons = match converted(&event) {
-            Ok(converted) if converted == event => return None,
-            Ok(converted) if event.to_string().as_bytes() == line => {
+            Ok((converted, _)) if converted == event => return None,
+            Ok((converted, maker)) if event.to_string().as_bytes() == line => {
+                if let Some(maker) = maker {
+                    let whose = with_what_they_used(&maker, &converted);
+                    self.by_sender.push((which, whose));
+                }
                 return Some(converted.to_string().into_bytes());
             }
             // A member twice, or a number JSON is read to otherwise, would be lost without a word.
@@ -325,12 +390,7 @@ impl Found {
             Err(reasons) => reasons,
         };
         for reason in reasons {
-            self.refused.push(format!(
-                "{} line {number}: {} {}: {reason}",
-                path.display(),
-                event["type"],
-                event["id"]
-            ));
+            self.refused.push(format!("{which}: {reason}"));
         }
         None
     }
@@ -420,10 +480,18 @@ fn report(found: &Found, confirmed: bool) -> String {
     for refused in &found.refused {
         lines.push(format!("Not converted: {refused}"));
     }
+    let mut made = BTreeMap::new();
+    for (event, whose) in &found.by_sender {
+        lines.push(format!("Its sender made it: {event}: {whose}"));
+        *made.entry(whose).or_insert(0) += 1;
+    }
     let mut events = 0;
     for file in &found.changed {
         lines.push(format!("Changes {}: {}", file.path.display(), file.events));
         events += file.events;
+    }
+    for (whose, events) in made {
+        lines.push(format!("Made by {whose}: {events}"));
     }
     let outcome = if !found.refused.is_empty() {
         "Nothing is written while an event is not converted."
@@ -471,7 +539,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
     use std::os::unix::fs::{PermissionsExt, chown};
     use xynolog::channels::{MarkArchived, MarkBodyUpdated, PERSISTED_EVENT_TYPES};
     use xynolog::types::ResourceView;
@@ -799,6 +866,175 @@ mod tests {
             &stored(MarkAdded::NAME, ADA, "", &without_the_sender),
             &format!("/payload/annotation/wasAttributedTo {OTHERWISE}"),
         );
+    }
+
+    /// The annotation of a person's own event, whose `generator` is the software they used, and `more`.
+    fn made_with(more: &Value) -> Value {
+        let used = json!({
+            "@type": "Software",
+            "@id": "did:web:unsaid.example:agents:unsaid",
+            "name": "unsaid",
+            "worker": "unsaid",
+            "provider": "ollama",
+            "model": "gemma3:27b",
+        });
+        json!({ "creator": person(ADA), "generator": with(used, more) })
+    }
+
+    #[test]
+    fn what_a_person_made_with_software_named_as_its_maker_is_theirs() {
+        let annotation = json!({
+            "creator": person(ADA),
+            "generator": person(ADA),
+            "wasAttributedTo": [person(ADA)],
+        });
+        becomes(
+            MarkAdded::NAME,
+            ADA,
+            &made_with(&json!({})),
+            r#""instrument":[{"name":"gemma3:27b","provider":"ollama"}],"#,
+            &annotation,
+        );
+        // One that no DID was ever given to names nobody, and is as little the maker.
+        let mut nameless = made_with(&json!({ "parameters": { "temperature": 0.7 } }));
+        let generator = nameless["generator"].as_object_mut();
+        generator.expect("it is an agent").shift_remove("@id");
+        becomes(
+            MarkAdded::NAME,
+            ADA,
+            &nameless,
+            r#""instrument":[{"name":"gemma3:27b","provider":"ollama","settings":{"temperature":0.7}}],"#,
+            &annotation,
+        );
+        // Nothing says what this one ran, and nothing is made up for it.
+        let who = json!({ "creator": person(ADA), "generator": software(CURATOR) });
+        becomes(MarkAdded::NAME, ADA, &who, "", &annotation);
+    }
+
+    /// Whoever runs it is told who each such event is given to and what they used, before it is written
+    /// and after.
+    #[test]
+    fn who_made_what_software_was_named_for_is_told_with_what_they_used() {
+        let sent_by = |did: &str, used: Value| {
+            let who = json!({ "creator": person(did), "generator": used });
+            stored(MarkAdded::NAME, did, "", &who)
+        };
+        let used = made_with(&json!({}))["generator"].clone();
+        let of_no_provider = with(software(CURATOR), &json!({ "model": "a-model" }));
+        let its_own = json!({
+            "creator": person(ADA),
+            "generator": with(software(WORKER), &json!({ "model": "gemma3:27b" })),
+        });
+        let log = [
+            convertible(),
+            sent_by(ADA, used.clone()),
+            sent_by(BOB, of_no_provider),
+            sent_by(ADA, used),
+            sent_by(ADA, software(CURATOR)),
+            stored(MarkAdded::NAME, WORKER, "", &its_own),
+        ]
+        .join("\n");
+        let kb = Kb::of(&[(RESOURCE, &log)]);
+        let file = kb.file(RESOURCE).display().to_string();
+        let ada = format!(r#"{ADA} with "gemma3:27b" of "ollama""#);
+        let bob = format!(r#"{BOB} with "a-model""#);
+        let unnamed = format!("{ADA} with no model named");
+        let sent = |line: u8, whose: &str| {
+            format!(r#"Its sender made it: {file} line {line}: "mark:added" "an-event": {whose}"#)
+        };
+        for (confirmed, outcome) in [
+            (false, "Nothing is written without --confirm."),
+            (true, "Written."),
+        ] {
+            let found = convert(&kb.root, confirmed).expect("the log is read");
+            let told = [
+                sent(2, &ada),
+                sent(3, &bob),
+                sent(4, &ada),
+                sent(5, &unnamed),
+                format!("Changes {file}: 6"),
+                format!("Made by {ada}: 2"),
+                format!("Made by {unnamed}: 1"),
+                format!("Made by {bob}: 1"),
+                format!("Events that change: 6 of 6. Files: 1. {outcome}"),
+            ];
+            assert_eq!(report(&found, confirmed), told.join("\n"));
+        }
+        let again = convert(&kb.root, true).expect("the log is read");
+        assert_eq!(
+            report(&again, true),
+            "Events that change: 0 of 6. Files: 0. Nothing has to change."
+        );
+    }
+
+    #[test]
+    fn software_named_as_the_maker_in_any_other_way_stops_it() {
+        let used = made_with(&json!({}));
+        let by = |creator: Value| json!({ "creator": creator, "generator": used["generator"] });
+        let made_by = |generator: Value| json!({ "creator": person(ADA), "generator": generator });
+        let attributed = |to: Value| with(used.clone(), &json!({ "wasAttributedTo": to }));
+        let with_its_own = json!({ "instrument": [{ "name": "unsaid" }] });
+        let model = json!({ "model": "unsaid" });
+        let mut no_model = used.clone();
+        let generator = no_model["generator"].as_object_mut();
+        generator.expect("it is an agent").shift_remove("model");
+
+        let another = "says what it ran, and is not the sender";
+        let not_an_agent = "is not as Annotation has it: ";
+        for (sender, who, why) in [
+            (WORKER, by(person(ADA)), another),
+            (WORKER, by(software(WORKER)), another),
+            (ADA, by(person(BOB)), another),
+            (ADA, by(software(WORKER)), another),
+            (ADA, json!({ "generator": used["generator"] }), another),
+            (ADA, made_by(json!([used["generator"]])), another),
+            (ADA, made_by(with(software(BOB), &model)), another),
+            (ADA, made_by(with(software("unsaid"), &model)), another),
+            (ADA, made_by(with(person(BOB), &model)), not_an_agent),
+            (ADA, with(used.clone(), &with_its_own), another),
+            (ADA, attributed(json!([person(ADA)])), another),
+            (
+                ADA,
+                attributed(json!([person(ADA), software(CURATOR)])),
+                another,
+            ),
+            (
+                ADA,
+                made_with(&json!({ "seed": "unsaid" })),
+                "has a member no rule covers: seed",
+            ),
+            (
+                ADA,
+                made_with(&json!({ "worker": { "seed": "unsaid" } })),
+                "has a member no rule covers: worker",
+            ),
+            (
+                ADA,
+                no_model,
+                "says what it ran, which makes no instrument: ",
+            ),
+        ] {
+            stops(
+                &stored(MarkAdded::NAME, sender, "", &who),
+                &format!("/payload/annotation/generator {why}"),
+            );
+        }
+        let already = r#""instrument":[{"name":"unsaid"}],"#;
+        for (who, why) in [(&used, another), (&made_by(software(CURATOR)), OTHERWISE)] {
+            stops(
+                &stored(MarkAdded::NAME, ADA, already, who),
+                &format!("/payload/annotation/generator {why}"),
+            );
+        }
+        let beside_an_annotation = with(used.clone(), &json!({ "annotation": used }));
+        for kind in [YieldCreated::NAME, YieldCloned::NAME] {
+            for who in [&used, &beside_an_annotation] {
+                stops(
+                    &stored(kind, ADA, "", who),
+                    &format!("/payload/generator {another}"),
+                );
+            }
+        }
     }
 
     #[test]

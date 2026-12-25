@@ -30,6 +30,11 @@ It changes the three events that make something, `yield:created`, `yield:cloned`
 - A `generator`, `creator` or `wasAttributedTo` that is missing is added, as the Archivist writes
   it. Who made the thing is the event's sender. Who asked is its `creator`, or its sender where
   that is a person and it names no creator. Nobody asks for a copy: its sender is both.
+- An annotation can name software as its `generator` though a person sent it as their own: they are its
+  `creator`, and the event says nothing else of who made it or with what. The person made it, and is
+  now its `generator`. What the software ran is what they used, and becomes the event's `instrument`,
+  as the event says it. Where it says nothing of that, there is no `instrument`. Which software it was
+  goes: its `@id`, its `name` and its `worker`.
 
 Every other line stays as it is, byte for byte, and a second run changes nothing.
 
@@ -46,6 +51,8 @@ archivist/tools/convert-instruments.sh /path/to/kb --confirm
    files. The program writes nothing when it finds the log changed before the first file takes its
    place. An event recorded after that is lost, and it cannot tell that an idle Archivist is there.
 2. Run it without `--confirm`. It says how many events change, and in which files, and writes nothing.
+   Look at each event it says its sender made: the log named software as the maker of that one. Where
+   the person did not make it, or did not use the model it gives, do not go on.
 3. Run it with `--confirm`. Each file is written whole beside the old one and then takes its place.
    A run that is cut short is finished by the next.
 4. Look at `git diff`, and commit.
@@ -55,17 +62,21 @@ archivist/tools/convert-instruments.sh /path/to/kb --confirm
 
 What it reports, by file and line:
 
+- **Its sender made it:** an annotation that named software as its maker: the event's type and id, the
+  DID of the person who sent it and is now its maker, and the model and provider they used, or that the
+  event names no model. How many there are of each person and model stands near the end.
 - **Left as it is:** a line that is no event, or a directory that is no stream. The Archivist passes
   over it too. It stops nothing.
-- **Not converted:** an event that does not say enough, or says something no rule here covers: a model
-  on an agent that is not the sender, a setting an `Instrument` cannot have, software's event that
-  does not say who asked, a person's event whose `creator` is another and that does not say who made
-  the thing, an agent whose `@type` is not its DID's. The report gives the event's type and id, the
-  place in it and the reason, and never a value. While there is one, nothing is written, with
-  `--confirm` too. What such an event should say is for the person who keeps the knowledge base to
-  decide. A line edited by hand is spelled as the log's are: one line of compact JSON, with no space
-  between its parts and each member once, ended by a single newline. One that is spelled otherwise
-  and still has to change is not converted either.
+- **Not converted:** an event that does not say enough, or says something no rule here covers: a
+  model on an agent that is neither the sender nor the `generator` above, a further member of that
+  `generator`, a provider or settings with no model, a setting an `Instrument` cannot have,
+  software's event that does not say who asked, a person's event whose `creator` is another and that
+  does not say who made the thing, an agent whose `@type` is not its DID's. The report gives the
+  event's type and id, the place in it and the reason, and never a value. While there is one, nothing
+  is written, with `--confirm` too. What such an event should say is for the person who keeps the
+  knowledge base to decide. A line edited by hand is spelled as the log's are: one line of compact
+  JSON, with no space between its parts and each member once, ended by a single newline. One that is
+  spelled otherwise and still has to change is not converted either.
 
 It is deleted once the logs it was written for are converted, with what is there only for it: its
 script, its two entries in [archivist/record/Cargo.toml](../record/Cargo.toml), and the `pub` of
