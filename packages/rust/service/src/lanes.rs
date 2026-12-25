@@ -1,12 +1,12 @@
-//! The order a service works in: one lane for each thing it works on.
+//! The order a service that follows the record works in: one lane for each
+//! log it follows.
 //!
 //! What is put on a lane is done one at a time, in the order it was put
-//! there, and the lanes work beside each other. A service that follows the
-//! record gives each resource a lane of its own: a resource's events are
+//! there, and the lanes work beside each other. So a resource's events are
 //! applied in the order they were recorded, and one resource's slow work
-//! holds up no other. Whatever else touches a resource is done in its lane
-//! too, so an event that arrives while its resource is being rebuilt waits
-//! for the rebuild, and is not applied into the middle of it.
+//! holds up no other. Whatever else touches a resource is done in its log's
+//! lane too, so an event that arrives while its resource is being rebuilt
+//! waits for the rebuild, and is not applied into the middle of it.
 //!
 //! One piece of work is done with no lane working (`alone`): work that
 //! touches everything at once.
@@ -24,6 +24,7 @@ use std::mem;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use xynolog_core::streams::StreamName;
 
 /// The lanes are closed: the service is stopping, and nothing more is done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +48,8 @@ pub struct Lanes {
 
 #[derive(Default)]
 struct State {
-    waiting: HashMap<String, VecDeque<Work>>,
-    working: HashMap<String, JoinHandle<()>>,
+    waiting: HashMap<StreamName, VecDeque<Work>>,
+    working: HashMap<StreamName, JoinHandle<()>>,
     /// How many lanes are in the middle of a piece of work.
     beside: usize,
     /// Whether something is working, or waiting to work, with no lane working.
@@ -67,19 +68,19 @@ impl Default for Lanes {
 impl Lanes {
     /// Put a piece of work at the end of a lane. On closed lanes it is
     /// dropped: nothing more is done.
-    pub fn put(&self, lane: &str, work: impl Future<Output = ()> + Send + 'static) {
+    pub fn put(&self, lane: &StreamName, work: impl Future<Output = ()> + Send + 'static) {
         let mut state = self.state.lock();
         if state.closed {
             return;
         }
         state
             .waiting
-            .entry(lane.to_owned())
+            .entry(lane.clone())
             .or_default()
             .push_back(work.boxed());
         if !state.working.contains_key(lane) {
-            let working = tokio::spawn(work_in(self.state.clone(), lane.to_owned()));
-            state.working.insert(lane.to_owned(), working);
+            let working = tokio::spawn(work_in(self.state.clone(), lane.clone()));
+            state.working.insert(lane.clone(), working);
         }
     }
 
@@ -87,7 +88,7 @@ impl Lanes {
     /// `Stopping` where the lanes are closed, or close before it is done.
     pub async fn run<T: Send + 'static>(
         &self,
-        lane: &str,
+        lane: &StreamName,
         work: impl Future<Output = T> + Send + 'static,
     ) -> Result<T, Stopping> {
         let (answer, answered) = oneshot::channel();
@@ -149,7 +150,7 @@ impl Drop for Alone<'_> {
 }
 
 /// A lane: its work, a piece at a time, until it has none left.
-async fn work_in(state: Arc<Guarded<State>>, lane: String) {
+async fn work_in(state: Arc<Guarded<State>>, lane: StreamName) {
     let mut leaving = Leaving {
         state: &state,
         lane: &lane,
@@ -194,7 +195,7 @@ impl Drop for Beside<'_> {
 /// panics, leaves as one that did.
 struct Leaving<'a> {
     state: &'a Guarded<State>,
-    lane: &'a str,
+    lane: &'a StreamName,
     left: bool,
 }
 
@@ -211,13 +212,16 @@ impl Drop for Leaving<'_> {
 #[cfg(test)]
 mod tests {
     use super::Lanes;
+    use xynolog::types::ResourceId;
+    use xynolog_core::streams::StreamName;
 
     #[tokio::test]
     async fn a_lane_with_no_work_left_is_gone() {
         let lanes = Lanes::default();
         for lane in 0..100 {
+            let id = ResourceId::new(format!("res-{lane}")).expect("an id");
             lanes
-                .run(&lane.to_string(), async {})
+                .run(&StreamName::Resource(id), async {})
                 .await
                 .expect("the lanes are open");
         }

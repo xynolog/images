@@ -6,10 +6,13 @@ use crate::log::{Appended, Log};
 use crate::names::Ways;
 use crate::projections::Projections;
 use crate::view::{self, Views};
-use crate::{Object, RecordError, SYSTEM};
+use crate::{Object, RecordError};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use xynolog::channels::{Channel, FrameEntityTypeAdded, FrameTagSchemaAdded};
+use xynolog::types::ResourceId;
+use xynolog_core::streams::{NoStream, StreamName};
 
 pub struct Record {
     pub log: Log,
@@ -23,7 +26,8 @@ pub struct Record {
 pub struct Rebuilt {
     pub views: usize,
     pub reaped: Vec<PathBuf>,
-    /// The streams that could not be rebuilt, each with why.
+    /// The streams that could not be replayed, each with why: by its name, or
+    /// by its directory where whose it is cannot be told.
     pub failed: Vec<(String, String)>,
     /// Lines and directories of the log that were passed over.
     pub notes: Vec<String>,
@@ -35,6 +39,27 @@ pub struct Recorded {
     pub event: Object,
     /// The paths of the working tree the append changed.
     pub changed: Vec<PathBuf>,
+}
+
+/// The stream `event` is in, by its type.
+fn stream_of(event: &Object) -> Result<StreamName, NoStream> {
+    let text = |member: &str| event.get(member).and_then(Value::as_str);
+    StreamName::of(
+        text("type").unwrap_or_default(),
+        text("resourceId"),
+        text("userId"),
+    )
+}
+
+/// What `event` says something of, where its stream holds events of more
+/// things than one: an entity type, or a tag schema by its id.
+fn subject(event: &Object) -> Option<&Value> {
+    let payload = event.get("payload")?;
+    match event.get("type")?.as_str()? {
+        FrameEntityTypeAdded::NAME => payload.get("entityType"),
+        FrameTagSchemaAdded::NAME => payload.get("schema")?.get("id"),
+        _ => None,
+    }
 }
 
 impl Record {
@@ -49,44 +74,49 @@ impl Record {
         }
     }
 
-    /// Append `event`: to its resource's stream, or to the knowledge base's
-    /// own when it names none. The line is written, then the views changed.
+    /// Append `event` to the stream it is in. The line is written, then the
+    /// views changed.
     pub fn append(&mut self, event: Object) -> Result<Recorded, RecordError> {
-        let stream = event
-            .get("resourceId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .unwrap_or(SYSTEM)
-            .to_owned();
+        let stream = stream_of(&event)?;
         let Appended { event, changed } = self.log.append(&stream, event)?;
-        if stream == SYSTEM {
-            self.projections.apply(&event)?;
-        } else {
-            let mut view = match self.views.get(&stream)? {
+        if let StreamName::Resource(id) = &stream {
+            let mut view = match self.views.get(id)? {
                 Some(view) => view,
                 None => {
                     let mut earlier = self.log.read(&stream)?.events;
                     earlier.retain(|held| held.get("metadata") != event.get("metadata"));
-                    view::build(&stream, &earlier).unwrap_or_else(|| view::empty(&stream))
+                    view::build(id, &earlier).unwrap_or_else(|| view::empty(id))
                 }
             };
             let before = view::places(&view);
             view::apply(&mut view, &event);
-            self.views.save(&stream, &view)?;
+            self.views.save(id, &view)?;
             let after = view::places(&view);
             self.index
-                .follow(&stream, &before, &after, &mut Ways::default())?;
+                .follow(id, &before, &after, &mut Ways::default())?;
+        } else {
+            self.projections.apply(&event)?;
         }
         Ok(Recorded { event, changed })
     }
 
-    /// Every event of a resource, oldest first: none for `SYSTEM`, whose
-    /// events are no resource's.
+    /// Whether `event`, of the vocabulary or of a principal, says what its
+    /// stream said last of the same thing: an entity type that is there, a
+    /// tag schema equal to the one under its id, or the name a principal
+    /// already has. It would change nothing.
+    pub fn repeats(&mut self, event: &Object) -> Result<bool, RecordError> {
+        let recorded = self.log.read_to_append(&stream_of(event)?)?.events;
+        let last = recorded
+            .iter()
+            .rev()
+            .find(|held| held.get("type") == event.get("type") && subject(held) == subject(event));
+        Ok(last.is_some_and(|last| last.get("payload") == event.get("payload")))
+    }
+
+    /// Every event of a resource, oldest first.
     pub fn resource_events(&self, resource_id: &str) -> Result<Vec<Object>, RecordError> {
-        if resource_id == SYSTEM {
-            return Ok(Vec::new());
-        }
-        Ok(self.log.read(resource_id)?.events)
+        let id = ResourceId::new(resource_id).map_err(NoStream::from)?;
+        Ok(self.log.read(&StreamName::Resource(id))?.events)
     }
 
     /// A resource's view: the one held, or else the one its events add up
@@ -101,43 +131,65 @@ impl Record {
         }
     }
 
+    /// Make a resource's view and its index entries what `events` add up to.
+    /// Answers whether it has a view: with no events it has none.
+    fn rebuild_view(
+        &mut self,
+        id: &ResourceId,
+        events: &[Object],
+        ways: &mut Ways,
+    ) -> Result<bool, RecordError> {
+        let Some(view) = view::build(id, events) else {
+            return Ok(false);
+        };
+        self.views.save(id, &view)?;
+        self.index
+            .follow(id, &BTreeSet::new(), &view::places(&view), ways)?;
+        Ok(true)
+    }
+
     /// Make the views and projections what the log says: replay the
-    /// knowledge base's own stream, rebuild every resource's view and its
-    /// index entries, and delete every view whose resource has no stream.
+    /// vocabulary's stream and every principal's, rebuild every resource's
+    /// view and its index entries, and delete every view whose resource has
+    /// no stream.
     pub fn rebuild(&mut self) -> Result<Rebuilt, RecordError> {
         let mut rebuilt = Rebuilt::default();
         self.projections.clear()?;
-        let system = self.log.read(SYSTEM)?;
-        rebuilt.notes.extend(system.unread);
-        for event in &system.events {
-            self.projections.apply(event)?;
-        }
-
         self.index.clear()?;
         let mut ways = Ways::default();
-        let (streams, notes) = self.log.streams()?;
-        rebuilt.notes.extend(notes);
+        let streams = self.log.streams()?;
+        rebuilt.notes.extend(streams.notes);
+        for (dir, error) in streams.unread {
+            let dir = dir.display().to_string();
+            rebuilt.failed.push((dir, error.to_string()));
+        }
         let mut known: HashSet<String> = HashSet::new();
-        for stream in streams {
-            known.insert(stream.clone());
-            let outcome = (|| -> Result<bool, RecordError> {
-                let read = self.log.read(&stream)?;
+        for stream in streams.names {
+            let outcome = self.log.read(&stream).and_then(|read| {
                 rebuilt.notes.extend(read.unread);
-                let Some(view) = view::build(&stream, &read.events) else {
-                    return Ok(false);
-                };
-                self.views.save(&stream, &view)?;
-                let places = view::places(&view);
-                self.index
-                    .follow(&stream, &BTreeSet::new(), &places, &mut ways)?;
-                Ok(true)
-            })();
-            match outcome {
-                Ok(true) => rebuilt.views += 1,
-                Ok(false) => {
-                    known.remove(&stream);
+                match &stream {
+                    StreamName::Resource(id) => self.rebuild_view(id, &read.events, &mut ways),
+                    StreamName::Vocabulary | StreamName::Principal(_) => {
+                        for event in &read.events {
+                            self.projections.apply(event)?;
+                        }
+                        Ok(false)
+                    }
                 }
-                Err(error) => rebuilt.failed.push((stream, error.to_string())),
+            });
+            let viewed = match outcome {
+                Ok(viewed) => {
+                    rebuilt.views += usize::from(viewed);
+                    viewed
+                }
+                // The view of a resource whose stream fails is kept.
+                Err(error) => {
+                    rebuilt.failed.push((stream.to_string(), error.to_string()));
+                    true
+                }
+            };
+            if viewed && let StreamName::Resource(id) = stream {
+                known.insert(id.to_string());
             }
         }
 
@@ -165,53 +217,259 @@ mod tests {
     use super::*;
     use crate::agents::a_text_made_by;
     use serde_json::json;
-    use xynolog::channels::{Channel, FrameEntityTypeAdded, YieldCreated};
+    use xynolog::channels::{PrincipalProfiled, YieldCreated};
 
-    const ALICE: &str = "did:web:kb.example:users:alice";
+    const ALICE: &str = "did:web:kb.example:users:alice%40kb.example";
+    const BOB: &str = "did:web:kb.example:users:bob";
+    const KB: &str = "did:web:kb.example";
 
-    fn event(kind: &str, resource_id: Option<&str>, payload: Value) -> Object {
-        let mut event = json!({ "type": kind, "userId": ALICE, "version": 1, "payload": payload });
+    /// A record of its own for a test, taken away with it.
+    struct Kept {
+        root: PathBuf,
+        record: Record,
+    }
+
+    impl Kept {
+        fn new() -> Kept {
+            let root =
+                std::env::temp_dir().join(format!("xynolog-record-{}", uuid::Uuid::new_v4()));
+            let record = Record::new(&root, &root.join("state"));
+            Kept { root, record }
+        }
+
+        fn append(&mut self, event: &Object) {
+            self.record.append(event.clone()).expect("it is appended");
+        }
+
+        /// What a repeat of `event` is taken for.
+        fn repeats(&mut self, event: &Object) -> bool {
+            self.record.repeats(event).expect("its stream is read")
+        }
+
+        fn file(&self, stream: &str) -> PathBuf {
+            let stream = stream.parse().expect("a stream's name");
+            let first = xynolog::service_texts::archivist_layout_event_file_name(1);
+            self.record.log.stream_dir(&stream).join(first)
+        }
+
+        fn rebuilt(&mut self) -> Rebuilt {
+            self.record.rebuild().expect("the views are rebuilt")
+        }
+
+        fn projected(&self) -> Value {
+            let projections = &self.record.projections;
+            json!({
+                "types": projections.entity_types().expect("read"),
+                "schemas": projections.tag_schemas().expect("read"),
+                "names": projections.profiles().expect("read")
+                    .iter()
+                    .map(|(did, profile)| json!([did, profile["name"]]))
+                    .collect::<Vec<_>>(),
+            })
+        }
+    }
+
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn event(kind: &str, sender: &str, resource_id: Option<&str>, payload: Value) -> Object {
+        let mut event = json!({ "type": kind, "userId": sender, "version": 1, "payload": payload });
         if let Some(resource_id) = resource_id {
             event["resourceId"] = json!(resource_id);
         }
         event.as_object().expect("an event is an object").clone()
     }
 
-    /// The knowledge base's own stream has events and is no resource's:
-    /// nothing is read or viewed of it by a resource's id, before the views
-    /// are rebuilt and after.
+    fn entity_type(sender: &str, tag: &str) -> Object {
+        let payload = json!({ "entityType": tag });
+        event(FrameEntityTypeAdded::NAME, sender, None, payload)
+    }
+
+    fn tag_schema(schema: Value) -> Object {
+        let payload = json!({ "schema": schema });
+        event(FrameTagSchemaAdded::NAME, ALICE, None, payload)
+    }
+
+    fn named(who: &str, name: &str) -> Object {
+        event(PrincipalProfiled::NAME, who, None, json!({ "name": name }))
+    }
+
+    fn created(id: &str) -> Object {
+        event(
+            YieldCreated::NAME,
+            ALICE,
+            Some(id),
+            a_text_made_by(ALICE, id),
+        )
+    }
+
     #[test]
-    fn the_knowledge_bases_own_stream_is_no_resource() {
-        let root = std::env::temp_dir().join(format!("xynolog-record-{}", uuid::Uuid::new_v4()));
-        let mut record = Record::new(&root, &root.join("state"));
+    fn each_event_is_filed_in_its_own_stream_and_a_rebuild_reads_them_all() {
+        let mut kept = Kept::new();
+        // Bob is named first, and is second by the bytes of the DIDs.
         for event in [
-            event(
-                FrameEntityTypeAdded::NAME,
-                None,
-                json!({ "entityType": "Person" }),
+            entity_type(KB, "Person"),
+            created("res-1"),
+            named(BOB, "Bob"),
+            named(ALICE, "Alice"),
+            tag_schema(json!({ "id": "one" })),
+            named(ALICE, "Alice A."),
+        ] {
+            kept.append(&event);
+        }
+        let alices = format!("principals/{ALICE}");
+        let names = |kept: &Kept| -> BTreeSet<String> {
+            let streams = kept.record.log.streams().expect("listed");
+            assert_eq!((streams.notes.len(), streams.unread.len()), (0, 0));
+            streams.names.iter().map(StreamName::to_string).collect()
+        };
+        assert_eq!(
+            names(&kept),
+            [
+                "resources/res-1",
+                "vocabulary",
+                &alices,
+                &format!("principals/{BOB}")
+            ]
+            .map(str::to_owned)
+            .into()
+        );
+        for (stream, events) in [("resources/res-1", 1), ("vocabulary", 2), (&alices, 2)] {
+            let held = std::fs::read_to_string(kept.file(stream)).expect("its file is read");
+            assert_eq!(held.lines().count(), events, "{stream}");
+        }
+        assert_eq!(kept.record.log.misplaced().expect("looked for"), None);
+
+        let adds_up_to = json!({
+            "types": ["Person"],
+            "schemas": [{ "id": "one" }],
+            "names": [[ALICE, "Alice A."], [BOB, "Bob"]],
+        });
+        assert_eq!(kept.projected(), adds_up_to);
+        let rebuilt = kept.rebuilt();
+        assert_eq!((rebuilt.views, rebuilt.failed), (1, vec![]));
+        assert_eq!(rebuilt.notes, Vec::<String>::new());
+        assert_eq!(kept.projected(), adds_up_to);
+    }
+
+    /// A file that is a link to itself cannot be read, whoever asks.
+    #[test]
+    fn a_stream_that_cannot_be_read_costs_a_rebuild_no_other() {
+        let alices = format!("principals/{ALICE}");
+        for (broken, left) in [
+            (
+                "vocabulary",
+                json!({ "types": [], "schemas": [], "names": [[ALICE, "Alice"], [BOB, "Bob"]] }),
             ),
-            event(
-                YieldCreated::NAME,
-                Some("res-1"),
-                a_text_made_by(ALICE, "One"),
+            (
+                &alices,
+                json!({ "types": ["Person"], "schemas": [], "names": [[BOB, "Bob"]] }),
             ),
         ] {
-            record.append(event).expect("appended");
-        }
-        let held = |record: &Record| {
-            for id in [SYSTEM, "res-2"] {
-                assert_eq!(record.resource_events(id).expect("read"), [], "{id}");
-                assert_eq!(record.view(id).expect("read"), None, "{id}");
+            let mut kept = Kept::new();
+            for event in [
+                entity_type(KB, "Person"),
+                named(ALICE, "Alice"),
+                named(BOB, "Bob"),
+                created("res-1"),
+            ] {
+                kept.append(&event);
             }
-            assert_eq!(record.resource_events("res-1").expect("read").len(), 1);
-            let view = record.view("res-1").expect("read").expect("a view");
-            assert_eq!(view["resource"]["name"], "One");
-        };
-        held(&record);
-        let rebuilt = record.rebuild().expect("rebuilt");
-        assert_eq!((rebuilt.views, rebuilt.failed), (1, vec![]));
-        held(&record);
-        assert_eq!(record.log.read(SYSTEM).expect("read").events.len(), 1);
-        std::fs::remove_dir_all(&root).expect("the record is deleted");
+            let file = kept.file(broken);
+            std::fs::remove_file(&file).expect("its file is taken away");
+            std::os::unix::fs::symlink(&file, &file).expect("a link to itself is made");
+
+            assert_eq!(kept.record.log.misplaced().expect("looked for"), None);
+            let rebuilt = kept.rebuilt();
+            assert_eq!(rebuilt.views, 1, "{broken}");
+            assert_eq!(rebuilt.failed.len(), 1, "{broken}: {:?}", rebuilt.failed);
+            assert_eq!(kept.projected(), left, "{broken}");
+        }
+    }
+
+    #[test]
+    fn an_entity_type_repeats_when_the_vocabulary_holds_it_whoever_adds_it() {
+        let mut kept = Kept::new();
+        let person = entity_type(KB, "Person");
+        assert!(!kept.repeats(&person));
+        kept.append(&person);
+        kept.append(&entity_type(ALICE, "Place"));
+        let mut with_a_pencil = entity_type(ALICE, "Person");
+        with_a_pencil.insert("instrument".into(), json!([{ "name": "A pencil" }]));
+        assert!(kept.repeats(&person));
+        assert!(kept.repeats(&with_a_pencil));
+        for other in ["person", "Person ", "Pérson"] {
+            assert!(!kept.repeats(&entity_type(KB, other)), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_tag_schema_repeats_when_it_is_equal_to_the_last_under_its_id() {
+        let mut kept = Kept::new();
+        let read = |schema: &str| tag_schema(serde_json::from_str(schema).expect("JSON"));
+        let first = read(r#"{"id":"a","name":"A","tags":[{"name":"x","examples":["1","2"]}]}"#);
+        let turned = read(r#"{"tags":[{"examples":["1","2"],"name":"x"}],"name":"A","id":"a"}"#);
+        let reordered = read(r#"{"id":"a","name":"A","tags":[{"name":"x","examples":["2","1"]}]}"#);
+        assert!(!kept.repeats(&first));
+        kept.append(&first);
+        kept.append(&read(r#"{"id":"b","name":"A","tags":[]}"#));
+        assert!(kept.repeats(&first));
+        assert!(kept.repeats(&turned), "the order of members says nothing");
+        assert!(!kept.repeats(&reordered), "the order of a list does");
+        kept.append(&reordered);
+        assert!(kept.repeats(&reordered));
+        assert!(!kept.repeats(&first), "another has replaced it");
+    }
+
+    #[test]
+    fn a_name_repeats_when_it_is_the_last_of_its_own_principal() {
+        let mut kept = Kept::new();
+        assert!(!kept.repeats(&named(ALICE, "Alice")));
+        kept.append(&named(ALICE, "Alice"));
+        assert!(kept.repeats(&named(ALICE, "Alice")));
+        assert!(!kept.repeats(&named(BOB, "Alice")));
+        kept.append(&named(ALICE, "Alice A."));
+        assert!(!kept.repeats(&named(ALICE, "Alice")));
+    }
+
+    /// The file is put back with part of a line after its last, as a write that
+    /// failed leaves it.
+    #[test]
+    fn an_event_after_one_whose_stream_could_not_be_read_is_on_a_line_of_its_own() {
+        let mut kept = Kept::new();
+        kept.append(&entity_type(KB, "Person"));
+        let file = kept.file("vocabulary");
+        let whole = std::fs::read_to_string(&file).expect("its file is read");
+        std::fs::remove_file(&file).expect("its file is taken away");
+        std::fs::create_dir(&file).expect("a directory is in its place");
+        assert!(kept.record.repeats(&entity_type(KB, "Place")).is_err());
+        std::fs::remove_dir(&file).expect("the directory is taken away");
+        let cut = &whole[..whole.len() / 2];
+        std::fs::write(&file, format!("{whole}{cut}")).expect("its file is put back");
+
+        assert!(!kept.repeats(&entity_type(KB, "Place")));
+        kept.append(&entity_type(KB, "Place"));
+        let held = std::fs::read_to_string(&file).expect("its file is read");
+        let lines: Vec<&str> = held.lines().collect();
+        assert_eq!((lines.len(), lines[1]), (3, cut));
+        assert_eq!(kept.projected()["types"], json!(["Person", "Place"]));
+    }
+
+    #[test]
+    fn an_event_whose_stream_nobody_can_name_is_refused_and_writes_nothing() {
+        let mut kept = Kept::new();
+        for refused in [
+            named(KB, "The knowledge base"),
+            named("ada", "Ada"),
+            event(YieldCreated::NAME, ALICE, None, json!({})),
+            event(YieldCreated::NAME, ALICE, Some("../../res"), json!({})),
+            event("no:such-event", ALICE, Some("res-1"), json!({})),
+        ] {
+            assert!(kept.record.append(refused).is_err());
+        }
+        assert!(!kept.root.exists());
     }
 }

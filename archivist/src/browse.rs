@@ -291,7 +291,7 @@ pub async fn events(
     let resource_id = required(request, "resourceId")?;
     let kind = text(request, "type");
     let user = text(request, "userId");
-    let recorded = archivist.resource_events(resource_id)?;
+    let recorded = archivist.events(resource_id)?;
     if recorded.is_empty() {
         return Err(Refusal::resource_not_found());
     }
@@ -333,7 +333,7 @@ pub async fn annotation_history(
         named.and_then(Value::as_str) == Some(annotation_id)
     };
     let mut events: Vec<Object> = archivist
-        .resource_events(resource_id)?
+        .events(resource_id)?
         .into_iter()
         .filter(about)
         .collect();

@@ -41,16 +41,17 @@ use xynolog::types::{
     StoredEventResponse, WeaveApplied, WeaverHealth, WeaverHealthReconcile,
     WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
+use xynolog_core::streams::StreamName;
 use xynolog_graph::codec::CodecError;
 use xynolog_graph::store::{GraphDatabase, GraphError};
 use xynolog_service::archivist::AnnotationReads;
 use xynolog_service::catalog;
 use xynolog_service::follower::{
-    self, Cursors, Failure, Followed, Follower, Projection, Record, Retaken, Unfinished,
-    WithNoCursor,
+    self, Cursors, Failure, Follower, Projection, Record, Retaken, Unfinished, WithNoCursor,
 };
 
 use crate::apply::{Unapplied, apply};
+use crate::folded::FOLLOWS;
 use crate::reconcile::{Divergence, of_annotations, of_resource};
 use crate::said;
 
@@ -193,8 +194,12 @@ impl<G: GraphDatabase + 'static> Projection for Applying<G> {
 
     /// The graph loses a resource and the annotations on it, before its log
     /// is taken again from its first event.
-    async fn forget(&self, log: &str) -> Result<(), Failure> {
-        Ok(self.graph.delete_resource(&ResourceId::new(log)?).await?)
+    async fn forget(&self, log: &StreamName) -> Result<(), Failure> {
+        match log {
+            StreamName::Resource(id) => Ok(self.graph.delete_resource(id).await?),
+            // Not followed: the graph holds nothing of either.
+            StreamName::Vocabulary | StreamName::Principal(_) => Ok(()),
+        }
     }
 }
 
@@ -244,11 +249,10 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Weaver<G, A> {
             archivist: archivist.clone(),
             bus: Bus::new(transport.clone(), timing),
             stopping: CancellationToken::new(),
-            // The knowledge base's own log holds nothing that is the graph's.
             following: Follower::new(
                 archivist,
                 applying,
-                BTreeSet::from([Followed::Resources]),
+                BTreeSet::from(FOLLOWS),
                 WithNoCursor::FromTheFirst,
                 cursors,
             ),
@@ -471,7 +475,7 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
             let compared = async move { comparing.divergence_of(&resource).await };
             let Some(divergence) = self
                 .following
-                .in_turn(resource_id.as_str(), compared)
+                .in_turn(&StreamName::Resource(resource_id.clone()), compared)
                 .await??
             else {
                 continue;
@@ -549,7 +553,8 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
     async fn rebuild_resource(&self, resource_id: &ResourceId) -> Result<Retaken, Failure> {
         let named = json!({"resourceId": resource_id.as_str()});
         xynolog_logging::info("Rebuilding resource from the record", named.clone());
-        let rebuilt = self.following.again(resource_id.as_str()).await?;
+        let log = StreamName::Resource(resource_id.clone());
+        let rebuilt = self.following.again(&log).await?;
         if rebuilt.stopped {
             xynolog_logging::error(
                 "Rebuild stopped at an event it could not apply: the graph is incomplete for this resource",

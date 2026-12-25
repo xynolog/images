@@ -1,5 +1,5 @@
-//! What the knowledge base's own stream adds up to: its entity types, its
-//! tag schemas, and what its principals are called.
+//! What the vocabulary's stream and the principals' add up to: the knowledge
+//! base's entity types and tag schemas, and what its principals are called.
 
 use crate::{Object, RecordError, dictionary_order, indented, read_object};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ const PROFILES: (&str, &str) = ("profiles.json", "profiles");
 impl Projections {
     pub fn new(state_dir: &Path) -> Projections {
         Projections {
-            dir: state_dir.join("projections").join("__system__"),
+            dir: state_dir.join("projections"),
         }
     }
 
@@ -49,7 +49,7 @@ impl Projections {
             .unwrap_or_default())
     }
 
-    /// Each principal's profile, by DID.
+    /// Each principal's profile, by DID, in the order of the DIDs' bytes.
     pub fn profiles(&self) -> Result<Object, RecordError> {
         Ok(self.read(PROFILES, json!({}))?[PROFILES.1]
             .as_object()
@@ -71,7 +71,7 @@ impl Projections {
         Ok(())
     }
 
-    /// Apply one event of the knowledge base's own stream.
+    /// Apply one event of the vocabulary's stream, or of a principal's.
     pub fn apply(&self, event: &Object) -> Result<(), RecordError> {
         let none = Object::new();
         let payload = event
@@ -141,6 +141,7 @@ impl Projections {
                         did.to_owned(),
                         json!({ "name": name, "since": event.get("timestamp") }),
                     );
+                    profiles.sort_keys();
                 }
                 self.write(PROFILES, &projection)
             }

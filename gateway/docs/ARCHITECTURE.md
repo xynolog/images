@@ -226,7 +226,7 @@ client-credentials grant, kept until shortly before it expires:
 | `GET /resources/{id}/jsonld` | `GET /resources/{id}/jsonld` |
 | `GET /resources/{id}/annotations` | `GET /resources/{id}/annotations`, streamed back unread |
 | `GET /resources/{id}/anchored-text` | `GET /resources/{id}/anchored-text`, streamed back unread |
-| `POST /bus/subscribe` with a watermark | `GET /events/{resourceId}?fromSequence=N`, held to `ArchivistEventsResponse`, an answer at a time until the stream's `lastSequence` |
+| `POST /bus/subscribe` with a watermark | `GET /events/resources/{resourceId}?fromSequence=N`, held to `ArchivistEventsResponse`, an answer at a time until the stream's `lastSequence` |
 
 The gateway waits for the Archivist as the Archivist's document states (its
 `x-xynolog-limits`): `connectSeconds` for a connection, and `readSeconds` for

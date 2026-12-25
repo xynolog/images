@@ -243,8 +243,9 @@ fn an_append_with_the_view_file_gone_leaves_the_view_and_the_entries_it_leaves_w
             kb.append(last.clone());
             let what = format!("{what}, the view file gone: {gone}");
             let held = kb.record.views.get(SKETCH).expect("the view is read");
-            let stream = kb.record.log.read(SKETCH).expect("the stream is read");
-            assert_eq!(held, view::build(SKETCH, &stream.events), "{what}");
+            let events = kb.record.resource_events(SKETCH);
+            let events = events.expect("the stream is read");
+            assert_eq!(held, view::build(SKETCH, &events), "{what}");
             assert_eq!(kb.places_of(SKETCH), places, "{what}");
         }
     }

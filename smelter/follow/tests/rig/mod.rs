@@ -40,6 +40,7 @@ use xynolog::types::{
     AnnotationId, BusFrame, ConnectionState, Envelope, ExtractionOutcome, GetAnnotationsResponse,
     ResourceId, StoredEventResponse,
 };
+use xynolog_core::streams::StreamName;
 use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
 use xynolog_service::content::{Content, ContentReads, ContentUnread};
 use xynolog_service::follower::{Cursors, Record, RecordUnread};
@@ -687,25 +688,31 @@ impl AnnotationReads for World {
 }
 
 impl Record for World {
-    async fn logs(&self) -> Result<BTreeMap<String, u64>, RecordUnread> {
+    async fn logs(&self) -> Result<BTreeMap<StreamName, u64>, RecordUnread> {
         let mut held = self.held();
         held.listings += 1;
         Ok(held
             .events
             .iter()
-            .map(|(resource, events)| (resource.clone(), events.len() as u64))
+            .map(|(resource, events)| {
+                let id = ResourceId::new(resource).expect("a resource's id");
+                (StreamName::Resource(id), events.len() as u64)
+            })
             .collect())
     }
 
     async fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> Result<Vec<StoredEventResponse>, RecordUnread> {
         // A real read waits on a request, and so gives up its turn.
         yield_now().await;
         let held = self.held();
-        let events = &held.events[log];
+        let StreamName::Resource(id) = log else {
+            panic!("a Smelter follows no log but a resource's: {log}");
+        };
+        let events = &held.events[id.as_str()];
         Ok(events[sequence as usize..]
             .iter()
             .map(|event| read_as(event.clone()).expect("the Archivist records events"))

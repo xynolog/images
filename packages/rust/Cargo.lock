@@ -3611,6 +3611,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-http-transport",
  "xynolog-logging",
 ]
@@ -3672,6 +3673,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
@@ -3793,6 +3795,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "xynolog",
+ "xynolog-core",
  "xynolog-graph",
  "xynolog-graph-drivers",
  "xynolog-logging",

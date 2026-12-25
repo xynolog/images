@@ -31,13 +31,14 @@ use xynolog::channels::{
     YieldCloneTokenRequested, YieldCreate, YieldUpdate,
 };
 use xynolog::service_texts::archivist_layout_storage_uri_index_path;
+use xynolog_archivist_record::Object;
 use xynolog_archivist_record::index::UriIndex;
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::names::Ways;
 use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::shard::shard_path;
-use xynolog_archivist_record::{Object, SYSTEM};
 use xynolog_archivist_staging::{Bounds, staging_for};
+use xynolog_core::streams::StreamName;
 
 const PERSON: &str = "did:web:kb.example:users:alice%40kb.example";
 const DRAWING: &str = "application/vnd.apple.drawing";
@@ -153,10 +154,13 @@ impl Kb {
     fn lost(&self) -> Vec<String> {
         let streams = self.archivist.streams().expect("the streams are listed");
         let mut lost = Vec::new();
-        for (stream, _) in streams.iter().filter(|(stream, _)| stream != SYSTEM) {
+        for (stream, _) in streams {
+            let StreamName::Resource(id) = stream else {
+                continue;
+            };
             let view = self
                 .archivist
-                .held_view(stream)
+                .held_view(&id)
                 .expect("the view is read")
                 .expect("a resource has a view");
             if view["resource"]["archived"] == json!(true) {

@@ -1,14 +1,15 @@
 //! Following the record: a cursor for each log, moved by one.
 //!
-//! The record is a set of logs, one for each resource and `__system__` for
-//! the knowledge base's own events, each numbered from 1 with no holes. A
-//! service that keeps a projection of the record follows it. It keeps a
-//! cursor for each log it follows, the last event of it taken, and moves a
-//! cursor only by taking the event right after it. A delivered event is a
-//! hint: at or below the cursor it is dropped, right after it taken, and
-//! further on the log is read from the record after the cursor and taken in
-//! order. At its start, and each time its stream opens after a drop, the
-//! follower sweeps: each log it follows is taken up to what the record holds.
+//! The record is a set of logs, one for each resource, one for the knowledge
+//! base's vocabulary and one for each principal, each numbered from 1 with no
+//! holes. A service that keeps a projection of the record follows the logs of
+//! the kinds its projection is made of. It keeps a cursor for each log it
+//! follows, the last event of it taken, and moves a cursor only by taking the
+//! event right after it. A delivered event is a hint: at or below the cursor
+//! it is dropped, right after it taken, and further on the log is read from
+//! the record after the cursor and taken in order. At its start, and each
+//! time its stream opens after a drop, the follower sweeps: each log it
+//! follows is taken up to what the record holds.
 //!
 //! An event the projection refuses as recorded is taken as nothing, and
 //! counted. A taking that fails for any other reason stops its log where it
@@ -50,18 +51,9 @@ use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::read_as;
 use xynolog::transport::Frame;
 use xynolog::types::{
-    ConnectionState, FollowerFollowing, FollowerFollowingSweep, StoredEventResponse,
+    ConnectionState, FollowerFollowing, FollowerFollowingSweep, ResourceId, StoredEventResponse,
 };
-
-/// The log of the knowledge base's own events, by the record's name for it.
-pub const SYSTEM: &str = "__system__";
-
-/// What a follower follows: every resource's log, and `__system__`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Followed {
-    Resources,
-    System,
-}
+use xynolog_core::streams::{NoStream, StreamKind, StreamName};
 
 /// How many logs a sweep takes at a time: each reads the record, and a
 /// start that takes every log takes them a few at a time.
@@ -78,10 +70,10 @@ pub(crate) const SWEEP_AGAIN: (Duration, Duration) =
 /// Why something failed, as it was said.
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 
-/// The log an event is of: its resource's, or `__system__` for an event
-/// that names none.
-pub fn log_of(event: &StoredEventResponse) -> &str {
-    event.resource_id.as_ref().map_or(SYSTEM, |id| id.as_str())
+/// The log an event is in.
+pub fn log_of(event: &StoredEventResponse) -> Result<StreamName, NoStream> {
+    let resource_id = event.resource_id.as_ref().map(ResourceId::as_str);
+    StreamName::of(&event.r#type, resource_id, Some(event.user_id.as_str()))
 }
 
 /// The event of the record a frame carries: none for a frame on a channel
@@ -109,7 +101,7 @@ impl std::error::Error for RecordUnread {}
 /// The record, as a follower reads it: by position.
 pub trait Record: Send + Sync + 'static {
     /// Every log the record has, each with the sequence of its last event.
-    fn logs(&self) -> impl Future<Output = Result<BTreeMap<String, u64>, RecordUnread>> + Send;
+    fn logs(&self) -> impl Future<Output = Result<BTreeMap<StreamName, u64>, RecordUnread>> + Send;
 
     /// The first of a log's events after `sequence`, in order: as many as
     /// one read holds, at least one where there are any. None where the log
@@ -117,7 +109,7 @@ pub trait Record: Send + Sync + 'static {
     /// after the last one it was given.
     fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> impl Future<Output = Result<Vec<StoredEventResponse>, RecordUnread>> + Send;
 }
@@ -160,12 +152,12 @@ pub trait Projection: Send + Sync + 'static {
 
     /// Undo what the projection made of a log, before the log is taken again
     /// from its first event.
-    fn forget(&self, log: &str) -> impl Future<Output = Result<(), Failure>> + Send;
+    fn forget(&self, log: &StreamName) -> impl Future<Output = Result<(), Failure>> + Send;
 }
 
 /// Starts the logs named, as the projection rebuilds itself.
 pub type OwnStart =
-    Box<dyn Fn(BTreeSet<String>) -> BoxFuture<'static, Result<(), Failure>> + Send + Sync>;
+    Box<dyn Fn(BTreeSet<StreamName>) -> BoxFuture<'static, Result<(), Failure>> + Send + Sync>;
 
 /// How a log with no cursor at the start is started. A log first met after
 /// the start is a new one, and is taken from its first event.
@@ -202,8 +194,9 @@ impl Cursors {
     }
 
     /// Each log's cursor, as the file holds it. None where there is no
-    /// file, or nothing in it is readable as cursors.
-    pub fn held(&self) -> BTreeMap<String, u64> {
+    /// file, or nothing in it is readable as cursors, and none for what is
+    /// no log's name.
+    pub fn held(&self) -> BTreeMap<StreamName, u64> {
         let Ok(bytes) = fs::read(&self.path) else {
             return BTreeMap::new();
         };
@@ -211,12 +204,12 @@ impl Cursors {
             return BTreeMap::new();
         };
         held.into_iter()
-            .filter_map(|(log, sequence)| sequence.as_u64().map(|sequence| (log, sequence)))
+            .filter_map(|(log, sequence)| Some((log.parse().ok()?, sequence.as_u64()?)))
             .collect()
     }
 
     /// Write the cursors, in place of what the file held.
-    pub fn keep(&self, cursors: &BTreeMap<String, u64>) -> io::Result<()> {
+    pub fn keep(&self, cursors: &BTreeMap<StreamName, u64>) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -224,7 +217,11 @@ impl Cursors {
         // while writing leaves the cursors it had.
         let mut beside = self.path.clone().into_os_string();
         beside.push(".tmp");
-        fs::write(&beside, serde_json::to_vec(cursors)?)?;
+        let named: BTreeMap<String, u64> = cursors
+            .iter()
+            .map(|(log, sequence)| (log.to_string(), *sequence))
+            .collect();
+        fs::write(&beside, serde_json::to_vec(&named)?)?;
         fs::rename(&beside, &self.path)
     }
 }
@@ -239,7 +236,7 @@ pub struct Follower<R: Record, P: Projection> {
 struct Shared<R, P> {
     record: Arc<R>,
     projection: Arc<P>,
-    follows: BTreeSet<Followed>,
+    follows: BTreeSet<StreamKind>,
     with_no_cursor: WithNoCursor,
     cursors: Arc<Cursors>,
     lanes: Lanes,
@@ -249,26 +246,26 @@ struct Shared<R, P> {
 struct State {
     /// Each log's cursor. A log with none has taken nothing: it is at 0, a
     /// log's sequences beginning at 1.
-    at: BTreeMap<String, u64>,
+    at: BTreeMap<StreamName, u64>,
     /// The logs whose own start has not ended. Each is followed from its
     /// cursor, which is not written: what it says was taken is what that
     /// start is still to read.
-    starting: BTreeSet<String>,
+    starting: BTreeSet<StreamName>,
     /// Whether a cursor has moved, or an own start ended, since the cursors
     /// were last written.
     moved: bool,
     /// The logs the record had at the start, and those met since. None
     /// until the start's sweep has listed the record.
-    known: Option<BTreeSet<String>>,
+    known: Option<BTreeSet<StreamName>>,
     /// For each log, the last of its events known to be recorded and not
     /// yet taken.
-    wanted: BTreeMap<String, u64>,
+    wanted: BTreeMap<StreamName, u64>,
     /// For each log, the events delivered after its cursor and not yet
     /// taken, by sequence.
-    waiting: BTreeMap<String, BTreeMap<u64, StoredEventResponse>>,
+    waiting: BTreeMap<StreamName, BTreeMap<u64, StoredEventResponse>>,
     /// The logs a turn is put on the lane of, not yet begun.
-    turned: BTreeSet<String>,
-    stopped: BTreeSet<String>,
+    turned: BTreeSet<StreamName>,
+    stopped: BTreeSet<StreamName>,
     refused: u64,
     drops: u64,
     phase: FollowerFollowingSweep,
@@ -288,17 +285,17 @@ struct State {
 
 impl State {
     /// The last event of a log taken. 0 for a log of which none is.
-    fn cursor(&self, log: &str) -> u64 {
+    fn cursor(&self, log: &StreamName) -> u64 {
         self.at.get(log).copied().unwrap_or(0)
     }
 
-    fn move_to(&mut self, log: &str, sequence: u64) {
-        self.at.insert(log.to_owned(), sequence);
+    fn move_to(&mut self, log: &StreamName, sequence: u64) {
+        self.at.insert(log.clone(), sequence);
         self.moved = true;
     }
 
     /// Each log's cursor, as it is written.
-    fn kept(&self) -> BTreeMap<String, u64> {
+    fn kept(&self) -> BTreeMap<StreamName, u64> {
         self.at
             .iter()
             .filter(|(log, _)| !self.starting.contains(*log))
@@ -306,15 +303,15 @@ impl State {
             .collect()
     }
 
-    fn want(&mut self, log: &str, sequence: u64) {
+    fn want(&mut self, log: &StreamName, sequence: u64) {
         if self.wanted.get(log).is_none_or(|wanted| sequence > *wanted) {
-            self.wanted.insert(log.to_owned(), sequence);
+            self.wanted.insert(log.clone(), sequence);
         }
     }
 
     /// The delivered events of a log that follow its cursor with no gap, in
     /// order. Those at or below the cursor are dropped.
-    fn delivered_run(&mut self, log: &str, cursor: u64) -> Vec<StoredEventResponse> {
+    fn delivered_run(&mut self, log: &StreamName, cursor: u64) -> Vec<StoredEventResponse> {
         let Some(waiting) = self.waiting.get_mut(log) else {
             return Vec::new();
         };
@@ -340,7 +337,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
     pub fn new(
         record: Arc<R>,
         projection: Arc<P>,
-        follows: BTreeSet<Followed>,
+        follows: BTreeSet<StreamKind>,
         with_no_cursor: WithNoCursor,
         cursors: Cursors,
     ) -> Follower<R, P> {
@@ -385,7 +382,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
     }
 
     /// The logs a failed taking has stopped, until the next sweep.
-    pub fn stopped(&self) -> BTreeSet<String> {
+    pub fn stopped(&self) -> BTreeSet<StreamName> {
         self.shared.state.lock().stopped.clone()
     }
 
@@ -499,10 +496,20 @@ impl<R: Record, P: Projection> Follower<R, P> {
 
     // ── Delivered ──────────────────────────────────────────────────────
 
-    /// An event the stream delivered: a hint of what the record holds.
+    /// An event the stream delivered: a hint of what the record holds. One
+    /// that is in no log is passed by.
     pub fn delivered(&self, event: StoredEventResponse) {
         let shared = &self.shared;
-        let log = log_of(&event).to_owned();
+        let log = match log_of(&event) {
+            Ok(log) => log,
+            Err(unnamed) => {
+                xynolog_logging::error(
+                    "An event was delivered that is in no log of the record",
+                    json!({"type": event.r#type, "error": unnamed.to_string()}),
+                );
+                return;
+            }
+        };
         let sequence = event.metadata.sequence_number;
         let mut held = shared.state.lock();
         let state = &mut *held;
@@ -536,7 +543,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
     /// Do `work` in a log's lane, in its turn, and answer what it answers.
     pub async fn in_turn<T: Send + 'static>(
         &self,
-        log: &str,
+        log: &StreamName,
         work: impl Future<Output = T> + Send + 'static,
     ) -> Result<T, Stopping> {
         self.shared.lanes.run(log, work).await
@@ -544,11 +551,11 @@ impl<R: Record, P: Projection> Follower<R, P> {
 
     /// Take a log again from its first event, in its lane, once the
     /// projection has forgotten what it made of it.
-    pub async fn again(&self, log: &str) -> Result<Retaken, Failure> {
+    pub async fn again(&self, log: &StreamName) -> Result<Retaken, Failure> {
         let shared = &self.shared;
         shared
             .lanes
-            .run(log, shared.clone().again_in_turn(log.to_owned()))
+            .run(log, shared.clone().again_in_turn(log.clone()))
             .await?
     }
 
@@ -560,7 +567,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
         first: impl Future<Output = Result<(), Failure>> + Send,
     ) -> Result<Retaken, Failure> {
         let shared = &self.shared;
-        let listed: Vec<String> = shared
+        let listed: Vec<StreamName> = shared
             .record
             .logs()
             .await?
@@ -571,7 +578,7 @@ impl<R: Record, P: Projection> Follower<R, P> {
             let _alone = shared.lanes.alone().await;
             first.await?;
             let mut state = shared.state.lock();
-            let followed: BTreeSet<String> = state
+            let followed: BTreeSet<StreamName> = state
                 .at
                 .keys()
                 .chain(&listed)
@@ -627,19 +634,15 @@ impl<R: Record, P: Projection> Follower<R, P> {
 }
 
 impl<R: Record, P: Projection> Shared<R, P> {
-    fn follows_log(&self, log: &str) -> bool {
-        self.follows.contains(&if log == SYSTEM {
-            Followed::System
-        } else {
-            Followed::Resources
-        })
+    fn follows_log(&self, log: &StreamName) -> bool {
+        self.follows.contains(&log.kind())
     }
 
     // ── Taking a log ───────────────────────────────────────────────────
 
     /// Take a log up to the last event of it known to be recorded. A log
     /// that cannot be taken is stopped.
-    async fn turn(self: Arc<Self>, log: String) {
+    async fn turn(self: Arc<Self>, log: StreamName) {
         let wanted = {
             let mut state = self.state.lock();
             state.turned.remove(&log);
@@ -657,7 +660,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
 
     /// Take a log, a run at a time, up to `wanted`, or to its end where none
     /// is: answers how many events were taken.
-    async fn take_up_to(self: Arc<Self>, log: String, wanted: Option<u64>) -> u64 {
+    async fn take_up_to(self: Arc<Self>, log: StreamName, wanted: Option<u64>) -> u64 {
         let mut taken = 0;
         loop {
             let (cursor, delivered) = {
@@ -703,7 +706,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
 
     /// Hand a run to the projection, and move the cursor over what it took.
     /// Answers how many it took.
-    async fn take_run(&self, log: &str, run: &[StoredEventResponse]) -> u64 {
+    async fn take_run(&self, log: &StreamName, run: &[StoredEventResponse]) -> u64 {
         let (taken, refused, failure) = match self.projection.take(run).await {
             Ok(refused) => (run.len(), refused, None),
             Err(Unfinished {
@@ -727,16 +730,16 @@ impl<R: Record, P: Projection> Shared<R, P> {
 
     /// A log whose taking failed waits where it is for the next sweep, and so
     /// does what was delivered of it.
-    fn stop(&self, log: &str, failure: &dyn std::error::Error) {
+    fn stop(&self, log: &StreamName, failure: &dyn std::error::Error) {
         let cursor = {
             let mut state = self.state.lock();
-            state.stopped.insert(log.to_owned());
+            state.stopped.insert(log.clone());
             state.waiting.remove(log);
             state.cursor(log)
         };
         xynolog_logging::error(
             "A log of the record stopped: its later events wait for the next sweep",
-            json!({"log": log, "cursor": cursor, "error": xynolog_logging::chain(failure)}),
+            json!({"log": log.to_string(), "cursor": cursor, "error": xynolog_logging::chain(failure)}),
         );
     }
 
@@ -806,7 +809,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
     /// List the record's logs, and take each followed log up to what the
     /// record holds: those a taking stopped among them.
     async fn sweep_once(self: &Arc<Self>) -> Result<(), Unswept> {
-        let listed: BTreeMap<String, u64> = self
+        let listed: BTreeMap<StreamName, u64> = self
             .record
             .logs()
             .await
@@ -852,7 +855,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
                     // and the cursor claims what is not so.
                     xynolog_logging::warn(
                         "A log of the record is behind its cursor: it is taken again from its first event",
-                        json!({"log": log, "cursor": cursor, "last": last}),
+                        json!({"log": log.to_string(), "cursor": cursor, "last": last}),
                     );
                     match self
                         .lanes
@@ -866,7 +869,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
                 }
                 self.state.lock().want(log, last);
             }
-            let due: Vec<String> = {
+            let due: Vec<StreamName> = {
                 let state = self.state.lock();
                 state
                     .wanted
@@ -911,7 +914,7 @@ impl<R: Record, P: Projection> Shared<R, P> {
         })
     }
 
-    async fn again_in_turn(self: Arc<Self>, log: String) -> Result<Retaken, Failure> {
+    async fn again_in_turn(self: Arc<Self>, log: StreamName) -> Result<Retaken, Failure> {
         self.projection.forget(&log).await?;
         {
             let mut state = self.state.lock();

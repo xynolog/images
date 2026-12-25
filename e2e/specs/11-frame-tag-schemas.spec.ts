@@ -13,7 +13,7 @@ import { signInSession } from '../fixtures/sdk-session';
  *
  * 1. **Registration round-trip.** `client.frame.addTagSchema(SCHEMA)`
  *    emits `frame:add-tag-schema`; the Archivist's Stower persists a
- *    `frame:tag-schema-added` domain event on the `__system__` stream
+ *    `frame:tag-schema-added` domain event in the vocabulary's stream
  *    and broadcasts it (a bridged channel — see
  *    `@xynolog/core/src/bridged-channels.ts`). The signed-in test
  *    page's bus capture must observe the broadcast via SSE.
@@ -44,7 +44,7 @@ import { signInSession } from '../fixtures/sdk-session';
  * - **Bridge** — the test page never receives
  *   `frame:tag-schema-added` even though `frame.addTagSchema` succeeded
  *   on the SDK side. Means `'frame:tag-schema-added'` is missing from
- *   `BRIDGED_CHANNELS` or the gateway isn't fanning the system event
+ *   `BRIDGED_CHANNELS` or the gateway isn't fanning the event
  *   to SSE subscribers.
  * - **Materialization** — the projection file isn't being
  *   written, so `browse.tagSchemas()` doesn't surface the registration.
@@ -59,10 +59,9 @@ import { signInSession } from '../fixtures/sdk-session';
  *   `TagSchema` in `TagDetectionParams`, or the processor isn't
  *   reading `params.schema.id` (the schema the dispatcher embedded).
  *
- * Uses a stable schema id so re-runs are silent at the projection
- * layer — the materializer's most-recent-wins semantics treat
- * identical re-registrations as no-ops. The schema is left registered
- * after the test; it's harmless to keep around.
+ * The schema's id carries a per-run timestamp: a schema equal to the one
+ * registered under its id changes nothing, and nothing is broadcast. The
+ * schema is left registered after the test; it's harmless to keep around.
  *
  * Slow because Phase 4 waits for a real LLM round-trip. Budget: 120s
  * (matches spec 09's generation-from-reference budget). If the seeded
@@ -71,7 +70,7 @@ import { signInSession } from '../fixtures/sdk-session';
  */
 
 const E2E_TAG_SCHEMA: TagSchema = {
-  id: 'e2e-test-schema',
+  id: `e2e-test-schema-${Date.now()}`,
   name: 'E2E Test Schema',
   description:
     'Schema registered + applied by the e2e suite to exercise the runtime registration round-trip. Categories chosen to match content in the seeded "Quantum Computing Primer" so the LLM has something to tag.',

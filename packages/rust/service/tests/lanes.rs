@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use xynolog_service::lanes::{Lanes, Stopping};
 
+#[path = "support/logs.rs"]
+mod logs;
 #[path = "support/turns.rs"]
 mod turns;
+use logs::log_of_resource;
 use turns::turns;
 
 /// A gate that is shut until it is opened, and then stays open.
@@ -39,7 +42,7 @@ async fn a_lane_s_work_is_done_one_at_a_time_in_order_and_lanes_work_beside_each
     let gate = Gate::shut();
     let work = |lane: &'static str, name: &'static str| {
         let (done, inside, gate) = (done.clone(), inside.clone(), gate.clone());
-        lanes.put(lane, async move {
+        lanes.put(&log_of_resource(lane), async move {
             {
                 let mut inside = inside.lock().expect("inside");
                 *inside.entry(lane).or_default() += 1;
@@ -76,13 +79,15 @@ async fn a_lane_s_work_is_done_one_at_a_time_in_order_and_lanes_work_beside_each
 #[tokio::test]
 async fn work_run_in_a_lane_answers_what_it_answers_and_fails_as_it_fails() {
     let lanes = Lanes::default();
-    assert_eq!(lanes.run("a", async { 7 }).await, Ok(7));
+    assert_eq!(lanes.run(&log_of_resource("a"), async { 7 }).await, Ok(7));
     assert_eq!(
-        lanes.run("a", async { Err::<u8, _>("not there") }).await,
+        lanes
+            .run(&log_of_resource("a"), async { Err::<u8, _>("not there") })
+            .await,
         Ok(Err("not there"))
     );
     // The lane goes on after work that failed.
-    assert_eq!(lanes.run("a", async { 7 }).await, Ok(7));
+    assert_eq!(lanes.run(&log_of_resource("a"), async { 7 }).await, Ok(7));
     lanes.aclose().await;
 }
 
@@ -93,7 +98,7 @@ async fn work_done_alone_waits_for_every_lane_and_no_lane_starts_until_it_is_ove
     let (first_may_end, alone_may_end) = (Gate::shut(), Gate::shut());
     let heard = || said.lock().expect("said").clone();
 
-    lanes.put("a", {
+    lanes.put(&log_of_resource("a"), {
         let (said, first_may_end) = (said.clone(), first_may_end.clone());
         async move {
             said.lock().expect("said").push("first begins");
@@ -112,7 +117,7 @@ async fn work_done_alone_waits_for_every_lane_and_no_lane_starts_until_it_is_ove
         }
     });
     turns().await;
-    lanes.put("b", {
+    lanes.put(&log_of_resource("b"), {
         let said = said.clone();
         async move { said.lock().expect("said").push("second") }
     });
@@ -155,13 +160,18 @@ async fn closed_lanes_give_up_what_they_were_doing_and_nobody_is_left_waiting() 
     };
     let waiting = tokio::spawn({
         let (lanes, work) = (lanes.clone(), waits());
-        async move { lanes.run("a", work).await }
+        async move { lanes.run(&log_of_resource("a"), work).await }
     });
     turns().await;
     lanes.aclose().await;
     assert_eq!(waiting.await.expect("the wait ends"), Err(Stopping));
-    assert_eq!(lanes.run("a", waits()).await, Err(Stopping));
+    assert_eq!(
+        lanes.run(&log_of_resource("a"), waits()).await,
+        Err(Stopping)
+    );
 
-    lanes.put("a", async { panic!("work put on closed lanes was done") });
+    lanes.put(&log_of_resource("a"), async {
+        panic!("work put on closed lanes was done")
+    });
     lanes.settled().await;
 }

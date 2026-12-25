@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use rig::{
     CATALOG, Lasting, Rig, Writes, a_while, added, added_by_nobody, annotation_id, annotations_on,
-    archived, at, body_updated, created, event, id, link, removed, resources_of, summary, tag,
-    tagged, until, within,
+    archived, at, body_updated, created, event, id, link, log_of_resource, removed, resources_of,
+    summary, tag, tagged, until, within,
 };
 use serde_json::{Value, json};
 use xynolog::channels::PERSISTED_EVENT_TYPES;
@@ -31,13 +31,14 @@ use xynolog::types::{
     Annotation, FollowerFollowingSweep, FrameRefusal, FrameRefusalReason,
     WeaverHealthReconcilePhase,
 };
+use xynolog_core::streams::StreamName;
 use xynolog_graph::store::{GraphDatabase, ResourceChange};
 use xynolog_service::follower::Cursors;
 use xynolog_weaver_follow::weaver::channels;
 
-/// Each log's place, by its resource's name.
-fn places<const N: usize>(stated: [(&str, u64); N]) -> BTreeMap<String, u64> {
-    BTreeMap::from(stated.map(|(log, place)| (log.to_owned(), place)))
+/// The place in the log of each resource.
+fn places<const N: usize>(stated: [(&str, u64); N]) -> BTreeMap<StreamName, u64> {
+    BTreeMap::from(stated.map(|(resource, place)| (log_of_resource(resource), place)))
 }
 
 /// How far each resource's log was signalled, in order.

@@ -27,6 +27,7 @@ pub mod view;
 use serde_json::{Map, Value};
 use std::fmt;
 use std::path::Path;
+use xynolog_core::streams::NoStream;
 
 /// The order names are kept in, as a dictionary has them: by their letters,
 /// whatever their accents and their case; then an unaccented letter before
@@ -50,10 +51,6 @@ pub fn dictionary_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// A JSON object whose keys keep their order.
 pub type Object = Map<String, Value>;
 
-/// The stream of events about the knowledge base itself. It names no
-/// resource.
-pub const SYSTEM: &str = "__system__";
-
 /// Why the record could not do what it was asked.
 #[derive(Debug)]
 pub struct RecordError(pub String);
@@ -65,6 +62,12 @@ impl fmt::Display for RecordError {
 }
 
 impl std::error::Error for RecordError {}
+
+impl From<NoStream> for RecordError {
+    fn from(error: NoStream) -> RecordError {
+        RecordError(error.to_string())
+    }
+}
 
 pub fn failed(what: &str, path: &Path, error: impl fmt::Display) -> RecordError {
     RecordError(format!("{what} {}: {error}", path.display()))

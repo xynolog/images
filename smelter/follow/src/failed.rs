@@ -36,7 +36,7 @@ pub enum Failed {
     Anchored(StoreFailed),
     /// Deriving a PDF's text failed.
     Extraction(ExtractionFailed),
-    /// An event of the knowledge base's own log, which a Smelter does not
+    /// An event of a log that is no resource's, which a Smelter does not
     /// follow, was handed to it.
     NoResource,
     /// The lanes are closed: the Smelter is stopping.
@@ -59,7 +59,7 @@ impl fmt::Display for Failed {
             Failed::Anchored(failed) => failed.fmt(f),
             Failed::Extraction(failed) => failed.fmt(f),
             Failed::NoResource => f.write_str(
-                "an event of the knowledge base's own log was handed to a Smelter, which follows the resources' logs alone",
+                "an event of a log that is no resource's was handed to a Smelter, which follows the resources' logs alone",
             ),
             Failed::Stopping => f.write_str("the Smelter is stopping"),
         }

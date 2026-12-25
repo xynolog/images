@@ -1,5 +1,5 @@
-//! Which events of the record the Weaver's fold applies, held to Protocol's
-//! `specs/src/weaver/folded.json`.
+//! Which logs of the record the Weaver follows and which events its fold
+//! applies, held to Protocol's `specs/src/weaver/folded.json`.
 //!
 //! Each event the table lists is one the fold applies, by its name, and each
 //! event of the record it does not list is one the fold takes as nothing:
@@ -13,12 +13,29 @@ use serde_json::json;
 use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::protocol_data::weaver_folded;
 use xynolog::read_as;
-use xynolog::types::StoredEventResponse;
+use xynolog::types::{StoredEventResponse, WeaverFoldedFollowsItem};
+use xynolog_core::streams::StreamKind;
 use xynolog_weaver_follow::fold::{Become, Fold, fold};
-use xynolog_weaver_follow::folded::Folded;
+use xynolog_weaver_follow::folded::{FOLLOWS, Folded};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
+}
+
+#[test]
+fn the_weaver_follows_the_logs_the_table_says() {
+    let table =
+        weaver_folded(&protocol()).expect("the table of the events folded is read as its type");
+    let follows: Vec<StreamKind> = table
+        .follows
+        .iter()
+        .map(|kind| match kind {
+            WeaverFoldedFollowsItem::Resource => StreamKind::Resource,
+            WeaverFoldedFollowsItem::Vocabulary => StreamKind::Vocabulary,
+            WeaverFoldedFollowsItem::Principal => StreamKind::Principal,
+        })
+        .collect();
+    assert_eq!(follows, FOLLOWS);
 }
 
 #[test]

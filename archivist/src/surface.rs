@@ -34,8 +34,9 @@ use xynolog::service_texts::{
     archivist_messages_http_anchored_text_write_not_found,
     archivist_messages_http_annotations_not_found, archivist_messages_http_content_no_checksum,
     archivist_messages_http_content_no_representation, archivist_messages_http_content_no_resource,
-    archivist_messages_http_content_read_failed, archivist_messages_http_event_read_failed,
-    archivist_messages_http_events_bad_request, archivist_messages_http_jsonld_not_found,
+    archivist_messages_http_content_read_failed, archivist_messages_http_jsonld_not_found,
+    archivist_messages_http_principal_events_bad_request,
+    archivist_messages_http_principal_events_read_failed,
     archivist_messages_http_representation_no_resource,
     archivist_messages_http_representation_not_multipart,
     archivist_messages_http_representation_place_invalid,
@@ -43,20 +44,25 @@ use xynolog::service_texts::{
     archivist_messages_http_representation_refused,
     archivist_messages_http_representation_unattributed,
     archivist_messages_http_representation_unsupported_media,
+    archivist_messages_http_resource_events_bad_request,
+    archivist_messages_http_resource_events_read_failed,
     archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
     archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_invalid,
     archivist_messages_http_upload_place_taken, archivist_messages_http_upload_refused,
     archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
+    archivist_messages_http_vocabulary_events_bad_request,
+    archivist_messages_http_vocabulary_events_read_failed,
 };
 use xynolog::types::{
     AddRepresentationResponse, AnchoredTextAbsent, AnchoredTextAbsentKind, AnchoredTextEntries,
     ArchivistEventsResponse, ArchivistHealth, ArchivistHealthActorsItem,
-    ArchivistMessagesUnauthorized, ArchivistStream, ArchivistStreamsResponse,
-    CreateResourceResponse, ErrorResponse, RepresentationNotFound, RepresentationNotFoundCode,
-    ResourceId,
+    ArchivistMessagesUnauthorized, ArchivistStream, ArchivistStreamName, ArchivistStreamsResponse,
+    CreateResourceResponse, ErrorResponse, PrincipalDid, RepresentationNotFound,
+    RepresentationNotFoundCode, ResourceId,
 };
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_record::{Object, ids};
+use xynolog_core::streams::StreamName;
 use xynolog_http_service::{IssuerVerifier, bearer_token};
 
 pub struct Surface {
@@ -93,13 +99,15 @@ impl Unauthorized {
 }
 
 /// The limits the Archivist's API states: the most each operation that takes
-/// a JSON body is sent, the most events one answer of a stream holds, and how
-/// long a read of anchored text waits for the Smelter (`x-xynolog-limits`);
-/// and the characters the `Idempotency-Key` of each kind of upload may have.
+/// a JSON body is sent, the most events one answer of a stream of each kind
+/// holds, and how long a read of anchored text waits for the Smelter
+/// (`x-xynolog-limits`); and the characters the `Idempotency-Key` of each kind of upload may have.
 pub struct Limits {
     anchored_text: usize,
     stamp: usize,
-    events: usize,
+    resource_events: usize,
+    vocabulary_events: usize,
+    principal_events: usize,
     settle_wait: Duration,
     upload_key: RangeInclusive<usize>,
     representation_key: RangeInclusive<usize>,
@@ -139,7 +147,9 @@ impl Limits {
         Ok(Limits {
             anchored_text: limit("/resources/{id}/anchored-text", "put", "maxBodyBytes")?,
             stamp: limit("/anchored-text/stamp", "put", "maxBodyBytes")?,
-            events: limit("/events/{resourceId}", "get", "maxEvents")?,
+            resource_events: limit("/events/resources/{resourceId}", "get", "maxEvents")?,
+            vocabulary_events: limit("/events/vocabulary", "get", "maxEvents")?,
+            principal_events: limit("/events/principals/{principalDid}", "get", "maxEvents")?,
             settle_wait: Duration::from_secs(limit(
                 "/resources/{id}/anchored-text",
                 "get",
@@ -220,49 +230,100 @@ async fn not_found() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
-async fn events(
+async fn resource_events(
     State(surface): Shared,
     Path(resource_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(refusal) = refusal(&surface, &headers).await {
-        return refusal;
-    }
-    let from = query
-        .get("fromSequence")
-        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|n| n.parse::<u64>().ok())
-        .filter(|n| *n >= 1);
-    let (Some(from), true) = (from, ids::is_safe(&resource_id)) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            &archivist_messages_http_events_bad_request(),
-        );
+    let read = StreamRead {
+        stream: ResourceId::new(resource_id).ok().map(StreamName::Resource),
+        at_most: surface.limits.resource_events,
+        bad_request: archivist_messages_http_resource_events_bad_request,
+        failed: archivist_messages_http_resource_events_read_failed,
     };
-    let read = surface
-        .archivist
-        .events_from(&resource_id, from, surface.limits.events)
-        .and_then(|(events, last_sequence)| {
-            Ok(ArchivistEventsResponse {
-                events: events
-                    .into_iter()
-                    .map(|event| read_as(Value::Object(event), "a stored event"))
-                    .collect::<Result<_, _>>()?,
-                last_sequence,
-            })
-        });
-    match read {
-        Ok(answer) => json_reply(StatusCode::OK, &answer),
-        Err(refusal) => {
-            xynolog_logging::error(
-                "Event read failed",
-                json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
-            );
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &archivist_messages_http_event_read_failed(),
-            )
+    read.answered(&surface, &query, &headers).await
+}
+
+async fn vocabulary_events(
+    State(surface): Shared,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let read = StreamRead {
+        stream: Some(StreamName::Vocabulary),
+        at_most: surface.limits.vocabulary_events,
+        bad_request: archivist_messages_http_vocabulary_events_bad_request,
+        failed: archivist_messages_http_vocabulary_events_read_failed,
+    };
+    read.answered(&surface, &query, &headers).await
+}
+
+async fn principal_events(
+    State(surface): Shared,
+    Path(principal_did): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let read = StreamRead {
+        stream: PrincipalDid::new(principal_did)
+            .ok()
+            .map(StreamName::Principal),
+        at_most: surface.limits.principal_events,
+        bad_request: archivist_messages_http_principal_events_bad_request,
+        failed: archivist_messages_http_principal_events_read_failed,
+    };
+    read.answered(&surface, &query, &headers).await
+}
+
+/// A read of a stream by position, and what its operation says of it.
+struct StreamRead {
+    /// None where the path names no stream of the operation's kind.
+    stream: Option<StreamName>,
+    at_most: usize,
+    bad_request: fn() -> String,
+    failed: fn() -> String,
+}
+
+impl StreamRead {
+    async fn answered(
+        self,
+        surface: &Surface,
+        query: &HashMap<String, String>,
+        headers: &HeaderMap,
+    ) -> Response {
+        if let Some(refusal) = refusal(surface, headers).await {
+            return refusal;
+        }
+        let from = query
+            .get("fromSequence")
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| *n >= 1);
+        let (Some(from), Some(stream)) = (from, self.stream) else {
+            return error(StatusCode::BAD_REQUEST, &(self.bad_request)());
+        };
+        let read = surface
+            .archivist
+            .events_from(&stream, from, self.at_most)
+            .and_then(|(events, last_sequence)| {
+                Ok(ArchivistEventsResponse {
+                    events: events
+                        .into_iter()
+                        .map(|event| read_as(Value::Object(event), "a stored event"))
+                        .collect::<Result<_, _>>()?,
+                    last_sequence,
+                })
+            });
+        match read {
+            Ok(answer) => json_reply(StatusCode::OK, &answer),
+            Err(refusal) => {
+                xynolog_logging::error(
+                    "Event read failed",
+                    json!({ "component": "archivist", "stream": stream.to_string(), "error": refusal.message }),
+                );
+                error(StatusCode::INTERNAL_SERVER_ERROR, &(self.failed)())
+            }
         }
     }
 }
@@ -271,21 +332,19 @@ async fn streams(State(surface): Shared, headers: HeaderMap) -> Response {
     if let Some(refusal) = refusal(&surface, &headers).await {
         return refusal;
     }
-    let listed = surface.archivist.streams().and_then(|streams| {
-        Ok(ArchivistStreamsResponse {
-            streams: streams
-                .into_iter()
-                .map(|(stream, last_sequence)| {
-                    Ok(ArchivistStream {
-                        resource_id: ResourceId::new(stream)?,
+    match surface.archivist.streams() {
+        Ok(streams) => json_reply(
+            StatusCode::OK,
+            &ArchivistStreamsResponse {
+                streams: streams
+                    .into_iter()
+                    .map(|(stream, last_sequence)| ArchivistStream {
+                        name: ArchivistStreamName(stream.to_string()),
                         last_sequence,
                     })
-                })
-                .collect::<Result<_, Refusal>>()?,
-        })
-    });
-    match listed {
-        Ok(listed) => json_reply(StatusCode::OK, &listed),
+                    .collect(),
+            },
+        ),
         Err(refusal) => {
             xynolog_logging::error(
                 "Stream listing failed",
@@ -1159,7 +1218,9 @@ pub fn router(surface: Arc<Surface>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/events", get(streams))
-        .route("/events/{resourceId}", get(events))
+        .route("/events/resources/{resourceId}", get(resource_events))
+        .route("/events/vocabulary", get(vocabulary_events))
+        .route("/events/principals/{principalDid}", get(principal_events))
         .route("/resources", post(upload))
         .route("/resources/{id}/representations", post(add_representation))
         .route("/resources/{id}/content", get(content))

@@ -1,7 +1,8 @@
 //! What a service reads from the Archivist's own surface, as the service's
 //! own account: a resource's bytes and its annotations
 //! (`GET /resources/{id}/content`, `GET /resources/{id}/annotations`), and
-//! the record by position (`GET /events`, `GET /events/{resourceId}`).
+//! the record by position (`GET /events`, and a read of a stream of each
+//! kind under it).
 //!
 //! The Archivist serves the bytes of a resource's display as they are stored,
 //! under the content type they are stored with
@@ -36,14 +37,16 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 use xynolog::archivist_http::{
-    CONNECT_SECONDS, GET_RESOURCE_ANNOTATIONS, GET_RESOURCE_CONTENT, GET_RESOURCE_EVENTS,
-    LIST_STREAMS, READ_SECONDS,
+    CONNECT_SECONDS, GET_PRINCIPAL_EVENTS, GET_RESOURCE_ANNOTATIONS, GET_RESOURCE_CONTENT,
+    GET_RESOURCE_EVENTS, GET_VOCABULARY_EVENTS, LIST_STREAMS, READ_SECONDS,
 };
+use xynolog::identity::encode_uri_component;
 use xynolog::types::{
     ArchivistEventsResponse, ArchivistStreamsResponse, GetAnnotationsResponse,
     RepresentationNotFound, RepresentationNotFoundCode, ResourceId, StoredEventResponse,
 };
 use xynolog::{Held, read_as};
+use xynolog_core::streams::{NoStream, StreamName};
 use xynolog_http_transport::service_account::{ServiceToken, SignInError};
 
 /// A resource's annotations could not be read: the account could not sign
@@ -236,34 +239,38 @@ impl<A: Authorizes> AnnotationReads for Archivist<A> {
 }
 
 impl<A: Authorizes + 'static> Record for Archivist<A> {
-    async fn logs(&self) -> Result<BTreeMap<String, u64>, RecordUnread> {
+    async fn logs(&self) -> Result<BTreeMap<StreamName, u64>, RecordUnread> {
         let what = "the streams of the record";
         let answer = self.record(LIST_STREAMS.path, what).await?;
-        let listed: ArchivistStreamsResponse = decoded(&answer).map_err(|failure| {
+        let unlisted = |failure: String| {
             RecordUnread(format!(
                 "the Archivist's answer for {what} is no list of streams: {failure}"
             ))
-        })?;
-        Ok(listed
+        };
+        let listed: ArchivistStreamsResponse = decoded(&answer).map_err(unlisted)?;
+        listed
             .streams
             .into_iter()
-            .map(|stream| (stream.resource_id.as_str().to_owned(), stream.last_sequence))
-            .collect())
+            .map(|stream| {
+                let name = stream
+                    .name
+                    .0
+                    .parse()
+                    .map_err(|e: NoStream| unlisted(e.to_string()))?;
+                Ok((name, stream.last_sequence))
+            })
+            .collect()
     }
 
     async fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> Result<Vec<StoredEventResponse>, RecordUnread> {
         let what = format!("the events of {log}");
         // The route reads from a sequence number on; a follower asks for what
         // follows the one it has taken.
-        let path = format!(
-            "{}?fromSequence={}",
-            GET_RESOURCE_EVENTS.path.replace("{resourceId}", log),
-            sequence + 1
-        );
+        let path = format!("{}?fromSequence={}", read_of(log), sequence + 1);
         let answer = self.record(&path, &what).await?;
         let page: ArchivistEventsResponse = decoded(&answer).map_err(|failure| {
             RecordUnread(format!(
@@ -271,6 +278,18 @@ impl<A: Authorizes + 'static> Record for Archivist<A> {
             ))
         })?;
         Ok(page.events)
+    }
+}
+
+/// The path of the read of a log.
+fn read_of(log: &StreamName) -> String {
+    match log {
+        StreamName::Resource(id) => GET_RESOURCE_EVENTS.path.replace("{resourceId}", id),
+        StreamName::Vocabulary => GET_VOCABULARY_EVENTS.path.to_owned(),
+        // A DID holds colons, and percent-encoded text of its own: it is one segment.
+        StreamName::Principal(did) => GET_PRINCIPAL_EVENTS
+            .path
+            .replace("{principalDid}", &encode_uri_component(did)),
     }
 }
 

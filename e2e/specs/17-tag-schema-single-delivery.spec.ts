@@ -33,13 +33,12 @@ import { signInSession } from '../fixtures/sdk-session';
  *    would double-deliver); its console bus-log is what the `bus` fixture captures.
  *  - A parallel SDK client (same gateway/user, like spec 11) only *triggers*
  *    one `frame:tag-schema-added`; the event fans out to the page over SSE.
- *  - A stable schema id is fine: the Stower appends a domain event on every
- *    `addTagSchema` (re-registration is a projection no-op but still emits),
- *    so the broadcast fires each run.
+ *  - The schema's id carries a per-run timestamp: a schema equal to the one
+ *    registered under its id changes nothing, and nothing is broadcast.
  */
 
 const DEDUP_SCHEMA: TagSchema = {
-  id: 'e2e-dedup-schema',
+  id: `e2e-dedup-schema-${Date.now()}`,
   name: 'E2E Dedup Schema',
   description:
     'Registered by the e2e suite solely to emit one frame:tag-schema-added and assert it is delivered to a resource-subscribed page exactly once.',

@@ -17,14 +17,14 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::protocol_data::{
-    FollowerFollowCases, FollowerFollowCasesCasesItem, FollowerFollowCasesFold,
-    FollowerFollowCasesFollowsItem, FollowerFollowCasesHow, FollowerFollowCasesStepsItem,
+    FollowerFollowCases, FollowerFollowCasesBusRegistryKind, FollowerFollowCasesCasesItem,
+    FollowerFollowCasesFold, FollowerFollowCasesHow, FollowerFollowCasesStepsItem,
     FollowerFollowCasesWithNoCursor, follower_follow_cases,
 };
 use xynolog::types::StoredEventResponse;
+use xynolog_core::streams::{StreamKind, StreamName};
 use xynolog_service::follower::{
-    Cursors, Failure, Followed, Follower, Projection, Record, RecordUnread, Unfinished,
-    WithNoCursor, log_of,
+    Cursors, Failure, Follower, Projection, Record, RecordUnread, Unfinished, WithNoCursor, log_of,
 };
 
 #[path = "support/directory.rs"]
@@ -53,18 +53,39 @@ fn recorded() -> BTreeSet<&'static str> {
     PERSISTED_EVENT_TYPES.iter().copied().collect()
 }
 
-/// What a case says a follower follows, as the follower names it.
-fn followed(follows: FollowerFollowCasesFollowsItem) -> Followed {
+/// A kind of log a case says a follower follows, as the follower names it.
+fn followed(follows: FollowerFollowCasesBusRegistryKind) -> StreamKind {
     match follows {
-        FollowerFollowCasesFollowsItem::Resources => Followed::Resources,
-        FollowerFollowCasesFollowsItem::System => Followed::System,
+        FollowerFollowCasesBusRegistryKind::Resource => StreamKind::Resource,
+        FollowerFollowCasesBusRegistryKind::Vocabulary => StreamKind::Vocabulary,
+        FollowerFollowCasesBusRegistryKind::Principal => StreamKind::Principal,
     }
+}
+
+/// The log a case names.
+fn named(log: &str) -> StreamName {
+    log.parse().expect("a case names a log by its name")
+}
+
+/// The cursors a case states.
+fn cursors(stated: &BTreeMap<String, i64>) -> BTreeMap<StreamName, u64> {
+    stated
+        .iter()
+        .map(|(log, at)| (named(log), sequence(*at)))
+        .collect()
+}
+
+/// An event of `log`, which is in the log it is of.
+fn event_of(log: &StreamName, sequence: u64, event_type: &str) -> StoredEventResponse {
+    let event = stored(log, sequence, event_type);
+    assert_eq!(log_of(&event).as_ref(), Ok(log), "{event_type}");
+    event
 }
 
 /// The record a case states, read as a follower reads it: by position. A
 /// `record` step adds to it.
 struct Kept {
-    logs: Mutex<BTreeMap<String, Vec<StoredEventResponse>>>,
+    logs: Mutex<BTreeMap<StreamName, Vec<StoredEventResponse>>>,
 }
 
 impl Kept {
@@ -72,11 +93,12 @@ impl Kept {
         let logs = record
             .iter()
             .map(|(log, kinds)| {
+                let log = named(log);
                 let events = (1..)
                     .zip(kinds)
-                    .map(|(at, kind)| stored(log, at, kind))
+                    .map(|(at, kind)| event_of(&log, at, kind))
                     .collect();
-                (log.clone(), events)
+                (log, events)
             })
             .collect();
         Kept {
@@ -86,19 +108,20 @@ impl Kept {
 
     fn add(&self, log: &str, event_type: &str) {
         let mut logs = self.logs.lock().expect("the record");
-        let events = logs.entry(log.to_owned()).or_default();
+        let log = named(log);
+        let events = logs.entry(log.clone()).or_default();
         let next = events.len() as u64 + 1;
-        events.push(stored(log, next, event_type));
+        events.push(event_of(&log, next, event_type));
     }
 
     fn event(&self, log: &str, sequence: u64) -> StoredEventResponse {
         let logs = self.logs.lock().expect("the record");
-        logs[log][(sequence - 1) as usize].clone()
+        logs[&named(log)][(sequence - 1) as usize].clone()
     }
 }
 
 impl Record for Kept {
-    async fn logs(&self) -> Result<BTreeMap<String, u64>, RecordUnread> {
+    async fn logs(&self) -> Result<BTreeMap<StreamName, u64>, RecordUnread> {
         let logs = self.logs.lock().expect("the record");
         Ok(logs
             .iter()
@@ -108,7 +131,7 @@ impl Record for Kept {
 
     async fn after(
         &self,
-        log: &str,
+        log: &StreamName,
         sequence: u64,
     ) -> Result<Vec<StoredEventResponse>, RecordUnread> {
         let logs = self.logs.lock().expect("the record");
@@ -119,18 +142,18 @@ impl Record for Kept {
 /// What the fold a case states has done.
 #[derive(Default)]
 struct Projected {
-    taken: BTreeMap<String, Vec<(u64, FollowerFollowCasesHow)>>,
-    started_own_way: BTreeSet<String>,
-    forgotten: Vec<String>,
+    taken: BTreeMap<StreamName, Vec<(u64, FollowerFollowCasesHow)>>,
+    started_own_way: BTreeSet<StreamName>,
+    forgotten: Vec<StreamName>,
     /// For each event whose taking fails, how many more of its takings fail.
-    failing: BTreeMap<(String, u64), i64>,
+    failing: BTreeMap<(StreamName, u64), i64>,
 }
 
 /// The fold a case states: what it takes of each log, the events it refuses
 /// as recorded, and the takings that fail.
 struct Projector {
     uses: BTreeSet<String>,
-    refuses: BTreeSet<(String, u64)>,
+    refuses: BTreeSet<(StreamName, u64)>,
     projected: Mutex<Projected>,
 }
 
@@ -141,7 +164,7 @@ impl Projector {
             refuses: fold
                 .refuses
                 .iter()
-                .map(|place| (place.log.clone(), sequence(place.sequence)))
+                .map(|place| (named(&place.log), sequence(place.sequence)))
                 .collect(),
             projected: Mutex::new(Projected {
                 failing: fold
@@ -149,7 +172,7 @@ impl Projector {
                     .iter()
                     .map(|failing| {
                         (
-                            (failing.log.clone(), sequence(failing.sequence)),
+                            (named(&failing.log), sequence(failing.sequence)),
                             failing.times,
                         )
                     })
@@ -167,7 +190,8 @@ impl Projection for Projector {
         let mut projected = self.projected.lock().expect("the projection");
         let mut refused = 0;
         for (taken, event) in run.iter().enumerate() {
-            let place = (log_of(event).to_owned(), event.metadata.sequence_number);
+            let log = log_of(event).expect("an event of a log");
+            let place = (log, event.metadata.sequence_number);
             if let Some(times) = projected
                 .failing
                 .get_mut(&place)
@@ -198,9 +222,9 @@ impl Projection for Projector {
         Ok(refused)
     }
 
-    async fn forget(&self, log: &str) -> Result<(), Failure> {
+    async fn forget(&self, log: &StreamName) -> Result<(), Failure> {
         let mut projected = self.projected.lock().expect("the projection");
-        projected.forgotten.push(log.to_owned());
+        projected.forgotten.push(log.clone());
         Ok(())
     }
 }
@@ -208,13 +232,8 @@ impl Projection for Projector {
 /// What a follower did in `case` that the table does not say it does.
 async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
     let path = directory().join("cursors.json");
-    let cursors: BTreeMap<String, u64> = case
-        .cursors
-        .iter()
-        .map(|(log, at)| (log.clone(), sequence(*at)))
-        .collect();
     Cursors::new(path.clone())
-        .keep(&cursors)
+        .keep(&cursors(&case.cursors))
         .expect("the cursors a case starts with are written");
 
     let kept = Arc::new(Kept::new(&case.record));
@@ -263,7 +282,7 @@ async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
             differences.push(format!("{what}: {did}, where the table says {said}"));
         }
     };
-    let said_taken: BTreeMap<String, Vec<(u64, FollowerFollowCasesHow)>> = case
+    let said_taken: BTreeMap<StreamName, Vec<(u64, FollowerFollowCasesHow)>> = case
         .taken
         .iter()
         .map(|(log, taken)| {
@@ -271,7 +290,7 @@ async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
                 .iter()
                 .map(|taking| (sequence(taking.sequence), taking.how))
                 .collect();
-            (log.clone(), taken)
+            (named(log), taken)
         })
         .collect();
     let said_refused = said_taken
@@ -286,7 +305,8 @@ async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
             format!("{:?}", projected.taken),
             format!("{said_taken:?}"),
         );
-        let started_own_way: BTreeSet<&String> = case.started_own_way.iter().collect();
+        let started_own_way: BTreeSet<StreamName> =
+            case.started_own_way.iter().map(|log| named(log)).collect();
         differ(
             "started its own way",
             format!("{:?}", projected.started_own_way),
@@ -304,7 +324,7 @@ async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
         follower.refused().to_string(),
         said_refused.to_string(),
     );
-    let stopped: BTreeSet<&String> = case.stopped.iter().collect();
+    let stopped: BTreeSet<StreamName> = case.stopped.iter().map(|log| named(log)).collect();
     differ(
         "stopped",
         format!("{:?}", follower.stopped()),
@@ -312,15 +332,10 @@ async fn differences(case: &FollowerFollowCasesCasesItem) -> Vec<String> {
     );
     follower.aclose().await;
     // The cursors are on disk: a follower made again after a restart starts from them.
-    let cursors_after: BTreeMap<String, u64> = case
-        .cursors_after
-        .iter()
-        .map(|(log, at)| (log.clone(), sequence(*at)))
-        .collect();
     differ(
         "cursors kept",
         format!("{:?}", Cursors::new(path).held()),
-        format!("{cursors_after:?}"),
+        format!("{:?}", cursors(&case.cursors_after)),
     );
     differences
 }

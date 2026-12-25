@@ -55,8 +55,12 @@ archivist/tools/convert-instruments.sh /path/to/kb --confirm
    the person did not make it, or did not use the model it gives, do not go on.
 3. Run it with `--confirm`. Each file is written whole beside the old one and then takes its place.
    A run that is cut short is finished by the next.
-4. Look at `git diff`, and commit.
-5. Clear the graph, and start the knowledge base with `skipRebuild` not set, so that every view is
+4. Delete `.xynolog/events/__system__/`, where the knowledge base has it: the Archivist does not start
+   while it is there. Its lines go nowhere else. The next start adds the default entity types again.
+   Any other entity type and every tag schema is there once somebody adds it again, and a name once
+   whoever has it next writes.
+5. Look at `git diff`, and commit.
+6. Clear the graph, and start the knowledge base with `skipRebuild` not set, so that every view is
    built again from the log. Where the graph was not cleared, send `weave:rebuild` for the whole graph:
    it still holds what the old lines said.
 

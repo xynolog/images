@@ -12,14 +12,11 @@ jiff = { workspace = true, features = ["std"] }
 jsonschema.workspace = true
 ring.workspace = true
 xynolog.workspace = true
+xynolog-core.workspace = true
 serde-saphyr.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 unicode-normalization.workspace = true
 uuid = { workspace = true, features = ["v4"] }
-
-# What the tool below holds the shapes it writes to.
-[dev-dependencies]
-xynolog-core.workspace = true
 
 # Run by hand, as archivist/tools/README.md says, and in no image.
 [[example]]

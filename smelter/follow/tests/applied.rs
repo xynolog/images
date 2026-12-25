@@ -1,5 +1,5 @@
-//! Which events of the record the Smelter applies, held to Protocol's
-//! `specs/src/smelter/applied.json`.
+//! Which logs of the record the Smelter follows and which events of them it
+//! applies, held to Protocol's `specs/src/smelter/applied.json`.
 //!
 //! Each event the table lists is one the Smelter applies, by its name, and
 //! each event of the record it does not list is one the Smelter takes as
@@ -10,10 +10,28 @@ use std::path::{Path, PathBuf};
 
 use xynolog::channels::PERSISTED_EVENT_TYPES;
 use xynolog::protocol_data::smelter_applied;
-use xynolog_smelter_follow::applied::Applied;
+use xynolog::types::SmelterAppliedFollowsItem;
+use xynolog_core::streams::StreamKind;
+use xynolog_smelter_follow::applied::{Applied, FOLLOWS};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../protocol")
+}
+
+#[test]
+fn the_smelter_follows_the_logs_the_table_says() {
+    let table =
+        smelter_applied(&protocol()).expect("the table of the events applied is read as its type");
+    let follows: Vec<StreamKind> = table
+        .follows
+        .iter()
+        .map(|kind| match kind {
+            SmelterAppliedFollowsItem::Resource => StreamKind::Resource,
+            SmelterAppliedFollowsItem::Vocabulary => StreamKind::Vocabulary,
+            SmelterAppliedFollowsItem::Principal => StreamKind::Principal,
+        })
+        .collect();
+    assert_eq!(follows, FOLLOWS);
 }
 
 #[test]
