@@ -21,9 +21,9 @@
  *
  * This module exports two entry points:
  *
- *   - `seedKb(opts)` — seeds the KB the options name. Idempotent: each
- *     seed has a stable storageUri so re-runs against an already-seeded
- *     KB skip cleanly.
+ *   - `seedKb(opts)` — seeds the KB the options name. Each seed has a
+ *     stable storageUri, so a re-run skips those already present. One
+ *     that somebody archived keeps its place, and fails the run.
  *
  *   - default export (`globalSetup`) — reads the suite's env vars and
  *     calls `seedKb`, in the shape Playwright's `globalSetup` expects
@@ -573,8 +573,8 @@ export interface SeedOptions {
 }
 
 /**
- * Idempotently seed the KB. Returns how many seeds this run created and
- * how many were already present.
+ * Seed the KB. Returns how many seeds this run created and how many were
+ * already present.
  *
  * A seed already present is a success — the suite only cares
  * that the seed resources are present, not that this run created them.
@@ -599,26 +599,28 @@ export async function seedKb(
   let created = 0;
   let existed = 0;
   try {
-    // Which seeds are already here. Asked ONCE, up front, rather than relying on
-    // the create failing: nothing enforces `storageUri` uniqueness — not the
-    // gateway, not the Archivist — so a duplicate create succeeds, and a seeder
-    // that leaned on its refusal would grow any KB by the full seed set per run.
-    //
-    // That is not merely untidy. Discover's landing list is capped
-    // (`RECENT_LIMIT = 10`, newest-first), so accumulated seeds push each other
-    // out of it, and specs that open a resource by name start failing at the card
-    // — a failure that reads as a defect in whatever they are testing.
+    // Which seeds are already here. Asked ONCE, up front: a resource keeps its
+    // place, so the Archivist refuses a seed sent a second time, and any refusal
+    // below fails the run. An archived one is not listed, as the specs cannot
+    // open it, and is refused so. The message names its place.
     //
     // `.fresh()` because `browse.resources()` is a CacheObservable, which is not
-    // awaitable, and this is a one-shot read. The limit is generous on purpose: a
-    // short page would report a present seed as missing and re-create it.
+    // awaitable, and this is a one-shot read.
     const present = new Set<string>();
-    for (const r of (
-      await client.browse.resources({ limit: 500, archived: false }).fresh()
-    ).resources) {
-      const uri = getStorageUri(r);
-      if (uri) present.add(uri);
-    }
+    const limit = 500;
+    let offset = 0;
+    let total: number;
+    do {
+      const listed = await client.browse
+        .resources({ limit, offset, archived: false })
+        .fresh();
+      for (const r of listed.resources) {
+        const uri = getStorageUri(r);
+        if (uri) present.add(uri);
+      }
+      total = listed.total;
+      offset += limit;
+    } while (offset < total);
 
     for (const spec of SEED_RESOURCES) {
       if (present.has(spec.storageUri)) {
@@ -629,8 +631,7 @@ export async function seedKb(
       // `client.yield.resource(...)` returns an UploadObservable that
       // resolves to `{ resourceId }` on success. Errors come through
       // as observable errors — typically APIError with the gateway's
-      // status + code — and any of them fails the seed: the pre-check
-      // above is what makes re-runs idempotent.
+      // status + code — and any of them fails the seed.
       try {
         // Awaiting the UploadObservable yields the awaitable shape
         // (`{ resourceId }`) directly — same as every other production

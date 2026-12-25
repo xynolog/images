@@ -6,9 +6,7 @@
 mod file;
 
 use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
-use crate::representations::{
-    Addition, Shown, Unaddable, add, put_beside, said_made_with, take_back,
-};
+use crate::representations::{Addition, SentFile, Unaddable, add, bring, said_made_with};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -39,6 +37,7 @@ use xynolog::service_texts::{
     archivist_messages_http_principal_events_read_failed,
     archivist_messages_http_representation_no_resource,
     archivist_messages_http_representation_not_multipart,
+    archivist_messages_http_representation_place_empty,
     archivist_messages_http_representation_place_invalid,
     archivist_messages_http_representation_place_taken,
     archivist_messages_http_representation_refused,
@@ -47,9 +46,10 @@ use xynolog::service_texts::{
     archivist_messages_http_resource_events_bad_request,
     archivist_messages_http_resource_events_read_failed,
     archivist_messages_http_stream_listing_failed, archivist_messages_http_upload_key_reused,
-    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_invalid,
-    archivist_messages_http_upload_place_taken, archivist_messages_http_upload_refused,
-    archivist_messages_http_upload_unattributed, archivist_messages_http_upload_unsupported_media,
+    archivist_messages_http_upload_not_multipart, archivist_messages_http_upload_place_empty,
+    archivist_messages_http_upload_place_invalid, archivist_messages_http_upload_place_taken,
+    archivist_messages_http_upload_refused, archivist_messages_http_upload_unattributed,
+    archivist_messages_http_upload_unsupported_media,
     archivist_messages_http_vocabulary_events_bad_request,
     archivist_messages_http_vocabulary_events_read_failed,
 };
@@ -803,7 +803,7 @@ fn additions(
         .collect()
 }
 
-/// The refusal of a whole upload for a file it brings beside the display.
+/// The refusal of a whole upload for one of its files.
 fn upload_unaddable(why: Unaddable) -> Response {
     match why {
         Unaddable::Fields(problems) => bad(format!("representationFields: {problems}")),
@@ -812,6 +812,10 @@ fn upload_unaddable(why: Unaddable) -> Response {
         Unaddable::Taken(uri) => error(
             StatusCode::CONFLICT,
             &archivist_messages_http_upload_place_taken(&uri),
+        ),
+        Unaddable::Empty(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_upload_place_empty(&uri),
         ),
         Unaddable::Failed(refusal) => upload_refused(&refusal),
     }
@@ -886,8 +890,10 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
                 .collect(),
         )
         .await;
-    // An upload with further files takes them out again when it is refused.
-    let (_shared, alone) = match additions.is_empty() {
+    // One with further files takes its files out again when it is refused. So
+    // does one that makes a copy: its clone token may be spent or run out until
+    // the copy is recorded, and without it nothing records the file.
+    let (_shared, alone) = match additions.is_empty() && !is_clone {
         true => (Some(archivist.files.read().await), None),
         false => (None, Some(archivist.files.write().await)),
     };
@@ -898,37 +904,44 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
         {
             return Ok(false);
         }
+        let is_made = made.is_some();
+        if !is_made {
+            // A file stored for what is refused then would keep its place.
+            commands::refuse_unrecordable(archivist, &command, is_clone)?;
+        }
         let view = tokio::task::block_in_place(|| archivist.record().view(&resource_id))?;
-        let display = Shown {
-            uri: shown_at,
-            place: &shown,
-            checksum: &checksum,
+        let display = SentFile {
+            uri: shown_at.clone(),
+            place: shown,
+            checksum,
+            bytes: file,
         };
-        let put = put_beside(archivist, view.as_ref(), display, additions).await?;
-        if made.is_none() {
-            let created: Result<(), Refusal> = async {
-                archivist.content.store(shown_at, &file).await?;
-                if is_clone {
-                    commands::clone_create(archivist, &command, &resource_id).await?;
-                } else {
-                    commands::yield_create(archivist, &command, &resource_id).await?;
-                }
-                Ok(())
-            }
-            .await;
+        let brought = bring(archivist, is_made, view.as_ref(), display, additions).await?;
+        if !is_made {
+            let created = if is_clone {
+                commands::clone_create(archivist, &command, &resource_id)
+                    .await
+                    .map(drop)
+            } else {
+                commands::yield_create(archivist, &command, &resource_id)
+                    .await
+                    .map(drop)
+            };
             if let Err(why) = created {
                 // Its event may be in the log, and what follows it have failed.
-                // Sent again, the upload then records the files it left.
+                // And an upload that shares the tree's files cannot tell that
+                // nobody has recorded its own. Sent again, it records what it
+                // left.
                 let recorded = archivist.events(&resource_id);
-                if recorded.is_ok_and(|events| events.is_empty()) {
-                    take_back(archivist, &put).await;
+                if alone.is_some() && recorded.is_ok_and(|events| events.is_empty()) {
+                    brought.take_back(archivist).await;
                 }
                 return Err(why.into());
             }
         }
         // It is not refused any more, and takes nothing out.
         let _shared = alone.map(RwLockWriteGuard::downgrade);
-        for file in put {
+        for file in brought.further {
             file.record(archivist, &sent.principal, &resource_id)
                 .await?;
         }
@@ -958,6 +971,10 @@ fn unaddable(why: Unaddable) -> Response {
         Unaddable::Taken(uri) => error(
             StatusCode::CONFLICT,
             &archivist_messages_http_representation_place_taken(&uri),
+        ),
+        Unaddable::Empty(uri) => error(
+            StatusCode::CONFLICT,
+            &archivist_messages_http_representation_place_empty(&uri),
         ),
         Unaddable::Failed(refusal) => {
             xynolog_logging::warn(

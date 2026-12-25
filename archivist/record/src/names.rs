@@ -20,7 +20,7 @@ const MOST_LINKS: usize = 40;
 #[derive(Debug, PartialEq)]
 pub struct Place {
     /// Its path, with no link on the way. Its own name may be a link's, and is
-    /// not followed: a file that comes to be there replaces the link.
+    /// not followed: a link is a place of its own.
     entry: PathBuf,
     /// The links on the way to it.
     through: Vec<PathBuf>,
@@ -261,7 +261,7 @@ impl Apart {
 }
 
 /// Whether two names are one directory's, when each is a directory that is
-/// there. A link to one is none: a file that comes to be there replaces it.
+/// there. A link to one is none: it is a place of its own.
 fn are_one(one: &Path, other: &Path) -> Option<bool> {
     let open = |path| {
         // A link would be followed, and a pipe waited for.

@@ -36,7 +36,7 @@ jobs:
   # and the advisories and crates jobs, which run every time, resolve against
   # it.
   sdk:
-    uses: xynolog/sdk/.github/workflows/upstream.yml@d70d752326512221a9f7da815be44753fdffd569
+    uses: xynolog/sdk/.github/workflows/upstream.yml@d4173da51f0dd86ba9c823da70af6fac85f83e39
     with:
       languages: typescript rust
       release: false
@@ -298,6 +298,35 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
           PART: ${{ matrix.part }}
         run: scripts/test-rust.sh "$PART"
+
+  # The Archivist's storing tests on a FAT file system, which has no hard links
+  # (`make test-no-hard-links`, scripts/test-no-hard-links.sh), built in the
+  # toolchain's container against the SDK's crates from the bundle.
+  no-hard-links:
+    name: The Archivist stores files where there are no hard links
+    needs: sdk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - uses: ./.github/actions/sign-in-to-ghcr
+
+      - name: Download the SDK bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+
+      - name: Run the storing tests on a file system without hard links
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: make test-no-hard-links
 
   # The Rust Qdrant store held against a real Qdrant (`make test-qdrant-live`,
   # scripts/test-qdrant-live.sh): vectors-drivers' examples/qdrant_live.rs,
@@ -663,7 +692,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites-harness, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, no-hard-links, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites-harness, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
