@@ -119,6 +119,34 @@ fn cannot_flush(path: &Path, error: std::io::Error) -> RecordError {
     failed("cannot flush", path, error)
 }
 
+/// How many files a start flushes at once. A flush is a wait for the disk, even
+/// where the file has nothing to write, so this has nothing to do with how many
+/// processors there are.
+const FLUSHED_AT_ONCE: usize = 32;
+
+/// Flush each of `paths` that is a file and can be opened. Answers once every
+/// flush has ended.
+fn flush_files(paths: &[PathBuf]) -> Result<(), RecordError> {
+    let flush = |path: &PathBuf| {
+        if path.is_file()
+            && let Ok(file) = File::open(path)
+        {
+            file.sync_data().map_err(|e| cannot_flush(path, e))?;
+        }
+        Ok(())
+    };
+    let share = paths.len().div_ceil(FLUSHED_AT_ONCE).max(1);
+    std::thread::scope(|threads| {
+        let flushing: Vec<_> = paths
+            .chunks(share)
+            .map(|share| threads.spawn(move || share.iter().try_for_each(flush)))
+            .collect();
+        flushing
+            .into_iter()
+            .try_for_each(|share| share.join().expect("a flush does not panic"))
+    })
+}
+
 /// A stream as read: its events, oldest first, and a note for each line that
 /// was not an event. An event is a JSON object that states its `type`.
 pub struct Stream {
@@ -663,19 +691,17 @@ impl Log {
         for base in [self.resources(), self.principals()] {
             streams.extend(Log::sharded(&base, &mut Vec::new())?);
         }
+        let mut files = Vec::new();
         let mut directories = BTreeSet::from([self.root.clone()]);
         for dir in streams {
-            let Ok(files) = self.files(&dir) else {
+            let Ok(numbers) = self.files(&dir) else {
                 continue;
             };
-            for number in files {
-                let path = dir.join(archivist_layout_event_file_name(number));
-                if path.is_file()
-                    && let Ok(file) = File::open(&path)
-                {
-                    file.sync_data().map_err(|e| cannot_flush(&path, e))?;
-                }
-            }
+            files.extend(
+                numbers
+                    .into_iter()
+                    .map(|number| dir.join(archivist_layout_event_file_name(number))),
+            );
             directories.extend(
                 dir.ancestors()
                     .take_while(|directory| *directory != self.root)
@@ -683,6 +709,7 @@ impl Log {
                     .map(Path::to_path_buf),
             );
         }
+        flush_files(&files)?;
         directories.iter().try_for_each(|directory| {
             disk::flush_directory(directory).map_err(|e| cannot_flush(directory, e))
         })
@@ -698,6 +725,7 @@ mod tests {
     use crate::traced::{self, Seen};
     use serde_json::{Map, json};
     use std::collections::BTreeSet;
+    use std::fs::File;
     use std::ops::RangeInclusive;
     use std::path::{Path, PathBuf};
     use xynolog::channels::{
@@ -1035,9 +1063,116 @@ mod tests {
             directories.extend(dir.ancestors().map(Path::to_path_buf));
             files.push(file);
         }
-        expected.extend(files.iter().map(|file| on("fdatasync", file)));
-        expected.extend(directories.iter().map(|name| on("fsync", name)));
-        assert_eq!(seen, expected);
+        let (appends, start) = seen.split_at(expected.len());
+        assert_eq!(appends, expected);
+        let (flushed, named) = start.split_at(files.len());
+        for file in &files {
+            assert!(flushed.contains(&on("fdatasync", file)), "{flushed:?}");
+        }
+        let directories: Vec<_> = directories.iter().map(|name| on("fsync", name)).collect();
+        assert_eq!(named, directories);
+    }
+
+    /// The files of `count` streams of the log at `root`, each written and
+    /// not flushed.
+    fn written(root: &Path, count: usize) -> Vec<PathBuf> {
+        let log = Log::new(root);
+        let write = |n| {
+            let dir = log.stream_dir(&of(&format!("stream-{n}")));
+            std::fs::create_dir_all(&dir).expect("the stream's directory is made");
+            let file = dir.join(archivist_layout_event_file_name(1));
+            std::fs::write(&file, lines(1..=1)).expect("the file is written");
+            file
+        };
+        (0..count).map(write).collect()
+    }
+
+    /// Each flush is held up, so that the next one begins before it has ended
+    /// unless it waits for it.
+    #[test]
+    fn a_start_flushes_several_files_at_once() {
+        let test = "log::tests::a_start_flushes_several_files_at_once";
+        let root = a_place();
+        let trace = root.with_extension("trace");
+        let slow = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            trace.to_str().expect("a path of letters"),
+            "-e",
+            "trace=fdatasync",
+            "-e",
+            "inject=fdatasync:delay_enter=500000",
+        ];
+        std::fs::create_dir_all(&root).expect("the test's directory is made");
+        let Some(ran) = traced::again(test, &slow, &root) else {
+            let root = std::env::temp_dir();
+            written(&root, 4);
+            Log::new(&root).flush().expect("the log is flushed");
+            return;
+        };
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+        let calls = std::fs::read_to_string(&trace).expect("the trace is read");
+        std::fs::remove_file(&trace).expect("the trace is removed");
+
+        assert!(ran.status.success(), "{ran:?}");
+        let begun = calls
+            .lines()
+            .take_while(|line| line.ends_with("<unfinished ...>"));
+        assert!(begun.count() > 1, "{calls}");
+    }
+
+    /// The pipe is held open here: opening it would otherwise wait for somebody
+    /// to write to it, and it can't be flushed.
+    #[test]
+    fn a_start_passes_over_a_pipe_in_the_place_of_a_file() {
+        let root = a_place();
+        let file = written(&root, 1).remove(0);
+        std::fs::remove_file(&file).expect("the file is taken away");
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.expect("mkfifo runs").success());
+        let held = File::options().read(true).write(true).open(&file);
+        let flushed = Log::new(&root).flush();
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        held.expect("the pipe is held open");
+        flushed.expect("the rest is flushed");
+    }
+
+    #[test]
+    fn a_start_whose_flush_of_one_file_fails_says_which() {
+        let test = "log::tests::a_start_whose_flush_of_one_file_fails_says_which";
+        let root = a_place();
+        std::fs::create_dir_all(&root).expect("the test's directory is made");
+        let files = written(&root, 100);
+        let one = files[70].to_str().expect("a path of letters");
+        let failing = [
+            "strace",
+            "-f",
+            "-qq",
+            "-o",
+            "/dev/null",
+            "-P",
+            one,
+            "-e",
+            "trace=fdatasync",
+            "-e",
+            "inject=fdatasync:error=EIO",
+        ];
+        let Some(ran) = traced::again(test, &failing, &root) else {
+            let flushed = Log::new(&std::env::temp_dir()).flush();
+            println!("{}", flushed.expect_err("one file is not flushed"));
+            return;
+        };
+        std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{printed}");
+        assert!(
+            printed.contains(&format!("cannot flush {one}")),
+            "{printed}"
+        );
     }
 
     #[test]
