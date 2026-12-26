@@ -332,7 +332,9 @@ def parts(healthy, said, lines, resources):
     odd = [line for line in lines if "not an event" in line or "not replayed" in line or "is not a shard" in line]
     if odd:
         raise SystemExit("The log holds what is no event:\n" + "\n".join(odd[:10]))
+    measured = said.get("Parts of the rebuild", (0, {}))[1]
     return {
+        **{name: measured[name] for name in ("seconds", "megabytes") if name in measured},
         "healthy": round(healthy, 3),
         "until the gateway is confirmed": round(confirmed, 3),
         "flush": round(rebuilding - confirmed, 3),
@@ -455,7 +457,26 @@ def table(results):
                 f"| {log['resources']:,} | {log['events']:,} | {log['files']:,} | {log['directories']:,} | {log['megabytes']:,} | {kind} | {name} "
                 f"| {middle['healthy']:.2f} (most {most:.2f}) | {middle['flush']:.2f} | {middle['rebuild']:.2f} | {rest:.2f} |"
             )
-    return "\n".join(rows)
+    return "\n".join(rows + parts_table(results))
+
+
+def parts_table(results):
+    """The medians of the rebuild's parts, as another Markdown table, where they were timed."""
+    columns = {}
+    for log in results["logs"]:
+        for row in log["starts"]:
+            if "seconds" in row:
+                shown = {**row["seconds"], "the rebuild": row["rebuild"], **{f"MB {name}": much for name, much in row["megabytes"].items()}}
+                columns.setdefault(f"{log['resources']:,} of {log['events'] // log['resources']}, {row['state']}", []).append(shown)
+    if not columns:
+        return []
+    names = list(next(iter(columns.values()))[0])
+    return [
+        "",
+        "| Seconds | " + " | ".join(columns) + " |",
+        "|---|" + "---:|" * len(columns),
+        *(f"| {name} | " + " | ".join(f"{statistics.median(row[name] for row in rows):,.2f}" for rows in columns.values()) + " |" for name in names),
+    ]
 
 
 def main():
