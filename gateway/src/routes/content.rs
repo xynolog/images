@@ -262,8 +262,8 @@ pub async fn pipe(
     bytes_of(&app, &id, &query, &headers).await
 }
 
-/// `GET /api/resources/{id}`: the same bytes, to a bearer or to the
-/// resource's media token.
+/// `GET /api/resources/{id}`: the same bytes, to a bearer or to the media
+/// token of the file the query's `checksum` names.
 pub async fn media_pipe(
     State(app): State<Arc<App>>,
     _access: MediaOrBearer,

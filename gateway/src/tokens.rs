@@ -15,9 +15,13 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use xynolog::service_tables::gateway_media_token;
-use xynolog::service_texts::{gateway_media_token_claims_iss, gateway_media_token_claims_sub};
+use xynolog::service_texts::{
+    gateway_media_token_claims_checksum, gateway_media_token_claims_iss,
+    gateway_media_token_claims_sub,
+};
 use xynolog::types::{
     GatewayMediaTokenClaimsPurpose, GatewayMediaTokenHeader, GatewayMediaTokenHeaderAlg,
+    MediaTokenResponse,
 };
 
 pub struct KeyRing {
@@ -81,6 +85,7 @@ struct MediaToken {
     purpose: GatewayMediaTokenClaimsPurpose,
     iss: String,
     sub: String,
+    checksum: String,
     iat: u64,
     exp: u64,
 }
@@ -120,16 +125,25 @@ impl KeyRing {
         encode(&self.header, claims, &self.signing)
     }
 
-    /// A token naming one resource of this knowledge base, for the table's
-    /// lifetime, and nothing else.
-    pub fn media_token(&self, resource_id: &str) -> Result<String, jsonwebtoken::errors::Error> {
+    /// A token naming one file of one resource of this knowledge base, and
+    /// nothing else, with how long it lives: the table's lifetime.
+    pub fn media_token(
+        &self,
+        resource_id: &str,
+        checksum: &str,
+    ) -> Result<MediaTokenResponse, jsonwebtoken::errors::Error> {
         let iat = now();
-        self.sign(&MediaToken {
+        let token = self.sign(&MediaToken {
             purpose: self.purpose,
             iss: gateway_media_token_claims_iss(&self.domain),
             sub: gateway_media_token_claims_sub(resource_id),
+            checksum: gateway_media_token_claims_checksum(checksum),
             iat,
             exp: iat.saturating_add(self.lifetime_seconds),
+        })?;
+        Ok(MediaTokenResponse {
+            token,
+            expires_in_seconds: self.lifetime_seconds,
         })
     }
 
@@ -154,8 +168,15 @@ impl KeyRing {
         Err(Refusal::Invalid)
     }
 
-    /// A media token this knowledge base's gateway minted for `resource_id`.
-    pub fn verify_media(&self, token: &str, resource_id: &str) -> Result<(), String> {
+    /// A media token this knowledge base's gateway minted for the file of
+    /// `resource_id` that a read names by its `checksum`. A read that names
+    /// none is no read of the token's file.
+    pub fn verify_media(
+        &self,
+        token: &str,
+        resource_id: &str,
+        checksum: Option<&str>,
+    ) -> Result<(), String> {
         let claims = match self.verify_across(token) {
             Ok(claims) => claims,
             Err(Refusal::Expired) => return Err("Media token expired".to_owned()),
@@ -171,6 +192,12 @@ impl KeyRing {
         if claim("sub") != Some(gateway_media_token_claims_sub(resource_id).as_str()) {
             return Err("Media token resource mismatch".to_owned());
         }
+        let Some(checksum) = checksum else {
+            return Err("Media token of a file, on a read that names none".to_owned());
+        };
+        if claim("checksum") != Some(gateway_media_token_claims_checksum(checksum).as_str()) {
+            return Err("Media token file mismatch".to_owned());
+        }
         Ok(())
     }
 }
@@ -182,6 +209,8 @@ mod tests {
     const OLD: &str = "0123456789abcdef0123456789abcdef";
     const NEW: &str = "fedcba9876543210fedcba9876543210";
     const DOMAIN: &str = "example.org:kb";
+    const FILE: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const OTHER_FILE: &str = "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
 
     /// A ring of `keys` for the knowledge base at `domain`.
     fn ring(keys: &[&str], domain: &str) -> KeyRing {
@@ -193,26 +222,65 @@ mod tests {
     }
 
     #[test]
-    fn a_media_token_opens_the_resource_it_names_and_no_other() {
+    fn a_media_token_opens_the_file_it_names_and_no_other() {
         let keys = ring(&[NEW], DOMAIN);
-        let token = keys.media_token("r1").unwrap();
-        assert_eq!(keys.verify_media(&token, "r1"), Ok(()));
-        assert!(keys.verify_media(&token, "r2").is_err());
+        let token = keys.media_token("r1", FILE).unwrap().token;
+        assert_eq!(keys.verify_media(&token, "r1", Some(FILE)), Ok(()));
+        for (resource, checksum) in [("r2", Some(FILE)), ("r1", Some(OTHER_FILE)), ("r1", None)] {
+            assert!(
+                keys.verify_media(&token, resource, checksum).is_err(),
+                "{resource} {checksum:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_media_token_is_answered_with_the_time_it_lives() {
+        let keys = ring(&[NEW], DOMAIN);
+        let minted = keys.media_token("r1", FILE).unwrap();
+        let claims = keys.verify_across(&minted.token).unwrap();
+        let seconds = |name: &str| claims[name].as_u64().unwrap();
+        assert_eq!(minted.expires_in_seconds, seconds("exp") - seconds("iat"));
+    }
+
+    #[test]
+    fn a_media_token_naming_no_file_is_refused() {
+        let keys = ring(&[NEW], DOMAIN);
+        let iat = now();
+        let token = keys
+            .sign(&serde_json::json!({
+                "purpose": keys.purpose,
+                "iss": gateway_media_token_claims_iss(DOMAIN),
+                "sub": gateway_media_token_claims_sub("r1"),
+                "iat": iat,
+                "exp": iat + keys.lifetime_seconds,
+            }))
+            .unwrap();
+        for checksum in [Some(FILE), None] {
+            assert!(
+                keys.verify_media(&token, "r1", checksum).is_err(),
+                "{checksum:?}"
+            );
+        }
     }
 
     #[test]
     fn a_media_token_signed_by_a_key_still_on_the_ring_verifies() {
-        let token = ring(&[OLD], DOMAIN).media_token("r1").unwrap();
+        let token = ring(&[OLD], DOMAIN).media_token("r1", FILE).unwrap().token;
         let rotated = ring(&[NEW, OLD], DOMAIN);
-        assert_eq!(rotated.verify_media(&token, "r1"), Ok(()));
-        assert!(ring(&[NEW], DOMAIN).verify_media(&token, "r1").is_err());
+        assert_eq!(rotated.verify_media(&token, "r1", Some(FILE)), Ok(()));
+        assert!(
+            ring(&[NEW], DOMAIN)
+                .verify_media(&token, "r1", Some(FILE))
+                .is_err()
+        );
     }
 
     #[test]
     fn a_media_token_opens_nothing_of_another_knowledge_base_on_the_same_ring() {
-        let token = ring(&[NEW], DOMAIN).media_token("r1").unwrap();
+        let token = ring(&[NEW], DOMAIN).media_token("r1", FILE).unwrap().token;
         assert_eq!(
-            ring(&[NEW], "example.org:another-kb").verify_media(&token, "r1"),
+            ring(&[NEW], "example.org:another-kb").verify_media(&token, "r1", Some(FILE)),
             Err("Media token of another knowledge base".to_owned())
         );
     }
@@ -225,12 +293,13 @@ mod tests {
             .sign(&serde_json::json!({
                 "purpose": keys.purpose,
                 "sub": gateway_media_token_claims_sub("r1"),
+                "checksum": gateway_media_token_claims_checksum(FILE),
                 "iat": iat,
                 "exp": iat + keys.lifetime_seconds,
             }))
             .unwrap();
         assert_eq!(
-            keys.verify_media(&token, "r1"),
+            keys.verify_media(&token, "r1", Some(FILE)),
             Err("Media token of another knowledge base".to_owned())
         );
     }

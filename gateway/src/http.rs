@@ -556,7 +556,8 @@ impl FromRequestParts<Arc<App>> for Authenticated {
     }
 }
 
-/// `GET /api/resources/{id}`: a bearer, or the resource's own media token in `?token=`.
+/// `GET /api/resources/{id}`: a bearer, or in `?token=` the media token of the
+/// file the query's `checksum` names.
 pub enum MediaOrBearer {
     Media,
     Bearer(Principal),
@@ -569,13 +570,16 @@ impl FromRequestParts<Arc<App>> for MediaOrBearer {
         parts: &mut Parts,
         app: &Arc<App>,
     ) -> Result<Self, Self::Rejection> {
-        let media =
+        // Read as the handler reads it, so the file a token is held to is the
+        // file that is then served.
+        let query =
             axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(
                 &parts.uri,
             )
-            .ok()
-            .and_then(|q| q.0.get("token").cloned())
-            .filter(|t| !t.is_empty());
+            .map(|query| query.0)
+            .unwrap_or_default();
+        let media = query.get("token").filter(|token| !token.is_empty());
+        let checksum = query.get("checksum").map(String::as_str);
         let resource = parts
             .uri
             .path()
@@ -586,7 +590,7 @@ impl FromRequestParts<Arc<App>> for MediaOrBearer {
             let resource = percent_encoding::percent_decode_str(resource)
                 .decode_utf8_lossy()
                 .into_owned();
-            return match app.keys.verify_media(&token, &resource) {
+            return match app.keys.verify_media(token, &resource, checksum) {
                 Ok(()) => Ok(MediaOrBearer::Media),
                 Err(error) => {
                     xynolog_logging::warn(
@@ -596,7 +600,7 @@ impl FromRequestParts<Arc<App>> for MediaOrBearer {
                     Err(refused(
                         app,
                         &parts.headers,
-                        &token,
+                        token,
                         Unauthenticated::InvalidMediaToken,
                         &gateway_messages_messages_refused_media_token(),
                     ))
@@ -757,27 +761,32 @@ mod tests {
     use xynolog_logging::testing::{logged_by, logging};
 
     const RESOURCE: &str = "res-1";
+    const FILE: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-    /// `RESOURCE`'s media token in each request it can arrive in, and what the
-    /// request is answered. A token that opens its resource is answered 503:
-    /// the Archivist, asked for the bytes, takes no connection.
-    fn carrying(token: &str) -> [(String, StatusCode); 5] {
+    /// The media token of `RESOURCE`'s `FILE` in each request it can arrive in,
+    /// and what the request is answered. A token that opens its file is
+    /// answered 503: the Archivist, asked for the bytes, takes no connection.
+    fn carrying(token: &str) -> [(String, StatusCode); 6] {
         [
             (
-                format!("/api/resources/{RESOURCE}?token={token}"),
+                format!("/api/resources/{RESOURCE}?checksum={FILE}&token={token}"),
                 StatusCode::SERVICE_UNAVAILABLE,
             ),
             // The parameter's name is read percent-decoded.
             (
-                format!("/api/resources/{RESOURCE}?%74oken={token}"),
+                format!("/api/resources/{RESOURCE}?checksum={FILE}&%74oken={token}"),
                 StatusCode::SERVICE_UNAVAILABLE,
             ),
             (
-                format!("/api/resources/another?token={token}"),
+                format!("/api/resources/{RESOURCE}?token={token}"),
                 StatusCode::UNAUTHORIZED,
             ),
             (
-                format!("/resources/{RESOURCE}?token={token}"),
+                format!("/api/resources/another?checksum={FILE}&token={token}"),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                format!("/resources/{RESOURCE}?checksum={FILE}&token={token}"),
                 StatusCode::UNAUTHORIZED,
             ),
             (format!("/nowhere?token={token}"), StatusCode::NOT_FOUND),
@@ -789,7 +798,11 @@ mod tests {
         logging();
         xynolog::bus_log::capture();
         let app = app(Arc::new(InProcessPlane::new())).await;
-        let token = app.keys.media_token(RESOURCE).expect("a media token");
+        let token = app
+            .keys
+            .media_token(RESOURCE, FILE)
+            .expect("a media token")
+            .token;
         for (uri, status) in carrying(&token) {
             let request = Request::get(&uri)
                 .header(header::USER_AGENT, "a-browser")
@@ -814,7 +827,11 @@ mod tests {
         // The token those requests carried was another process's. Every media
         // token begins with the same header, so that is what is looked for.
         let app = app(Arc::new(InProcessPlane::new())).await;
-        let token = app.keys.media_token(RESOURCE).expect("a media token");
+        let token = app
+            .keys
+            .media_token(RESOURCE, FILE)
+            .expect("a media token")
+            .token;
         let (header, _) = token.split_once('.').expect("a JSON Web Token");
 
         let lines = logged_by("http::tests::requests_carrying_a_media_token_are_answered");

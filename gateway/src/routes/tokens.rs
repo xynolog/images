@@ -7,19 +7,20 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use std::sync::Arc;
-use xynolog::types::{MediaTokenRequest, MediaTokenResponse};
+use xynolog::types::MediaTokenRequest;
 
-/// `POST /api/tokens/media`: a token naming one resource for the lifetime
-/// gateway/media-token.json states, for the links that cannot send a header.
+/// `POST /api/tokens/media`: a token naming one file of a resource for the
+/// lifetime gateway/media-token.json states, for the links that cannot send a
+/// header. The Archivist is not asked whether it holds that file.
 pub async fn media(
     State(app): State<Arc<App>>,
     Authenticated(_): Authenticated,
     body: Body,
 ) -> Result<Response, ApiError> {
     let request: MediaTokenRequest = typed_body(body, "POST /api/tokens/media").await?;
-    let token = app
+    let minted = app
         .keys
-        .media_token(request.resource_id.as_str())
+        .media_token(request.resource_id.as_str(), &request.checksum)
         .map_err(|e| ApiError::internal("minting a media token", e))?;
-    Ok(json_response(StatusCode::OK, &MediaTokenResponse { token }))
+    Ok(json_response(StatusCode::OK, &minted))
 }

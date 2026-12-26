@@ -10,8 +10,9 @@ first; the `bearerAuth` and `mediaToken` schemes in
 
 - **Bearer only.** `Authorization: Bearer <JWT>` on every protected request —
   the scheme matched in any case; another scheme, no header, or a cookie is no
-  credential. `GET /api/resources/{id}` also takes that resource's media token
-  in `?token=`, for the links that cannot send a header.
+  credential. `GET /api/resources/{id}` also takes, in `?token=`, the media
+  token of the file its `?checksum=` names, for the links that cannot send a
+  header.
 - **One kind of bearer: the issuer's.** A token from the trusted issuer
   (`identity.issuer`), a person's or an agent's, verified RS256 against the keys
   the issuer publishes. Any other is refused: the one token the gateway signs
@@ -113,12 +114,20 @@ per address is an ingress's.
 
 ## The token the gateway mints
 
-**Media tokens** — `POST /api/tokens/media` with `{ "resourceId": … }`: a
-token naming this knowledge base (`iss`, the domain the gateway's document
-names) and that one resource (`purpose: "media"`, `sub`) for five minutes,
-accepted only by `GET /api/resources/{id}` for that id, and only by a gateway
-serving that knowledge base: two gateways sharing a `JWT_SECRET` accept none
-of each other's.
+**Media tokens** — `POST /api/tokens/media` with
+`{ "resourceId": …, "checksum": … }`: a token naming this knowledge base
+(`iss`, the domain the gateway's document names), that one resource
+(`purpose: "media"`, `sub`) and the one file of it that has that `checksum`. It
+lives one hour, and the answer's `expiresInSeconds` says so. It is accepted only
+by `GET /api/resources/{id}?checksum=…` for that id and that file, and only by a
+gateway serving that knowledge base: two gateways sharing a `JWT_SECRET` accept
+none of each other's.
+
+A media token outlives the access it was asked for with. Somebody whose account
+is disabled can open the files they hold media tokens for until those end, up to
+an hour after the last was minted, and can mint one for as long as their access
+token lasts. A gateway started without the key that signed it in `JWT_SECRET`
+refuses it, and every other that key signed.
 
 **Signing out** needs nothing here: the gateway never issued the session. A
 client forgets its session and revokes its refresh token at the issuer; the
