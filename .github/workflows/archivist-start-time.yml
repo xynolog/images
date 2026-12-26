@@ -75,18 +75,18 @@ jobs:
           - name: up to 10,000 resources on an ordinary file system
             logs: --log 1000x5 --log 10000x5
             runs: 3
-            flush: 0
+            ext4: ordinary
           - name: 50,000 resources on an ordinary file system
             logs: --log 50000x5
             runs: 2
-            flush: 0
+            ext4: ordinary
           - name: uploads on an ordinary file system
             uploads: 640
-            flush: 0
+            ext4: ordinary
           - name: a slower disk
             logs: --log 1000x5 --log 3000x5 --log 10000x5 --states settled,copied
             runs: 2
-            flush: 5
+            ext4: slower
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8
@@ -94,8 +94,8 @@ jobs:
           name: archivist-for-start-time
           path: ${{ runner.temp }}/built
       - name: Make the file system
-        if: matrix.flush != null
-        run: start-time/file-system.sh "$RUNNER_TEMP/start-time" "${{ matrix.flush }}"
+        if: matrix.ext4
+        run: start-time/file-system.sh "$RUNNER_TEMP/start-time" "${{ matrix.ext4 == 'slower' && 5 || 0 }}"
       - name: What the machine and its disk are
         run: |
           mkdir -p "$RUNNER_TEMP/start-time"
