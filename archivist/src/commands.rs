@@ -1,6 +1,8 @@
 //! The commands the Archivist records: each checks what it is told, appends
 //! what it stands for, and answers what its reply carries.
 
+use std::collections::HashSet;
+
 use crate::archivist::{
     Archivist, CloneToken, Refusal, display, event, event_payload, locked, read_as, recorded, text,
 };
@@ -99,21 +101,23 @@ fn carry(into: &mut Object, key: &str, from: Option<&Value>) {
     }
 }
 
-/// Who a job was done for, read from the record of the resource written on:
-/// either it holds the job's assignment, whose holder must be the writer, or
-/// the job made it, and the writer is the one who made it.
+/// Whether `event` is the assignment of the job `job_id`. A job is assigned
+/// again for each attempt.
+fn assigns(event: &Object, job_id: &str) -> bool {
+    event.get("type") == Some(&json!(JobAssigned::NAME)) && event["payload"]["jobId"] == job_id
+}
+
+/// Who a job was done for, read from `events`, the record of the resource
+/// written on: either it holds the job's assignment, whose holder must be the
+/// writer, or the job made it, and the writer is the one who made it.
 fn requester_of(
-    archivist: &Archivist,
+    events: &[Object],
     channel: &str,
     resource_id: &str,
     job_id: &str,
     writer: &str,
 ) -> Result<String, Refusal> {
-    let events = archivist.events(resource_id)?;
-    let assigned = events.iter().find(|e| {
-        e.get("type") == Some(&json!(JobAssigned::NAME)) && e["payload"]["jobId"] == job_id
-    });
-    if let Some(assigned) = assigned {
+    if let Some(assigned) = events.iter().find(|event| assigns(event, job_id)) {
         // These two alone are read: a job of an earlier release has a type that none has now.
         let named = |member: &str| {
             assigned["payload"][member]
@@ -161,6 +165,38 @@ fn requester_of(
         })
 }
 
+/// The ids of the annotations somebody removed while the job `job_id` ran, by
+/// `events`, the record of the resource it writes on: since the job was first
+/// assigned there, or at any time where it made the resource, whose record
+/// holds no assignment of it. A removal of what the resource does not hold
+/// removes nothing.
+fn removed_during(events: &[Object], job_id: &str) -> HashSet<String> {
+    let begun = events
+        .iter()
+        .position(|event| assigns(event, job_id))
+        .unwrap_or_default();
+    let mut held = HashSet::new();
+    let mut removed = HashSet::new();
+    for (at, event) in events.iter().enumerate() {
+        let payload = event.get("payload").unwrap_or(&Value::Null);
+        match event.get("type").and_then(Value::as_str) {
+            Some(MarkAdded::NAME) => {
+                held.extend(payload["annotation"]["id"].as_str());
+            }
+            Some(MarkRemoved::NAME) => {
+                if let Some(id) = payload["annotationId"].as_str()
+                    && held.remove(id)
+                    && at >= begun
+                {
+                    removed.insert(id.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    removed
+}
+
 /// What a `yield:create` must pass before anything is recorded for it, and
 /// who the resource it records is for.
 struct Creating<'a> {
@@ -187,7 +223,8 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
             let Some(source_resource) = source_resource else {
                 return Err(archivist_messages_refusals_sourceless_create().into());
             };
-            requester_of(archivist, CHANNEL, source_resource, job_id, user)?
+            let events = archivist.events(source_resource)?;
+            requester_of(&events, CHANNEL, source_resource, job_id, user)?
         }
         None => user.to_owned(),
     };
@@ -547,7 +584,10 @@ pub async fn mark_create_request(
     })
 }
 
-/// `mark:commit`: record a batch, each annotation once.
+/// `mark:commit`: record a batch, each annotation once. One the resource holds
+/// is passed over, and so is one somebody removed while the cited job ran: a
+/// worker sends a batch again when it hears nothing of it, and a retry may make
+/// the same annotations, and neither brings back what was deleted meanwhile.
 pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<MarkCommitOk, Refusal> {
     const CHANNEL: &str = MarkCommit::NAME;
     let user = sender(CHANNEL, command)?;
@@ -567,21 +607,31 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
     if holds_worker_role(command) && job_id.is_none() {
         return Err(archivist_messages_refusals_uncited_worker(CHANNEL).into());
     }
-    let requester = match job_id {
-        Some(job_id) => requester_of(archivist, CHANNEL, resource_id, job_id, user)?,
-        None => user.to_owned(),
+    let (view, requester, mut passed_over) = match job_id {
+        Some(job_id) => {
+            // Read together: between two reads, somebody could remove an annotation unseen.
+            let (view, events) = archivist.held_to_append(resource_id)?;
+            let requester = requester_of(&events, CHANNEL, resource_id, job_id, user)?;
+            (view, requester, removed_during(&events, job_id))
+        }
+        None => (
+            archivist.held_view(resource_id)?,
+            user.to_owned(),
+            HashSet::new(),
+        ),
     };
-    let mut present: Vec<Value> = archivist
-        .held_view(resource_id)?
-        .and_then(|view| view["annotations"]["annotations"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|held| held.get("id").cloned())
-        .collect();
+    let held = view
+        .as_ref()
+        .and_then(|view| view["annotations"]["annotations"].as_array());
+    passed_over.extend(
+        held.into_iter()
+            .flatten()
+            .filter_map(|annotation| annotation["id"].as_str().map(str::to_owned)),
+    );
     let mut added = Vec::new();
     let all_added = annotations.iter().try_for_each(|annotation| {
-        if let Some(id) = annotation.get("id")
-            && !present.contains(id)
+        if let Some(id) = text(annotation, "id")
+            && passed_over.insert(id.to_owned())
         {
             added.push(annotation_added(
                 CHANNEL,
@@ -591,7 +641,6 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
                 annotation,
                 instrument.as_deref(),
             )?);
-            present.push(id.clone());
         }
         Ok::<_, Refusal>(())
     });
@@ -872,14 +921,7 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
         JobComplete::NAME => (
             JobCompleted::NAME,
             true,
-            &[
-                "jobId",
-                "jobType",
-                "annotationId",
-                "result",
-                "attempt",
-                "durability",
-            ],
+            &["jobId", "jobType", "annotationId", "result", "attempt"],
         ),
         _ => (
             JobFailed::NAME,
@@ -892,7 +934,6 @@ pub async fn job(archivist: &Archivist, channel: &str, command: &Object) -> Resu
                 "attempt",
                 "failureClass",
                 "willRetry",
-                "durability",
             ],
         ),
     };
@@ -1173,8 +1214,9 @@ pub fn repeats(
 mod tests {
     use super::{
         Creating, SET_BY_THE_KNOWLEDGE_BASE, clone_create, clone_token, cloned, concluded, created,
-        frame_add_entity_type, frame_add_tag_schema, job, mark_archive, mark_commit,
-        mark_unarchive, principal_profile, yield_clone_persist, yield_create, yield_update,
+        frame_add_entity_type, frame_add_tag_schema, job, mark_archive, mark_commit, mark_delete,
+        mark_unarchive, principal_profile, removed_during, yield_clone_persist, yield_create,
+        yield_update,
     };
     use crate::archivist::{Archivist, event_payload};
     use crate::bus;
@@ -1182,13 +1224,15 @@ mod tests {
     use serde_json::{Value, json};
     use std::os::unix::fs::symlink;
     use std::path::Path;
+    use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use xynolog::bus::operation;
     use xynolog::channels::{
         Channel, FrameAddEntityType, FrameEntityTypeAdded, FrameTagSchemaAdded, JobAssign,
-        MarkArchived, MarkCommit, MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfiled,
-        YieldCloneCreate, YieldCloned, YieldCreate, YieldCreated, YieldUpdate,
+        JobAssigned, MarkAdded, MarkArchived, MarkCommit, MarkDelete, MarkRemoved, MarkUnarchived,
+        MarkUpdateEntityTypes, PrincipalProfiled, YieldCloneCreate, YieldCloned, YieldCreate,
+        YieldCreated, YieldUpdate,
     };
     use xynolog::protocol_data::bus_registry;
     use xynolog::service_tables::archivist_messages;
@@ -1668,6 +1712,236 @@ mod tests {
             assert_eq!(behind(annotation), by_the_worker_for_alice, "{id}");
         }
         std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// Assign `job_id`, a mark job of `SOFTWARE`'s that `PERSON` asked for, on `resource_id`.
+    async fn assign(archivist: &Archivist, resource_id: &str, job_id: &str) {
+        let command = json!({
+            "_userId": "did:web:kb.example:agents:xynolog-dispatcher",
+            "resourceId": resource_id,
+            "jobId": job_id,
+            "jobType": "mark",
+            "holder": SOFTWARE,
+            "requester": PERSON,
+        });
+        done(archivist, JobAssign::NAME, &object(command)).await;
+    }
+
+    /// A worker that hears nothing of a batch sends it again, and a retry is
+    /// assigned the job again and may make the same annotations. Neither
+    /// brings back what somebody deleted meanwhile. A job assigned later does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_is_deleted_while_a_job_runs_stays_deleted() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+
+        let commit = async |on: &str, job_id: Option<&str>| {
+            let mut command = object(json!({
+                "_userId": SOFTWARE,
+                "resourceId": on,
+                "annotations": [annotation("ann-1"), annotation("ann-2")],
+            }));
+            command.extend(job_id.map(|job_id| ("jobId".to_owned(), json!(job_id))));
+            let written = mark_commit(&archivist, &command).await;
+            assert_eq!(written.expect("it is answered").response.persisted, 2);
+        };
+        let delete = async |on: &str| {
+            let deleting = json!({ "_userId": PERSON, "resourceId": on, "annotationId": "ann-1" });
+            let deleted = mark_delete(&archivist, &object(deleting)).await;
+            assert!(deleted.is_ok(), "{deleted:?}");
+        };
+        let mut added = || {
+            let mut added = Vec::new();
+            while let Ok(event) = published.try_recv() {
+                if event["type"] == MarkAdded::NAME {
+                    added.push(event["payload"]["annotation"]["id"].clone());
+                }
+            }
+            added
+        };
+
+        let none = Vec::<Value>::new();
+        assign(&archivist, &source, "job-1").await;
+        commit(&source, Some("job-1")).await;
+        assert_eq!(added(), ["ann-1", "ann-2"]);
+        delete(&source).await;
+        commit(&source, Some("job-1")).await;
+        assert_eq!(added(), none, "the batch sent again");
+        assign(&archivist, &source, "job-1").await;
+        commit(&source, Some("job-1")).await;
+        assert_eq!(added(), none, "the job's retry");
+        assign(&archivist, &source, "job-2").await;
+        commit(&source, Some("job-2")).await;
+        assert_eq!(added(), ["ann-1"], "a later job");
+        delete(&source).await;
+        commit(&source, None).await;
+        assert_eq!(added(), ["ann-1"], "a commit that cites no job");
+
+        // On what the job made, whose record holds no assignment of it.
+        store(&archivist, MADE).await;
+        let made = ids::mint();
+        let command = json!({
+            "_userId": SOFTWARE,
+            "storageUri": MADE,
+            "name": "Summary",
+            "format": "text/markdown",
+            "jobId": "job-1",
+            "generatedFrom": { "resourceId": source },
+        });
+        let created = yield_create(&archivist, &object(command), &made).await;
+        assert!(created.is_ok(), "{created:?}");
+        commit(&made, Some("job-1")).await;
+        assert_eq!(added(), ["ann-1", "ann-2"]);
+        delete(&made).await;
+        commit(&made, Some("job-1")).await;
+        assert_eq!(added(), none, "on what the job made");
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The file is put back with part of a line after its last, as a write that
+    /// failed leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_after_one_whose_log_could_not_be_read_is_on_a_line_of_its_own() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, _published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        assign(&archivist, &source, "job-1").await;
+        let batch = object(json!({
+            "_userId": SOFTWARE,
+            "resourceId": source,
+            "jobId": "job-1",
+            "annotations": [annotation("ann-1")],
+        }));
+
+        let stream = StreamName::Resource(source.parse().expect("an id"));
+        let dir = archivist.record().log.stream_dir(&stream);
+        let file = dir.join(archivist_layout_event_file_name(1));
+        let whole = std::fs::read_to_string(&file).expect("its file is read");
+        std::fs::remove_file(&file).expect("its file is taken away");
+        std::fs::create_dir(&file).expect("a directory is in its place");
+        assert!(mark_commit(&archivist, &batch).await.is_err());
+        std::fs::remove_dir(&file).expect("the directory is taken away");
+        let cut = &whole[..whole.len() / 2];
+        std::fs::write(&file, format!("{whole}{cut}")).expect("its file is put back");
+
+        done(&archivist, MarkCommit::NAME, &batch).await;
+        let held = std::fs::read_to_string(&file).expect("its file is read");
+        let lines: Vec<&str> = held.lines().collect();
+        assert_eq!((lines.len(), lines[2]), (4, cut));
+        let events = archivist.events(&source).expect("its events are read");
+        assert_eq!(events.len(), 3);
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The view is put back without the annotation, as a write of it that failed
+    /// leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_sent_again_is_in_the_view_that_did_not_take_it_in() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        assign(&archivist, &source, "job-1").await;
+
+        for (id, sent_by) in [
+            ("ann-1", json!({ "_userId": SOFTWARE, "jobId": "job-1" })),
+            ("ann-2", json!({ "_userId": PERSON })),
+        ] {
+            let mut batch =
+                object(json!({ "resourceId": source, "annotations": [annotation(id)] }));
+            batch.extend(object(sent_by));
+            let path = archivist.record().views.path(&source).expect("a path");
+            let before = std::fs::read(&path).expect("its view is read");
+            done(&archivist, MarkCommit::NAME, &batch).await;
+            std::fs::write(&path, before).expect("its view is put back");
+            while published.try_recv().is_ok() {}
+
+            done(&archivist, MarkCommit::NAME, &batch).await;
+            let view = archivist.held_view(&source).expect("a view is read");
+            let view = view.expect("the resource has a view");
+            let held = view["annotations"]["annotations"].as_array();
+            let last = held.and_then(|held| held.last()).expect("one is held");
+            assert_eq!(last["id"], json!(id));
+            let fact = published.try_recv().expect("it is published");
+            assert_eq!(fact["payload"]["annotation"]["id"], json!(id));
+        }
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// A deletion comes on a channel of its own, so it is recorded at any moment
+    /// of a commit's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn what_is_deleted_as_its_batch_is_sent_again_stays_deleted() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, _published) = with_two_files(&base).await;
+        let archivist = Arc::new(archivist);
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        assign(&archivist, &source, "job-1").await;
+
+        for at in 0..20 {
+            let id = format!("ann-{at}");
+            let batch = object(json!({
+                "_userId": SOFTWARE,
+                "resourceId": source,
+                "jobId": "job-1",
+                "annotations": [annotation(&id)],
+            }));
+            let deletion =
+                object(json!({ "_userId": PERSON, "resourceId": source, "annotationId": id }));
+            done(&archivist, MarkCommit::NAME, &batch).await;
+            let sent = [(MarkCommit::NAME, batch), (MarkDelete::NAME, deletion)];
+            let at_once = sent.map(|(channel, command)| {
+                let archivist = archivist.clone();
+                tokio::spawn(async move { done(&archivist, channel, &command).await })
+            });
+            for answered in at_once {
+                answered.await.expect("it is answered");
+            }
+        }
+        let view = archivist.held_view(&source).expect("a view is read");
+        let view = view.expect("the resource has a view");
+        assert_eq!(view["annotations"]["annotations"], json!([]));
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    #[test]
+    fn a_removal_during_a_job_is_one_of_what_was_held_since_it_was_first_assigned() {
+        let event =
+            |kind: &str, payload: Value| object(json!({ "type": kind, "payload": payload }));
+        let made = event(YieldCreated::NAME, json!({ "jobId": "job-1" }));
+        let added = event(MarkAdded::NAME, json!({ "annotation": { "id": "ann-1" } }));
+        let removed = event(MarkRemoved::NAME, json!({ "annotationId": "ann-1" }));
+        let assigned = event(JobAssigned::NAME, json!({ "jobId": "job-1" }));
+        let another = event(JobAssigned::NAME, json!({ "jobId": "job-2" }));
+        let bare = object(json!({ "type": MarkRemoved::NAME }));
+        for (events, during) in [
+            (vec![&assigned, &added], false),
+            (vec![&assigned, &added, &bare], false),
+            (vec![&added, &assigned, &removed], true),
+            (vec![&added, &assigned, &removed, &assigned], true),
+            (vec![&added, &another, &assigned, &removed], true),
+            (vec![&made, &added, &removed], true),
+            (vec![&added, &removed, &assigned], false),
+            (vec![&added, &another, &removed, &assigned], false),
+            (vec![&added, &removed, &assigned, &removed], false),
+        ] {
+            let events: Vec<Object> = events.into_iter().cloned().collect();
+            let expected: &[&str] = if during { &["ann-1"] } else { &[] };
+            let expected = expected.iter().map(|id| (*id).to_owned()).collect();
+            assert_eq!(removed_during(&events, "job-1"), expected, "{events:?}");
+        }
     }
 
     /// Whose a job is, and who asked for it, is read off its assignment

@@ -124,6 +124,16 @@ impl Record {
         Ok(self.log.read(&StreamName::Resource(id))?.events)
     }
 
+    /// Every event of a resource, oldest first, for an append that hangs on
+    /// them.
+    pub fn resource_events_to_append(
+        &mut self,
+        resource_id: &str,
+    ) -> Result<Vec<Object>, RecordError> {
+        let id = ResourceId::new(resource_id).map_err(NoStream::from)?;
+        Ok(self.log.read_to_append(&StreamName::Resource(id))?.events)
+    }
+
     /// A resource's view: the one held, or else the one its events add up
     /// to. None for a resource with no events.
     pub fn view(&self, resource_id: &str) -> Result<Option<Object>, RecordError> {

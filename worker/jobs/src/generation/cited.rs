@@ -58,13 +58,12 @@ struct Placed<'c> {
 type Passage = Result<Option<AnnotationSelector>, String>;
 
 impl<Model: InferenceClient> Generating<'_, Model> {
-    /// The citations of the resource `new`, which this job has just made,
-    /// whole or `truncated`: an annotation for each claim that is placed in
-    /// it and each source of that claim, in the document's order.
+    /// The citations of the resource `new`, which this job has just made: an
+    /// annotation for each claim that is placed in it and each source of that
+    /// claim, in the document's order.
     pub(super) async fn cited(
         &self,
         cites: &Cites,
-        truncated: bool,
         new: &ResourceId,
     ) -> Result<Vec<Annotation>, WorkError> {
         match cites {
@@ -80,7 +79,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
                 self.linked(text.into(), placed, new).await
             }
             Cites::InPdf(citations) if citations.is_empty() => Ok(Vec::new()),
-            Cites::InPdf(citations) => match self.text_of(new, truncated).await {
+            Cites::InPdf(citations) => match self.text_of(new).await {
                 Ok(text) => {
                     let placed = self.placed_in(&text, citations, new);
                     self.linked((&text).into(), placed, new).await
@@ -210,10 +209,10 @@ impl<Model: InferenceClient> Generating<'_, Model> {
     /// A failure to ask is a reason too, and fails nothing. The resource
     /// exists by now, and is whole without its citations: failing the job
     /// would tell whoever asked for it that there is none.
-    async fn text_of(&self, pdf: &ResourceId, truncated: bool) -> Result<AnchoredText, String> {
+    async fn text_of(&self, pdf: &ResourceId) -> Result<AnchoredText, String> {
         for ask in 0..GENERATED_TEXT_ASKS_COUNT {
             if ask > 0 {
-                self.say_complete(truncated);
+                self.reports.say_again();
             }
             let asked = self.at.client.browse.resource_anchored_text(pdf).await;
             match asked.map_err(|failure| chain(&failure))? {

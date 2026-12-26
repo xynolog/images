@@ -344,7 +344,10 @@ impl Rig {
         let awaited: Vec<&str> = JOB_CLAIM_CHANNELS
             .into_iter()
             .chain(JOB_COMMIT_CHANNELS)
-            .chain(reply_channels_for(&["browse:resource-requested"]))
+            .chain(reply_channels_for(&[
+                "browse:resource-requested",
+                "browse:annotation-requested",
+            ]))
             .collect();
         Rig::naming(&awaited)
     }
