@@ -39,7 +39,9 @@ use xynolog::types::{
 use xynolog_librarian_answers::asked::LastAsked;
 use xynolog_librarian_answers::librarian::channels;
 use xynolog_service::knowledge_base::confirming_channels;
-use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
+use xynolog_service::testing::process::{
+    self, exited, held_port, said, service, tell_to_stop, while_it_runs,
+};
 use xynolog_service::testing::stand_in::{KnowledgeBase, StoodIn, Store};
 
 const ID: (&str, &str) = ("XYNOLOG_OIDC_CLIENT_ID", "xynolog-librarian");
@@ -750,17 +752,12 @@ async fn told_to_stop_while_it_connects_to_either_store_it_exits_0() {
     }
 }
 
-/// A port nothing holds.
-fn free_port() -> u16 {
-    let free = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a port is taken");
-    free.local_addr().expect("the port taken").port()
-}
-
-/// What a Librarian answers at `port` for its health, once it answers.
-async fn health_once_it_answers(port: u16) -> LibrarianHealth {
+/// What the Librarian `running` answers at `port` for its health, once it
+/// answers.
+async fn health_once_it_answers(running: &mut Child, port: u16) -> LibrarianHealth {
     // The client takes the process's provider, though nothing here is asked over TLS.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    tokio::time::timeout(GETS_THERE_WITHIN, async {
+    while_it_runs(running, GETS_THERE_WITHIN, async {
         loop {
             if let Ok(answer) = reqwest::get(format!("http://127.0.0.1:{port}/health")).await {
                 assert_eq!(answer.status(), 200);
@@ -772,7 +769,6 @@ async fn health_once_it_answers(port: u16) -> LibrarianHealth {
         }
     })
     .await
-    .expect("it answers within the time given")
 }
 
 #[tokio::test]
@@ -780,13 +776,13 @@ async fn it_takes_requests_then_answers_for_its_health_and_told_to_stop_closes_i
  {
     let itself = KnowledgeBase::as_domain(NAMED);
     let world = World::new(itself, EMPTY_GRAPH, EMPTY_INDEX).await;
-    let port = free_port();
+    let port = held_port();
     let informed = with(world.document(port), "logLevel", json!("info"));
     let logged = with(informed, "logFormat", json!("json"));
-    let running = world.stood_in.start(started_on("serves", &logged));
+    let mut running = world.stood_in.start(started_on("serves", &logged));
 
     assert_eq!(
-        health_once_it_answers(port).await,
+        health_once_it_answers(&mut running, port).await,
         LibrarianHealth::new(
             kb_did(NAMED).expect("the domain of a knowledge base"),
             vec![
@@ -823,7 +819,7 @@ async fn told_to_stop_before_its_stream_is_open_it_exits_0() {
     world.stood_in.hold_the_stream_naming(GatherRequested::NAME);
     let running = world
         .stood_in
-        .start(started_on("not-open", &world.document(free_port())));
+        .start(started_on("not-open", &world.document(held_port())));
 
     world.stood_in.held_stream_asked_for().await;
     stops(running).await;
