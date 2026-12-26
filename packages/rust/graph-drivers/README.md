@@ -105,7 +105,8 @@ Protocol's graph schema table (`gremlin/indexes.rs`): a unique composite
 index, with a lock, on each kind of node's key, which is what keeps two
 writers at once from making two vertices of one key; and a plain one on
 each lookup a read finds by a value equal to it, which of the table's
-lookups is only an annotation's `resourceId`. It makes those the graph
+lookups are an annotation's `resourceId` and a turn's `conversationId`. It
+makes those the graph
 lacks where the graph holds nothing, and refuses a graph that holds data
 without them, naming them: JanusGraph indexes only what is written after an
 index is made. An index that is not enabled, or not as the store makes it,
@@ -116,8 +117,9 @@ it ends once the server has taken in the indexes it made, since JanusGraph
 1.2.0 can leave a transaction open for good where a request closes while it
 does (`gremlin/indexes.rs`).
 
-A listing, the order annotations are answered in and the count of entity
-types are `xynolog_graph::listing`'s, from what the graph holds, as the
+A listing, the order annotations are answered in, the one that what refers
+to a resource is, and the count of entity types are
+`xynolog_graph::listing`'s, from what the graph holds, as the
 memory store answers them.
 
 ## Tests
@@ -141,8 +143,8 @@ memory store answers them.
   store over each connection and readers over both; the schema the store
   makes, made once, and one made under other names taken as it is; that a
   reader makes nothing; that what the store writes is the table's labels,
-  types and stub, each node its codec's row; a listing, and annotations, by
-  instant; that an update the codec refuses leaves no transaction open; that
+  types and stub, each node its codec's row; a listing, annotations, and what
+  refers to a resource, by instant; that an update the codec refuses leaves no transaction open; that
   two resources that link to each other and are deleted at once are both
   deleted; and that a resource deleted as it is stored and linked to fails
   neither writer, and keeps the link.

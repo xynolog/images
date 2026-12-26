@@ -2,8 +2,8 @@
 //! is, what their members take and answer, and the errors.
 //!
 //! A store is given what the record says and reads no clock of its own. A
-//! resource's date and an annotation's `created` and `modified` are the ones
-//! it is handed: a store that stamped its own would date everything again on
+//! resource's date, a turn's and an annotation's `created` and `modified` are
+//! the ones it is handed: a store that stamped its own would date everything again on
 //! every rebuild.
 //!
 //! The members are the ones a service calls, and no others. They assume
@@ -11,11 +11,14 @@
 //! index or constraint is managed here (a driver makes what its server needs
 //! of its own), and every id is a string.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 
 use serde_json::{Map, Value};
-use xynolog::types::{Annotation, AnnotationId, Motivation, ResourceDescriptor, ResourceId};
+use xynolog::types::{
+    Annotation, AnnotationId, ConversationId, Motivation, ResourceDescriptor, ResourceId, TurnId,
+};
 
 use crate::codec::CodecError;
 
@@ -101,6 +104,43 @@ pub struct GraphConnection {
     pub bidirectional: bool,
 }
 
+/// What refers to a resource.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reference {
+    /// An annotation that links to it.
+    Annotation(Box<Annotation>),
+    /// A conversation it is a message of, or a text a model was given in.
+    Conversation(ConversationId),
+}
+
+/// A turn, as a store is handed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedTurn {
+    pub conversation_id: ConversationId,
+    pub turn_id: TurnId,
+    pub turn: GraphTurn,
+    /// When it was added. The conversation it begins has this for its date.
+    pub created: String,
+}
+
+/// What the graph holds of a turn: the turn of its conversation it comes
+/// after, or none where it begins one, and the resource that is its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphTurn {
+    pub prior_turn_id: Option<TurnId>,
+    pub resource_id: ResourceId,
+}
+
+/// What the graph holds of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphConversation {
+    /// When its first turn was added.
+    pub created: String,
+    pub turns: BTreeMap<TurnId, GraphTurn>,
+    /// Each text a model was given in it, once.
+    pub given: BTreeSet<ResourceId>,
+}
+
 /// How many resources have an entity type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityTypeCount {
@@ -117,6 +157,15 @@ pub enum GraphError {
     /// The graph holds no annotation of this id, and an update of it needs
     /// one.
     AnnotationAbsent(AnnotationId),
+    /// The graph holds no conversation of this id, and texts are given in
+    /// one.
+    ConversationAbsent(ConversationId),
+    /// The conversation holds no turn of this id, and another is to come
+    /// after it.
+    TurnAbsent {
+        conversation_id: ConversationId,
+        turn_id: TurnId,
+    },
     /// The codec refused what the store was handed, or what it read back.
     Codec(CodecError),
     /// A resource the graph holds was created at what is no time, so a
@@ -129,6 +178,12 @@ pub enum GraphError {
     /// no place among others.
     AnnotationUndated {
         annotation_id: AnnotationId,
+        created: String,
+    },
+    /// A conversation the graph holds began at what is no time, so it has no
+    /// place among what refers to a resource.
+    ConversationUndated {
+        conversation_id: ConversationId,
         created: String,
     },
     /// The database answered with what the store could not take.
@@ -146,6 +201,16 @@ impl fmt::Display for GraphError {
             GraphError::AnnotationAbsent(annotation_id) => {
                 write!(f, "the graph holds no annotation {annotation_id}")
             }
+            GraphError::ConversationAbsent(conversation_id) => {
+                write!(f, "the graph holds no conversation {conversation_id}")
+            }
+            GraphError::TurnAbsent {
+                conversation_id,
+                turn_id,
+            } => write!(
+                f,
+                "the graph holds no turn {turn_id} of conversation {conversation_id}"
+            ),
             GraphError::Codec(refused) => refused.fmt(f),
             GraphError::ResourceUndated {
                 resource_id,
@@ -160,6 +225,13 @@ impl fmt::Display for GraphError {
             } => write!(
                 f,
                 "annotation {annotation_id} was made at {created:?}, which is no time"
+            ),
+            GraphError::ConversationUndated {
+                conversation_id,
+                created,
+            } => write!(
+                f,
+                "conversation {conversation_id} began at {created:?}, which is no time"
             ),
             GraphError::Answered(said) | GraphError::Unreached(said) => f.write_str(said),
         }
@@ -212,13 +284,16 @@ pub trait GraphReader: Send + Sync {
         resource_id: &ResourceId,
     ) -> impl Future<Output = Result<Vec<Annotation>, GraphError>> + Send;
 
-    /// The annotations, on any resource, that link to this one, newest
-    /// first: all of them, or those of one motivation.
+    /// What refers to a resource: the annotations, on any resource, that
+    /// link to it, and each conversation it is a message of or was given in,
+    /// once. Newest first, and by id where two were made at one moment,
+    /// whichever each is. Of one motivation, the annotations alone: a
+    /// conversation has none.
     fn get_resource_referenced_by(
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> impl Future<Output = Result<Vec<Annotation>, GraphError>> + Send;
+    ) -> impl Future<Output = Result<Vec<Reference>, GraphError>> + Send;
 
     /// The resources this one's references link to, one connection for each
     /// the graph holds, with the references that link to it.
@@ -256,7 +331,9 @@ pub trait GraphDatabase: GraphReader {
     /// Remove a resource and the annotations on it. Another resource's
     /// annotation that links here is that resource's, and stays, and so does
     /// its link, one being written as this is done among them: a resource
-    /// deleted and stored again is followed by the same links.
+    /// deleted and stored again is followed by the same links. A conversation
+    /// stays as it was, the turn whose message this is and the text this is
+    /// among it.
     fn delete_resource(
         &self,
         resource_id: &ResourceId,
@@ -291,6 +368,38 @@ pub trait GraphDatabase: GraphReader {
     fn delete_annotation(
         &self,
         annotation_id: &AnnotationId,
+    ) -> impl Future<Output = Result<(), GraphError>> + Send;
+
+    /// Store a turn, with the conversation it is in where it is the first the
+    /// graph holds of it. Stored again, it is replaced: what it comes after
+    /// and what its message is are what is said now, and no other turn and no
+    /// date changes. A message the graph does not hold is made a stub.
+    /// Refused, and nothing written, where the turn it comes after is not in
+    /// the conversation.
+    fn store_turn(&self, turn: &AddedTurn) -> impl Future<Output = Result<(), GraphError>> + Send;
+
+    /// Have a conversation refer to each text a model was given in it. One it
+    /// refers to already is no second reference, and one the graph does not
+    /// hold is made a stub. Refused for a conversation the graph does not
+    /// hold.
+    fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> impl Future<Output = Result<(), GraphError>> + Send;
+
+    /// The conversation of this id; `None` for one the graph does not hold.
+    fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> impl Future<Output = Result<Option<GraphConversation>, GraphError>> + Send;
+
+    /// Remove a conversation and its turns. Its messages and the texts given
+    /// in it are resources, and stay. One the graph does not hold is no
+    /// failure.
+    fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
     ) -> impl Future<Output = Result<(), GraphError>> + Send;
 
     /// Remove everything the graph holds.

@@ -24,11 +24,13 @@ pub fn schema() -> &'static GraphSchema {
 }
 
 /// Every kind of node the graph holds, each with its label, key and lookups.
-pub fn nodes() -> [&'static GraphSchemaNodesResource; 3] {
+pub fn nodes() -> [&'static GraphSchemaNodesResource; 5] {
     let GraphSchemaNodes {
         resource,
         annotation,
         entity_type,
+        conversation,
+        turn,
     } = &schema().nodes;
-    [resource, annotation, entity_type]
+    [resource, annotation, entity_type, conversation, turn]
 }

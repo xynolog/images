@@ -13,7 +13,7 @@ you want is [`xynolog`](https://github.com/xynolog/sdk/tree/main/rust/sdk).
 |---|---|
 | `follower` | `Follower`: a projection kept by following the record by position, a cursor for each log it follows (`Cursors`), each log's events taken in turn, the record swept again after a drop, and a sweep repeated while the record goes unread. The record is a `Record`, what keeps the projection a `Projection`. The cases it answers are Protocol's `follower/follow-cases.json`. |
 | `lanes` | `Lanes`: work done one at a time for each key, the keys' lanes side by side, and work that runs alone once every lane is still. |
-| `catalog` | `resources`: every resource of the catalog, read over the bus a page at a time, asked again while the Archivist does not answer yet. |
+| `catalog` | `resources` and `conversations`: every resource of the catalog, and every conversation, each read over the bus a page at a time, asked again while the Archivist does not answer yet. |
 | `knowledge_base` | `confirmed`: whether the knowledge base the service is configured for is the one that answers, asked over the bus; and `log_confirmed`, the line it writes when it is. |
 | `connect` | `connected`: what the service cannot start without, waited for a minute and no longer. |
 | `content` | `Content`, a resource's bytes and their content type, and `ContentReads`, what reads them. |

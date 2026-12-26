@@ -4,7 +4,7 @@
 use crate::archivist::{Archivist, Refusal, read_as, text};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, MarkRemoved};
 use xynolog::service_texts::{
@@ -12,17 +12,22 @@ use xynolog::service_texts::{
 };
 use xynolog::types::{
     Annotation, AnnotationId, AttributedEvent, BrowseAnnotationHistoryResult,
-    BrowseAnnotationResult, BrowseDirectoryFailed, BrowseDirectoryResult,
-    BrowseDirectoryResultResponse, BrowseEnginesResult, BrowseEnginesResultResponse,
-    BrowseEntityTypesResult, BrowseEventsResult, BrowseKbResult, BrowseProfilesResult,
-    BrowseProfilesResultResponse, BrowseResourceResult, BrowseResourceResultResponse,
-    BrowseResourcesResult, BrowseTagSchemasResult, DirEntry, DirEntryType, DirectoryEntry, Engine,
-    EngineEntry, FileEntry, FileEntryType, GetAnnotationHistoryResponse, GetAnnotationResponse,
-    GetAnnotationsResponse, GetEntityTypesResponse, GetEventsResponse, GetResourceResponse,
-    GetTagSchemasResponse, JobFilter, KbDescription, ListResourcesResponse, MarkJobFilter,
-    MarkJobFilterParams, ResourceId, YieldJobFilter,
+    BrowseAnnotationResult, BrowseConversationsRequest, BrowseConversationsResult,
+    BrowseDirectoryFailed, BrowseDirectoryResult, BrowseDirectoryResultResponse,
+    BrowseEnginesResult, BrowseEnginesResultResponse, BrowseEntityTypesResult, BrowseEventsResult,
+    BrowseKbResult, BrowseProfilesResult, BrowseProfilesResultResponse, BrowseResourceResult,
+    BrowseResourceResultResponse, BrowseResourcesResult, BrowseTagSchemasResult, ConversationId,
+    ConversationRun, ConversationRunDetail, ConversationRunState, ConversationSummary,
+    ConversationTurn, DirEntry, DirEntryType, DirectoryEntry, Engine, EngineEntry, FileEntry,
+    FileEntryType, GetAnnotationHistoryResponse, GetAnnotationResponse, GetAnnotationsResponse,
+    GetEntityTypesResponse, GetEventsResponse, GetResourceResponse, GetTagSchemasResponse,
+    JobFilter, KbDescription, ListConversationsResponse, ListResourcesResponse, MarkJobFilter,
+    MarkJobFilterParams, ResourceId, RunEnd, RunId, RunStartedPayload, ToolCallMade,
+    ToolCallResult, ToolCallsMade, TurnAddedPayload, YieldJobFilter,
 };
 use xynolog_archivist_record::agents::did_to_agent;
+use xynolog_archivist_record::conversation::{Conversation, End, Entry, Run, Step};
+use xynolog_archivist_record::record::Record;
 use xynolog_archivist_record::{Object, dictionary_order, kb, view};
 use xynolog_core::naming;
 
@@ -122,11 +127,9 @@ pub async fn resource(
     })
 }
 
-fn millis(descriptor: &Value) -> i64 {
-    descriptor
-        .get("dateCreated")
-        .and_then(Value::as_str)
-        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+/// The moment `at` names, in milliseconds.
+fn millis(at: Option<&str>) -> i64 {
+    at.and_then(|at| at.parse::<jiff::Timestamp>().ok())
         .map_or(0, jiff::Timestamp::as_millisecond)
 }
 
@@ -138,6 +141,7 @@ pub async fn resources(
     let limit = request.get("limit").and_then(Value::as_u64).unwrap_or(50);
     let archived = request.get("archived").and_then(Value::as_bool);
     let entity_type = text(request, "entityType");
+    let made_for_conversation = request.get("madeForConversation").and_then(Value::as_bool);
     let views = tokio::task::block_in_place(|| archivist.record().views.all());
     let mut matching: Vec<Value> = views
         .into_iter()
@@ -154,6 +158,7 @@ pub async fn resources(
                     .is_some_and(|types| types.iter().any(|t| t == wanted))
             })
         })
+        .filter(|d| made_for_conversation.is_none_or(|wanted| d.get("madeAs").is_some() == wanted))
         .collect();
     let id = |d: &Value| {
         d.get("@id")
@@ -161,7 +166,8 @@ pub async fn resources(
             .unwrap_or_default()
             .to_owned()
     };
-    matching.sort_by(|a, b| millis(b).cmp(&millis(a)).then_with(|| id(a).cmp(&id(b))));
+    let created = |d: &Value| millis(d.get("dateCreated").and_then(Value::as_str));
+    matching.sort_by(|a, b| created(b).cmp(&created(a)).then_with(|| id(a).cmp(&id(b))));
     let total = matching.len() as u64;
     let page: Vec<Value> = matching
         .into_iter()
@@ -176,6 +182,230 @@ pub async fn resources(
             limit,
         },
     })
+}
+
+/// What a conversation is called: by the `name` it was last given, or else as
+/// `message`, its first turn's, is.
+fn title(record: &Record, name: Option<&String>, message: &ResourceId) -> Result<String, Refusal> {
+    if let Some(name) = name {
+        return Ok(name.clone());
+    }
+    let view = record.view(message)?;
+    view.as_ref()
+        .and_then(|view| view["resource"]["name"].as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| Refusal::from(format!("the message {message} of a turn is not there")))
+}
+
+/// Each conversation that has a turn: the one with the latest first.
+pub async fn conversations(
+    archivist: &Archivist,
+    request: &Object,
+) -> Result<BrowseConversationsResult, Refusal> {
+    let BrowseConversationsRequest {
+        conversation_ids,
+        offset,
+        limit,
+    } = xynolog::read_as(Value::Object(request.clone()))?;
+    let (offset, limit) = (offset.unwrap_or(0), limit.map_or(50, u64::from));
+    let asked: Option<HashSet<ConversationId>> = conversation_ids.map(HashSet::from_iter);
+    let (page, total) = tokio::task::block_in_place(|| {
+        let record = archivist.record();
+        let mut matching: Vec<_> = record
+            .conversations()
+            .filter(|(id, _)| asked.as_ref().is_none_or(|asked| asked.contains(*id)))
+            .collect();
+        let last = |conversation: &Conversation| {
+            millis(conversation.turns().last().map(|turn| turn.at.as_str()))
+        };
+        matching.sort_by(|(a, this), (b, that)| last(that).cmp(&last(this)).then(a.cmp(b)));
+        let total = matching.len() as u64;
+        let page = matching
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .map(|(id, conversation)| summary(&record, id, conversation))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok::<_, Refusal>((page, total))
+    })?;
+    Ok(BrowseConversationsResult {
+        response: ListConversationsResponse {
+            conversations: named(json!(page), &names(archivist), "a list of conversations")?,
+            total,
+            offset,
+            limit,
+        },
+    })
+}
+
+/// `conversation` as a list has it, nobody named.
+fn summary(
+    record: &Record,
+    id: &ConversationId,
+    conversation: &Conversation,
+) -> Result<ConversationSummary, Refusal> {
+    let ([first, .., last] | [first @ last]) = conversation.turns() else {
+        return Err(Refusal::conversation_not_found());
+    };
+    let mut seen = HashSet::new();
+    let writers = conversation.turns().iter().map(|turn| &turn.by);
+    Ok(ConversationSummary {
+        conversation_id: id.clone(),
+        title: title(
+            record,
+            conversation.name.as_ref(),
+            &first.what.message.resource_id,
+        )?,
+        began: first.at.clone(),
+        last_added_to: last.at.clone(),
+        writers: writers
+            .filter(|writer| seen.insert(*writer))
+            .map(|writer| did_to_agent(writer))
+            .collect(),
+    })
+}
+
+/// `turn` as a conversation is answered with it, nobody named.
+fn as_answered(turn: &Entry<TurnAddedPayload>) -> ConversationTurn {
+    let TurnAddedPayload {
+        conversation_id: _,
+        turn_id,
+        prior_turn_id,
+        message,
+        run_id,
+    } = turn.what.clone();
+    ConversationTurn {
+        turn_id,
+        prior_turn_id,
+        message,
+        run_id,
+        by: did_to_agent(&turn.by),
+        instrument: turn.instrument.clone(),
+        added: turn.at.clone(),
+    }
+}
+
+/// How `run` stands, nobody named.
+fn how_it_stands(run: &Run) -> ConversationRun {
+    let RunStartedPayload {
+        conversation_id: _,
+        run_id,
+        answers_turn_id,
+        given,
+        shown_from_turn_id,
+        calls_shown_from_turn_id,
+    } = run.started.what.clone();
+    let (state, ended, reason) = match &run.end {
+        None => (ConversationRunState::Open, None, None),
+        Some(End::Answered(at)) => (ConversationRunState::Answered, Some(at.clone()), None),
+        Some(End::Unanswered(end)) => {
+            let state = match end.what.outcome {
+                RunEnd::Failed => ConversationRunState::Failed,
+                RunEnd::Stopped => ConversationRunState::Stopped,
+            };
+            (state, Some(end.at.clone()), end.what.reason.clone())
+        }
+    };
+    ConversationRun {
+        run_id,
+        answers_turn_id,
+        given,
+        shown_from_turn_id,
+        calls_shown_from_turn_id,
+        by: did_to_agent(&run.started.by),
+        instrument: run.started.instrument.clone(),
+        started: run.started.at.clone(),
+        state,
+        ended,
+        reason,
+    }
+}
+
+/// A conversation: its turns, and its runs with how each stands. None for one
+/// that has no turn.
+pub fn conversation(
+    archivist: &Archivist,
+    id: &ConversationId,
+) -> Result<Option<xynolog::types::Conversation>, Refusal> {
+    let (name, turns, runs) = archivist.look_at(id, |conversation| {
+        let turns: Vec<_> = conversation.turns().iter().map(as_answered).collect();
+        let runs: Vec<_> = conversation.runs().iter().map(how_it_stands).collect();
+        (conversation.name.clone(), turns, runs)
+    })?;
+    let Some(first) = turns.first() else {
+        return Ok(None);
+    };
+    let title = tokio::task::block_in_place(|| {
+        title(
+            &archivist.record(),
+            name.as_ref(),
+            &first.message.resource_id,
+        )
+    })?;
+    let read = xynolog::types::Conversation {
+        conversation_id: id.clone(),
+        title,
+        name,
+        turns,
+        runs,
+    };
+    named(json!(read), &names(archivist), "a conversation").map(Some)
+}
+
+/// What was asked of a run.
+pub enum RunRead {
+    NoConversation,
+    NoRun,
+    Run(Box<ConversationRunDetail>),
+}
+
+/// A run, with what it called and what each call came to.
+pub fn conversation_run(
+    archivist: &Archivist,
+    id: &ConversationId,
+    run_id: &RunId,
+) -> Result<RunRead, Refusal> {
+    let found = archivist.look_at(id, |conversation| {
+        (!conversation.turns().is_empty()).then(|| conversation.run(run_id).map(how_it_stands))
+    })?;
+    let run = match found {
+        None => return Ok(RunRead::NoConversation),
+        Some(None) => return Ok(RunRead::NoRun),
+        Some(Some(run)) => run,
+    };
+    let steps = tokio::task::block_in_place(|| archivist.record().steps(id, run_id))?;
+    let steps = steps.into_iter().map(|step| {
+        let Step {
+            called,
+            mut results,
+        } = step;
+        let calls = called.what.calls.into_iter().map(|call| ToolCallMade {
+            result: results.remove(&call.call_id).map(|result| ToolCallResult {
+                outcome: result.what.outcome,
+                told: result.what.told,
+                by: did_to_agent(&result.by),
+                instrument: result.instrument,
+                returned: result.at,
+            }),
+            call_id: call.call_id,
+            tool: call.tool,
+            arguments: call.arguments,
+        });
+        ToolCallsMade {
+            said: called.what.said,
+            calls: calls.collect(),
+            by: did_to_agent(&called.by),
+            instrument: called.instrument,
+            called: called.at,
+        }
+    });
+    let read = ConversationRunDetail {
+        conversation_id: id.clone(),
+        run,
+        steps: steps.collect(),
+    };
+    let read = named(json!(read), &names(archivist), "a run of a conversation")?;
+    Ok(RunRead::Run(Box::new(read)))
 }
 
 /// Every annotation on a resource, the persons it mentions named, and how

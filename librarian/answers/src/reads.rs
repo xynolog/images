@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use xynolog::errors::TransportError;
 use xynolog::types::{
-    AnchoredTextAnswer, Annotation, AnnotationId, Profile, ResourceDescriptor, ResourceId,
-    SmeltSettledOutcome, UserId,
+    AnchoredTextAnswer, Annotation, AnnotationId, ConversationId, Profile, ResourceDescriptor,
+    ResourceId, SmeltSettledOutcome, UserId,
 };
 use xynolog_service::follower::RecordUnread;
 
@@ -22,7 +22,7 @@ pub struct Described {
     pub last_sequence: u64,
 }
 
-/// The record the Archivist keeps, read a resource at a time.
+/// The record the Archivist keeps, read a question at a time.
 pub trait Record: Send + Sync {
     /// A resource as the record describes it. `None` where the record holds
     /// no such resource.
@@ -38,6 +38,14 @@ pub trait Record: Send + Sync {
         resource_id: &ResourceId,
         annotation_id: &AnnotationId,
     ) -> impl Future<Output = Result<Option<Annotation>, RecordUnread>> + Send;
+
+    /// What each of `conversation_ids` is called, asked at once. One the
+    /// record does not hold is left out. It is asked of a page's
+    /// conversations, and of no page that has none.
+    fn titles(
+        &self,
+        conversation_ids: &[ConversationId],
+    ) -> impl Future<Output = Result<BTreeMap<ConversationId, String>, RecordUnread>> + Send;
 }
 
 /// The profiles of some principals could not be read, as it says. A principal

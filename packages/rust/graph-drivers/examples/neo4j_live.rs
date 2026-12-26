@@ -23,8 +23,9 @@
 //! it once; that it takes a schema another store made under other names as
 //! it is, and makes what that one lacks; that a reader makes nothing in its
 //! database; that what the store writes is the table's labels, types and
-//! stub, each node exactly its codec's row; that a listing orders resources
-//! by the instant each date names, whatever offset it is written at;
+//! stub, each node exactly its codec's row; that a listing orders resources,
+//! and a read annotations and conversations, by the instant each date names,
+//! whatever offset it is written at;
 //! that an update of an annotation the codec refuses leaves no transaction
 //! open; that of two deletes that each wait for a lock the other holds, both
 //! are taken; and that deleting a resource fails neither a writer that stores
@@ -48,12 +49,18 @@ mod live {
     use serde_json::{Map, Value, json};
     use xynolog::read_as;
     use xynolog::types::{
-        Annotation, AnnotationId, Neo4jGraphConfig, ResourceDescriptor, ResourceId,
+        Annotation, AnnotationId, ConversationId, Neo4jGraphConfig, ResourceDescriptor, ResourceId,
+        TurnId,
     };
-    use xynolog_graph::codec::{encode_annotation, encode_resource, intended_graph_annotation};
+    use xynolog_graph::codec::{
+        encode_annotation, encode_conversation, encode_resource, encode_turn,
+        intended_graph_annotation,
+    };
     use xynolog_graph::listing::query_resources;
     use xynolog_graph::schema::{nodes, schema};
-    use xynolog_graph::store::{GraphDatabase, GraphError, GraphReader, ResourceQuery};
+    use xynolog_graph::store::{
+        AddedTurn, GraphDatabase, GraphError, GraphReader, GraphTurn, Reference, ResourceQuery,
+    };
     use xynolog_graph_drivers::neo4j::{Neo4jGraphDatabase, Neo4jGraphReader};
 
     use super::store_cases;
@@ -301,6 +308,29 @@ mod live {
         .expect("an annotation")
     }
 
+    /// A turn of the conversation `c-1`, whose message is the resource.
+    fn turn_of(id: &str, after: Option<&str>, message: &str, created: &str) -> AddedTurn {
+        let turn = |id: &str| TurnId::new(id).expect("an id");
+        AddedTurn {
+            conversation_id: ConversationId::new("c-1").expect("an id"),
+            turn_id: turn(id),
+            turn: GraphTurn {
+                prior_turn_id: after.map(turn),
+                resource_id: ResourceId::new(message).expect("an id"),
+            },
+            created: created.to_owned(),
+        }
+    }
+
+    /// A codec's row, as a node's properties.
+    fn row_of(row: impl IntoIterator<Item = (String, String)>) -> Value {
+        Value::Object(
+            row.into_iter()
+                .map(|(name, text)| (name, Value::from(text)))
+                .collect(),
+        )
+    }
+
     async fn every_case_with_the_store_over_bolt(live: Arc<Live>) {
         let store = live.store(&live.bolt).await;
         let readers = [
@@ -413,8 +443,20 @@ mod live {
         let graph = schema();
         let by_name = serde_json::to_value(&graph.nodes).expect("the table's nodes");
         let label = |name: &str| by_name[name]["label"].as_str().expect("a label").to_owned();
-        let [resource_label, annotation_label, entity_type_label] =
-            ["resource", "annotation", "entityType"].map(label);
+        let [
+            resource_label,
+            annotation_label,
+            entity_type_label,
+            conversation_label,
+            turn_label,
+        ] = [
+            "resource",
+            "annotation",
+            "entityType",
+            "conversation",
+            "turn",
+        ]
+        .map(label);
         let stub_label = label(&graph.stub.node);
         let stub_key = by_name[&graph.stub.node]["key"]
             .as_str()
@@ -431,13 +473,24 @@ mod live {
                 .create_annotation(&linking("ann-linked", "res-on", "res-unseen"))
                 .await
                 .expect("stored");
-            let row = encode_resource(&on).expect("a row");
-            let annotation_row: Map<String, Value> =
+            let began = "2020-03-04T05:06:07.000Z";
+            let first = turn_of("t-1", None, "res-on", began);
+            let second = turn_of("t-2", Some("t-1"), "res-on", "2020-03-04T05:06:08.000Z");
+            for turn in [&first, &second] {
+                store.store_turn(turn).await.expect("stored");
+            }
+            store
+                .give_texts(&first.conversation_id, std::slice::from_ref(&on.id))
+                .await
+                .expect("given");
+            let row = Value::Object(encode_resource(&on).expect("a row"));
+            let annotation_row = row_of(
                 encode_annotation(&intended_graph_annotation(&linked).expect("as stored"))
-                    .expect("a row")
-                    .into_iter()
-                    .map(|(name, text)| (name, Value::from(text)))
-                    .collect();
+                    .expect("a row"),
+            );
+            let conversation_row = row_of(encode_conversation(&first.conversation_id, began));
+            let [first_row, second_row] = [&first, &second]
+                .map(|added| row_of(encode_turn(&added.conversation_id, &added.turn_id)));
             let stub = json!({stub_key.clone(): "res-unseen", graph.stub.marker.clone(): true});
             let tag = json!({"name": "Person"});
 
@@ -452,10 +505,13 @@ mod live {
                 .collect();
             held.sort();
             let mut stated: Vec<String> = [
-                node(&resource_label, Value::Object(row.clone())),
-                node(&annotation_label, Value::Object(annotation_row.clone())),
+                node(&resource_label, row.clone()),
+                node(&annotation_label, annotation_row.clone()),
                 node(&entity_type_label, tag.clone()),
                 node(&stub_label, stub.clone()),
+                node(&conversation_label, conversation_row.clone()),
+                node(&turn_label, first_row.clone()),
+                node(&turn_label, second_row.clone()),
             ]
             .iter()
             .map(Value::to_string)
@@ -476,14 +532,19 @@ mod live {
             joined.sort();
             let relationships = &graph.relationships;
             let mut stated: Vec<String> = [
-                (&relationships.belongs_to.r#type, Value::Object(row.clone())),
-                (&relationships.references.r#type, stub.clone()),
-                (&relationships.tagged_as.r#type, tag.clone()),
+                (&annotation_row, &relationships.belongs_to, &row),
+                (&annotation_row, &relationships.references, &stub),
+                (&annotation_row, &relationships.tagged_as, &tag),
+                (&first_row, &relationships.part_of, &conversation_row),
+                (&second_row, &relationships.part_of, &conversation_row),
+                (&second_row, &relationships.comes_after, &first_row),
+                (&first_row, &relationships.has_message, &row),
+                (&second_row, &relationships.has_message, &row),
+                (&conversation_row, &relationships.was_given, &row),
             ]
             .into_iter()
-            .map(|(r#type, to)| {
-                json!({"from": Value::Object(annotation_row.clone()), "type": r#type, "to": to})
-                    .to_string()
+            .map(|(from, relationship, to)| {
+                json!({"from": from, "type": relationship.r#type, "to": to}).to_string()
             })
             .collect();
             stated.sort();
@@ -592,7 +653,7 @@ mod live {
         );
     }
 
-    async fn annotations_are_answered_by_the_instant_each_was_made_whatever_its_offset(
+    async fn what_refers_to_a_resource_is_answered_by_the_instant_of_each_whatever_its_offset(
         live: Arc<Live>,
     ) {
         // By the text of their dates, newest first: c, a, d, b. By the
@@ -620,9 +681,31 @@ mod live {
                 .await
                 .expect("annotated");
         }
+        // It begins after b was made and before d was, and by the text of its date after them all.
+        let began = "2026-01-01T02:50:00.000+03:00";
+        store
+            .store_turn(&turn_of("t-1", None, "res-to", began))
+            .await
+            .expect("stored");
         let [on, to] = ["res-on", "res-to"].map(|id| ResourceId::new(id).expect("an id"));
         for (over, config) in live.over() {
             let reader = live.reader(config).await;
+            let referring = reader
+                .get_resource_referenced_by(&to, None)
+                .await
+                .expect("read");
+            let referring: Vec<&str> = referring
+                .iter()
+                .map(|reference| match reference {
+                    Reference::Annotation(annotation) => annotation.id.as_str(),
+                    Reference::Conversation(conversation_id) => conversation_id.as_str(),
+                })
+                .collect();
+            assert_eq!(
+                referring,
+                ["ann-c", "ann-d", "c-1", "ann-b", "ann-a"],
+                "what refers to a resource, over {over}"
+            );
             let connections = reader.get_resource_connections(&on).await.expect("read");
             let [connection] = connections.as_slice() else {
                 panic!("{over}: one resource is linked to: {connections:?}");
@@ -631,13 +714,6 @@ mod live {
                 (
                     "the annotations on a resource",
                     reader.get_resource_annotations(&on).await.expect("read"),
-                ),
-                (
-                    "those that link to one",
-                    reader
-                        .get_resource_referenced_by(&to, None)
-                        .await
-                        .expect("read"),
                 ),
                 ("those of a connection", connection.annotations.clone()),
             ] {
@@ -798,8 +874,10 @@ mod live {
                     .get_resource_referenced_by(&raced.id, None)
                     .await
                     .expect("read");
-                let links: Vec<&str> = links.iter().map(|link| link.id.as_str()).collect();
-                assert_eq!(links, ["ann-raced"], "over {over}");
+                let [Reference::Annotation(link)] = links.as_slice() else {
+                    panic!("{over}: {links:?} is one link");
+                };
+                assert_eq!(link.id.as_str(), "ann-raced", "over {over}");
             }
         }
     }
@@ -879,10 +957,10 @@ mod live {
                 },
             ),
             (
-                "annotations are answered by the instant each was made, whatever its offset",
+                "what refers to a resource is answered by the instant of each, whatever its offset",
                 |live| {
                     Box::pin(
-                        annotations_are_answered_by_the_instant_each_was_made_whatever_its_offset(
+                        what_refers_to_a_resource_is_answered_by_the_instant_of_each_whatever_its_offset(
                             live,
                         ),
                     )

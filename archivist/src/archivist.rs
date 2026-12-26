@@ -17,8 +17,10 @@ use tokio::sync::{OwnedMutexGuard, RwLock};
 use xynolog::channels::{Channel, MarkAdded, MarkBodyUpdated, Recorded};
 use xynolog::service_texts::{
     archivist_messages_refusals_annotated_resource_not_found,
-    archivist_messages_refusals_annotation_not_found,
-    archivist_messages_refusals_resource_not_found,
+    archivist_messages_refusals_annotation_not_found, archivist_messages_refusals_call_not_found,
+    archivist_messages_refusals_conversation_not_found,
+    archivist_messages_refusals_message_not_found, archivist_messages_refusals_resource_not_found,
+    archivist_messages_refusals_run_not_found, archivist_messages_refusals_turn_not_found,
 };
 use xynolog::types::{ArchivistConfig, CommandErrorCode, Instrument, InvalidIdentifier};
 use xynolog_archivist_record::kb::Committed;
@@ -44,17 +46,20 @@ pub struct Archivist {
     /// The resources being given a file, by id: an upload sent again while the
     /// first is recorded waits for it, and a resource gains one file at a time.
     pub resources: Locks,
+    /// The conversations being added to, by id: what is sent of one, by command
+    /// and by upload, is handled one at a time.
+    pub conversations: Locks,
     /// The places in the working tree a file is being stored at or taken into
     /// the record from, each by what all its names have in common. Whoever
-    /// holds a resource too holds it first.
+    /// holds a resource too has taken the resource before them.
     pub places: Locks,
     /// The working tree's files. Whoever stores one, or takes one into the
     /// record, shares them. An upload that takes its files out again when it is
     /// refused has them alone, from before it stores the first until it can no
     /// longer be refused, so that nobody has recorded one of those it takes
     /// out. Holding their places keeps that for the names we know a place by,
-    /// and a disk may have others. Whoever holds a resource or a place holds
-    /// it first.
+    /// and a disk may have others. Whoever holds a resource, a conversation or
+    /// a place too has taken those before the files.
     pub files: RwLock<()>,
     pub content: Content,
     pub staging: Arc<dyn Staging>,
@@ -95,6 +100,28 @@ impl Refusal {
 
     pub fn annotation_not_found() -> Refusal {
         Refusal::not_found(archivist_messages_refusals_annotation_not_found())
+    }
+
+    /// A conversation that has no turn.
+    pub fn conversation_not_found() -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_conversation_not_found())
+    }
+
+    pub fn run_not_found(run_id: &str) -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_run_not_found(run_id))
+    }
+
+    pub fn turn_not_found(turn_id: &str) -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_turn_not_found(turn_id))
+    }
+
+    /// The resource a turn says its message is.
+    pub fn message_not_found() -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_message_not_found())
+    }
+
+    pub fn call_not_found(run_id: &str, call_id: &str) -> Refusal {
+        Refusal::not_found(archivist_messages_refusals_call_not_found(run_id, call_id))
     }
 }
 
@@ -221,6 +248,7 @@ impl Archivist {
             kb,
             record: Mutex::new(record),
             resources: Locks::default(),
+            conversations: Locks::default(),
             places: Locks::default(),
             files: RwLock::new(()),
             staging,
@@ -453,6 +481,14 @@ mod tests {
                 Refusal::annotated_resource_not_found("{resourceId}"),
             ),
             ("annotation-not-found", Refusal::annotation_not_found()),
+            ("conversation-not-found", Refusal::conversation_not_found()),
+            ("run-not-found", Refusal::run_not_found("{runId}")),
+            ("turn-not-found", Refusal::turn_not_found("{turnId}")),
+            ("message-not-found", Refusal::message_not_found()),
+            (
+                "call-not-found",
+                Refusal::call_not_found("{runId}", "{callId}"),
+            ),
         ])
         .into_iter()
         .map(|(name, refusal)| (name.to_owned(), (refusal.code, refusal.message)))

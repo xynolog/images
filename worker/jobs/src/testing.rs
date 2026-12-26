@@ -35,10 +35,11 @@ use xynolog::transport::{
 };
 use xynolog::types::{
     AddRepresentationResponse, AnchoredTextAnswer, Annotation, Binary, BrowseAnnotationRequest,
-    BusFrame, ClaimOptions, ConnectionState, CreateResourceResponse, Envelope,
-    GetAnnotationResponse, GetAnnotationsResponse, GetResourceResponse, InferenceLimits,
-    Instrument, JobClaimCommand, KbDid, PutBinaryRequest, PutRepresentationRequest, ResourceId,
-    ResourceRepresentation, ResourceRepresentationStream,
+    BusFrame, ClaimOptions, ConnectionState, Conversation, ConversationId, ConversationRunDetail,
+    CreateResourceResponse, Envelope, GetAnnotationResponse, GetAnnotationsResponse,
+    GetResourceResponse, InferenceLimits, Instrument, JobClaimCommand, KbDid, PutBinaryRequest,
+    PutGivenTextRequest, PutMessageRequest, PutRepresentationRequest, ResourceId,
+    ResourceRepresentation, ResourceRepresentationStream, RunId, TurnId,
 };
 use xynolog_inference::client::Limits;
 
@@ -158,6 +159,19 @@ impl ContentTransport for Content {
         self.held.put_representation(resource_id, request)
     }
 
+    fn put_message(
+        &self,
+        conversation_id: &ConversationId,
+        turn_id: &TurnId,
+        request: PutMessageRequest,
+    ) -> Upload<CreateResourceResponse> {
+        self.held.put_message(conversation_id, turn_id, request)
+    }
+
+    fn put_given_text(&self, request: PutGivenTextRequest) -> Upload<CreateResourceResponse> {
+        self.held.put_given_text(request)
+    }
+
     fn get_binary<'a>(
         &'a self,
         resource_id: &'a ResourceId,
@@ -195,6 +209,21 @@ impl ContentTransport for Content {
             let scripted = self.texts.lock().expect("the answers").pop_front();
             scripted.unwrap_or(held)
         })
+    }
+
+    fn get_conversation<'a>(
+        &'a self,
+        conversation_id: &'a ConversationId,
+    ) -> BoxFuture<'a, Result<Conversation, TransportError>> {
+        self.held.get_conversation(conversation_id)
+    }
+
+    fn get_conversation_run<'a>(
+        &'a self,
+        conversation_id: &'a ConversationId,
+        run_id: &'a RunId,
+    ) -> BoxFuture<'a, Result<ConversationRunDetail, TransportError>> {
+        self.held.get_conversation_run(conversation_id, run_id)
     }
 }
 

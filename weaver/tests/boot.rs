@@ -615,6 +615,7 @@ async fn it_follows_the_record_answers_for_its_health_and_told_to_stop_closes_it
                 phase: WeaverHealthReconcilePhase::Done,
                 summary: Some(WeaverHealthReconcileSummary {
                     resources_checked: 0,
+                    conversations_checked: 0,
                     divergent: 0,
                     healed: 0,
                     heal_failures: 0,
@@ -636,6 +637,7 @@ async fn it_follows_the_record_answers_for_its_health_and_told_to_stop_closes_it
             "reached the graph database",
             format!("opened {}", channels().join(" ")).as_str(),
             "asked browse:resources-requested",
+            "asked browse:conversations-requested",
             "closed"
         ]
     );

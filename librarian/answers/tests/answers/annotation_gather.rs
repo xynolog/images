@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use xynolog::types::{GatherAnnotationOptions, GatherAnnotationRequest};
+use xynolog_graph::store::Reference;
 use xynolog_librarian_answers::prompts::{Relationship, ResourceSummary};
 use xynolog_librarian_answers::reads::Projection;
 use xynolog_vectors::store::{SearchFilter, SearchOptions, VectorSearchResult};
@@ -169,7 +170,10 @@ async fn the_relationship_is_asked_for_with_what_cites_the_resource_and_the_type
     let other = reference("ann-other", MYTHS, json!({"body": [tag("Place")]}));
     world.annotates(MYTHS, &other);
     let cites = reference("ann-cites", THEOGONY, json!({"body": [link(MYTHS)]}));
-    world.around(MYTHS).referenced_by.push(cites);
+    world
+        .around(MYTHS)
+        .referenced_by
+        .push(Reference::Annotation(Box::new(cites)));
     world.records(&described(THEOGONY, json!({"name": "Theogony"})));
 
     gathered(&world).await;

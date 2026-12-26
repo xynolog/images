@@ -30,11 +30,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use xynolog::archivist_http::{
-    ArchivistRoute, GET_PRINCIPAL_EVENTS, GET_RESOURCE_EVENTS, GET_VOCABULARY_EVENTS,
+    ArchivistRoute, GET_CONVERSATION_EVENTS, GET_PRINCIPAL_EVENTS, GET_RESOURCE_EVENTS,
+    GET_VOCABULARY_EVENTS,
 };
 use xynolog::protocol_data::archivist_openapi;
 use xynolog::read_as;
-use xynolog::types::{GetAnnotationsResponse, PrincipalDid, ResourceId};
+use xynolog::types::{ConversationId, GetAnnotationsResponse, PrincipalDid, ResourceId};
 use xynolog_core::streams::StreamName;
 use xynolog_http_transport::service_account::SignInError;
 use xynolog_service::archivist::{AnnotationReads, Archivist, Authorizes};
@@ -563,6 +564,7 @@ async fn the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_
         {"name": "resources/res-1", "lastSequence": 3},
         {"name": "vocabulary", "lastSequence": 7},
         {"name": format!("principals/{ADA}"), "lastSequence": 1},
+        {"name": "conversations/c-1", "lastSequence": 4},
     ]});
     let (logs, archivist) = logs_of(answered(streams)).await;
     let [asked] = &archivist.asked()[..] else {
@@ -579,8 +581,13 @@ async fn the_streams_are_asked_for_as_the_account_and_each_handed_over_with_its_
             (log_of_resource("res-1"), 3),
             (StreamName::Vocabulary, 7),
             (ada(), 1),
+            (c_1(), 4),
         ]))
     );
+}
+
+fn c_1() -> StreamName {
+    StreamName::Conversation(ConversationId::new("c-1").expect("a conversation's id"))
 }
 
 const ADA: &str = "did:web:example.org:users:ada%40example.org";
@@ -632,6 +639,7 @@ async fn a_log_is_read_from_the_sequence_after_the_one_given_and_one_answer_is_h
             GET_VOCABULARY_EVENTS,
         ),
         (ada(), of_ada, GET_PRINCIPAL_EVENTS),
+        (c_1(), "/events/conversations/c-1", GET_CONVERSATION_EVENTS),
     ] {
         let page = vec![
             serde_json::to_value(stored(&log, 4, "mark:archived")).expect("JSON"),

@@ -1,23 +1,31 @@
-//! Reconcile's question of one resource: does the graph hold what it is to
-//! hold of what the record says? (protocol/contract/WEAVER.md § Reconcile)
+//! Reconcile's question of one resource, or of one conversation: does the
+//! graph hold what it is to hold of what the record says?
+//! (protocol/contract/WEAVER.md § Reconcile)
 //!
 //! Nothing here reads a store or the record. `crate::weaver` asks it of each
-//! resource of the catalog, in the resource's own turn, and heals the ones
-//! it answers a reason for.
+//! resource of the catalog and of each conversation, in its own turn, and
+//! heals the ones it answers a reason for.
 //!
 //! The graph is no copy of a view. An annotation in it is held to what
 //! `xynolog-graph`'s codec says the graph is to hold of the record's, so
 //! that storing more of an annotation, or less, changes what is compared
-//! with no second list to keep.
+//! with no second list to keep. A conversation has no view, and is held to
+//! what the fold makes of its log.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use xynolog::resources::resource_entity_types;
-use xynolog::types::{Annotation, AnnotationId, ResourceDescriptor};
+use xynolog::types::{
+    Annotation, AnnotationId, ResourceDescriptor, ResourceId, StoredEventResponse, TurnId,
+};
 use xynolog_graph::codec::{CodecError, intended_graph_annotation};
+use xynolog_graph::store::{GraphConversation, GraphTurn};
 
-/// How the graph differs from the record in what it holds of a resource. One
-/// that differs in several ways is given the first of them, in this order.
+use crate::fold::{Become, Fold, Unfolded, Write, fold};
+
+/// How the graph differs from the record in what it holds of a resource, or
+/// of a conversation. One that differs in several ways is given the first of
+/// them, in this order.
 /// The word for each is its row's in `weaver/messages` (`crate::said`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divergence {
@@ -36,6 +44,13 @@ pub enum Divergence {
     /// An annotation in the graph is not what the graph is to hold of the
     /// record's.
     AnnotationContentMismatch,
+    /// The graph has no such conversation.
+    MissingConversation,
+    /// The graph and its log do not hold the same turns of it, each after the
+    /// same one and with the same message.
+    ConversationTurnsMismatch,
+    /// They do not say a model was given the same texts in it.
+    ConversationGivenMismatch,
 }
 
 /// How the resource the graph holds differs from the one the catalog lists.
@@ -93,4 +108,47 @@ pub fn of_annotations(
         }
     }
     Ok(None)
+}
+
+/// What a conversation's log has the graph hold of it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Logged {
+    turns: BTreeMap<TurnId, GraphTurn>,
+    given: BTreeSet<ResourceId>,
+}
+
+impl Logged {
+    /// Take in the next event of its log, by the fold the graph was built by.
+    pub fn take(&mut self, event: &StoredEventResponse) -> Result<(), Unfolded> {
+        if let Fold::Now(Become::Written(write)) = fold(event)? {
+            match write {
+                Write::StoreTurn(added) => {
+                    self.turns.insert(added.turn_id, added.turn);
+                }
+                Write::GiveTexts(_, given) => self.given.extend(given),
+                // No conversation's log holds an event that asks for another.
+                Write::StoreResource(_)
+                | Write::ChangeResource(..)
+                | Write::StoreAnnotation(_)
+                | Write::UpdateAnnotation(..)
+                | Write::DeleteAnnotation(_) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How the conversation the graph holds differs from what its log has it
+/// hold.
+pub fn of_conversation(logged: &Logged, held: Option<&GraphConversation>) -> Option<Divergence> {
+    let Some(held) = held else {
+        return Some(Divergence::MissingConversation);
+    };
+    if held.turns != logged.turns {
+        return Some(Divergence::ConversationTurnsMismatch);
+    }
+    if held.given != logged.given {
+        return Some(Divergence::ConversationGivenMismatch);
+    }
+    None
 }

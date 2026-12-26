@@ -12,8 +12,13 @@
 //!   the codec's row; an edge `BELONGS_TO` to the resource it is on; an
 //!   edge `REFERENCES` to the resource it links to; and an edge `TAGGED_AS`
 //!   to an `EntityType` vertex, by its `name`, for each entity tag;
-//! - a link's target the graph has not been given yet is a stub, and so is
-//!   a resource that was deleted: a `Resource` of its id and `stub: true`,
+//! - a conversation is a vertex `Conversation` and a turn a vertex `Turn`,
+//!   their properties the codec's rows; a turn has an edge `PART_OF` to its
+//!   conversation, one `COMES_AFTER` to the turn it comes after and one
+//!   `HAS_MESSAGE` to its message; and a conversation has an edge `WAS_GIVEN`
+//!   to each text a model was given in it;
+//! - a resource that a link, a turn or a conversation goes to and the graph
+//!   has not been given yet is a stub, and so is one that was deleted: a `Resource` of its id and `stub: true`,
 //!   and nothing else. No read answers it, lists it, counts it or follows
 //!   it. Storing the resource fills it in, and the mark goes.
 //!
@@ -24,12 +29,12 @@
 //!
 //! The indexes are the store's to make, when it connects (`indexes`): a
 //! unique one, with a lock, on each kind of node's key, which keeps two
-//! writers at once from making two vertices of one key, and one on the
-//! lookup annotations are found by. A reader makes none of them: connecting
+//! writers at once from making two vertices of one key, and one on each
+//! lookup annotations and turns are found by. A reader makes none of them: connecting
 //! a reader asks the server for an answer, which changes nothing there.
 //!
-//! A listing, the order annotations are answered in and the count of entity
-//! types are `xynolog_graph::listing`'s, from every resource the graph holds
+//! A listing, the order annotations and conversations are answered in and the
+//! count of entity types are `xynolog_graph::listing`'s, from every resource the graph holds
 //! and every annotation a read finds, as the memory store answers them.
 //!
 //! Every write is one request, which the server runs in one transaction,
@@ -45,18 +50,23 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use xynolog::annotations::{body_source, entity_types, target_source};
 use xynolog::types::{
-    Annotation, AnnotationId, JanusGraphConfig, Motivation, ResourceDescriptor, ResourceId,
+    Annotation, AnnotationId, ConversationId, JanusGraphConfig, Motivation, ResourceDescriptor,
+    ResourceId,
 };
 use xynolog_graph::codec::{
     encode_annotation, encode_resource, intended_graph_annotation, updated_annotation,
 };
-use xynolog_graph::listing::{entity_type_counts, newest_first, query_resources};
+use xynolog_graph::listing::{
+    entity_type_counts, newest_first, query_resources, references_newest_first,
+};
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
-    ResourceListing, ResourceQuery,
+    AddedTurn, EntityTypeCount, GraphConnection, GraphConversation, GraphDatabase, GraphError,
+    GraphReader, Reference, ResourceChange, ResourceListing, ResourceQuery,
 };
 
-use super::answers::{annotations, count, field, held_indexes, one, resource};
+use super::answers::{
+    annotations, conversation, conversations_began, count, field, held_indexes, one, resource,
+};
 use super::indexes::{kept, lacking};
 use super::statements::{self, Statement};
 use crate::janusgraph::Connection;
@@ -113,11 +123,20 @@ impl Reads {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
         let answered = self
             .run(statements::annotations_linking(resource_id, motivation))
             .await?;
-        newest_first(annotations(&answered)?)
+        let linking = annotations(&answered)?;
+        // A conversation has no motivation, and is not asked for by one.
+        let referring = match motivation {
+            None => {
+                self.run(statements::conversations_referring(resource_id))
+                    .await?
+            }
+            Some(_) => Vec::new(),
+        };
+        references_newest_first(linking, conversations_began(&referring)?)
     }
 
     async fn get_resource_connections(
@@ -235,7 +254,7 @@ macro_rules! reads {
                 &self,
                 resource_id: &ResourceId,
                 motivation: Option<Motivation>,
-            ) -> Result<Vec<Annotation>, GraphError> {
+            ) -> Result<Vec<Reference>, GraphError> {
                 self.0
                     .get_resource_referenced_by(resource_id, motivation)
                     .await
@@ -285,8 +304,8 @@ impl JanusGraphDatabase {
         kept(&held_indexes(&self.0.run(statements::indexes()).await?)?)
     }
 
-    /// An annotation's row, written whole by `write`: answered refused by
-    /// `absent` where the statement wrote nothing.
+    /// What `write` states, written whole: answered refused by `absent` where
+    /// the statement wrote nothing.
     async fn wrote(
         &self,
         write: Statement,
@@ -385,6 +404,55 @@ impl GraphDatabase for JanusGraphDatabase {
     async fn delete_annotation(&self, annotation_id: &AnnotationId) -> Result<(), GraphError> {
         self.0
             .run(statements::annotation_deleted(annotation_id))
+            .await
+            .map(drop)
+    }
+
+    async fn store_turn(&self, added: &AddedTurn) -> Result<(), GraphError> {
+        self.wrote(statements::turn_stored(added), || {
+            let conversation_id = added.conversation_id.clone();
+            match added.turn.prior_turn_id.clone() {
+                Some(turn_id) => GraphError::TurnAbsent {
+                    conversation_id,
+                    turn_id,
+                },
+                None => GraphError::Answered(format!(
+                    "the first turn {} of conversation {conversation_id} was not written",
+                    added.turn_id
+                )),
+            }
+        })
+        .await
+    }
+
+    async fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> Result<(), GraphError> {
+        self.wrote(statements::texts_given(conversation_id, given), || {
+            GraphError::ConversationAbsent(conversation_id.clone())
+        })
+        .await
+    }
+
+    async fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Option<GraphConversation>, GraphError> {
+        let answered = self
+            .0
+            .run(statements::conversation(conversation_id))
+            .await?;
+        answered.first().map(conversation).transpose()
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<(), GraphError> {
+        self.0
+            .run(statements::conversation_deleted(conversation_id))
             .await
             .map(drop)
     }

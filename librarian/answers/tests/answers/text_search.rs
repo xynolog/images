@@ -84,6 +84,45 @@ async fn a_text_the_graph_matches_nothing_by_is_answered_from_the_stores_by_mean
 }
 
 #[tokio::test]
+async fn a_message_is_found_as_any_resource_and_says_that_it_is_one_from_the_graph_and_from_its_view()
+ {
+    logging();
+    let message = described("res-rock", json!({"madeAs": "message"}));
+    let listing = |resources: Vec<_>| ResourceListing {
+        total: resources.len(),
+        resources,
+    };
+    for by_name in [listing(vec![message.clone()]), listing(Vec::new())] {
+        let graph = Graph {
+            by_name: Some(Ok(by_name)),
+            by_id: BTreeMap::from([(message.id.clone(), ById::HoldsNone)]),
+            ..Graph::default()
+        };
+        let index = Index {
+            answer: Some(Ok(vec![hit("res-rock", 0.75, "the rock")])),
+            ..Index::default()
+        };
+
+        let page = search_resources(
+            &request("the rock", None),
+            &graph,
+            &HeldRecord::of([(message.clone(), 1)]),
+            &index,
+            &Embedding::of(Some(vec![1.0])),
+            &Counted::default(),
+            0.5,
+        )
+        .await
+        .expect("the search is answered");
+
+        let [found] = page.resources.as_slice() else {
+            panic!("one resource is found: {:?}", page.resources);
+        };
+        assert_eq!(wire(found)["madeAs"], "message", "{:?}", page.match_kind);
+    }
+}
+
+#[tokio::test]
 async fn a_limit_below_1_is_refused_and_no_store_is_asked() {
     let graph = Graph::default();
 

@@ -19,9 +19,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use rig::{
-    CATALOG, Lasting, Rig, Writes, a_while, added, added_by_nobody, annotation_id, annotations_on,
-    archived, at, body_updated, created, event, id, link, log_of_resource, removed, resources_of,
-    summary, tag, tagged, until, within,
+    CATALOG, CONVERSATIONS, Lasting, RECORDED, Rig, Writes, a_while, added, added_by_nobody,
+    annotation_id, annotations_on, archived, at, body_updated, conversation_id, conversation_in,
+    conversation_named, created, event, id, link, log_of_conversation, log_of_resource, removed,
+    resources_of, run_started, summary, tag, tagged, turn_added, turn_id, until, within,
 };
 use serde_json::{Value, json};
 use xynolog::channels::PERSISTED_EVENT_TYPES;
@@ -29,10 +30,10 @@ use xynolog::resources::resource_entity_types;
 use xynolog::transport::STREAM_BACKLOG;
 use xynolog::types::{
     Annotation, FollowerFollowingSweep, FrameRefusal, FrameRefusalReason,
-    WeaverHealthReconcilePhase,
+    WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
 use xynolog_core::streams::StreamName;
-use xynolog_graph::store::{GraphDatabase, ResourceChange};
+use xynolog_graph::store::{AddedTurn, GraphDatabase, GraphTurn, ResourceChange};
 use xynolog_service::follower::Cursors;
 use xynolog_weaver_follow::weaver::channels;
 
@@ -181,7 +182,7 @@ async fn the_knowledge_base_s_own_log_is_not_followed() {
 }
 
 #[test]
-fn its_stream_names_every_event_of_the_record_the_rebuild_and_the_replies_to_the_catalog() {
+fn its_stream_names_every_event_of_the_record_the_rebuild_and_the_replies_to_the_two_lists() {
     let mut named = channels();
     named.sort_unstable();
     let mut stated = PERSISTED_EVENT_TYPES.to_vec();
@@ -189,6 +190,8 @@ fn its_stream_names_every_event_of_the_record_the_rebuild_and_the_replies_to_the
         "weave:rebuild",
         "browse:resources-result",
         "browse:resources-failed",
+        "browse:conversations-result",
+        "browse:conversations-failed",
     ]);
     stated.sort_unstable();
     assert_eq!(named, stated);
@@ -603,7 +606,7 @@ async fn a_graph_changed_behind_the_weaver_is_found_and_healed_from_the_record()
         assert_eq!(second.reconciled(), summary(2, 1, 1, 0, 0), "{changed}");
         second.same_as_the_views().await;
         // The other resource's link to the healed one was not touched, and is followed to it as before.
-        assert_eq!(second.linking_to("res-1").await, ["ann-2"], "{changed}");
+        assert_eq!(second.referring_to("res-1").await, ["ann-2"], "{changed}");
 
         let third = Rig::start_on(second.stop().await).await;
         assert_eq!(third.reconciled(), summary(2, 0, 0, 0, 0), "{changed}");
@@ -795,6 +798,171 @@ async fn an_event_that_arrives_while_its_resource_is_compared_waits_for_the_comp
     rig.stop().await;
 }
 
+// ── Conversations ──────────────────────────────────────────────────────
+
+/// A question, two answers to it, and a text the model that gave the second
+/// was given: the whole log of a conversation, whose messages are resources
+/// named by it.
+fn conversing(conversation: &str) -> Vec<Value> {
+    let message = |turn: &str| format!("{conversation}-{turn}");
+    vec![
+        turn_added(conversation, 1, "q", None, &message("q")),
+        turn_added(conversation, 2, "a", Some("q"), &message("a")),
+        run_started(conversation, 3, "q", &["res-text"]),
+        conversation_named(conversation, 4),
+        turn_added(conversation, 5, "b", Some("q"), &message("b")),
+    ]
+}
+
+/// What a reconcile of `conversations` conversations and no resource found
+/// and did.
+fn of_conversations(conversations: u64, divergent: u64) -> WeaverHealthReconcileSummary {
+    WeaverHealthReconcileSummary {
+        conversations_checked: conversations,
+        ..summary(0, divergent, divergent, 0, 0)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_s_log_is_followed_and_nothing_is_signalled_of_it() {
+    let rig = Rig::start().await;
+    rig.happened(&conversing("c-1")).await;
+    rig.happened(&[created("res-text", &[])]).await;
+
+    assert_eq!(
+        rig.applied(),
+        BTreeMap::from([
+            (log_of_conversation("c-1"), 5),
+            (log_of_resource("res-text"), 1)
+        ])
+    );
+    assert_eq!(rig.signalled(), marks([("res-text", &[1])]));
+    rig.same_as_the_views().await;
+    let held = conversation_in(&rig.graph.memory, &conversation_id("c-1")).await;
+    let held = held.expect("the graph holds it");
+    assert_eq!(held.created, RECORDED);
+    assert_eq!(held.turns.len(), 3);
+    assert_eq!(rig.referring_to("res-text").await, ["c-1"]);
+    rig.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_changed_behind_the_weaver_is_found_and_healed_from_its_log() {
+    for changed in ["missing", "another message", "another text", "unreadable"] {
+        let first = Rig::start().await;
+        first.happened(&conversing("c-1")).await;
+        first.happened(&conversing("c-2")).await;
+        let lasting = first.stop().await;
+        let (graph, c_1) = (&lasting.graph, conversation_id("c-1"));
+        let done = match changed {
+            "missing" => graph.memory.delete_conversation(&c_1).await,
+            "another message" => {
+                let turn = AddedTurn {
+                    conversation_id: c_1.clone(),
+                    turn_id: turn_id("b"),
+                    turn: GraphTurn {
+                        prior_turn_id: Some(turn_id("q")),
+                        resource_id: id("res-another"),
+                    },
+                    created: RECORDED.to_owned(),
+                };
+                graph.memory.store_turn(&turn).await
+            }
+            "another text" => graph.memory.give_texts(&c_1, &[id("res-another")]).await,
+            "unreadable" => {
+                graph.hold_conversation_unreadably("c-1");
+                Ok(())
+            }
+            other => unreachable!("{other} is no change here"),
+        };
+        done.expect("the graph in memory is written");
+
+        let second = Rig::start_on(lasting).await;
+
+        assert_eq!(second.reconciled(), of_conversations(2, 1), "{changed}");
+        assert!(second.referring_to("res-another").await.is_empty());
+        second.same_as_the_views().await;
+
+        let third = Rig::start_on(second.stop().await).await;
+        assert_eq!(third.reconciled(), of_conversations(2, 0), "{changed}");
+        third.stop().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_whose_log_is_more_than_one_read_is_compared_to_its_end() {
+    let first = Rig::start().await;
+    first.happened(&conversing("c-1")).await;
+    let lasting = first.stop().await;
+    lasting.world.a_read_holds(2);
+
+    let second = Rig::start_on(lasting).await;
+
+    assert_eq!(second.reconciled(), of_conversations(1, 0));
+    second.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_weaver_whose_cursors_name_no_conversation_takes_them_in_by_itself() {
+    // As one made before it followed them: it kept a cursor for each resource, and its graph has no conversation.
+    let first = Rig::start().await;
+    first.happened(&[created("res-text", &[])]).await;
+    first.happened(&conversing("c-1")).await;
+    let lasting = first.stop().await;
+    lasting
+        .graph
+        .memory
+        .delete_conversation(&conversation_id("c-1"))
+        .await
+        .expect("the graph in memory is written");
+    let cursors = Cursors::new(lasting.cursors.clone());
+    cursors
+        .keep(&places([("res-text", 1)]))
+        .expect("the cursors are written");
+
+    let second = Rig::start_on(lasting).await;
+
+    second.same_as_the_views().await;
+    assert_eq!(second.applied()[&log_of_conversation("c-1")], 5);
+    // Its sweep took them in, and left its reconcile nothing to heal.
+    assert_eq!(
+        second.reconciled(),
+        WeaverHealthReconcileSummary {
+            conversations_checked: 1,
+            ..summary(1, 0, 0, 0, 0)
+        }
+    );
+    second.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rebuild_of_a_message_keeps_its_turn_and_a_rebuild_of_everything_rebuilds_conversations()
+{
+    let rig = Rig::start().await;
+    rig.happened(&[created("c-1-q", &[]), created("res-text", &[])])
+        .await;
+    rig.happened(&conversing("c-1")).await;
+
+    for (rebuilt, command) in [
+        (Some("c-1-q"), "c-message"),
+        (Some("res-text"), "c-text"),
+        (None, "c-all"),
+    ] {
+        rig.rebuild(rebuilt, command);
+        rig.settled().await;
+
+        assert_eq!(
+            rig.answered("weave:rebuild-ok").last().expect("an answer"),
+            command
+        );
+        rig.same_as_the_views().await;
+        assert_eq!(rig.referring_to("c-1-q").await, ["c-1"], "{command}");
+        assert_eq!(rig.referring_to("res-text").await, ["c-1"], "{command}");
+    }
+    assert!(rig.answered("weave:rebuild-failed").is_empty());
+    rig.stop().await;
+}
+
 // ── Rebuild ────────────────────────────────────────────────────────────
 
 #[tokio::test(start_paused = true)]
@@ -828,7 +996,7 @@ async fn a_rebuild_of_one_resource_applies_its_record_again_and_leaves_another_s
     assert_eq!(made, ["2019-01-02T03:04:05.000Z"]);
     // The other resource was not touched: what was changed behind the Weaver there is still changed.
     assert!(is_archived(&rig, "res-2").await);
-    assert_eq!(rig.linking_to("res-1").await, ["ann-2"]);
+    assert_eq!(rig.referring_to("res-1").await, ["ann-2"]);
     rig.stop().await;
 }
 
@@ -1058,7 +1226,7 @@ async fn a_weaver_stopped_as_its_graph_loses_what_it_rebuilds_is_put_right_by_th
         let healed = summary(2, divergent, divergent, 0, 0);
         assert_eq!(second.reconciled(), healed, "{asked:?}");
         second.same_as_the_views().await;
-        assert_eq!(second.linking_to("res-1").await, ["ann-1"], "{asked:?}");
+        assert_eq!(second.referring_to("res-1").await, ["ann-1"], "{asked:?}");
         second.stop().await;
     }
 }
@@ -1081,7 +1249,7 @@ async fn it_writes_nothing_of_the_record_back_into_it() {
     rig.rebuild(None, "c-1");
     rig.settled().await;
 
-    // It asks one thing of the record on the bus, says one, and answers one.
+    // It asks two things of the record on the bus, says one, and answers one.
     let mut said: Vec<String> = rig
         .transport
         .emitted()
@@ -1090,6 +1258,9 @@ async fn it_writes_nothing_of_the_record_back_into_it() {
         .collect();
     said.sort();
     said.dedup();
-    assert_eq!(said, [CATALOG, "weave:applied", "weave:rebuild-ok"]);
+    assert_eq!(
+        said,
+        [CONVERSATIONS, CATALOG, "weave:applied", "weave:rebuild-ok"]
+    );
     rig.stop().await;
 }

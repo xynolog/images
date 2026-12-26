@@ -11,13 +11,13 @@ mod tokens;
 use crate::app::App;
 use crate::http::{edge, not_found};
 use axum::Router;
-use axum::routing::{MethodRouter, get, post};
+use axum::routing::{MethodRouter, get, post, put};
 use std::sync::Arc;
 use xynolog_core::spec::{self, spec};
 
 type Route = (&'static str, &'static str, fn() -> MethodRouter<Arc<App>>);
 
-const ROUTES: [Route; 16] = [
+const ROUTES: [Route; 20] = [
     ("GET", "/", || get(meta::health)),
     ("GET", "/api/health", || get(meta::health)),
     ("GET", "/api/openapi.json", || get(meta::openapi)),
@@ -42,6 +42,20 @@ const ROUTES: [Route; 16] = [
         get(content::anchored_text)
     }),
     ("GET", "/api/resources/{id}", || get(content::media_pipe)),
+    (
+        "PUT",
+        "/conversations/{conversationId}/turns/{turnId}",
+        || put(content::put_message),
+    ),
+    ("POST", "/given-texts", || post(content::put_given_text)),
+    ("GET", "/conversations/{conversationId}", || {
+        get(content::conversation)
+    }),
+    (
+        "GET",
+        "/conversations/{conversationId}/runs/{runId}",
+        || get(content::conversation_run),
+    ),
     ("POST", "/bus/emit", || post(bus::emit)),
     ("POST", "/bus/subscribe", || post(stream::subscribe)),
 ];

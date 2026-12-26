@@ -31,7 +31,7 @@ use xynolog::types::{
     Annotation, GraphAnnotationNode, GraphResourceNode, KnowledgeGraph, KnowledgeGraphEdgesItem,
     KnowledgeGraphNodesItem, ResourceDescriptor, ResourceId,
 };
-use xynolog_graph::store::{GraphError, GraphReader};
+use xynolog_graph::store::{GraphError, GraphReader, Reference};
 use xynolog_service::follower::RecordUnread;
 
 use crate::bounds::most_items;
@@ -417,6 +417,23 @@ async fn cited_from(source: &ResourceId, record: &impl Record) -> Named {
     }
 }
 
+/// The annotations that refer to a resource. A conversation that does is no
+/// citation: a gather is the same whether or not one refers to what it is
+/// around.
+async fn annotations_referring_to(
+    resource_id: &ResourceId,
+    graph: &impl GraphReader,
+) -> Result<Vec<Annotation>, GraphError> {
+    let referring = graph.get_resource_referenced_by(resource_id, None).await?;
+    let annotations = referring
+        .into_iter()
+        .filter_map(|reference| match reference {
+            Reference::Annotation(annotation) => Some(*annotation),
+            Reference::Conversation(_) => None,
+        });
+    Ok(annotations.collect())
+}
+
 /// Take the graph one link further out from `frontier`, the resources its
 /// last step added.
 ///
@@ -435,7 +452,7 @@ async fn one_link_further(
             let link = built.link(at, &peer.id, &peer.id, Some(connection.bidirectional));
             built.take(link, ready(Named::of(peer))).await;
         }
-        for annotation in graph.get_resource_referenced_by(at, None).await? {
+        for annotation in annotations_referring_to(at, graph).await? {
             let source = target_source(&annotation.target);
             if source != at {
                 let link = built.link(source, at, source, None);
@@ -459,7 +476,7 @@ pub async fn build_knowledge_graph(
     refuse_depth_out_of_bounds(depth)?;
     let main = held(resource_id, graph, record, weave, degraded).await?;
     let connections = graph.get_resource_connections(resource_id).await?;
-    let referring = graph.get_resource_referenced_by(resource_id, None).await?;
+    let referring = annotations_referring_to(resource_id, graph).await?;
     let on_it = graph.get_resource_annotations(resource_id).await?;
 
     let mut built = Built::around(&main);

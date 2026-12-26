@@ -11,8 +11,8 @@
 //! graph does not hold, and never a failure to ask the database. A write
 //! that is not refused answers the resource or the annotation as the store
 //! then holds it: what the store reads of it next. Each read is made by the
-//! store, and then by each reader; `annotationRead` is the store's alone,
-//! since a reader has no read of an annotation by its id.
+//! store, and then by each reader; `annotationRead` and `conversationRead`
+//! are the store's alone, since a reader has no read of either by its id.
 //!
 //! One runner, for the store in memory (`tests/memory.rs`) and for each
 //! store of a database against a real one (its `examples/*_live.rs`). Every
@@ -32,14 +32,23 @@ use xynolog::protocol_data::{
     GraphStoreCasesAnnotationStored, GraphStoreCasesAnnotationUpdated,
     GraphStoreCasesAnnotationsOfResource, GraphStoreCasesAnswers, GraphStoreCasesAnswersItem,
     GraphStoreCasesAnswersValue, GraphStoreCasesCasesItem as History, GraphStoreCasesCleared,
-    GraphStoreCasesConnections, GraphStoreCasesEntityTypesCounted, GraphStoreCasesMotivation,
-    GraphStoreCasesReadsItem as Read, GraphStoreCasesReferencedBy, GraphStoreCasesResourceChanged,
-    GraphStoreCasesResourceDeleted, GraphStoreCasesResourceRead, GraphStoreCasesResourceStored,
-    GraphStoreCasesResourcesListed, GraphStoreCasesWritesItem as Write, graph_store_cases,
+    GraphStoreCasesConnections, GraphStoreCasesConversationDeleted,
+    GraphStoreCasesConversationRead, GraphStoreCasesConversationReadAnswers,
+    GraphStoreCasesEntityTypesCounted, GraphStoreCasesEntityTypesCountedAnswersItem,
+    GraphStoreCasesKind, GraphStoreCasesMotivation, GraphStoreCasesReadsItem as Read,
+    GraphStoreCasesReferencedBy, GraphStoreCasesResourceChanged, GraphStoreCasesResourceDeleted,
+    GraphStoreCasesResourceRead, GraphStoreCasesResourceStored, GraphStoreCasesResourcesListed,
+    GraphStoreCasesTextsGiven, GraphStoreCasesTurnStored, GraphStoreCasesTurnsItem,
+    GraphStoreCasesWritesItem as Write, graph_store_cases,
 };
 use xynolog::read_as;
-use xynolog::types::{Annotation, AnnotationId, Motivation, ResourceDescriptor, ResourceId};
-use xynolog_graph::store::{GraphDatabase, GraphError, GraphReader, ResourceChange, ResourceQuery};
+use xynolog::types::{
+    Annotation, AnnotationId, ConversationId, Motivation, ResourceDescriptor, ResourceId, TurnId,
+};
+use xynolog_graph::store::{
+    AddedTurn, GraphConversation, GraphDatabase, GraphError, GraphReader, GraphTurn, Reference,
+    ResourceChange, ResourceQuery,
+};
 
 fn protocol() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../protocol")
@@ -114,6 +123,9 @@ async fn held<S: GraphDatabase, R: GraphReader>(
             Read::AnnotationRead(read) => {
                 failed.extend(annotation_read(store, read, &step).await.err());
             }
+            Read::ConversationRead(read) => {
+                failed.extend(conversation_read(store, read, &step).await.err());
+            }
             read => {
                 failed.extend(answered(store, read, &step).await.err());
                 for reader in readers {
@@ -160,12 +172,16 @@ fn every_kind_is_run(histories: &[History]) {
         "annotationStored",
         "annotationUpdated",
         "annotationDeleted",
+        "turnStored",
+        "textsGiven",
+        "conversationDeleted",
         "cleared",
         "resourceRead",
         "resourcesListed",
         "annotationRead",
         "annotationsOfResource",
         "referencedBy",
+        "conversationRead",
         "connections",
         "entityTypesCounted",
     ]);
@@ -180,6 +196,9 @@ fn write_kind(write: &Write) -> &'static str {
         Write::AnnotationStored(_) => "annotationStored",
         Write::AnnotationUpdated(_) => "annotationUpdated",
         Write::AnnotationDeleted(_) => "annotationDeleted",
+        Write::TurnStored(_) => "turnStored",
+        Write::TextsGiven(_) => "textsGiven",
+        Write::ConversationDeleted(_) => "conversationDeleted",
         Write::Cleared(_) => "cleared",
     }
 }
@@ -191,6 +210,7 @@ fn read_kind(read: &Read) -> &'static str {
         Read::AnnotationRead(_) => "annotationRead",
         Read::AnnotationsOfResource(_) => "annotationsOfResource",
         Read::ReferencedBy(_) => "referencedBy",
+        Read::ConversationRead(_) => "conversationRead",
         Read::Connections(_) => "connections",
         Read::EntityTypesCounted(_) => "entityTypesCounted",
     }
@@ -207,6 +227,14 @@ fn resource_id(id: &str) -> ResourceId {
 
 fn annotation_id(id: &str) -> AnnotationId {
     AnnotationId::new(id).expect("the table's annotation id is one")
+}
+
+fn conversation_id(id: &str) -> ConversationId {
+    ConversationId::new(id).expect("the table's conversation id is one")
+}
+
+fn turn_id(id: &str) -> TurnId {
+    TurnId::new(id).expect("the table's turn id is one")
 }
 
 /// The ids of what a read answers, in the order it answers them.
@@ -235,6 +263,8 @@ fn refused<T: Debug>(answered: Result<T, GraphError>, word: &str, why: &str) -> 
         Err(
             refusal @ (GraphError::ResourceAbsent(_)
             | GraphError::AnnotationAbsent(_)
+            | GraphError::ConversationAbsent(_)
+            | GraphError::TurnAbsent { .. }
             | GraphError::Codec(_)),
         ) => {
             if refusal.to_string().contains(word) {
@@ -352,6 +382,64 @@ async fn written<S: GraphDatabase>(store: &S, write: &Write, why: &str) -> Resul
             write: _,
             annotation_id: id,
         }) => answer(store.delete_annotation(&annotation_id(id)).await, why),
+        Write::TurnStored(GraphStoreCasesTurnStored {
+            write: _,
+            conversation_id: conversation,
+            turn_id: turn,
+            prior_turn_id,
+            resource_id: message,
+            created,
+            refused: refusal,
+        }) => {
+            let added = AddedTurn {
+                conversation_id: conversation_id(conversation),
+                turn_id: turn_id(turn),
+                turn: GraphTurn {
+                    prior_turn_id: prior_turn_id.as_deref().map(turn_id),
+                    resource_id: resource_id(message),
+                },
+                created: created.clone(),
+            };
+            let answered = store.store_turn(&added).await;
+            match refusal {
+                Some(word) => refused(answered, word, why),
+                None => {
+                    answer(answered, why)?;
+                    let read = answer(store.get_conversation(&added.conversation_id).await, why)?;
+                    same(
+                        read.and_then(|read| read.turns.get(&added.turn_id).cloned()),
+                        Some(added.turn),
+                        &format!("{why}, read back"),
+                    )
+                }
+            }
+        }
+        Write::TextsGiven(GraphStoreCasesTextsGiven {
+            write: _,
+            conversation_id: conversation,
+            resource_ids,
+            refused: refusal,
+        }) => {
+            let id = conversation_id(conversation);
+            let given: Vec<ResourceId> = resource_ids.iter().map(|id| resource_id(id)).collect();
+            let answered = store.give_texts(&id, &given).await;
+            match refusal {
+                Some(word) => refused(answered, word, why),
+                None => {
+                    answer(answered, why)?;
+                    let read = answer(store.get_conversation(&id).await, why)?;
+                    same(
+                        read.is_some_and(|read| given.iter().all(|text| read.given.contains(text))),
+                        true,
+                        &format!("{why}, read back"),
+                    )
+                }
+            }
+        }
+        Write::ConversationDeleted(GraphStoreCasesConversationDeleted {
+            write: _,
+            conversation_id: id,
+        }) => answer(store.delete_conversation(&conversation_id(id)).await, why),
         Write::Cleared(GraphStoreCasesCleared { write: _ }) => {
             answer(store.clear_database().await, why)
         }
@@ -371,6 +459,55 @@ async fn annotation_read<S: GraphDatabase>(
     } = read;
     let held = answer(store.get_annotation(&annotation_id(id)).await, why)?;
     same(held.map(|held| as_json(&held)), answers.clone(), why)
+}
+
+/// The store's own read of a conversation, which a reader has none of. Its
+/// turns and the texts given in it are sets.
+async fn conversation_read<S: GraphDatabase>(
+    store: &S,
+    read: &GraphStoreCasesConversationRead,
+    why: &str,
+) -> Result<(), Failed> {
+    let GraphStoreCasesConversationRead {
+        read: _,
+        conversation_id: id,
+        answers,
+    } = read;
+    let id = conversation_id(id);
+    let held = answer(store.get_conversation(&id).await, why)?;
+    let stated = answers.as_ref().map(
+        |GraphStoreCasesConversationReadAnswers {
+             conversation_id: stated,
+             created,
+             turns,
+             given,
+         }| {
+            assert_eq!(
+                *stated,
+                id.as_str(),
+                "{why}: the table answers the one asked for"
+            );
+            let turns = turns.iter().map(
+                |GraphStoreCasesTurnsItem {
+                     turn_id: turn,
+                     prior_turn_id,
+                     resource_id: message,
+                 }| {
+                    let held = GraphTurn {
+                        prior_turn_id: prior_turn_id.as_deref().map(turn_id),
+                        resource_id: resource_id(message),
+                    };
+                    (turn_id(turn), held)
+                },
+            );
+            GraphConversation {
+                created: created.clone(),
+                turns: turns.collect(),
+                given: given.iter().map(|text| resource_id(text)).collect(),
+            }
+        },
+    );
+    same(held, stated, why)
 }
 
 /// One read of a history, made by a reader of the graph, which a store is
@@ -432,17 +569,29 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) -> Result<
             motivation: of,
             answers,
         }) => {
-            let linking = answer(
+            let referring = answer(
                 reader
                     .get_resource_referenced_by(&resource_id(id), of.map(motivation))
                     .await,
                 why,
             )?;
-            same(
-                ids(&linking),
-                answers.iter().map(String::as_str).collect(),
-                why,
-            )
+            let referring: Vec<(GraphStoreCasesKind, &str)> = referring
+                .iter()
+                .map(|reference| match reference {
+                    Reference::Annotation(annotation) => {
+                        (GraphStoreCasesKind::Annotation, annotation.id.as_str())
+                    }
+                    Reference::Conversation(id) => (GraphStoreCasesKind::Conversation, id.as_str()),
+                })
+                .collect();
+            let stated = answers
+                .iter()
+                .map(|GraphStoreCasesAnswersItem { kind, id }| (*kind, id.as_str()))
+                .collect();
+            same(referring, stated, why)
+        }
+        Read::ConversationRead(_) => {
+            unreachable!("{why}: a conversation by its id is read by the store alone")
         }
         Read::Connections(GraphStoreCasesConnections {
             read: _,
@@ -498,9 +647,11 @@ async fn answered<G: GraphReader>(reader: &G, read: &Read, why: &str) -> Result<
                 .collect();
             let stated: Vec<(&str, u64)> = answers
                 .iter()
-                .map(|GraphStoreCasesAnswersItem { r#type, count }| {
-                    (r#type.as_str(), u64::try_from(*count).expect("a count"))
-                })
+                .map(
+                    |GraphStoreCasesEntityTypesCountedAnswersItem { r#type, count }| {
+                        (r#type.as_str(), u64::try_from(*count).expect("a count"))
+                    },
+                )
                 .collect();
             same(answered, stated, why)
         }

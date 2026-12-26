@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use xynolog::bounds_of;
 use xynolog::bus::Bus;
 use xynolog::channels::{
-    BrowseAnnotationRequested, BrowseProfilesRequested, BrowseResourceRequested, Channel,
+    BrowseAnnotationRequested, BrowseConversationsRequested, BrowseProfilesRequested,
+    BrowseResourceRequested, Channel,
 };
 use xynolog::errors::{BusRequestErrorCode, RequestFailure};
 use xynolog::types::{
-    Annotation, AnnotationId, BrowseAnnotationRequest, BrowseProfilesRequest,
-    BrowseResourceRequest, Profile, ResourceId, UserId,
+    Annotation, AnnotationId, BrowseAnnotationRequest, BrowseConversationsRequest,
+    BrowseProfilesRequest, BrowseResourceRequest, ConversationId, Profile, ResourceId, UserId,
 };
 use xynolog_service::follower::RecordUnread;
 
@@ -19,9 +20,10 @@ use crate::reads::{Described, Profiles, ProfilesUnread, Record};
 
 /// The operations `BusRecord` and `BusProfiles` await: the stream of the bus
 /// they are given names their replies.
-pub const AWAITED: [&str; 3] = [
+pub const AWAITED: [&str; 4] = [
     BrowseResourceRequested::NAME,
     BrowseAnnotationRequested::NAME,
+    BrowseConversationsRequested::NAME,
     BrowseProfilesRequested::NAME,
 ];
 
@@ -77,6 +79,29 @@ impl Record for BusRecord {
             .request::<BrowseAnnotationRequested>(&asking, None)
             .await;
         Ok(held(read)?.map(|answered| answered.response.annotation))
+    }
+
+    async fn titles(
+        &self,
+        conversation_ids: &[ConversationId],
+    ) -> Result<BTreeMap<ConversationId, String>, RecordUnread> {
+        // Each named is to be answered, and a request that states no limit is answered with 50 at most.
+        let limit = u16::try_from(conversation_ids.len())
+            .expect("a page has no more entries than its limit, which is a u16");
+        let asking = BrowseConversationsRequest {
+            conversation_ids: Some(conversation_ids.to_vec()),
+            limit: Some(limit),
+            offset: None,
+        };
+        let answered = self
+            .bus
+            .request::<BrowseConversationsRequested>(&asking, None)
+            .await
+            .map_err(|failure| RecordUnread(failure.to_string()))?;
+        let named = answered.response.conversations.into_iter();
+        Ok(named
+            .map(|conversation| (conversation.conversation_id, conversation.title))
+            .collect())
     }
 }
 

@@ -1,4 +1,4 @@
-//! A listing of resources, and the order of annotations, by themselves,
+//! A listing of resources, and the order of annotations and conversations, by themselves,
 //! where Protocol's graph store table says nothing. The table states listings read through a store (what a
 //! listing keeps, its total, its order, its ties, its pages and its search)
 //! and xynolog-graph-drivers' `tests/store_cases` holds every store to it,
@@ -9,9 +9,9 @@
 
 use serde_json::{Value, json};
 use xynolog::read_as;
-use xynolog::types::{Annotation, ResourceDescriptor};
-use xynolog_graph::listing::{newest_first, query_resources};
-use xynolog_graph::store::{GraphError, ResourceQuery};
+use xynolog::types::{Annotation, ConversationId, ResourceDescriptor};
+use xynolog_graph::listing::{newest_first, query_resources, references_newest_first};
+use xynolog_graph::store::{GraphError, Reference, ResourceQuery};
 
 /// A resource as the Weaver gives one to the graph, with `fields` in place
 /// of its own.
@@ -167,5 +167,49 @@ fn an_annotation_made_at_what_is_no_time_is_refused_and_not_placed() {
             ("garbled", "last Tuesday")
         ),
         other => panic!("an annotation made at no time is placed: {other:?}"),
+    }
+}
+
+fn conversation(id: &str) -> ConversationId {
+    ConversationId::new(id).expect("an id")
+}
+
+#[test]
+fn annotations_and_conversations_are_placed_together_by_the_instant_and_then_by_id() {
+    let placed = references_newest_first(
+        vec![
+            annotation("earlier", "2026-01-01T00:30:00.000+01:00"),
+            annotation("tie-b", "2026-01-01T01:00:00.000+01:00"),
+        ],
+        [
+            ("tie-a", "2026-01-01T00:00:00.000Z"),
+            ("tie-c", "2026-01-01T00:00:00Z"),
+        ]
+        .map(|(id, began)| (conversation(id), began.to_owned()))
+        .into(),
+    )
+    .expect("each has a place");
+    let ids: Vec<&str> = placed
+        .iter()
+        .map(|reference| match reference {
+            Reference::Annotation(annotation) => annotation.id.as_str(),
+            Reference::Conversation(id) => id.as_str(),
+        })
+        .collect();
+    assert_eq!(ids, ["tie-a", "tie-b", "tie-c", "earlier"]);
+}
+
+#[test]
+fn a_conversation_that_began_at_what_is_no_time_is_refused_and_not_placed() {
+    let garbled = [(conversation("garbled"), "last Tuesday".to_owned())];
+    match references_newest_first(Vec::new(), garbled.into()) {
+        Err(GraphError::ConversationUndated {
+            conversation_id,
+            created,
+        }) => assert_eq!(
+            (conversation_id.as_str(), created.as_str()),
+            ("garbled", "last Tuesday")
+        ),
+        other => panic!("a conversation begun at no time is placed: {other:?}"),
     }
 }

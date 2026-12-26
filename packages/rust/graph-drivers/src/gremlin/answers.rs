@@ -15,9 +15,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Number, Value};
-use xynolog::types::{Annotation, ResourceDescriptor};
-use xynolog_graph::codec::{decode_annotation, decode_resource};
-use xynolog_graph::store::GraphError;
+use xynolog::types::{Annotation, ConversationId, ResourceDescriptor};
+use xynolog_graph::codec::{
+    HeldTurn, decode_annotation, decode_conversation, decode_held_conversation, decode_resource,
+};
+use xynolog_graph::store::{GraphConversation, GraphError};
 
 use super::indexes::Held;
 use super::unspelled;
@@ -122,19 +124,54 @@ pub(crate) fn resource(vertex: &Value) -> Result<ResourceDescriptor, GraphError>
     Ok(decode_resource(&properties)?)
 }
 
-/// The annotation a vertex and the names of its tags are. The codec writes
-/// text alone, so a property that is not text is refused.
-fn annotation(vertex: &Value, tags: &[String]) -> Result<Annotation, GraphError> {
-    let properties = properties(vertex)?
+/// The properties of a vertex whose row is text alone: one that is not text
+/// is refused.
+fn texts(vertex: &Value) -> Result<BTreeMap<String, String>, GraphError> {
+    properties(vertex)?
         .into_iter()
         .map(|(name, value)| match value {
             Value::String(text) => Ok((name, text)),
             other => Err(GraphError::Answered(format!(
-                "an annotation's {name} is {other}, where the codec writes text"
+                "a vertex's {name} is {other}, where the codec writes text"
             ))),
         })
-        .collect::<Result<BTreeMap<String, String>, GraphError>>()?;
-    Ok(decode_annotation(&properties, tags)?)
+        .collect()
+}
+
+/// The annotation a vertex and the names of its tags are.
+fn annotation(vertex: &Value, tags: &[String]) -> Result<Annotation, GraphError> {
+    Ok(decode_annotation(&texts(vertex)?, tags)?)
+}
+
+/// The conversations a statement answers, each with when it began.
+pub(crate) fn conversations_began(
+    results: &[Value],
+) -> Result<BTreeMap<ConversationId, String>, GraphError> {
+    results
+        .iter()
+        .map(|vertex| Ok(decode_conversation(&texts(vertex)?)?))
+        .collect()
+}
+
+/// The conversation a statement answers (`statements::conversation`).
+pub(crate) fn conversation(projected: &Value) -> Result<GraphConversation, GraphError> {
+    let Value::Array(turns) = field(projected, "turns")? else {
+        return Err(GraphError::Answered(
+            "a conversation's turns are no list".to_owned(),
+        ));
+    };
+    let turns = turns.iter().map(|turn| {
+        Ok(HeldTurn {
+            turn_id: name(field(turn, "id")?)?,
+            after: names(field(turn, "after")?)?,
+            messages: names(field(turn, "messages")?)?,
+        })
+    });
+    Ok(decode_held_conversation(
+        &texts(field(projected, "c")?)?,
+        turns.collect::<Result<_, GraphError>>()?,
+        &names(field(projected, "given")?)?,
+    )?)
 }
 
 /// A list of names.
@@ -144,14 +181,15 @@ fn names(listed: &Value) -> Result<Vec<String>, GraphError> {
             "a list of names was answered as {listed}"
         )));
     };
-    items
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| GraphError::Answered(format!("a name was answered as {item}")))
-        })
-        .collect()
+    items.iter().map(name).collect()
+}
+
+/// A name, or an id.
+fn name(answered: &Value) -> Result<String, GraphError> {
+    answered
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| GraphError::Answered(format!("a name was answered as {answered}")))
 }
 
 /// What a projection holds under `field`, which the statement names:

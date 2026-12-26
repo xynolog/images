@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use crate::archivist::{
     Archivist, CloneToken, Refusal, display, event, event_payload, locked, read_as, recorded, text,
 };
+use crate::conversations::made_as;
 use crate::representations::is_held;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -25,7 +26,7 @@ use xynolog::roles::XYNOLOG_WORKER_ROLE;
 use xynolog::service_texts::{
     archivist_messages_refusals_annotation_with_provenance,
     archivist_messages_refusals_clone_content_not_found,
-    archivist_messages_refusals_clone_source_not_found,
+    archivist_messages_refusals_clone_source_not_found, archivist_messages_refusals_content_fixed,
     archivist_messages_refusals_entity_type_not_registered,
     archivist_messages_refusals_invalid_token, archivist_messages_refusals_not_annotatable,
     archivist_messages_refusals_not_the_holder, archivist_messages_refusals_sourceless_create,
@@ -277,6 +278,7 @@ fn created(
         generated_from,
         generation_prompt: member(CHANNEL, command, "generationPrompt")?,
         originated_from: member(CHANNEL, command, "originatedFrom")?,
+        made_as: None,
         generator: derived.generator,
         creator: derived.creator,
         was_attributed_to: OneOrMoreAgents::List(derived.was_attributed_to),
@@ -449,8 +451,13 @@ pub async fn yield_update(
     let instrument = instrument_of(CHANNEL, command)?;
     let resource_id = ResourceId::new(required(CHANNEL, command, "resourceId")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
-    let place = archivist.content.resolve_sent(uri)?;
     let view = archivist.held_view(&resource_id)?;
+    if let Some(made_as) = view.as_ref().map(made_as).transpose()?.flatten() {
+        return Err(
+            archivist_messages_refusals_content_fixed(&resource_id, made_as.as_str()).into(),
+        );
+    }
+    let place = archivist.content.resolve_sent(uri)?;
     let shown = view
         .as_ref()
         .and_then(display)
@@ -1229,10 +1236,11 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
     use xynolog::bus::operation;
     use xynolog::channels::{
-        Channel, FrameAddEntityType, FrameEntityTypeAdded, FrameTagSchemaAdded, JobAssign,
-        JobAssigned, MarkAdded, MarkArchived, MarkCommit, MarkDelete, MarkRemoved, MarkUnarchived,
-        MarkUpdateEntityTypes, PrincipalProfiled, YieldCloneCreate, YieldCloned, YieldCreate,
-        YieldCreated, YieldUpdate,
+        Channel, ConversationCallTools, ConversationEndRun, ConversationReturnTool,
+        ConversationStartRun, FrameAddEntityType, FrameEntityTypeAdded, FrameTagSchemaAdded,
+        JobAssign, JobAssigned, MarkAdded, MarkArchived, MarkCommit, MarkDelete, MarkRemoved,
+        MarkUnarchived, MarkUpdateEntityTypes, PrincipalProfiled, YieldAddTurn, YieldCloneCreate,
+        YieldCloned, YieldCreate, YieldCreated, YieldUpdate,
     };
     use xynolog::protocol_data::bus_registry;
     use xynolog::service_tables::archivist_messages;
@@ -2068,8 +2076,36 @@ mod tests {
                 "holder": PERSON,
                 "requester": PERSON,
                 "outcome": "cancelled",
+                "conversationId": "c",
+                "turnId": "q",
+                "runId": "r",
+                "answersTurnId": "q",
+                "shownFromTurnId": "q",
+                "givenResourceIds": [],
+                "calls": [{ "callId": "k", "tool": "browse", "arguments": {} }],
+                "callId": "k",
+                "told": "One.",
             }));
             done(&archivist, JobAssign::NAME, &command).await;
+            // A conversation with a turn, and a run that answers it and has called a tool.
+            let mut begins = command.clone();
+            begins.remove("runId");
+            done(&archivist, YieldAddTurn::NAME, &begins).await;
+            for has in [ConversationStartRun::NAME, ConversationCallTools::NAME] {
+                done(&archivist, has, &command).await;
+            }
+            // What each says that is not what was said already, or not what another command says by the same member.
+            let its_own = match channel {
+                YieldAddTurn::NAME => json!({ "turnId": "a", "priorTurnId": "q" }),
+                ConversationStartRun::NAME => json!({ "runId": "another" }),
+                ConversationCallTools::NAME => {
+                    json!({ "calls": [{ "callId": "another", "tool": "browse", "arguments": {} }] })
+                }
+                ConversationReturnTool::NAME => json!({ "outcome": "returned" }),
+                ConversationEndRun::NAME => json!({ "outcome": "stopped" }),
+                _ => json!({}),
+            };
+            command.extend(object(its_own));
             for entity_type in ["Place", "Event"] {
                 let known = json!({ "_userId": PERSON, "tag": entity_type });
                 done(&archivist, FrameAddEntityType::NAME, &object(known)).await;

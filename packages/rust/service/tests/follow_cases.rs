@@ -59,6 +59,7 @@ fn followed(follows: FollowerFollowCasesBusRegistryKind) -> StreamKind {
         FollowerFollowCasesBusRegistryKind::Resource => StreamKind::Resource,
         FollowerFollowCasesBusRegistryKind::Vocabulary => StreamKind::Vocabulary,
         FollowerFollowCasesBusRegistryKind::Principal => StreamKind::Principal,
+        FollowerFollowCasesBusRegistryKind::Conversation => StreamKind::Conversation,
     }
 }
 

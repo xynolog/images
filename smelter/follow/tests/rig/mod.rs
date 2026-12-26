@@ -37,8 +37,8 @@ use xynolog::transport::{
     FailureListener, Failures, Frame, Frames, PendingReply, ResourceHold, Transport,
 };
 use xynolog::types::{
-    AnnotationId, BusFrame, ConnectionState, Envelope, ExtractionOutcome, GetAnnotationsResponse,
-    ResourceId, StoredEventResponse,
+    AnnotationId, BusFrame, ConnectionState, ConversationId, Envelope, ExtractionOutcome,
+    GetAnnotationsResponse, ResourceId, StoredEventResponse,
 };
 use xynolog_core::streams::StreamName;
 use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
@@ -254,6 +254,8 @@ pub struct Held {
     pub annotations_of: Vec<String>,
     /// Each resource's record: the events recorded of it, in order.
     pub events: BTreeMap<String, Vec<Value>>,
+    /// How many events each conversation's record has.
+    pub conversations: BTreeMap<ConversationId, u64>,
     /// How many times the record's logs were listed.
     pub listings: u64,
 }
@@ -314,6 +316,28 @@ impl World {
         });
         events.push(event.clone());
         event
+    }
+
+    /// The event the Archivist records of a turn whose message is a
+    /// resource, in the record of the turn's conversation.
+    pub fn turn(&self, conversation: &str, message: &str) -> Value {
+        let id = ConversationId::new(conversation).expect("a conversation's id");
+        let mut held = self.held();
+        let sequence = held.conversations.entry(id).or_default();
+        *sequence += 1;
+        json!({
+            "id": format!("evt-{conversation}-{sequence}"),
+            "type": "yield:turn-added",
+            "timestamp": "2020-03-04T05:06:07.000Z",
+            "userId": ADA,
+            "version": 1,
+            "payload": {
+                "conversationId": conversation,
+                "turnId": format!("t-{sequence}"),
+                "message": {"resourceId": message, "contentChecksum": checksum_of(b"")},
+            },
+            "metadata": {"sequenceNumber": *sequence},
+        })
     }
 
     fn types(held: &Held, resource: &str) -> Vec<Value> {
@@ -698,6 +722,11 @@ impl Record for World {
                 let id = ResourceId::new(resource).expect("a resource's id");
                 (StreamName::Resource(id), events.len() as u64)
             })
+            .chain(
+                held.conversations
+                    .iter()
+                    .map(|(id, events)| (StreamName::Conversation(id.clone()), *events)),
+            )
             .collect())
     }
 

@@ -23,7 +23,7 @@ that writes a store.
 | `annotation_gather`, `resource_gather` | The context gathered around an annotation, and around a resource |
 | `gathering` | What both gathers read by and have in common, and why one is not answered |
 | `summary` | An annotation's summary |
-| `referenced_by` | What refers to a resource, a page at a time |
+| `referenced_by` | What refers to a resource, annotations and conversations in one order, a page at a time |
 | `knowledge_graph` | The knowledge graph around a resource, and the wait for a graph that is behind the record |
 | `reference_search` | What a reference could refer to: four sources, scored, and scored again by a model |
 | `score` | One candidate's score, its reason, and the one rounding |

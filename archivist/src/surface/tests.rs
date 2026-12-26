@@ -3,6 +3,7 @@
 //! place, or one for a place a resource holds. A linked directory gives a file a
 //! second name on every disk; one that ignores case gives it more.
 
+mod conversations;
 mod fields;
 mod instrument;
 
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +64,39 @@ struct Kb {
     _facts: UnboundedReceiver<Object>,
 }
 
+/// An Archivist on the working tree in `base`, and the facts it publishes.
+fn started(base: &Path) -> (Archivist, UnboundedReceiver<Object>) {
+    let (root, state) = (base.join("kb"), base.join("state"));
+    let config = serde_json::from_value(json!({
+        "gatewayUrl": "http://gateway.test",
+        "identity": { "issuer": "http://issuer.test" },
+        "root": root,
+        "stateHome": state,
+        "anchoredTextDir": base.join("anchored-text"),
+        "engines": { "jobs": {}, "actors": {} },
+        "port": 1,
+        "skipRebuild": false,
+        "staging": { "flushMs": 1, "maxWaitMs": 1 },
+        "logLevel": "error",
+        "logFormat": "json",
+    }))
+    .expect("the document is an ArchivistConfig");
+    let committed = Committed {
+        name: "kb".to_owned(),
+        domain: Some("kb.example".to_owned()),
+        git_sync: false,
+    };
+    let bounds = Bounds {
+        flush: Duration::ZERO,
+        max_wait: Duration::ZERO,
+    };
+    let staging = staging_for(&root, false, bounds);
+    let record = Record::new(&root, &state);
+    let (facts, published) = tokio::sync::mpsc::unbounded_channel();
+    let archivist = Archivist::new(config, root, committed, record, staging, facts, usize::MAX);
+    (archivist, published)
+}
+
 impl Kb {
     fn new() -> Kb {
         let base = std::env::temp_dir().join(format!("xynolog-surface-{}", uuid::Uuid::new_v4()));
@@ -83,37 +117,20 @@ impl Kb {
                 Err(error) => panic!("{link}: {error}"),
             }
         }
-        let config = serde_json::from_value(json!({
-            "gatewayUrl": "http://gateway.test",
-            "identity": { "issuer": "http://issuer.test" },
-            "root": root,
-            "stateHome": state,
-            "anchoredTextDir": base.join("anchored-text"),
-            "engines": { "jobs": {}, "actors": {} },
-            "port": 1,
-            "skipRebuild": false,
-            "staging": { "flushMs": 1, "maxWaitMs": 1 },
-            "logLevel": "error",
-            "logFormat": "json",
-        }))
-        .expect("the document is an ArchivistConfig");
-        let committed = Committed {
-            name: "kb".to_owned(),
-            domain: Some("kb.example".to_owned()),
-            git_sync: false,
-        };
-        let bounds = Bounds {
-            flush: Duration::ZERO,
-            max_wait: Duration::ZERO,
-        };
-        let staging = staging_for(&root, false, bounds);
-        let record = Record::new(&root, &state);
-        let (facts, published) = tokio::sync::mpsc::unbounded_channel();
+        let (archivist, facts) = started(&base);
         Kb {
-            archivist: Archivist::new(config, root, committed, record, staging, facts, usize::MAX),
             base,
-            _facts: published,
+            archivist,
+            _facts: facts,
         }
+    }
+
+    /// Another Archivist on the same working tree, which has read its
+    /// conversations.
+    fn restart(&mut self) {
+        (self.archivist, self._facts) = started(&self.base);
+        let unread = self.archivist.record().read_conversations();
+        assert!(unread.expect("they are read").failed.is_empty());
     }
 
     fn path(&self, uri: &str) -> PathBuf {
@@ -197,8 +214,18 @@ impl Drop for Kb {
     }
 }
 
-/// A multipart body of `fields` and `files`, sent under `key`.
+/// An upload whose body is `fields` and `files`, sent under `key`.
 fn sent(key: &str, fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> Sent {
+    Sent {
+        principal: PERSON.to_owned(),
+        roles: Vec::new(),
+        key: key.to_owned(),
+        request: multipart(fields, files),
+    }
+}
+
+/// A request whose multipart body is `fields` and `files`.
+fn multipart(fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> Request {
     let mut body = Vec::new();
     let mut part = |disposition: String, bytes: &[u8]| {
         body.extend_from_slice(
@@ -214,15 +241,10 @@ fn sent(key: &str, fields: &[(&str, &str)], files: &[(&str, &[u8])]) -> Sent {
         part(format!("name=\"{name}\"; filename=\"sent\""), bytes);
     }
     body.extend_from_slice(b"--parts--\r\n");
-    Sent {
-        principal: PERSON.to_owned(),
-        roles: Vec::new(),
-        key: key.to_owned(),
-        request: Request::builder()
-            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=parts")
-            .body(Body::from(body))
-            .expect("the request is made"),
-    }
+    Request::builder()
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=parts")
+        .body(Body::from(body))
+        .expect("the request is made")
 }
 
 /// An upload of a resource whose display holds `bytes`, and which brings

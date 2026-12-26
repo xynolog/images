@@ -1,6 +1,7 @@
 //! The record as one thing: an append writes the line and changes the views,
 //! and a rebuild makes the views what the log says.
 
+use crate::conversation::{self, Conversation, Step};
 use crate::index::UriIndex;
 use crate::log::{Appended, Log, NotAppended};
 use crate::names::Ways;
@@ -8,17 +9,31 @@ use crate::projections::Projections;
 use crate::view::{self, Views};
 use crate::{Object, RecordError};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use xynolog::channels::{Channel, FrameEntityTypeAdded, FrameTagSchemaAdded};
-use xynolog::types::ResourceId;
-use xynolog_core::streams::{NoStream, StreamName};
+use xynolog::types::{ConversationId, ResourceId, RunId};
+use xynolog_core::streams::{NoStream, Stated, StreamName};
 
 pub struct Record {
     pub log: Log,
     pub views: Views,
     pub projections: Projections,
     pub index: UriIndex,
+    /// Each conversation that has a turn, as its stream adds up to it. No file
+    /// holds one but its stream.
+    conversations: HashMap<ConversationId, Conversation>,
+}
+
+/// What of the log could not be read.
+#[derive(Debug, Default)]
+pub struct Unread {
+    /// The streams that could not be, each with why: by its name, or by its
+    /// directory where whose it is cannot be told.
+    pub failed: Vec<(String, String)>,
+    /// Lines and directories of the log that were passed over.
+    pub notes: Vec<String>,
 }
 
 /// What a rebuild did.
@@ -26,20 +41,22 @@ pub struct Record {
 pub struct Rebuilt {
     pub views: usize,
     pub reaped: Vec<PathBuf>,
-    /// The streams that could not be replayed, each with why: by its name, or
-    /// by its directory where whose it is cannot be told.
-    pub failed: Vec<(String, String)>,
-    /// Lines and directories of the log that were passed over.
-    pub notes: Vec<String>,
+    pub unread: Unread,
 }
 
 /// The stream `event` is in, by its type.
 fn stream_of(event: &Object) -> Result<StreamName, NoStream> {
     let text = |member: &str| event.get(member).and_then(Value::as_str);
+    let conversation = event
+        .get("payload")
+        .and_then(|payload| payload.get("conversationId"));
     StreamName::of(
         text("type").unwrap_or_default(),
-        text("resourceId"),
-        text("userId"),
+        Stated {
+            resource_id: text("resourceId"),
+            user_id: text("userId"),
+            conversation_id: conversation.and_then(Value::as_str),
+        },
     )
 }
 
@@ -63,6 +80,7 @@ impl Record {
             views: Views::new(state_dir),
             projections: Projections::new(state_dir),
             index: UriIndex::new(root, state_dir),
+            conversations: HashMap::new(),
         }
     }
 
@@ -80,26 +98,41 @@ impl Record {
             _ => panic!("events of several streams are not appended together"),
         };
         let appended = self.log.append(stream, events)?;
-        if let StreamName::Resource(id) = stream {
-            let mut view = match self.views.get(id)? {
-                Some(view) => view,
-                None => {
-                    let mut earlier = self.log.read(stream)?.events;
-                    earlier.truncate(earlier.len().saturating_sub(appended.events.len()));
-                    view::build(id, &earlier).unwrap_or_else(|| view::empty(id))
+        match stream {
+            StreamName::Resource(id) => {
+                let mut view = match self.views.get(id)? {
+                    Some(view) => view,
+                    None => {
+                        let mut earlier = self.log.read(stream)?.events;
+                        earlier.truncate(earlier.len().saturating_sub(appended.events.len()));
+                        view::build(id, &earlier).unwrap_or_else(|| view::empty(id))
+                    }
+                };
+                let before = view::places(&view);
+                for event in &appended.events {
+                    view::apply(&mut view, event);
                 }
-            };
-            let before = view::places(&view);
-            for event in &appended.events {
-                view::apply(&mut view, event);
+                self.views.save(id, &view)?;
+                let after = view::places(&view);
+                self.index
+                    .follow(id, &before, &after, &mut Ways::default())?;
             }
-            self.views.save(id, &view)?;
-            let after = view::places(&view);
-            self.index
-                .follow(id, &before, &after, &mut Ways::default())?;
-        } else {
-            for event in &appended.events {
-                self.projections.apply(event)?;
+            StreamName::Conversation(id) => {
+                let conversation = match self.conversations.remove(id) {
+                    Some(mut held) => {
+                        for event in &appended.events {
+                            held.follow(event)?;
+                        }
+                        held
+                    }
+                    None => Conversation::of(&self.log.read(stream)?.events)?,
+                };
+                self.conversations.insert(id.clone(), conversation);
+            }
+            StreamName::Vocabulary | StreamName::Principal(_) => {
+                for event in &appended.events {
+                    self.projections.apply(event)?;
+                }
             }
         }
         Ok(appended)
@@ -134,6 +167,55 @@ impl Record {
         Ok(self.log.read_to_append(&StreamName::Resource(id))?.events)
     }
 
+    /// The conversation `id`: one with no turn, when it has no stream.
+    pub fn conversation(&mut self, id: &ConversationId) -> Result<&Conversation, RecordError> {
+        static NONE: LazyLock<Conversation> = LazyLock::new(Conversation::default);
+        if !self.conversations.contains_key(id) {
+            let stream = StreamName::Conversation(id.clone());
+            let events = self.log.read_to_append(&stream)?.events;
+            if events.is_empty() {
+                return Ok(&NONE);
+            }
+            self.conversations
+                .insert(id.clone(), Conversation::of(&events)?);
+        }
+        Ok(&self.conversations[id])
+    }
+
+    /// What the run `run_id` of the conversation `id` did, step by step.
+    pub fn steps(&self, id: &ConversationId, run_id: &RunId) -> Result<Vec<Step>, RecordError> {
+        let stream = StreamName::Conversation(id.clone());
+        conversation::steps(&self.log.read(&stream)?.events, run_id)
+    }
+
+    /// Every conversation that has a turn and can be read, in no order.
+    pub fn conversations(&self) -> impl Iterator<Item = (&ConversationId, &Conversation)> {
+        self.conversations.iter()
+    }
+
+    /// Read every conversation from its stream, as the process starts.
+    pub fn read_conversations(&mut self) -> Result<Unread, RecordError> {
+        let mut unread = Unread::default();
+        self.conversations.clear();
+        for stream in self.log.streams()?.names {
+            let StreamName::Conversation(id) = &stream else {
+                continue;
+            };
+            let read = self.log.read(&stream).and_then(|read| {
+                unread.notes.extend(read.unread);
+                Conversation::of(&read.events)
+            });
+            match read {
+                Ok(conversation) if conversation.turns().is_empty() => {}
+                Ok(conversation) => {
+                    self.conversations.insert(id.clone(), conversation);
+                }
+                Err(error) => unread.failed.push((stream.to_string(), error.to_string())),
+            }
+        }
+        Ok(unread)
+    }
+
     /// A resource's view: the one held, or else the one its events add up
     /// to. None for a resource with no events.
     pub fn view(&self, resource_id: &str) -> Result<Option<Object>, RecordError> {
@@ -166,32 +248,37 @@ impl Record {
     /// Make the views and projections what the log says: replay the
     /// vocabulary's stream and every principal's, rebuild every resource's
     /// view and its index entries, and delete every view whose resource has
-    /// no stream.
+    /// no stream. A conversation has no view.
     pub fn rebuild(&mut self) -> Result<Rebuilt, RecordError> {
         let mut rebuilt = Rebuilt::default();
         self.projections.clear()?;
         self.index.clear()?;
         let mut ways = Ways::default();
         let streams = self.log.streams()?;
-        rebuilt.notes.extend(streams.notes);
+        rebuilt.unread.notes.extend(streams.notes);
         for (dir, error) in streams.unread {
             let dir = dir.display().to_string();
-            rebuilt.failed.push((dir, error.to_string()));
+            rebuilt.unread.failed.push((dir, error.to_string()));
         }
         let mut known: HashSet<String> = HashSet::new();
         for stream in streams.names {
-            let outcome = self.log.read(&stream).and_then(|read| {
-                rebuilt.notes.extend(read.unread);
-                match &stream {
-                    StreamName::Resource(id) => self.rebuild_view(id, &read.events, &mut ways),
-                    StreamName::Vocabulary | StreamName::Principal(_) => {
-                        for event in &read.events {
-                            self.projections.apply(event)?;
-                        }
-                        Ok(false)
-                    }
+            let mut read = || -> Result<Vec<Object>, RecordError> {
+                let read = self.log.read(&stream)?;
+                rebuilt.unread.notes.extend(read.unread);
+                Ok(read.events)
+            };
+            let outcome = match &stream {
+                StreamName::Resource(id) => {
+                    read().and_then(|events| self.rebuild_view(id, &events, &mut ways))
                 }
-            });
+                StreamName::Vocabulary | StreamName::Principal(_) => read().and_then(|events| {
+                    for event in &events {
+                        self.projections.apply(event)?;
+                    }
+                    Ok(false)
+                }),
+                StreamName::Conversation(_) => continue,
+            };
             let viewed = match outcome {
                 Ok(viewed) => {
                     rebuilt.views += usize::from(viewed);
@@ -199,7 +286,8 @@ impl Record {
                 }
                 // The view of a resource whose stream fails is kept.
                 Err(error) => {
-                    rebuilt.failed.push((stream.to_string(), error.to_string()));
+                    let failed = (stream.to_string(), error.to_string());
+                    rebuilt.unread.failed.push(failed);
                     true
                 }
             };
@@ -232,7 +320,11 @@ mod tests {
     use super::*;
     use crate::agents::a_text_made_by;
     use serde_json::json;
-    use xynolog::channels::{MarkEntityTagAdded, PrincipalProfiled, YieldCreated};
+    use std::collections::BTreeMap;
+    use xynolog::channels::{
+        ConversationRunStarted, ConversationToolsCalled, MarkConversationNamed, MarkEntityTagAdded,
+        PrincipalProfiled, YieldCreated, YieldTurnAdded,
+    };
 
     const ALICE: &str = "did:web:kb.example:users:alice%40kb.example";
     const BOB: &str = "did:web:kb.example:users:bob";
@@ -323,6 +415,152 @@ mod tests {
         )
     }
 
+    /// A turn of `conversation`, whose message has its id.
+    fn turn(conversation: &str, id: &str) -> Object {
+        let message = json!({ "resourceId": id, "contentChecksum": "ab12" });
+        let payload = json!({ "conversationId": conversation, "turnId": id, "message": message });
+        event(YieldTurnAdded::NAME, ALICE, None, payload)
+    }
+
+    fn called(conversation: &str, name: &str) -> Object {
+        let payload = json!({ "conversationId": conversation, "name": name });
+        event(MarkConversationNamed::NAME, BOB, None, payload)
+    }
+
+    fn conversation(id: &str) -> ConversationId {
+        ConversationId::new(id).expect("an id")
+    }
+
+    /// Each conversation the record holds, with the ids of its turns and what
+    /// it is called.
+    fn held(record: &Record) -> BTreeMap<String, (Vec<String>, Option<String>)> {
+        record
+            .conversations()
+            .map(|(id, conversation)| {
+                let turns = conversation.turns().iter();
+                let turns = turns.map(|turn| turn.what.turn_id.to_string()).collect();
+                (id.to_string(), (turns, conversation.name.clone()))
+            })
+            .collect()
+    }
+
+    /// What it answers of one it holds is what its log says, and another
+    /// process reads the same there, with or without a rebuild.
+    #[test]
+    fn a_conversation_is_what_its_stream_says_before_a_restart_and_after_it() {
+        let mut kept = Kept::new();
+        for event in [
+            turn("c-1", "t1"),
+            turn("c-2", "t1"),
+            turn("c-1", "t2"),
+            called("c-1", "Sketches"),
+        ] {
+            kept.append(&event);
+        }
+        let turns = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<_>>();
+        let expected = BTreeMap::from([
+            (
+                "c-1".to_owned(),
+                (turns(&["t1", "t2"]), Some("Sketches".to_owned())),
+            ),
+            ("c-2".to_owned(), (turns(&["t1"]), None)),
+        ]);
+        assert_eq!(held(&kept.record), expected);
+
+        let mut restarted = Record::new(&kept.root, &kept.root.join("state"));
+        assert_eq!(held(&restarted), BTreeMap::new());
+        let unread = restarted.read_conversations().expect("they are read");
+        assert_eq!((unread.failed, unread.notes), (vec![], vec![]));
+        assert_eq!(held(&restarted), expected);
+        let rebuilt = restarted.rebuild().expect("the views are rebuilt");
+        assert_eq!(rebuilt.views, 0);
+        assert_eq!(rebuilt.unread.notes, Vec::<String>::new());
+        assert_eq!(held(&restarted), expected);
+    }
+
+    /// One nobody has read yet is read when it is asked for or added to, and
+    /// one that is not there is nothing, and is not kept.
+    #[test]
+    fn a_conversation_is_read_when_it_is_asked_for() {
+        let mut kept = Kept::new();
+        kept.append(&turn("c-1", "t1"));
+        for asked_first in [false, true] {
+            let mut record = Record::new(&kept.root, &kept.root.join("state"));
+            if asked_first {
+                let asked = record.conversation(&conversation("c-1")).expect("read");
+                assert_eq!(asked.turns().len(), 2);
+            }
+            let next = if asked_first { "t3" } else { "t2" };
+            record.append(vec![turn("c-1", next)]).expect("appended");
+            let asked = record.conversation(&conversation("c-1")).expect("read");
+            assert_eq!(asked.turns().len(), if asked_first { 3 } else { 2 });
+            let none = record.conversation(&conversation("c-0")).expect("read");
+            assert!(none.turns().is_empty());
+            assert_eq!(record.conversations().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_conversation_whose_stream_does_not_add_up_is_left_out_and_said_to_be() {
+        let mut kept = Kept::new();
+        kept.append(&turn("c-1", "t1"));
+        kept.append(&turn("c-2", "t1"));
+        let file = kept.file("conversations/c-1");
+        let line = std::fs::read_to_string(&file).expect("its file is read");
+        std::fs::write(&file, format!("{line}{line}not an event\n")).expect("it is written");
+
+        let unread = kept.record.read_conversations().expect("they are read");
+        let [(stream, why)] = &unread.failed[..] else {
+            panic!("one is not read: {:?}", unread.failed);
+        };
+        assert_eq!(stream, "conversations/c-1");
+        assert!(why.contains("a turn has its id already"), "{why}");
+        assert_eq!(unread.notes.len(), 1);
+        assert_eq!(held(&kept.record).into_keys().collect::<Vec<_>>(), ["c-2"]);
+        assert!(kept.record.conversation(&conversation("c-1")).is_err());
+    }
+
+    /// The disk takes nothing more of its stream, and the conversation is what
+    /// it was.
+    #[test]
+    fn a_conversation_that_could_not_be_added_to_is_still_held() {
+        let mut kept = Kept::new();
+        kept.append(&turn("c-1", "t1"));
+        let file = kept.file("conversations/c-1");
+        let aside = file.with_extension("aside");
+        std::fs::rename(&file, &aside).expect("its file is moved away");
+        std::os::unix::fs::symlink("/dev/full", &file).expect("a full disk is there");
+        let refused = kept.record.append(vec![turn("c-1", "t2")]);
+        assert!(refused.is_err());
+        std::fs::remove_file(&file).expect("the full disk is taken away");
+        std::fs::rename(&aside, &file).expect("its file is put back");
+
+        assert_eq!(held(&kept.record)["c-1"].0, ["t1"]);
+        kept.append(&turn("c-1", "t2"));
+        assert_eq!(held(&kept.record)["c-1"].0, ["t1", "t2"]);
+    }
+
+    #[test]
+    fn a_runs_steps_are_read_from_its_conversations_stream() {
+        let mut kept = Kept::new();
+        kept.append(&turn("c-1", "t1"));
+        let started = json!({
+            "conversationId": "c-1", "runId": "r1", "answersTurnId": "t1",
+            "given": [], "shownFromTurnId": "t1",
+        });
+        kept.append(&event(ConversationRunStarted::NAME, BOB, None, started));
+        let calls = json!([{ "callId": "a", "tool": "browse", "arguments": { "n": 1 } }]);
+        let called = json!({ "conversationId": "c-1", "runId": "r1", "calls": calls });
+        kept.append(&event(ConversationToolsCalled::NAME, BOB, None, called));
+
+        let run = RunId::new("r1").expect("an id");
+        let steps = kept.record.steps(&conversation("c-1"), &run);
+        let steps = steps.expect("its stream is read");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(json!(steps[0].called.what.calls), calls);
+        assert!(steps[0].results.is_empty());
+    }
+
     #[test]
     fn each_event_is_filed_in_its_own_stream_and_a_rebuild_reads_them_all() {
         let mut kept = Kept::new();
@@ -334,6 +572,7 @@ mod tests {
             named(ALICE, "Alice"),
             tag_schema(json!({ "id": "one" })),
             named(ALICE, "Alice A."),
+            turn("c-1", "t1"),
         ] {
             kept.append(&event);
         }
@@ -346,6 +585,7 @@ mod tests {
         assert_eq!(
             names(&kept),
             [
+                "conversations/c-1",
                 "resources/res-1",
                 "vocabulary",
                 &alices,
@@ -367,8 +607,8 @@ mod tests {
         });
         assert_eq!(kept.projected(), adds_up_to);
         let rebuilt = kept.rebuilt();
-        assert_eq!((rebuilt.views, rebuilt.failed), (1, vec![]));
-        assert_eq!(rebuilt.notes, Vec::<String>::new());
+        assert_eq!((rebuilt.views, rebuilt.unread.failed), (1, vec![]));
+        assert_eq!(rebuilt.unread.notes, Vec::<String>::new());
         assert_eq!(kept.projected(), adds_up_to);
     }
 
@@ -402,7 +642,8 @@ mod tests {
             assert_eq!(kept.record.log.misplaced().expect("looked for"), None);
             let rebuilt = kept.rebuilt();
             assert_eq!(rebuilt.views, 1, "{broken}");
-            assert_eq!(rebuilt.failed.len(), 1, "{broken}: {:?}", rebuilt.failed);
+            let failed = rebuilt.unread.failed;
+            assert_eq!(failed.len(), 1, "{broken}: {failed:?}");
             assert_eq!(kept.projected(), left, "{broken}");
         }
     }

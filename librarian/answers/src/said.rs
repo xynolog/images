@@ -16,6 +16,7 @@ use xynolog::service_texts::{
     librarian_messages_logged_citations_sought_fields_resource_id,
     librarian_messages_logged_citing_from_view_fields_resource_id,
     librarian_messages_logged_citing_undescribed_fields_resource_id,
+    librarian_messages_logged_conversations_untitled_fields_resource_id,
     librarian_messages_logged_failure_unsent_fields_channel,
     librarian_messages_logged_graph_behind_fields_last_sequence,
     librarian_messages_logged_graph_behind_fields_resource_id,
@@ -258,6 +259,20 @@ pub(crate) fn citing_undescribed(resource_id: &ResourceId) -> Line {
     let resource =
         librarian_messages_logged_citing_undescribed_fields_resource_id(resource_id.as_str());
     line("citing-undescribed", [("resourceId", json!(resource))])
+}
+
+/// What the conversations that refer to a resource are called, that could not
+/// be read.
+pub(crate) fn conversations_untitled(resource_id: &ResourceId, unread: &RecordUnread) -> Line {
+    let resource =
+        librarian_messages_logged_conversations_untitled_fields_resource_id(resource_id.as_str());
+    line(
+        "conversations-untitled",
+        [
+            ("resourceId", json!(resource)),
+            ("error", json!(unread.to_string())),
+        ],
+    )
 }
 
 /// A resource of a lexical page whose text could not be read.

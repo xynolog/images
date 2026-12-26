@@ -42,8 +42,8 @@ engines are.
 
 **It owns no store, and makes nothing in one.** It reads the graph and the vector index, and
 puts no node, no edge, no collection and no point in either. What it needs of
-[the record](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md), and the profiles of the principals a reply
-names, it asks the Archivist on the bus, each read bounded by its question. A Librarian that
+[the record](https://github.com/xynolog/protocol/blob/main/contract/ARCHIVIST.md), the profiles of the principals a reply
+names, and what the conversations it names are called, it asks the Archivist on the bus, each read bounded by its question. A Librarian that
 is stopped and started again has lost nothing.
 
 ## What it talks to
@@ -53,8 +53,9 @@ is stopped and started again has lost nothing.
   (`GET /resources/{id}/anchored-text`).
 - **The Archivist**, for a resource's bytes (`GET /resources/{id}/content`), as its service
   account; and, on the bus, for a resource's description (`browse:resource-requested`), an
-  annotation on it (`browse:annotation-requested`) and the profiles of the principals a
-  reply names (`browse:profiles-requested`).
+  annotation on it (`browse:annotation-requested`), the profiles of the principals a
+  reply names (`browse:profiles-requested`) and what the conversations a reply names are
+  called (`browse:conversations-requested`).
 - **The graph database and the vector index**, each read directly.
 - **An embedding provider**, for the vector of a query, and **the provider of each actor's
   engine**.

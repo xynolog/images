@@ -1,13 +1,14 @@
-//! The catalog, read whole: a page at a time, and a page asked for again
-//! while the Archivist is not there.
+//! The catalog, and the list of conversations, read whole: a page at a time,
+//! and a page asked for again while the Archivist is not there.
 
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use xynolog::bus::{Bus, reply_channels_for};
-use xynolog::channels::{BrowseResourcesRequested, Channel};
+use xynolog::channels::{BrowseConversationsRequested, BrowseResourcesRequested, Channel};
 use xynolog::errors::{BusRequestErrorCode, RequestFailure};
 use xynolog::testing::faulty_transport::FaultyTransport;
 use xynolog::timing::ClientTiming;
@@ -232,4 +233,82 @@ async fn once_the_service_is_stopping_a_page_nobody_answers_is_not_asked_for_aga
         "{refused:?}"
     );
     assert_eq!(archivist.asked().len(), 1);
+}
+
+/// What answers for the list of conversations: those of `listed`, the last one
+/// added to first, and `total` as how many it has. Once its first page is
+/// answered, its last conversation is added to.
+fn conversations(listed: usize, total: usize) -> FaultyTransport {
+    let mut listed: Vec<String> = (0..listed).map(|number| format!("c-{number}")).collect();
+    let mut is_added_to = false;
+    let listed = Mutex::new(move |offset: usize, limit: usize| {
+        let page: Vec<String> = listed.iter().skip(offset).take(limit).cloned().collect();
+        if !std::mem::replace(&mut is_added_to, true) {
+            listed.rotate_right(1);
+        }
+        page
+    });
+    FaultyTransport::answering(
+        &reply_channels_for(&[BrowseConversationsRequested::NAME]),
+        Vec::new(),
+        move |operation, payload| {
+            assert_eq!(operation, BrowseConversationsRequested::NAME);
+            let at = |key: &str| payload[key].as_u64().expect("a page is asked by number") as usize;
+            let page = (listed.lock().expect("the list"))(at("offset"), at("limit"));
+            let page: Vec<Value> = page
+                .into_iter()
+                .map(|id| {
+                    json!({
+                        "conversationId": id,
+                        "title": "Rivers",
+                        "began": "2020-03-04T05:06:07.000Z",
+                        "lastAddedTo": "2020-03-04T05:06:07.000Z",
+                        "writers": [{"@type": "Person", "@id": "did:web:example.org:users:ada"}],
+                    })
+                })
+                .collect();
+            Ok(Some(
+                json!({"conversations": page, "total": total, "offset": payload["offset"], "limit": payload["limit"]}),
+            ))
+        },
+    )
+}
+
+/// The ids of the conversations read of what `transport` answers, and the
+/// place in the list and the size of each page asked for.
+async fn conversations_read(transport: FaultyTransport) -> (BTreeSet<String>, Vec<Value>) {
+    let bus = Bus::new(Arc::new(transport.clone()), ClientTiming::default());
+    let read = catalog::conversations(&bus, &CancellationToken::new())
+        .await
+        .expect("the list is read");
+    let asked = transport.request_log();
+    (
+        read.into_iter().map(String::from).collect(),
+        asked.iter().map(|asked| json!(asked.payload)).collect(),
+    )
+}
+
+/// It moves from the page not yet asked for to the one already answered.
+#[tokio::test]
+async fn a_conversation_added_to_while_the_list_is_read_is_read_too() {
+    let (read, asked) = conversations_read(conversations(250, 250)).await;
+    let every: BTreeSet<String> = (0..250).map(|number| format!("c-{number}")).collect();
+    assert_eq!(read, every);
+    let page = |offset: u64| json!({"offset": offset, "limit": 200});
+    assert_eq!(asked, [page(0), page(200), page(0), page(200)]);
+}
+
+#[tokio::test]
+async fn a_list_of_one_page_is_asked_for_once() {
+    let (read, asked) = conversations_read(conversations(3, 3)).await;
+    assert_eq!(read.len(), 3);
+    assert_eq!(asked, [json!({"offset": 0, "limit": 200})]);
+}
+
+#[tokio::test]
+async fn a_list_shorter_than_the_archivist_states_is_read_again_until_that_brings_nothing() {
+    let (read, asked) = conversations_read(conversations(3, 7)).await;
+    assert_eq!(read.len(), 3);
+    let page = |offset: u64| json!({"offset": offset, "limit": 200});
+    assert_eq!(asked, [page(0), page(3), page(0), page(3)]);
 }

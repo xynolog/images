@@ -14,11 +14,12 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 use xynolog::types::{
-    Annotation, AnnotationId, GraphConfig, Motivation, ResourceDescriptor, ResourceId,
+    Annotation, AnnotationId, ConversationId, GraphConfig, Motivation, ResourceDescriptor,
+    ResourceId,
 };
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
-    ResourceListing, ResourceQuery,
+    AddedTurn, EntityTypeCount, GraphConnection, GraphConversation, GraphDatabase, GraphError,
+    GraphReader, Reference, ResourceChange, ResourceListing, ResourceQuery,
 };
 
 #[cfg(feature = "janusgraph")]
@@ -217,7 +218,7 @@ macro_rules! reads {
             &self,
             resource_id: &ResourceId,
             motivation: Option<Motivation>,
-        ) -> Result<Vec<Annotation>, GraphError> {
+        ) -> Result<Vec<Reference>, GraphError> {
             $each!(self, graph => graph.get_resource_referenced_by(resource_id, motivation).await)
         }
 
@@ -283,6 +284,32 @@ impl GraphDatabase for GraphStoreDriver {
 
     async fn delete_annotation(&self, annotation_id: &AnnotationId) -> Result<(), GraphError> {
         each_store!(self, store => store.delete_annotation(annotation_id).await)
+    }
+
+    async fn store_turn(&self, turn: &AddedTurn) -> Result<(), GraphError> {
+        each_store!(self, store => store.store_turn(turn).await)
+    }
+
+    async fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> Result<(), GraphError> {
+        each_store!(self, store => store.give_texts(conversation_id, given).await)
+    }
+
+    async fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Option<GraphConversation>, GraphError> {
+        each_store!(self, store => store.get_conversation(conversation_id).await)
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<(), GraphError> {
+        each_store!(self, store => store.delete_conversation(conversation_id).await)
     }
 
     async fn clear_database(&self) -> Result<(), GraphError> {

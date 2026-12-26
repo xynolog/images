@@ -91,7 +91,8 @@ saying why. Either way it has touched no collection.
 **It follows the record as every follower of it does**: a cursor for each resource's log, kept
 in the file its document names on the container's own disk, and a sweep of the record at its
 start and each time its stream of the record opens after a drop, which takes what the stream
-did not deliver.
+did not deliver. It follows no conversation's log: a message of one, and a text a model was given
+in it, are resources, indexed from their own.
 
 **A resource no cursor names at its start is started by a reconcile.** After a
 `xynolog start`, which makes the container again, that is every resource. A reconcile

@@ -1,6 +1,6 @@
 //! What a store answers in an order or a count its database does not
 //! express: a listing of resources, filtered, ordered and paged; the order
-//! annotations are answered in; and how many resources have each entity
+//! annotations and conversations are answered in; and how many resources have each entity
 //! type. The memory store and the Gremlin stores answer each from here, so
 //! they cannot drift apart; Neo4j's store says the same in Cypher, of the
 //! words and the phrase read here.
@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use xynolog::resources::{primary_representation, resource_entity_types};
-use xynolog::types::{Annotation, ResourceDescriptor};
+use xynolog::types::{Annotation, ConversationId, ResourceDescriptor};
 
-use crate::store::{EntityTypeCount, GraphError, ResourceListing, ResourceQuery};
+use crate::store::{EntityTypeCount, GraphError, Reference, ResourceListing, ResourceQuery};
 
 /// The words every match must have, in lower case. None for a search of
 /// only white space, which is then no search at all.
@@ -159,6 +159,35 @@ pub fn newest_first(annotations: Vec<Annotation>) -> Result<Vec<Annotation>, Gra
         .into_iter()
         .map(|(_, annotation)| annotation)
         .collect())
+}
+
+/// What refers to a resource, `annotations` and `conversations`, each
+/// conversation with when it began, in the one order a store answers them.
+pub fn references_newest_first(
+    annotations: Vec<Annotation>,
+    conversations: BTreeMap<ConversationId, String>,
+) -> Result<Vec<Reference>, GraphError> {
+    let mut placed = Vec::with_capacity(annotations.len() + conversations.len());
+    for annotation in annotations {
+        let at = made(&annotation)?;
+        let id = annotation.id.to_string();
+        placed.push((
+            (Reverse(at), id),
+            Reference::Annotation(Box::new(annotation)),
+        ));
+    }
+    for (conversation_id, created) in conversations {
+        let Ok(at) = created.parse::<Timestamp>() else {
+            return Err(GraphError::ConversationUndated {
+                conversation_id,
+                created,
+            });
+        };
+        let id = conversation_id.to_string();
+        placed.push(((Reverse(at), id), Reference::Conversation(conversation_id)));
+    }
+    placed.sort_by(|(one, _), (other, _)| one.cmp(other));
+    Ok(placed.into_iter().map(|(_, reference)| reference).collect())
 }
 
 /// How many of `resources` have each entity type: the most first, and by

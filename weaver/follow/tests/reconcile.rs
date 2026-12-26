@@ -1,14 +1,20 @@
 //! What reconcile calls divergent, reason by reason of
 //! protocol/contract/WEAVER.md: the resource and the annotations the graph
-//! holds, beside the ones the record's views do.
+//! holds, beside the ones the record's views do; and the conversation it
+//! holds, beside its log.
 //!
-//! What is done about a resource it names is `tests/weaver.rs`'s.
+//! What is done about one it names is `tests/weaver.rs`'s.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use xynolog::read_as;
-use xynolog::types::{Annotation, ResourceDescriptor};
+use xynolog::types::{Annotation, ResourceDescriptor, ResourceId, StoredEventResponse, TurnId};
 use xynolog_graph::codec::{CodecError, intended_graph_annotation};
-use xynolog_weaver_follow::reconcile::{Divergence, of_annotations, of_resource};
+use xynolog_graph::store::{GraphConversation, GraphTurn};
+use xynolog_weaver_follow::reconcile::{
+    Divergence, Logged, of_annotations, of_conversation, of_resource,
+};
 
 const WORKER: &str = "did:web:example.org:agents:xynolog-worker";
 
@@ -262,4 +268,150 @@ fn an_annotation_the_codec_refuses_for_another_reason_fails_the_pass() {
         ),
         "{refused:?}"
     );
+}
+
+// ── Conversations ──────────────────────────────────────────────────────
+
+/// When the first turn of the conversation here was recorded.
+const BEGAN: &str = "2020-03-04T05:06:01.000Z";
+
+/// A resource, and the content it had.
+fn at_checksum(resource: &str) -> Value {
+    json!({"resourceId": resource, "contentChecksum": "sha256:abc"})
+}
+
+/// What the log of a conversation of two turns has the graph hold: a
+/// question, a run whose model was given two texts, what the run called, the
+/// answer, and the name the conversation was given.
+fn logged() -> Logged {
+    let mut logged = Logged::default();
+    for (sequence, (kind, payload)) in (1..).zip([
+        (
+            "yield:turn-added",
+            json!({"turnId": "t-1", "message": at_checksum("res-asked")}),
+        ),
+        (
+            "conversation:run-started",
+            json!({
+                "runId": "r-1", "answersTurnId": "t-1", "shownFromTurnId": "t-1",
+                "given": [at_checksum("res-text"), at_checksum("res-tools")],
+            }),
+        ),
+        (
+            "conversation:tools-called",
+            json!({"runId": "r-1", "calls": [{"callId": "k-1", "tool": "browse", "arguments": {}}]}),
+        ),
+        (
+            "yield:turn-added",
+            json!({
+                "turnId": "t-2", "priorTurnId": "t-1", "runId": "r-1",
+                "message": at_checksum("res-answered"),
+            }),
+        ),
+        ("mark:conversation-named", json!({"name": "Rivers"})),
+    ]) {
+        let mut payload = payload;
+        payload["conversationId"] = json!("c-1");
+        let event: StoredEventResponse = read_as(json!({
+            "id": format!("evt-{sequence}"),
+            "type": kind,
+            "timestamp": BEGAN,
+            "userId": "did:web:example.org:users:ada",
+            "version": 1,
+            "payload": payload,
+            "metadata": {"sequenceNumber": sequence},
+        }))
+        .expect("a scenario's event is recorded");
+        logged.take(&event).expect("the fold takes it");
+    }
+    logged
+}
+
+/// A turn, as the graph holds one.
+fn turn(turn: &str, prior: Option<&str>, message: &str) -> (TurnId, GraphTurn) {
+    let turn_id = |id: &str| TurnId::new(id).expect("an id");
+    let held = GraphTurn {
+        prior_turn_id: prior.map(turn_id),
+        resource_id: ResourceId::new(message).expect("an id"),
+    };
+    (turn_id(turn), held)
+}
+
+/// A conversation of these turns, given these texts, as the graph holds one.
+fn conversation<const N: usize>(
+    turns: [(TurnId, GraphTurn); N],
+    given: &[&str],
+) -> GraphConversation {
+    GraphConversation {
+        created: BEGAN.to_owned(),
+        turns: BTreeMap::from(turns),
+        given: given
+            .iter()
+            .map(|text| ResourceId::new(*text).expect("an id"))
+            .collect::<BTreeSet<_>>(),
+    }
+}
+
+#[test]
+fn a_conversation_that_is_what_its_log_says_is_no_difference() {
+    let (asked, answered) = (
+        turn("t-1", None, "res-asked"),
+        turn("t-2", Some("t-1"), "res-answered"),
+    );
+    // Its texts are a set. What a run called and what it is named are the record's alone.
+    let held = conversation([answered, asked], &["res-tools", "res-text"]);
+    assert_eq!(of_conversation(&logged(), Some(&held)), None);
+}
+
+#[test]
+fn a_conversation_the_graph_does_not_have_is_missing() {
+    assert_eq!(
+        of_conversation(&logged(), None),
+        Some(Divergence::MissingConversation)
+    );
+}
+
+#[test]
+fn a_conversation_whose_turns_are_other_than_its_logs_is_named_so() {
+    let asked = || turn("t-1", None, "res-asked");
+    let answered = || turn("t-2", Some("t-1"), "res-answered");
+    let given = ["res-text", "res-tools"];
+    for held in [
+        // One the graph lost, and one its log does not hold.
+        conversation([asked()], &given),
+        conversation([asked(), answered(), turn("t-3", None, "res-3")], &given),
+        // One after no other, and one with another message.
+        conversation([asked(), turn("t-2", None, "res-answered")], &given),
+        conversation([asked(), turn("t-2", Some("t-1"), "res-3")], &given),
+        // And it is named so whatever texts were given in it.
+        conversation([asked()], &[]),
+    ] {
+        assert_eq!(
+            of_conversation(&logged(), Some(&held)),
+            Some(Divergence::ConversationTurnsMismatch),
+            "{held:?}"
+        );
+    }
+}
+
+#[test]
+fn a_conversation_given_other_texts_than_its_log_says_is_named_so() {
+    for given in [
+        &["res-text"][..],
+        &["res-text", "res-tools", "res-3"],
+        &["res-text", "res-3"],
+    ] {
+        let held = conversation(
+            [
+                turn("t-1", None, "res-asked"),
+                turn("t-2", Some("t-1"), "res-answered"),
+            ],
+            given,
+        );
+        assert_eq!(
+            of_conversation(&logged(), Some(&held)),
+            Some(Divergence::ConversationGivenMismatch),
+            "{given:?}"
+        );
+    }
 }

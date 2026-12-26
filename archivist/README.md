@@ -25,7 +25,7 @@ The binary ([src](src)) composes two crates of its own and the crates the Rust s
 - [staging](staging) — the staging drivers: git, and none for a knowledge base that does not
   sync git. The only place git is run.
 
-Its five jobs move together on purpose:
+Its six jobs move together on purpose:
 
 - **It appends events** to the event log. It is the only process that does. A command's events for one
   stream are written together and flushed to the disk before a view holds them, any is published or the
@@ -34,7 +34,12 @@ Its five jobs move together on purpose:
   a power cut may take new files.
 - **It writes content** to the working tree, flushed before the event that names it, and lets no
   caller name a hidden place there: the event log, the project file and git's own files are in such
-  places.
+  places. A file made for a conversation, a message or a text a model was given, it names itself, in
+  such a place, and only that file's own upload ever puts it right.
+- **It keeps each conversation** as a log of its own: who said what after what, and each run of a
+  model that answered, with what the model was shown, the tools it called and how it ended. A message
+  and a text a model was given are resources, which people annotate and find as any other, but whose
+  content never changes.
 - **It stages change** where a person can commit it.
 - **It keeps the materialized views** up to date with the log, and rebuilds them at startup. A
   resource's view is what the events of its stream add up to.
@@ -76,6 +81,10 @@ globally, and once scoped to its resource when it names one. See [EVENT-BUS.md](
 | `GET /health` | liveness; the only unauthenticated path | health checks |
 | `POST /resources` | stores an upload, multipart as the client sent it, and records the resource for the principal named in `Xynolog-Principal` (its roles in `Xynolog-Roles`), with the address its content came from and how that was learned when it carries `originatedFrom`; or, when it carries `cloneToken`, as a copy, which has no such address; records with either what it was made with, when it says so in `instrument`; answers `{resourceId}`. Its `Idempotency-Key` decides the resource's id, so an upload sent again is answered with the resource its first attempt made, whose display is not stored again; 422 when it carries other fields, another `instrument` or other bytes of the display. Its further `representation` parts are added to the resource, each with its own `instrument`, those it holds already passed over; an upload that brings any, or makes a copy, has the working tree to itself until its resource is recorded: other uploads wait, and so do the commands that take a file into the record. 400 names what is wrong with the upload; 409 is for a file of the upload, its display or a further one, whose place is taken, by whatever name of it, and refuses the whole upload; 500 says why a file could not be stored, or why the record refused the resource, or one of its further files once the resource was recorded, which the same upload sent again then adds | the gateway, for `POST /resources` |
 | `POST /resources/:id/representations` | adds a file to a resource, for the principal named in `Xynolog-Principal`, with what it was made with when it says so in `instrument`; answers `{representation}`, the one the resource holds already, with the `instrument` that one has, when it has these bytes. It replaces no file: 409 when another is at its place, or a resource holds one there, by whatever name of it | the gateway, for the same path |
+| `PUT /conversations/:conversationId/turns/:turnId` | stores a message, records it as a resource made for its conversation, and adds the turn it is; answers `{resourceId}`. The same message sent again to its turn is answered with the same resource, records nothing, and puts its file right where that has changed; 422 when another is recorded there, 409 when the turn cannot come where it says it does or its run is over or not there, 400 for a malformed upload or id | the gateway, for the same path |
+| `POST /given-texts` | stores a text a model is given, its instructions or the definitions of its tools, once for all who give it, under the checksum of its content; answers `{resourceId}`. 422 when the same text is recorded as the other kind | the gateway, for the same path |
+| `GET /conversations/:conversationId` | a conversation: its title, its turns and its runs, from its log; 404 when there is no such conversation | the gateway, for the same path |
+| `GET /conversations/:conversationId/runs/:runId` | one run of a model, with each step of it: what it said, the tools it called, and what each returned; 404 says whether it is the conversation or the run that is not there | the gateway, for the same path |
 | `GET /resources/:id/content` | the bytes of a resource's display, or of the representation `?checksum=` names, streamed, with its stored media type: the whole, or the range a `Range` asks for | the gateway, for `GET /resources/:id`; the Librarian and the Smelter, directly |
 | `GET /resources/:id/jsonld` | a resource's linked-data description (the answer to `browse:resource-requested`); 404 when there is no such resource | the gateway, for `GET /resources/:id/jsonld` |
 | `GET /resources/:id/annotations` | a resource's annotations, the principals they mention named, and how many there are; 404 when there is no such resource | the gateway, for `GET /resources/:id/annotations`; the Smelter, directly |
@@ -84,10 +93,11 @@ globally, and once scoped to its resource when it names one. See [EVENT-BUS.md](
 | `GET /resources/:id/anchored-text/stored?contentChecksum=…` | the entry stored for the resource's content, as stored, at once; 404 when there is none, 409 when the resource's content has another checksum | the Smelter, before it derives a text |
 | `GET /anchored-text/entries` | the checksums the store holds entries of, under the stamp stated | the Smelter, when it starts |
 | `PUT /anchored-text/stamp` | states the stamp the store's entries are taken under | the Smelter, when it starts |
-| `GET /events` | every stream of the event log that has an event, by its name (`resources/<id>`, `vocabulary`, `principals/<DID>`), each with the sequence number of its last event | a service that follows the record, when it starts and each time its stream opens again |
+| `GET /events` | every stream of the event log that has an event, by its name (`resources/<id>`, `vocabulary`, `principals/<DID>`, `conversations/<id>`), each with the sequence number of its last event | a service that follows the record, when it starts and each time its stream opens again |
 | `GET /events/resources/:resourceId?fromSequence=N` | a resource's events from a sequence number, at most `maxEvents` of them, and the sequence number of its last event | the gateway, when a client resumes its subscription with a `lastEventId`; a service that follows the record, for what its stream did not deliver |
 | `GET /events/vocabulary?fromSequence=N` | the vocabulary's events, read the same way | a service that follows the vocabulary's log |
 | `GET /events/principals/:principalDid?fromSequence=N` | the events of one person or agent, read the same way; the DID is one segment, percent-encoded | a service that follows the principals' logs |
+| `GET /events/conversations/:conversationId?fromSequence=N` | a conversation's events, read the same way | a service that follows the conversations' logs: the Weaver |
 
 The contract is [protocol/specs/src/archivist/openapi.json](https://github.com/xynolog/protocol/blob/main/definitions/archivist/openapi.ml): every
 status each route answers and its body — a missing resource's bytes are a 404 whose `code` is
@@ -108,24 +118,26 @@ The principal headers on `POST /resources` and on `POST /resources/:id/represent
 that verified the person.
 
 **Standing rule: this surface serves content, and nothing else** — the KB tree, each resource's
-linked-data description, and the anchored-text store, which the Smelter keeps here. Those are the
-answers whose size follows the document's, and the bus is for messages of bounded size. Every other
-`browse:*`, and `match:*` and `gather:*`, stay on the bus. An endpoint that is none of these does
-not belong here.
+linked-data description, a conversation and its runs, and the anchored-text store, which the Smelter
+keeps here. Those are the answers whose size follows the document's, and the bus is for messages of
+bounded size. Every other `browse:*`, and `match:*` and `gather:*`, stay on the bus. An endpoint
+that is none of these does not belong here.
 
 ## What it owns on disk
 
 **It is the only container that mounts the knowledge base**, pinned by
 `TestExactlyOneContainerMountsTheKB` in the launcher. `/kb` is the working tree (the document's
 `root`): the resources, and the event log, where the `streams` of
-[archivist/layout.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/layout.ml) place it: a log for each resource, one
-for the vocabulary, and one for each person or agent. An event file anywhere else under `.xynolog/`
-stops the Archivist from starting, with a message that names the file. The views it derives from the
-log go to the state volume (the document's `stateHome`), at its top; the Librarian reads what it
-needs of them over the bus. The anchored-text store (`/anchored-text`) holds the text the Smelter
-derives from a PDF, with where each piece of it sits on its page; the Smelter stores each entry
-here over HTTP. No other container mounts the state volume or the anchored-text store either.
-[Where a knowledge base lives on disk](https://github.com/xynolog/docs/blob/main/architecture/FILESYSTEM.md) has the layout.
+[archivist/layout.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/layout.ml)
+place it: a log for each resource, one for the vocabulary, one for each person or agent, and one for
+each conversation, in the conversation's own directory beside the files of its messages. An event
+file anywhere else under `.xynolog/` stops the Archivist from starting, with a message that names
+the file. The views it derives from the log go to the state volume (the document's `stateHome`), at
+its top; the Librarian reads what it needs of them over the bus. The anchored-text store
+(`/anchored-text`) holds the text the Smelter derives from a PDF, with where each piece of it sits
+on its page; the Smelter stores each entry here over HTTP. No other container mounts the state
+volume or the anchored-text store either. [Where a knowledge base lives on
+disk](https://github.com/xynolog/docs/blob/main/architecture/FILESYSTEM.md) has the layout.
 
 ## When it starts
 

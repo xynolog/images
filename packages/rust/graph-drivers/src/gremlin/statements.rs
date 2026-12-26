@@ -17,8 +17,9 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use xynolog::types::{AnnotationId, Motivation, ResourceId};
-use xynolog_graph::store::ResourceChange;
+use xynolog::types::{AnnotationId, ConversationId, Motivation, ResourceId, TurnId};
+use xynolog_graph::codec::{encode_conversation, encode_turn, turn_node_id};
+use xynolog_graph::store::{AddedTurn, GraphTurn, ResourceChange};
 
 use super::indexes::Index;
 use super::literal::{boolean, string};
@@ -244,6 +245,24 @@ pub(crate) fn resources() -> Statement {
     traversal("g.V().hasLabel('Resource').hasNot('stub').valueMap()".to_owned())
 }
 
+/// A resource's vertex, from inside another traversal: a stub made of its id
+/// where the graph has not been given it.
+fn resource_or_stub(resource_id: &ResourceId) -> String {
+    format!(
+        "{}.fold().coalesce(__.unfold(),__.addV('Resource'){})",
+        anonymous(&resource_vertex(resource_id)),
+        setting([
+            ("id", string(resource_id.as_str())),
+            ("stub", boolean(true).to_owned()),
+        ])
+    )
+}
+
+/// A codec's row of text, as the steps that set it.
+fn row_of(row: &BTreeMap<String, String>) -> String {
+    setting(row.iter().map(|(name, text)| (name.as_str(), string(text))))
+}
+
 /// The steps that make an annotation's tag edges and its reference edge,
 /// from the annotation's vertex, and come back to it. An entity type's
 /// vertex is made where the graph has none of its name; a link's target
@@ -251,12 +270,8 @@ pub(crate) fn resources() -> Statement {
 fn edges(tags: &[&str], linked: Option<&ResourceId>) -> String {
     let reference = linked.map(|linked| {
         format!(
-            ".addE('REFERENCES').to({}.fold().coalesce(__.unfold(),__.addV('Resource'){})).outV()",
-            anonymous(&resource_vertex(linked)),
-            setting([
-                ("id", string(linked.as_str())),
-                ("stub", boolean(true).to_owned()),
-            ])
+            ".addE('REFERENCES').to({}).outV()",
+            resource_or_stub(linked)
         )
     });
     let tagged = tags.iter().map(|tag| {
@@ -289,7 +304,7 @@ pub(crate) fn annotation_stored(
         "{}.hasNot('stub').map({}.fold().coalesce(__.unfold(),__.addV('Annotation'))).sideEffect(__.properties().drop()).sideEffect(__.outE().drop()){}.addE('BELONGS_TO').to({}).outV(){}.count()",
         resource_vertex(on),
         anonymous(&annotation_vertex(annotation_id)),
-        setting(row.iter().map(|(name, text)| (name.as_str(), string(text)))),
+        row_of(row),
         anonymous(&resource_vertex(on)),
         edges(tags, linked)
     ))
@@ -307,7 +322,7 @@ pub(crate) fn annotation_rewritten(
     traversal(format!(
         "{}.sideEffect(__.properties().drop()).sideEffect(__.outE('TAGGED_AS','REFERENCES').drop()){}{}.count()",
         annotation_vertex(annotation_id),
-        setting(row.iter().map(|(name, text)| (name.as_str(), string(text)))),
+        row_of(row),
         edges(tags, linked)
     ))
 }
@@ -365,6 +380,105 @@ pub(crate) fn annotation_deleted(annotation_id: &AnnotationId) -> Statement {
     ))
 }
 
+/// A conversation's vertex, by its id.
+fn conversation_vertex(conversation_id: &ConversationId) -> String {
+    format!(
+        "g.V().{}",
+        keyed("Conversation", "id", conversation_id.as_str())
+    )
+}
+
+/// A turn's vertex, by its conversation's id and its own.
+fn turn_vertex(conversation_id: &ConversationId, turn_id: &TurnId) -> String {
+    let id = turn_node_id(conversation_id, turn_id);
+    format!("g.V().{}", keyed("Turn", "id", &id))
+}
+
+/// A turn, its vertex made exactly its row and its edges exactly what it has;
+/// its conversation, where the graph has none of its id; and its message, a
+/// stub where the graph has not been given it. The turns that come after it
+/// keep their edges to it. Answers 1, or 0 where the turn it comes after is
+/// not in the conversation, and then writes nothing.
+pub(crate) fn turn_stored(added: &AddedTurn) -> Statement {
+    let AddedTurn {
+        conversation_id,
+        turn_id,
+        turn: GraphTurn {
+            prior_turn_id,
+            resource_id,
+        },
+        created,
+    } = added;
+    let vertex = turn_vertex(conversation_id, turn_id);
+    let found_or_made = ".fold().coalesce(__.unfold(),__.addV('Turn'))";
+    let prior = prior_turn_id
+        .as_ref()
+        .map(|prior| turn_vertex(conversation_id, prior));
+    let (turn, after) = match prior {
+        None => (format!("{vertex}{found_or_made}"), String::new()),
+        Some(prior) => (
+            format!("{prior}.map({}{found_or_made})", anonymous(&vertex)),
+            format!(".addE('COMES_AFTER').to({}).outV()", anonymous(&prior)),
+        ),
+    };
+    traversal(format!(
+        "{turn}.sideEffect(__.properties().drop()).sideEffect(__.outE().drop()){}.addE('PART_OF').to({}.fold().coalesce(__.unfold(),__.addV('Conversation'){})).outV(){after}.addE('HAS_MESSAGE').to({}).outV().count()",
+        row_of(&encode_turn(conversation_id, turn_id)),
+        anonymous(&conversation_vertex(conversation_id)),
+        row_of(&encode_conversation(conversation_id, created)),
+        resource_or_stub(resource_id),
+    ))
+}
+
+/// A conversation with an edge to each text of `given`, one to each. Answers
+/// 1, or 0 where the graph holds no such conversation, and then writes
+/// nothing.
+pub(crate) fn texts_given(conversation_id: &ConversationId, given: &[ResourceId]) -> Statement {
+    let edges: String = given
+        .iter()
+        .map(|text| {
+            format!(
+                ".sideEffect(__.coalesce(__.out('WAS_GIVEN').{},__.addE('WAS_GIVEN').to({})))",
+                keyed("Resource", "id", text.as_str()),
+                resource_or_stub(text)
+            )
+        })
+        .collect();
+    traversal(format!(
+        "{}{edges}.count()",
+        conversation_vertex(conversation_id)
+    ))
+}
+
+/// A conversation: its properties `c`; each of its `turns`, by its `id`, the
+/// ids of what it comes `after` and of its `messages`; and the ids of the
+/// texts `given` in it.
+pub(crate) fn conversation(conversation_id: &ConversationId) -> Statement {
+    let ids = format!("values({}).fold()", string(spelled("id")));
+    traversal(format!(
+        "{}.project('c','turns','given').by(__.valueMap()).by(__.in('PART_OF').hasLabel('Turn').project('id','after','messages').by(__.values('turnId')).by(__.out('COMES_AFTER').values('turnId').fold()).by(__.out('HAS_MESSAGE').{ids}).fold()).by(__.out('WAS_GIVEN').{ids})",
+        conversation_vertex(conversation_id)
+    ))
+}
+
+/// The properties of each conversation a resource, or a stub, is a message of
+/// or was given in, once.
+pub(crate) fn conversations_referring(resource_id: &ResourceId) -> Statement {
+    traversal(format!(
+        "{}.union(__.in('WAS_GIVEN'),__.in('HAS_MESSAGE').out('PART_OF')).hasLabel('Conversation').dedup().valueMap()",
+        resource_vertex(resource_id)
+    ))
+}
+
+/// A conversation and its turns gone, with their edges.
+pub(crate) fn conversation_deleted(conversation_id: &ConversationId) -> Statement {
+    traversal(format!(
+        "g.V().{}.drop().iterate();{}.drop().iterate()",
+        keyed("Turn", "conversationId", conversation_id.as_str()),
+        conversation_vertex(conversation_id)
+    ))
+}
+
 /// Every vertex, gone.
 pub(crate) fn cleared() -> Statement {
     traversal("g.V().drop().iterate()".to_owned())
@@ -373,9 +487,12 @@ pub(crate) fn cleared() -> Statement {
 #[cfg(test)]
 mod tests {
     use serde_json::{Map, Value, json};
-    use xynolog::types::{AnnotationId, ResourceId};
+    use xynolog::types::{AnnotationId, ConversationId, ResourceId, TurnId};
+    use xynolog_graph::store::{AddedTurn, GraphTurn};
 
-    use super::{annotation_stored, resource, resource_deleted, resource_stored};
+    use super::{
+        annotation_stored, resource, resource_deleted, resource_stored, texts_given, turn_stored,
+    };
 
     fn resource_id(id: &str) -> ResourceId {
         ResourceId::new(id).expect("an id")
@@ -410,6 +527,54 @@ mod tests {
             resource_deleted(&resource_id("r1")).script(),
             "g.V().has('Resource','identifier','r1').in('BELONGS_TO').hasLabel('Annotation').drop().iterate();\
              g.V().has('Resource','identifier','r1').sideEffect(__.properties().drop()).property(single,'identifier','r1').property(single,'stub',true).iterate()"
+        );
+    }
+
+    #[test]
+    fn a_turn_is_written_only_after_the_one_it_comes_after() {
+        let turn = |id: &str| TurnId::new(id).expect("an id");
+        let added = |prior: Option<&str>| AddedTurn {
+            conversation_id: ConversationId::new("c").expect("an id"),
+            turn_id: turn("t"),
+            turn: GraphTurn {
+                prior_turn_id: prior.map(turn),
+                resource_id: resource_id("r1"),
+            },
+            created: "2020-03-04T05:06:07.000Z".to_owned(),
+        };
+        let written = "\
+             .sideEffect(__.properties().drop()).sideEffect(__.outE().drop())\
+             .property(single,'conversationId','c').property(single,'identifier','c/t').property(single,'turnId','t')\
+             .addE('PART_OF').to(__.V().has('Conversation','identifier','c').fold().coalesce(__.unfold(),__.addV('Conversation').property(single,'created','2020-03-04T05:06:07.000Z').property(single,'identifier','c'))).outV()";
+        let message = "\
+             .addE('HAS_MESSAGE').to(__.V().has('Resource','identifier','r1').fold().coalesce(__.unfold(),__.addV('Resource').property(single,'identifier','r1').property(single,'stub',true))).outV()\
+             .count()";
+        assert_eq!(
+            turn_stored(&added(None)).script(),
+            format!(
+                "g.V().has('Turn','identifier','c/t').fold().coalesce(__.unfold(),__.addV('Turn')){written}{message}"
+            )
+        );
+        assert_eq!(
+            turn_stored(&added(Some("p"))).script(),
+            format!(
+                "g.V().has('Turn','identifier','c/p').map(__.V().has('Turn','identifier','c/t').fold().coalesce(__.unfold(),__.addV('Turn'))){written}.addE('COMES_AFTER').to(__.V().has('Turn','identifier','c/p')).outV(){message}"
+            )
+        );
+    }
+
+    #[test]
+    fn a_text_given_is_referred_to_once() {
+        assert_eq!(
+            texts_given(
+                &ConversationId::new("c").expect("an id"),
+                &[resource_id("r1")]
+            )
+            .script(),
+            "g.V().has('Conversation','identifier','c')\
+             .sideEffect(__.coalesce(__.out('WAS_GIVEN').has('Resource','identifier','r1'),\
+             __.addE('WAS_GIVEN').to(__.V().has('Resource','identifier','r1').fold().coalesce(__.unfold(),__.addV('Resource').property(single,'identifier','r1').property(single,'stub',true)))))\
+             .count()"
         );
     }
 

@@ -14,6 +14,7 @@
 
 pub mod agents;
 pub mod anchored_text;
+pub mod conversation;
 pub mod disk;
 pub mod ids;
 pub mod index;

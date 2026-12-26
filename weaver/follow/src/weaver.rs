@@ -3,25 +3,28 @@
 //!
 //! protocol/contract/WEAVER.md states what it does, rule by rule. From
 //! `start` to `close` it follows the record by the rule every follower of it
-//! keeps (`xynolog_service::follower`): each resource's log, a log with no
-//! cursor taken from its first event, each event applied by `crate::apply`.
-//! It signals on `weave:applied` how far each run took a log. Once its first
-//! sweep is done it runs reconcile, once: each resource of the catalog is
-//! compared with the graph (`crate::reconcile`), and a divergent one is
-//! rebuilt from the record. Its other piece of work is asked of it: a
-//! rebuild, which it answers when it is commanded on `weave:rebuild`.
+//! keeps (`xynolog_service::follower`): each resource's log and each
+//! conversation's, a log with no cursor taken from its first event, each
+//! event applied by `crate::apply`. It signals on `weave:applied` how far
+//! each run took a resource's log, and nothing of a conversation's, which no
+//! reader waits on. Once its first sweep is done it runs reconcile, once:
+//! each resource of the catalog, and then each conversation, is compared with
+//! the graph (`crate::reconcile`), and a divergent one is rebuilt from the
+//! record. Its other piece of work is asked of it: a rebuild, which it
+//! answers when it is commanded on `weave:rebuild`.
 //!
 //! It reaches what it is handed (`Parts`): the graph, through
 //! `xynolog-graph`'s store; the record by position and a resource's
 //! annotations, from the Archivist's own surface; and everything else, the
-//! catalog among it, through the transport. It opens no file of the record
-//! and knows no address.
+//! catalog and the list of conversations among it, through the transport. It
+//! opens no file of the record and knows no address.
 //!
-//! Whatever touches one resource of the graph is done in that resource's
-//! lane: a run of its events, the comparison reconcile makes of it, and its
-//! rebuild. So none is done in the middle of another.
+//! Whatever touches one resource of the graph, or one conversation, is done
+//! in its log's lane: a run of its events, the comparison reconcile makes of
+//! it, and its rebuild. So none is done in the middle of another.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -30,14 +33,14 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use xynolog::bus::{Bus, HandlerError, heard, reply_channels_for};
 use xynolog::channels::{
-    BrowseResourcesRequested, Channel, Empty, PERSISTED_EVENT_TYPES, WeaveApplied as Applied,
-    WeaveRebuild,
+    BrowseConversationsRequested, BrowseResourcesRequested, Channel, Empty, PERSISTED_EVENT_TYPES,
+    WeaveApplied as Applied, WeaveRebuild,
 };
 use xynolog::event_bus::EventBus;
 use xynolog::timing::ClientTiming;
 use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
-    CommandError, Envelope, FrameRefusal, KbDid, ResourceDescriptor, ResourceId,
+    CommandError, ConversationId, Envelope, FrameRefusal, KbDid, ResourceDescriptor, ResourceId,
     StoredEventResponse, WeaveApplied, WeaverHealth, WeaverHealthReconcile,
     WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
@@ -52,7 +55,7 @@ use xynolog_service::follower::{
 
 use crate::apply::{Unapplied, apply};
 use crate::folded::FOLLOWS;
-use crate::reconcile::{Divergence, of_annotations, of_resource};
+use crate::reconcile::{Divergence, Logged, of_annotations, of_conversation, of_resource};
 use crate::said;
 
 /// What a Weaver is handed. The graph is connected, and the transport's
@@ -77,11 +80,59 @@ fn read_frames_of() -> Vec<&'static str> {
 }
 
 /// The channels a Weaver's stream names: those it reads frames of, and the
-/// replies to the one thing it asks on the bus, the catalog.
+/// replies to what it asks on the bus, the catalog and the list of
+/// conversations.
 pub fn channels() -> Vec<&'static str> {
     let mut named = read_frames_of();
-    named.extend(reply_channels_for(&[BrowseResourcesRequested::NAME]));
+    named.extend(reply_channels_for(&[
+        BrowseResourcesRequested::NAME,
+        BrowseConversationsRequested::NAME,
+    ]));
     named
+}
+
+/// What a log the Weaver follows is of.
+#[derive(Clone)]
+enum Subject {
+    Resource(ResourceId),
+    Conversation(ConversationId),
+}
+
+impl Subject {
+    /// What `log` is of; `None` for one the Weaver does not follow, of which
+    /// the graph holds nothing.
+    fn of(log: &StreamName) -> Option<Subject> {
+        match log {
+            StreamName::Resource(id) => Some(Subject::Resource(id.clone())),
+            StreamName::Conversation(id) => Some(Subject::Conversation(id.clone())),
+            StreamName::Vocabulary | StreamName::Principal(_) => None,
+        }
+    }
+
+    fn log(&self) -> StreamName {
+        match self {
+            Subject::Resource(id) => StreamName::Resource(id.clone()),
+            Subject::Conversation(id) => StreamName::Conversation(id.clone()),
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Subject::Resource(id) => id,
+            Subject::Conversation(id) => id,
+        }
+    }
+
+    /// The fields of a line of the log that is about it: its id, beside what
+    /// else the line says.
+    fn fields(&self, mut beside: Value) -> Value {
+        let member = match self {
+            Subject::Resource(_) => "resourceId",
+            Subject::Conversation(_) => "conversationId",
+        };
+        beside[member] = json!(self.id());
+        beside
+    }
 }
 
 /// Why something failed, as a line of the log says it.
@@ -124,15 +175,16 @@ impl<T> Queue<T> {
     }
 }
 
-/// What the follower takes each run of a resource's log with: the graph, and
-/// the signals of how far each log was taken.
+/// What the follower takes each run of a log with: the graph, and the
+/// signals of how far each resource's log was taken.
 struct Applying<G> {
     graph: Arc<G>,
     signals: Arc<Queue<WeaveApplied>>,
 }
 
 impl<G> Applying<G> {
-    /// Signal that the graph holds its resource's log up to `event`.
+    /// Signal that the graph holds its resource's log up to `event`. An
+    /// event of a conversation's names no resource, and is not signalled.
     fn reached(&self, event: &StoredEventResponse) {
         if let Some(resource_id) = event.resource_id.clone() {
             self.signals.put(WeaveApplied {
@@ -145,19 +197,22 @@ impl<G> Applying<G> {
 
 /// An event that was not applied, and why, as a line of the log states them.
 fn unapplied(event: &StoredEventResponse, why: &Unapplied) -> Value {
-    json!({
+    let said = json!({
         "type": event.r#type,
-        "resourceId": event.resource_id.as_ref().map(ResourceId::as_str),
         "sequenceNumber": event.metadata.sequence_number,
         "error": xynolog_logging::chain(why),
-    })
+    });
+    match follower::log_of(event).ok().as_ref().and_then(Subject::of) {
+        Some(subject) => subject.fields(said),
+        None => said,
+    }
 }
 
 impl<G: GraphDatabase + 'static> Projection for Applying<G> {
-    /// Apply a run of one resource's events to the graph, in order, signal
-    /// how far it got, and answer how many it refused as recorded. Any other
+    /// Apply a run of one log's events to the graph, in order, signal how
+    /// far it got, and answer how many it refused as recorded. Any other
     /// failure stops the run where it is: what was applied before it stays
-    /// applied, and the resource's later events wait for the next sweep.
+    /// applied, and the log's later events wait for the next sweep.
     async fn take(&self, run: &[StoredEventResponse]) -> Result<u64, Unfinished> {
         let mut refused = 0;
         for (taken, event) in run.iter().enumerate() {
@@ -192,13 +247,14 @@ impl<G: GraphDatabase + 'static> Projection for Applying<G> {
         Ok(refused)
     }
 
-    /// The graph loses a resource and the annotations on it, before its log
-    /// is taken again from its first event.
+    /// The graph loses a resource and the annotations on it, or a
+    /// conversation and its turns, before its log is taken again from its
+    /// first event.
     async fn forget(&self, log: &StreamName) -> Result<(), Failure> {
-        match log {
-            StreamName::Resource(id) => Ok(self.graph.delete_resource(id).await?),
-            // Not followed: the graph holds nothing of either.
-            StreamName::Vocabulary | StreamName::Principal(_) => Ok(()),
+        match Subject::of(log) {
+            Some(Subject::Resource(id)) => Ok(self.graph.delete_resource(&id).await?),
+            Some(Subject::Conversation(id)) => Ok(self.graph.delete_conversation(&id).await?),
+            None => Ok(()),
         }
     }
 }
@@ -208,8 +264,8 @@ struct Working<G: GraphDatabase + 'static, A: Record> {
     graph: Arc<G>,
     archivist: Arc<A>,
     bus: Bus,
-    /// Cancelled as the Weaver stops: a page of the catalog nobody answers
-    /// is asked for no more.
+    /// Cancelled as the Weaver stops: a page of a list nobody answers is
+    /// asked for no more.
     stopping: CancellationToken,
     following: Follower<A, Applying<G>>,
     signals: Arc<Queue<WeaveApplied>>,
@@ -461,42 +517,28 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
     /// Find and heal a graph that no longer holds what was applied to it
     /// (protocol/contract/WEAVER.md § Reconcile).
     async fn reconcile(self: &Arc<Self>) -> Result<WeaverHealthReconcileSummary, Failure> {
-        let listed = catalog::resources(&self.bus, &self.stopping, None).await?;
+        let resources = catalog::resources(&self.bus, &self.stopping, None).await?;
+        let conversations = catalog::conversations(&self.bus, &self.stopping).await?;
         let mut summary = WeaverHealthReconcileSummary {
-            resources_checked: listed.len() as u64,
+            resources_checked: resources.len() as u64,
+            conversations_checked: conversations.len() as u64,
             divergent: 0,
             healed: 0,
             heal_failures: 0,
             orphaned: 0,
         };
-        for resource in listed {
-            let resource_id = resource.id.clone();
+        for resource in resources {
+            let subject = Subject::Resource(resource.id.clone());
             let comparing = self.clone();
             let compared = async move { comparing.divergence_of(&resource).await };
-            let Some(divergence) = self
-                .following
-                .in_turn(&StreamName::Resource(resource_id.clone()), compared)
-                .await??
-            else {
-                continue;
-            };
-            summary.divergent += 1;
-            let line = said::divergent(&resource_id, divergence);
-            line.write();
-            let rebuilt = self.rebuild_resource(&resource_id).await?;
-            if rebuilt.stopped {
-                summary.heal_failures += 1;
-            } else if rebuilt.taken == 0 {
-                // The catalog lists it and the record holds no event of it: there is nothing to rebuild it from.
-                // Counted as healed, it would be found and "healed" again at every start.
-                summary.orphaned += 1;
-                xynolog_logging::warn(
-                    "Reconcile found an orphaned view: the record holds no events for this resource, so healing wrote nothing",
-                    Value::Object(line.fields),
-                );
-            } else {
-                summary.healed += 1;
-            }
+            self.compare(&subject, compared, &mut summary).await?;
+        }
+        for conversation_id in conversations {
+            let subject = Subject::Conversation(conversation_id.clone());
+            let comparing = self.clone();
+            let compared =
+                async move { comparing.divergence_of_conversation(conversation_id).await };
+            self.compare(&subject, compared, &mut summary).await?;
         }
         let found = json!(summary);
         if summary.divergent > 0 {
@@ -508,6 +550,37 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
             );
         }
         Ok(summary)
+    }
+
+    /// Make one comparison in its log's lane, heal what it finds divergent,
+    /// and count both.
+    async fn compare(
+        &self,
+        subject: &Subject,
+        compared: impl Future<Output = Result<Option<Divergence>, Failure>> + Send + 'static,
+        summary: &mut WeaverHealthReconcileSummary,
+    ) -> Result<(), Failure> {
+        let Some(divergence) = self.following.in_turn(&subject.log(), compared).await?? else {
+            return Ok(());
+        };
+        summary.divergent += 1;
+        let line = said::divergent(subject.id(), divergence);
+        line.write();
+        let rebuilt = self.rebuild_one(subject).await?;
+        if rebuilt.stopped {
+            summary.heal_failures += 1;
+        } else if rebuilt.taken == 0 {
+            // It is listed and the record holds no event of it: there is nothing to rebuild it from. Counted as
+            // healed, it would be found and "healed" again at every start.
+            summary.orphaned += 1;
+            xynolog_logging::warn(
+                "Reconcile found an orphaned view: the record holds no events for it, so healing wrote nothing",
+                Value::Object(line.fields),
+            );
+        } else {
+            summary.healed += 1;
+        }
+        Ok(())
     }
 
     /// How the graph differs from the record in what it holds of a resource
@@ -546,18 +619,60 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
         Ok(of_annotations(&recorded.annotations, &held)?)
     }
 
+    /// How the graph differs from a conversation's log in what it holds of
+    /// the conversation. One that reads back as none has a turn the log does
+    /// not, and the rebuild that heals it reads none of it.
+    async fn divergence_of_conversation(
+        &self,
+        conversation_id: ConversationId,
+    ) -> Result<Option<Divergence>, Failure> {
+        let held = match self.graph.get_conversation(&conversation_id).await {
+            Err(GraphError::Codec(error)) => {
+                xynolog_logging::warn(
+                    "What the graph holds of a conversation cannot be read",
+                    json!({"conversationId": conversation_id.as_str(), "error": error.to_string()}),
+                );
+                return Ok(Some(Divergence::ConversationTurnsMismatch));
+            }
+            held => held?,
+        };
+        let logged = self
+            .logged(StreamName::Conversation(conversation_id))
+            .await?;
+        Ok(of_conversation(&logged, held.as_ref()))
+    }
+
+    /// What a conversation's log has the graph hold, read to its end. An
+    /// event the fold cannot read stops the log wherever it is taken, so the
+    /// graph is held to what comes before it.
+    async fn logged(&self, log: StreamName) -> Result<Logged, Failure> {
+        let mut logged = Logged::default();
+        let mut taken = 0;
+        loop {
+            let events = self.archivist.after(&log, taken).await?;
+            let Some(last) = events.last() else {
+                return Ok(logged);
+            };
+            taken = last.metadata.sequence_number;
+            for event in &events {
+                if logged.take(event).is_err() {
+                    return Ok(logged);
+                }
+            }
+        }
+    }
+
     // ── Rebuild ────────────────────────────────────────────────────────
 
-    /// Rebuild one resource from the record, in its lane
-    /// (protocol/contract/WEAVER.md § Rebuild).
-    async fn rebuild_resource(&self, resource_id: &ResourceId) -> Result<Retaken, Failure> {
-        let named = json!({"resourceId": resource_id.as_str()});
-        xynolog_logging::info("Rebuilding resource from the record", named.clone());
-        let log = StreamName::Resource(resource_id.clone());
-        let rebuilt = self.following.again(&log).await?;
+    /// Rebuild one resource, or one conversation, from the record, in its
+    /// log's lane (protocol/contract/WEAVER.md § Rebuild).
+    async fn rebuild_one(&self, subject: &Subject) -> Result<Retaken, Failure> {
+        let named = subject.fields(json!({}));
+        xynolog_logging::info("Rebuilding from the record", named.clone());
+        let rebuilt = self.following.again(&subject.log()).await?;
         if rebuilt.stopped {
             xynolog_logging::error(
-                "Rebuild stopped at an event it could not apply: the graph is incomplete for this resource",
+                "Rebuild stopped at an event it could not apply: what the graph holds of it is incomplete",
                 named,
             );
         }
@@ -565,7 +680,7 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
     }
 
     /// Rebuild the whole graph from the record: cleared with no lane
-    /// working, and every resource's log taken again from its first event.
+    /// working, and every log followed taken again from its first event.
     async fn rebuild_all(&self) -> Result<Retaken, Failure> {
         xynolog_logging::info("Rebuilding the whole graph from the record", Value::Null);
         let cleared = async { Ok(self.graph.clear_database().await?) };
@@ -610,7 +725,10 @@ impl<G: GraphDatabase + 'static, A: Record + AnnotationReads> Working<G, A> {
     /// build.
     async fn rebuild(&self, resource_id: Option<ResourceId>) -> Result<Empty, HandlerError> {
         let rebuilt = match &resource_id {
-            Some(resource_id) => self.rebuild_resource(resource_id).await,
+            Some(resource_id) => {
+                self.rebuild_one(&Subject::Resource(resource_id.clone()))
+                    .await
+            }
             None => self.rebuild_all().await,
         };
         match rebuilt {

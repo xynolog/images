@@ -15,30 +15,32 @@
 //! was recorded and is by whom the event records; an annotation is by the
 //! creator its event records, and was made with what that event says it was;
 //! a changed annotation is dated as changed when the change was recorded, and
-//! what it was changed with is not the graph's. Nothing here reads a clock
+//! what it was changed with is not the graph's. A conversation is dated at
+//! its first turn, and what is its is said by its events alone: they name no
+//! resource whose log they are of. Nothing here reads a clock
 //! (`clippy.toml`), and nothing derives who a thing is by from who sent its
 //! event (`tests/census.rs`): for work a person asked a worker for, the
 //! sender is the worker.
 //!
 //! Every event is folded so that folding it again changes nothing. A frame
 //! can be delivered twice, and a history is replayed from its beginning
-//! whenever a resource is rebuilt.
+//! whenever a resource or a conversation is rebuilt.
 
 use std::fmt;
 
 use serde_json::{Map, Value};
 use xynolog::channels::{
-    MarkAdded, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved, MarkRemoved, Recorded,
-    YieldCreated,
+    ConversationRunStarted, MarkAdded, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
+    MarkRemoved, Recorded, YieldCreated, YieldTurnAdded,
 };
 use xynolog::read_as;
 use xynolog::resources::resource_entity_types;
 use xynolog::types::{
-    Annotation, AnnotationBodies, AnnotationBody, AnnotationId, BodyOperation, Representation,
-    RepresentationRel, ResourceCreatedPayload, ResourceDescriptor, ResourceDescriptorContext,
-    ResourceDescriptorRepresentations, ResourceId, StoredEventResponse,
+    Annotation, AnnotationBodies, AnnotationBody, AnnotationId, BodyOperation, ConversationId,
+    Representation, RepresentationRel, ResourceCreatedPayload, ResourceDescriptor,
+    ResourceDescriptorContext, ResourceDescriptorRepresentations, ResourceId, StoredEventResponse,
 };
-use xynolog_graph::store::ResourceChange;
+use xynolog_graph::store::{AddedTurn, GraphTurn, ResourceChange};
 
 use crate::folded::Folded;
 
@@ -83,6 +85,11 @@ pub enum Write {
     UpdateAnnotation(AnnotationId, Map<String, Value>),
     /// `delete_annotation`: one the graph does not hold is no failure.
     DeleteAnnotation(AnnotationId),
+    /// `store_turn`: stored, in place of any turn of its id in its
+    /// conversation.
+    StoreTurn(AddedTurn),
+    /// `give_texts`: the conversation refers to each of them, once.
+    GiveTexts(ConversationId, Vec<ResourceId>),
 }
 
 /// An event on an annotation, which the fold answers once it has seen what
@@ -210,7 +217,7 @@ impl std::error::Error for Refused {}
 
 /// What one recorded event asks of the graph. An event of a type the fold
 /// has no use for leaves it as it is: a resource's history holds events that
-/// are the views' alone.
+/// are the views' alone, and a conversation's what the record alone answers.
 pub fn fold(event: &StoredEventResponse) -> Result<Fold, Unfolded> {
     let Some(folded) = Folded::of(&event.r#type) else {
         return Ok(Fold::Now(Become::AsItIs));
@@ -263,6 +270,23 @@ pub fn fold(event: &StoredEventResponse) -> Result<Fold, Unfolded> {
             let tag = own::<MarkEntityTagRemoved>(event)?.entity_type;
             Fold::OnResource(resource_id, Tagged::Removed(tag))
         }
+        Folded::TurnAdded => {
+            let added = own::<YieldTurnAdded>(event)?;
+            written(Write::StoreTurn(AddedTurn {
+                conversation_id: added.conversation_id,
+                turn_id: added.turn_id,
+                turn: GraphTurn {
+                    prior_turn_id: added.prior_turn_id,
+                    resource_id: added.message.resource_id,
+                },
+                created: event.timestamp.clone(),
+            }))
+        }
+        Folded::RunStarted => {
+            let started = own::<ConversationRunStarted>(event)?;
+            let given = started.given.into_iter().map(|text| text.resource_id);
+            written(Write::GiveTexts(started.conversation_id, given.collect()))
+        }
     })
 }
 
@@ -303,6 +327,7 @@ fn described(
     resource.archived = Some(false);
     resource.date_created = Some(event.timestamp.clone());
     resource.was_attributed_to = Some(created.was_attributed_to);
+    resource.made_as = created.made_as;
     Ok(resource)
 }
 

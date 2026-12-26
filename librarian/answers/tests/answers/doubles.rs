@@ -9,11 +9,13 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use xynolog::errors::{TransportError, TransportErrorCode};
 use xynolog::types::{
-    AnchoredTextAnswer, Annotation, AnnotationId, InferenceLimits, InferenceProvider, Motivation,
-    Profile, ResourceDescriptor, ResourceId, SmeltSettledOutcome, UserId,
+    AnchoredTextAnswer, Annotation, AnnotationId, ConversationId, InferenceLimits,
+    InferenceProvider, Motivation, Profile, ResourceDescriptor, ResourceId, SmeltSettledOutcome,
+    UserId,
 };
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
+    EntityTypeCount, GraphConnection, GraphError, GraphReader, Reference, ResourceListing,
+    ResourceQuery,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::{InferenceError, StructuredReadError, StructuredUnsupportedError};
@@ -63,6 +65,10 @@ pub fn id(resource: &str) -> ResourceId {
 
 pub fn annotation_id(annotation: &str) -> AnnotationId {
     AnnotationId::new(annotation).expect("a test names an annotation by its id")
+}
+
+pub fn conversation_id(conversation: &str) -> ConversationId {
+    ConversationId::new(conversation).expect("a test names a conversation by its id")
 }
 
 /// A reference on a resource, which quotes `some words` of it, with `more`
@@ -118,7 +124,7 @@ pub enum ById {
 #[derive(Clone, Default)]
 pub struct Around {
     pub connections: Vec<GraphConnection>,
-    pub referenced_by: Vec<Annotation>,
+    pub referenced_by: Vec<Reference>,
     pub annotations: Vec<Annotation>,
 }
 
@@ -199,7 +205,7 @@ impl GraphReader for Graph {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
         self.asked_referring
             .of((resource_id.clone(), motivation))
             .await;
@@ -222,15 +228,20 @@ impl GraphReader for Graph {
 }
 
 /// A record that holds what it was made with, and cannot be read of the
-/// resources `unread`.
+/// resources `unread`, nor of any conversation where `titles_unread`.
 #[derive(Default)]
 pub struct HeldRecord {
     pub held: BTreeMap<ResourceId, Described>,
     /// The annotations it holds, each on the resource beside it.
     pub annotations: Vec<(ResourceId, Annotation)>,
+    /// What each conversation it holds is called.
+    pub titles: BTreeMap<ConversationId, String>,
     pub unread: Vec<ResourceId>,
+    pub titles_unread: bool,
     pub asked: Asked<ResourceId>,
     pub asked_annotations: Asked<(ResourceId, AnnotationId)>,
+    /// The conversations each question for titles named.
+    pub asked_titles: Asked<Vec<ConversationId>>,
 }
 
 impl HeldRecord {
@@ -279,6 +290,19 @@ impl Record for HeldRecord {
             .iter()
             .find(|(on, held)| on == resource_id && held.id == *annotation_id)
             .map(|(_, held)| held.clone()))
+    }
+
+    async fn titles(
+        &self,
+        conversation_ids: &[ConversationId],
+    ) -> Result<BTreeMap<ConversationId, String>, RecordUnread> {
+        self.asked_titles.of(conversation_ids.to_vec()).await;
+        if self.titles_unread {
+            return Err(RecordUnread("the Archivist did not answer".into()));
+        }
+        let mut titles = self.titles.clone();
+        titles.retain(|held, _| conversation_ids.contains(held));
+        Ok(titles)
     }
 }
 

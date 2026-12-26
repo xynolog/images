@@ -4,6 +4,7 @@
 use icu_properties::CodePointSetData;
 use icu_properties::props::DefaultIgnorableCodePoint;
 use ring::digest::{Context, SHA256};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Read};
@@ -16,6 +17,7 @@ use xynolog::service_texts::{
     archivist_messages_refusals_storage_uri_outside,
     archivist_messages_refusals_storage_uri_scheme,
 };
+use xynolog::types::ResourceId;
 use xynolog_archivist_record::disk;
 use xynolog_archivist_record::names::Place;
 use xynolog_archivist_staging::Staging;
@@ -89,6 +91,21 @@ pub fn checksum(bytes: &[u8]) -> String {
     let mut context = Context::new(&SHA256);
     context.update(bytes);
     hex(context.finish().as_ref())
+}
+
+/// The id of the resource that two strings name: the first half of the
+/// checksum of the two, as compact JSON.
+pub fn named_by(names: [&str; 2]) -> ResourceId {
+    let named = serde_json::to_vec(&names).expect("two strings serialize");
+    ResourceId::new(&checksum(&named)[..32]).expect("32 hexadecimal digits are a ResourceId")
+}
+
+/// `value` as canonical JSON: the members of each object in the order of their
+/// names by code point, no white space, and each string and number as RFC 8785
+/// writes it. Two values that say the same are the same text.
+pub fn canonical(mut value: Value) -> String {
+    value.sort_all_objects();
+    xynolog::json_number::to_string(&value).expect("a JSON value holds only finite numbers")
 }
 
 /// Write `bytes`, which are for `target`, the file at `uri`, to a file of
@@ -344,6 +361,37 @@ impl Content {
             }
             Err(error) => Err(format!("cannot write {uri}: {error}")),
         }
+    }
+
+    /// Have a file of `bytes`, whose checksum is `checksum`, at `uri`, a place
+    /// the Archivist chose, and stage it. What is there that is not those bytes
+    /// is replaced: no sender names such a place, so a crash left it, or a hand
+    /// changed it. Whoever reads there finds the one or the other whole.
+    pub async fn keep(&self, uri: &str, bytes: &[u8], checksum: &str) -> Result<(), String> {
+        let target = self.resolve(uri)?;
+        let is_there = self
+            .checksum_at(uri)
+            .await
+            .is_ok_and(|there| there == checksum);
+        let beside = match is_there {
+            true => None,
+            false => Some(written_beside(uri, &target, bytes).await?),
+        };
+        let root = self.root.clone();
+        let kept = tokio::task::spawn_blocking(move || {
+            match &beside {
+                Some(beside) => std::fs::rename(beside, &target).inspect_err(|_| {
+                    let _ = std::fs::remove_file(beside);
+                })?,
+                None => disk::flush_file(&target)?,
+            }
+            disk::flush_name(&root, &target)
+        });
+        kept.await
+            .unwrap_or_else(|error| Err(error.into()))
+            .map_err(|e| format!("cannot store {uri}: {e}"))?;
+        self.staging.stage(self.place(uri)?.path());
+        Ok(())
     }
 
     /// Take out the file of this checksum that [`Content::store_new`] put at
