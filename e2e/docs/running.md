@@ -31,10 +31,10 @@ The user must exist in the stack's issuer. The stack flow in
 The dev stack runs in Apple containers on the `192.168.64.0/24` bridge. What
 a person opens listens on the Mac's loopback, which no container reaches; what
 the containers dial listens on the **host bridge address, `192.168.64.1`**,
-which is stable across restarts. The Browser and the gateway take a second
-port there for containers, `:13000` and `:14000`. The suite reaches the stack
+which is stable across restarts. The gateway takes a second
+port there for containers, `:14000`. The suite reaches the stack
 through `e2e-localhost-bridge.mjs`, which forwards the container's
-`localhost:3000`, `:4000`, `:8080` and `:24100` to where a container reaches
+`localhost:4000`, `:8080` and `:24100` to where a container reaches
 each, so every URL the suite uses is `http://localhost:*` (see the
 [README](../README.md#container-networking-reaching-the-host)).
 
