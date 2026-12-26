@@ -1,8 +1,9 @@
 //! The spec a service is built against, embedded when it is compiled: the
 //! protocol's OpenAPI document, the Archivist's, and their component schemas
 //! as validators, each as the SDK holds its text (`xynolog::schema_texts`), and
-//! each bus channel's schema and attributes, who may emit it among them, as
-//! the SDK states them (`xynolog::channels::{CHANNEL_SCHEMAS, CHANNEL_ATTRIBUTES}`).
+//! each bus channel's facts, the schema its payload is validated against and
+//! who may emit it among them, as the SDK states them
+//! (`xynolog::channels::CHANNEL_FACTS`).
 
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::paths::Location;
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Display;
 use std::sync::OnceLock;
-use xynolog::channels::{CHANNEL_ATTRIBUTES, CHANNEL_SCHEMAS, ChannelDelivery, MayEmit};
+use xynolog::channels::{CHANNEL_FACTS, ChannelDelivery, ChannelEffect, MayEmit};
 use xynolog::schema_texts::{ARCHIVIST_OPENAPI, GATEWAY_OPENAPI, SERVICE_SCHEMAS};
 
 const RELEASE: &str = include_str!("../../../../version.json");
@@ -82,28 +83,24 @@ impl Spec {
             .build_map(&schemas)
             .map_err(|e| e.to_string())?;
 
-        let may_emit: HashMap<&str, MayEmit> = CHANNEL_ATTRIBUTES
+        let channels = CHANNEL_FACTS
             .iter()
-            .map(|(channel, attrs)| (*channel, attrs.may_emit))
-            .collect();
-        let channels = CHANNEL_SCHEMAS
-            .iter()
-            .map(|&(channel, schema)| {
-                let may_emit = *may_emit
-                    .get(channel)
-                    .ok_or_else(|| format!("the SDK gives {channel} a schema and no attributes"))?;
-                Ok((channel, Declared { may_emit, schema }))
+            .map(|&(channel, facts)| {
+                let declared = Declared {
+                    may_emit: facts.may_emit,
+                    schema: facts.validate,
+                };
+                (channel, declared)
             })
-            .collect::<Result<_, String>>()?;
-
-        let correlated = CHANNEL_ATTRIBUTES
+            .collect();
+        let correlated = CHANNEL_FACTS
             .iter()
-            .filter(|(_, attrs)| attrs.delivery == Some(ChannelDelivery::Correlated))
+            .filter(|(_, facts)| facts.delivery == Some(ChannelDelivery::Correlated))
             .map(|(channel, _)| (*channel).to_owned())
             .collect();
-        let writes = CHANNEL_ATTRIBUTES
+        let writes = CHANNEL_FACTS
             .iter()
-            .filter(|(_, attrs)| attrs.writes == Some(true))
+            .filter(|(_, facts)| facts.effect == Some(ChannelEffect::Writes))
             .map(|(channel, _)| (*channel).to_owned())
             .collect();
 
