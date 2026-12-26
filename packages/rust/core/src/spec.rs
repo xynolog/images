@@ -129,6 +129,22 @@ impl Spec {
             .unwrap_or_else(|| panic!("the spec declares no schema {schema}"))
     }
 
+    /// Each member a component schema requires of an object, by its name, with
+    /// the validator of what it must be; one the spec does not declare is a
+    /// programming error.
+    pub fn required(&self, schema: &str) -> Vec<(&str, &Validator)> {
+        self.schema_at(&format!("/definitions/{schema}/required"))
+            .as_array()
+            .unwrap_or_else(|| panic!("the schema {schema} requires no list of members"))
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|member| {
+                let shape = self.validator(&format!("{schema}/properties/{member}"));
+                (member, shape)
+            })
+            .collect()
+    }
+
     /// The schema at `path`, a pointer from the root of the embedded schemas.
     fn schema_at(&self, path: &str) -> &Value {
         self.schemas

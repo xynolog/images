@@ -114,12 +114,8 @@ fn attribute(event: &mut Value, made: Made) -> Result<Option<UserId>, Vec<String
         members,
         asked_for,
     } = made;
-    let Some(sender) = event["userId"]
-        .as_str()
-        .and_then(|did| UserId::new(did).ok())
-    else {
-        return Err(vec!["/userId is no DID".to_owned()]);
-    };
+    let sender: UserId =
+        xynolog::read_as(event["userId"].clone()).expect("an event says who sent it");
     let they_used_it = names_what_they_used(event, &sender);
     let Some(thing) = event.pointer_mut(at).and_then(Value::as_object_mut) else {
         return Err(vec![format!("{at} is no object")]);
@@ -1202,15 +1198,6 @@ mod tests {
                     format!("{at}/creator is not the person who sent it")
                 },
             );
-            stops(
-                &stored(kind, "mailto:unsaid", "", &json!({})),
-                "/userId is no DID",
-            );
-            let sender = format!(r#""userId":"{ADA}","#);
-            stops(
-                &stored(kind, ADA, "", &json!({})).replace(&sender, ""),
-                "/userId is no DID",
-            );
         }
         stops(
             &line(MarkAdded::NAME, ADA, "", &json!({ "annotation": "unsaid" })),
@@ -1335,12 +1322,13 @@ mod tests {
         for kind in PERSISTED_EVENT_TYPES {
             if !MAKING.contains(kind) {
                 kept.push(format!(
-                    r#"{{ "type": "{kind}", "userId": "nobody", "payload": {{ "n": 1.50 }} }}"#
+                    r#"{{ "type": "{kind}", "userId": "{ADA}", "version": 1, "payload": {{ "n": 1.50 }}, "id": "an-event", "timestamp": "2026-10-06T00:22:25.688Z", "metadata": {{ "sequenceNumber": 1 }} }}"#
                 ));
             }
         }
-        let cut_short = r#"{"type":"mark:add"#;
-        kept.push(cut_short.to_owned());
+        // Neither is an event: one says nobody sent it, and one is cut short.
+        kept.push(stored(MarkAdded::NAME, "nobody", "", &json!({})));
+        kept.push(r#"{"type":"mark:add"#.to_owned());
         let kept = kept.join("\n");
         let kb = Kb::of(&[(RESOURCE, &format!("{}\n{kept}", convertible()))]);
         let no_shard = kb.root.join(".xynolog/events/no-shard");
@@ -1355,11 +1343,15 @@ mod tests {
         let (first, rest) = held.split_once('\n').expect("the log has its lines");
         assert_ne!(first, convertible());
         assert_eq!(rest, kept);
-        let last = held.split('\n').count().to_string();
+        let last = held.split('\n').count();
         let file = kb.file(RESOURCE).display().to_string();
         let told = report(&found, true);
+        let no_event = |line: usize| {
+            archivist_messages_logged_not_an_event_fields_what(&file, &line.to_string())
+        };
         for note in [
-            archivist_messages_logged_not_an_event_fields_what(&file, &last),
+            no_event(last - 1),
+            no_event(last),
             no_shard.display().to_string(),
         ] {
             assert!(told.contains(&format!("Left as it is: {note}")), "{told}");

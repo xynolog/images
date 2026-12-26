@@ -7,8 +7,9 @@ use crate::names::Ways;
 use crate::projections::Projections;
 use crate::view::{self, Views};
 use crate::{Object, RecordError};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use xynolog::channels::{Channel, FrameEntityTypeAdded, FrameTagSchemaAdded};
 use xynolog::types::ResourceId;
@@ -146,6 +147,22 @@ impl Record {
         }
     }
 
+    /// The view of every resource that has a view file: the one its events add
+    /// up to, where the file cannot be read as one.
+    pub fn every_view(&self) -> Result<Vec<Object>, RecordError> {
+        let mut views = Vec::new();
+        for (path, view) in self.views.all()? {
+            // The name of a resource's file is its id. Another file is nobody's.
+            let id = path.file_stem().and_then(OsStr::to_str);
+            views.extend(match (view, id.map(ResourceId::new)) {
+                (Some(view), _) => Some(view),
+                (None, Some(Ok(id))) => view::build(&id, &self.resource_events(&id)?),
+                (None, _) => None,
+            });
+        }
+        Ok(views)
+    }
+
     /// Make a resource's view and its index entries what `events` add up to.
     /// Answers whether it has a view: with no events it has none.
     fn rebuild_view(
@@ -208,7 +225,14 @@ impl Record {
             }
         }
 
-        for (path, view) in self.views.all() {
+        let held = self.views.all().unwrap_or_else(|error| {
+            xynolog_logging::error(
+                "The views of resources with no stream were not deleted",
+                json!({ "component": "archivist", "error": error.to_string() }),
+            );
+            Vec::new()
+        });
+        for (path, view) in held {
             let of = view
                 .as_ref()
                 .and_then(|view| view.get("resource"))
@@ -231,8 +255,9 @@ impl Record {
 mod tests {
     use super::*;
     use crate::agents::a_text_made_by;
-    use serde_json::json;
-    use xynolog::channels::{MarkEntityTagAdded, PrincipalProfiled, YieldCreated};
+    use xynolog::channels::{
+        MarkAdded, MarkBodyUpdated, MarkEntityTagAdded, PrincipalProfiled, YieldCreated,
+    };
 
     const ALICE: &str = "did:web:kb.example:users:alice%40kb.example";
     const BOB: &str = "did:web:kb.example:users:bob";
@@ -267,6 +292,12 @@ mod tests {
             let stream = stream.parse().expect("a stream's name");
             let first = xynolog::service_texts::archivist_layout_event_file_name(1);
             self.record.log.stream_dir(&stream).join(first)
+        }
+
+        /// The view in the file of the resource `id`.
+        fn viewed(&self, id: &str) -> Object {
+            let view = self.record.views.get(id).expect("an id");
+            view.expect("a view is held")
         }
 
         fn rebuilt(&mut self) -> Rebuilt {
@@ -512,5 +543,95 @@ mod tests {
             let state = kept.root.join("state");
             std::fs::remove_dir_all(state).expect("the views are deleted");
         }
+    }
+
+    /// The view held is as one written before now left it, with an empty list.
+    #[test]
+    fn a_rebuild_leaves_an_unlinked_annotation_no_body() {
+        let mut kept = Kept::new();
+        let link = json!({ "type": "SpecificResource", "source": "res-2", "purpose": "linking" });
+        let annotation = json!({
+            "id": "ann-1",
+            "motivation": "linking",
+            "target": { "source": "res-1" },
+            "body": [link],
+        });
+        let unlinked = json!({
+            "annotationId": "ann-1",
+            "operations": [{ "op": "remove", "item": link }],
+        });
+        let added = json!({ "annotation": annotation });
+        kept.append(&created("res-1"));
+        kept.append(&event(MarkAdded::NAME, ALICE, Some("res-1"), added));
+        kept.append(&event(
+            MarkBodyUpdated::NAME,
+            ALICE,
+            Some("res-1"),
+            unlinked,
+        ));
+        let mut old = kept.viewed("res-1");
+        old["annotations"]["annotations"][0]["body"] = json!([]);
+        kept.record
+            .views
+            .save("res-1", &old)
+            .expect("it is written");
+
+        kept.rebuilt();
+        let annotation = &kept.viewed("res-1")["annotations"]["annotations"][0];
+        assert_eq!(annotation["id"], json!("ann-1"));
+        assert_eq!(annotation.get("body"), None);
+    }
+
+    /// Put a link to itself where `path` is: nobody can read or list it.
+    fn made_unreadable(path: &Path) {
+        std::os::unix::fs::symlink(path, path).expect("a link to itself is made");
+    }
+
+    #[test]
+    fn a_view_that_cannot_be_read_is_built_from_the_log_and_written_again() {
+        let mut kept = Kept::new();
+        kept.append(&created("res-1"));
+        let whole = kept.viewed("res-1");
+        let path = kept.record.views.path("res-1").expect("a path");
+        std::fs::remove_file(&path).expect("the view is taken away");
+        made_unreadable(&path);
+
+        let read = kept.record.view("res-1").expect("the log is read");
+        assert_eq!(read.as_ref(), Some(&whole));
+        assert_eq!(kept.record.every_view().expect("they are read"), [whole]);
+
+        let payload = json!({ "entityType": "Person" });
+        kept.append(&event(
+            MarkEntityTagAdded::NAME,
+            ALICE,
+            Some("res-1"),
+            payload,
+        ));
+        let events = kept.record.resource_events("res-1").expect("read");
+        assert_eq!(Some(kept.viewed("res-1")), view::build("res-1", &events));
+    }
+
+    /// Only one shard of them cannot be: which views it holds is not known.
+    #[test]
+    fn views_that_cannot_be_listed_are_a_failure_and_delete_nothing() {
+        let mut kept = Kept::new();
+        kept.append(&created("res-1"));
+        let views = &kept.record.views;
+        let mut of_nobody = kept.viewed("res-1");
+        of_nobody["resource"]["@id"] = json!("res-2");
+        views
+            .save("res-2", &of_nobody)
+            .expect("a view with no stream is written");
+        let path = views.path("res-2").expect("a path");
+        let shard = kept.root.join("state/resources/a-shard");
+        made_unreadable(&shard);
+
+        assert!(kept.record.every_view().is_err());
+        let rebuilt = kept.rebuilt();
+        assert_eq!((rebuilt.views, rebuilt.reaped.len()), (1, 0));
+        assert!(path.exists());
+
+        std::fs::remove_file(&shard).expect("the link is removed");
+        assert_eq!(kept.rebuilt().reaped, [path]);
     }
 }

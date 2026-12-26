@@ -235,40 +235,49 @@ impl Inner {
     }
 
     /// The operator's alert: the record is intact and the index is behind it.
-    fn degraded(&self, failure: &Failure, paths: usize) {
+    fn degraded(&self, failure: &Failure, paths: &[PathBuf]) {
         record_failure(if failure.is_index_lock() {
             "index-lock"
         } else {
             "other"
         });
+        let mut fields = json!({
+            "root": self.root.display().to_string(),
+            "paths": paths.len(),
+            "error": failure.detail(),
+        });
+        if let [path] = paths {
+            fields["path"] = json!(path.display().to_string());
+        }
         xynolog_logging::error(
             "Staging degraded: changes are recorded and were not staged in git",
-            json!({
-                "root": self.root.display().to_string(),
-                "paths": paths,
-                "error": failure.detail(),
-            }),
+            fields,
         );
     }
 
-    /// Tell git, for an operation that is waiting on it. Answers the refusal
-    /// when git cannot stage here at all; any other failure is a degradation.
-    async fn tell(&self, args: &[OsString]) -> Result<(), StagingError> {
-        let Err(failure) = self.git(args).await else {
+    /// Tell git of `path`, for an operation that is waiting on it. Answers the
+    /// refusal when git cannot stage here at all; any other failure is a
+    /// degradation.
+    async fn tell<const N: usize>(
+        &self,
+        command: [&str; N],
+        path: PathBuf,
+    ) -> Result<(), StagingError> {
+        let Err(failure) = self.git(&args(command, &[&path])).await else {
             return Ok(());
         };
-        self.degraded(&failure, 1);
+        self.degraded(&failure, &[path]);
         match failure.cannot_stage() {
             Some(why) => Err(self.refusal(why)),
             None => Ok(()),
         }
     }
 
-    async fn unstage(&self, path: &Path) -> Result<(), StagingError> {
-        self.tell(&args(
+    async fn unstage(&self, path: PathBuf) -> Result<(), StagingError> {
+        self.tell(
             ["rm", "--cached", "--quiet", "--ignore-unmatch", "--"],
-            &[path],
-        ))
+            path,
+        )
         .await
     }
 
@@ -326,9 +335,10 @@ impl Inner {
         self.drain().await;
     }
 
-    /// Stage everything pending in one `git add`. The caller holds `index`.
-    /// Never fails: staging is not in the critical path, so a failure is
-    /// DEGRADED, not down.
+    /// Stage everything pending in one `git add`. git adds nothing of a command
+    /// with a path in it that it refuses, so a batch it refuses is halved, down
+    /// to that path. The caller holds `index`. Never fails: staging is not in the
+    /// critical path, so a failure is DEGRADED, not down.
     async fn drain(self: &Arc<Self>) {
         let batch = {
             let mut pending = self.pending();
@@ -336,25 +346,35 @@ impl Inner {
             pending.oldest_at = None;
             std::mem::take(&mut pending.queued)
         };
-        if batch.is_empty() {
-            return;
+        let mut parts: Vec<Vec<PathBuf>> = Vec::new();
+        if !batch.is_empty() {
+            parts.push(batch.into_iter().collect());
         }
-        let paths: Vec<&Path> = batch.iter().map(PathBuf::as_path).collect();
-        let Err(failure) = self.git(&args(["add"], &paths)).await else {
-            return;
-        };
-        // The queue was emptied before the command ran, so a dropped batch is
-        // missing from the index for good. Queue it again, but ONLY for a
-        // lock race that outlived the retries: a permanent failure would
-        // re-arm forever, one subprocess per cycle.
-        let count = batch.len();
-        if failure.is_index_lock() {
-            let mut pending = self.pending();
-            pending.queued.extend(batch);
-            pending.oldest_at.get_or_insert_with(Instant::now);
-            self.arm(&mut pending);
+        while let Some(mut part) = parts.pop() {
+            let paths: Vec<&Path> = part.iter().map(PathBuf::as_path).collect();
+            let Err(failure) = self.git(&args(["add"], &paths)).await else {
+                continue;
+            };
+            if failure.is_index_lock() || failure.cannot_stage().is_some() {
+                // What is left would fail as this did.
+                part.extend(parts.drain(..).flatten());
+            } else if part.len() > 1 {
+                let second = part.split_off(part.len() / 2);
+                parts.extend([second, part]);
+                continue;
+            }
+            self.degraded(&failure, &part);
+            // The queue was emptied before the command ran, so what is dropped
+            // is missing from the index for good. Queue it again, but ONLY for a
+            // lock race that outlived the retries: a permanent failure would
+            // re-arm forever, one subprocess per cycle.
+            if failure.is_index_lock() {
+                let mut pending = self.pending();
+                pending.queued.extend(part);
+                pending.oldest_at.get_or_insert_with(Instant::now);
+                self.arm(&mut pending);
+            }
         }
-        self.degraded(&failure, count);
     }
 }
 
@@ -405,8 +425,8 @@ impl Staging for GitStaging {
             let _index = inner.index.lock().await;
             inner.drain().await;
             rename(&inner.root, &from, &to).await?;
-            inner.unstage(&from).await?;
-            inner.tell(&args(["add", "--"], &[to.as_path()])).await
+            inner.unstage(from).await?;
+            inner.tell(["add", "--"], to).await
         })
     }
 

@@ -297,7 +297,7 @@ impl Archivist {
             .find(|event| annotation_changed(event).is_some())
             .and_then(|event| event.get("resourceId")?.as_str());
         let view = match annotated {
-            Some(resource_id) => record.views.get(resource_id)?,
+            Some(resource_id) => record.view(resource_id)?,
             None => None,
         };
         let annotations = view
@@ -316,11 +316,23 @@ impl Archivist {
         Ok(())
     }
 
-    /// A resource's view as held, or none.
+    /// A resource's view, as `Record::view` has it. None for a resource with no
+    /// events.
     pub fn held_view(&self, resource_id: &str) -> Result<Option<Object>, Refusal> {
         Ok(tokio::task::block_in_place(|| {
-            self.record().views.get(resource_id)
+            self.record().view(resource_id)
         })?)
+    }
+
+    /// The view of every resource, as `Record::every_view` has them.
+    pub fn every_view(&self) -> Result<Vec<Object>, Refusal> {
+        tokio::task::block_in_place(|| self.record().every_view()).map_err(|error| {
+            xynolog_logging::error(
+                "The views cannot be read",
+                json!({ "component": "archivist", "error": error.to_string() }),
+            );
+            error.into()
+        })
     }
 
     /// Every event of a resource, oldest first.
@@ -330,8 +342,8 @@ impl Archivist {
         })?)
     }
 
-    /// A resource's view as held, or none, and every event of it, oldest
-    /// first: read together, for an append that hangs on them.
+    /// A resource's view, or none, and every event of it, oldest first: read
+    /// together, for an append that hangs on them.
     pub fn held_to_append(
         &self,
         resource_id: &str,
@@ -339,7 +351,11 @@ impl Archivist {
         Ok(tokio::task::block_in_place(|| {
             let mut record = self.record();
             let events = record.resource_events_to_append(resource_id)?;
-            Ok::<_, RecordError>((record.views.get(resource_id)?, events))
+            let view = match record.views.get(resource_id)? {
+                Some(view) => Some(view),
+                None => view::build(resource_id, &events),
+            };
+            Ok::<_, RecordError>((view, events))
         })?)
     }
 

@@ -6,7 +6,9 @@
 mod file;
 
 use crate::archivist::{Archivist, Refusal, display, read_as, representation_of, text};
-use crate::representations::{Addition, SentFile, Unaddable, add, bring, said_made_with};
+use crate::representations::{
+    Addition, SentFile, Unaddable, add, bring, refuse_unsendable, said_made_with,
+};
 use crate::{anchored, browse, commands, content};
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -367,15 +369,38 @@ async fn content(
     if let Some(refusal) = refusal(&surface, &headers).await {
         return refusal;
     }
-    let view = match ids::is_safe(&resource_id) {
-        true => surface.archivist.held_view(&resource_id).ok().flatten(),
-        false => None,
+    let checksum = query.get("checksum").map(String::as_str);
+    content_of(&surface.archivist, &resource_id, checksum, &headers).await
+}
+
+/// Answer the content of a resource, or its representation whose bytes have
+/// `checksum`, to a read that carries `headers`.
+async fn content_of(
+    archivist: &Archivist,
+    resource_id: &str,
+    checksum: Option<&str>,
+    headers: &HeaderMap,
+) -> Response {
+    let unread = |why: &str| {
+        log_unread(resource_id, why);
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &archivist_messages_http_content_read_failed(),
+        )
+    };
+    let view = match ids::is_safe(resource_id) {
+        true => archivist.held_view(resource_id),
+        false => Ok(None),
+    };
+    let view = match view {
+        Ok(view) => view,
+        Err(refusal) => return unread(&refusal.message),
     };
     let Some(view) = view else {
         return json_reply(
             StatusCode::NOT_FOUND,
             &RepresentationNotFound {
-                error: archivist_messages_http_content_no_resource(&resource_id),
+                error: archivist_messages_http_content_no_resource(resource_id),
                 code: RepresentationNotFoundCode::Resource,
                 hint: None,
                 details: None,
@@ -395,13 +420,13 @@ async fn content(
     };
     // The display, or the representation a checksum names: the display
     // again, where another has the same bytes.
-    let representation = match query.get("checksum") {
+    let representation = match checksum {
         None => display(&view),
         Some(checksum) => {
             let named = representation_of(&view, checksum);
             if named.is_none() {
                 return not_held(archivist_messages_http_content_no_checksum(
-                    &resource_id,
+                    resource_id,
                     checksum,
                 ));
             }
@@ -410,25 +435,19 @@ async fn content(
     };
     let Some(uri) = representation.and_then(|r| text(r, "storageUri")) else {
         return not_held(archivist_messages_http_content_no_representation(
-            &resource_id,
+            resource_id,
         ));
     };
     let media_type = representation
         .and_then(|r| text(r, "mediaType"))
         .unwrap_or("application/octet-stream");
-    let served = match surface.archivist.content.resolve(uri) {
-        Ok(path) => file::served(&resource_id, path, media_type, &headers)
+    let served = match archivist.content.resolve(uri) {
+        Ok(path) => file::served(resource_id, path, media_type, headers)
             .await
             .map_err(|e| e.to_string()),
         Err(refused) => Err(refused),
     };
-    served.unwrap_or_else(|why| {
-        log_unread(&resource_id, &why);
-        error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &archivist_messages_http_content_read_failed(),
-        )
-    })
+    served.unwrap_or_else(|why| unread(&why))
 }
 
 fn log_unread(resource_id: &str, why: &str) {
@@ -463,7 +482,13 @@ async fn described(
             StatusCode::NOT_FOUND,
             &archivist_messages_http_jsonld_not_found(),
         ),
-        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
+        Err(refusal) => {
+            xynolog_logging::error(
+                "Resource read failed",
+                json!({ "component": "archivist", "resourceId": resource_id, "error": refusal.message }),
+            );
+            error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        }
     }
 }
 
@@ -853,7 +878,11 @@ async fn recorded(archivist: &Archivist, sent: Sent) -> Response {
         Ok(held) => held,
         Err(problems) => return bad(problems),
     };
-    let base = base_media_type(&fields[ResourceUploadField::Format.name()]);
+    let format = &fields[ResourceUploadField::Format.name()];
+    if let Err(why) = refuse_unsendable(format) {
+        return bad(why);
+    }
+    let base = base_media_type(format);
     if capabilities_of(&base).is_none() {
         return bad(archivist_messages_http_upload_unsupported_media(&base));
     }
