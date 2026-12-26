@@ -13,7 +13,7 @@ crate you want is [`xynolog`](https://github.com/xynolog/sdk/tree/main/rust/sdk)
 
 | Module | What it holds |
 |---|---|
-| `spec` | The spec each service is built against, embedded when it compiles from the texts the SDK holds (`xynolog::schema_texts`): validators for every component schema, each bus channel's schema and attributes as the SDK states them, the most bytes a frame sent on the bus may be, and the route-table comparison. |
+| `spec` | The spec each service is built against, embedded when it compiles from the texts the SDK holds (`xynolog::schema_texts`): validators for every component schema, each bus channel's facts as the SDK states them (`xynolog::channels::CHANNEL_FACTS`), the most bytes a frame sent on the bus may be, and the route-table comparison. |
 | `config` | Reading a configuration document from `--config`, validated against its schema before it is used, into its type, which is the SDK's (`xynolog::types`). |
 | `naming` | Giving every principal a reply mentions, a person or an agent, the name its profile states, as Protocol's `principals/naming-cases.json` says. |
 | `streams` | The streams of the event log, each by its name as Protocol's `archivist/layout.json` gives it, and which of them a recorded event is in, as `bus/registry.json` says. |
