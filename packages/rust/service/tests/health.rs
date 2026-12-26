@@ -167,10 +167,18 @@ async fn a_port_something_else_listens_on_is_refused() {
     assert_eq!(refused.kind(), ErrorKind::AddrInUse, "{refused}");
 }
 
+/// Its port is held past its closing: let go, it could be another test's by
+/// the time it is asked, and answer.
+#[cfg(feature = "testing")]
 #[tokio::test]
 async fn once_closed_it_answers_no_more() {
-    let serving = serve_health(said);
-    let port = serving.port();
+    let port = xynolog_service::testing::process::held_port();
+    let serving = bind_health(port, said)
+        .expect("the port held for it is taken")
+        .serve()
+        .expect("the endpoint serves");
+    let (status, _, _) = asked(port, &get("/health")).await;
+    assert_eq!(status, "HTTP/1.1 200 OK");
     serving.close().await;
     let refused = TcpStream::connect(("127.0.0.1", port))
         .await
