@@ -3,7 +3,7 @@
 const { spawnSync } = require('node:child_process');
 
 const command = process.argv[2];
-const names = ['gateway', 'archivist', 'dispatcher', 'browser', 'librarian', 'smelter', 'weaver', 'worker'];
+const names = ['gateway', 'archivist', 'dispatcher', 'librarian', 'smelter', 'weaver', 'worker'];
 
 function runtime() {
   if (process.env.CONTAINER_RUNTIME) return process.env.CONTAINER_RUNTIME;

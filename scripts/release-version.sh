@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # release-version.sh — the release version.json names, as GITHUB_OUTPUT lines:
 #
-#   version  YY.M.N, the version every image and the Browser package carry
+#   version  YY.M.N, the version every image carries
 #   tag      v<version>, the signed tag a release runs at
 #
 # Every release workflow, tagging or publishing, reads it here, and refuses a

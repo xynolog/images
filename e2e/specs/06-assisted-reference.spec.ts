@@ -47,11 +47,11 @@ test.describe('delegated reference detection', () => {
     // data-order-dependent: Discover is newest-first, the seed adds PDFs,
     // and specs 09/16 push freshly generated resources to the top — so
     // `.first()` can land on a PDF (no `.cm-content`, no Concept-dense prose).
-    // Spec 08 pins its text seed, and specs 14/20 their PDFs, the same way.
+    // Spec 20 pins its PDF the same way.
     await openResourceByName(page, 'Photosynthesis Overview');
 
     // Baseline reference count — the KB accumulates across runs, so assert
-    // growth, not an absolute. (Same property test 05 relies on.)
+    // growth, not an absolute.
     const referenceEntries = page.locator('[data-type="reference"]');
     const refsBefore = await referenceEntries.count();
 

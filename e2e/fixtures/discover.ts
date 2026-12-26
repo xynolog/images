@@ -31,8 +31,8 @@ import { expect, type Page } from '@playwright/test';
  *
  * So the rule is about the assertion, not the window: if a spec asserts anything
  * that only holds for a particular KIND of resource (CodeMirror for text, the
- * page rail for PDFs), it must name the resource it wants. Specs 02 and 03 are
- * fine on `.first()` because they only assert that *something* opens.
+ * page rail for PDFs), it must name the resource it wants. Spec 02 is fine on
+ * `.first()` because it only asserts that *something* opens.
  */
 export async function openResourceByName(
   page: Page,

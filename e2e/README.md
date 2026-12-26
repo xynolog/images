@@ -4,6 +4,9 @@ Real-browser Playwright tests that drive the Browser against a locally
 running gateway. Intended to catch cross-layer regressions (SSE timing,
 React lifecycle, bus round-trips) that unit and component tests can't.
 
+This repository doesn't build the Browser. The specs that open a page drive
+the one the launcher starts, which is a released image.
+
 ## Stack smoke test
 
 The image repository builds images only. The optional real-stack smoke script
@@ -22,7 +25,7 @@ Set `SMOKE_TAG` to use another image tag. `E2E_SCRIPT`, `E2E_MODEL`, and
 `E2E_ARGS` configure the suite; for example:
 
 ```sh
-make e2e E2E_SCRIPT=test:slow E2E_MODEL=gemma4:26b E2E_ARGS='specs/01-sign-in.spec.ts --repeat-each=5'
+make e2e E2E_SCRIPT=test:slow E2E_MODEL=gemma4:26b E2E_ARGS='specs/21-large-doc-assisted-linking.spec.ts --repeat-each=5'
 ```
 
 `make e2e` expects a stack started with `make stack-up`. On failure it leaves
@@ -155,8 +158,8 @@ container run --rm \
 - [Running tests](docs/running.md) — invocation, single spec, headed,
   `--repeat-each`, host vs. container.
 - [Containers and rebuild flow](docs/containers.md) — Apple container
-  CLI, rebuilding gateway/Browser after code changes, IP
-  refresh, Playwright image tag.
+  CLI, rebuilding images after code changes, IP refresh, Playwright
+  image tag.
 - [Writing tests](docs/writing.md) — spec template, fixture ordering,
   protocol-level assertions, seed assumptions, selector conventions.
 - [Debugging failures](docs/debugging.md) — traces, report UI, JSONL
@@ -251,7 +254,4 @@ the host; see the [Quick start](#quick-start).
 - **SPA tracing is not wired.** Gateway / worker / smelter
   produce traces; the Browser SPA does not. End-to-end traces
   therefore start at `bus.dispatch:*` (server-side EMIT receive)
-  rather than the SPA's `bus.emit:*`. Enabling SPA tracing
-  would need `VITE_OTEL_OTLP_ENDPOINT` threaded
-  through `make build` into the vite build container, plus
-  `COLLECTOR_OTLP_HTTP_CORS_ALLOWED_ORIGINS=*` on the Jaeger sidecar.
+  rather than the SPA's `bus.emit:*`.

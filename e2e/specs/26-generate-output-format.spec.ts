@@ -26,7 +26,7 @@ import { openConfigureStep, runGeneration } from '../fixtures/generate';
  *
  * Both tests use the resource flow (Info panel → Generate), which needs only a
  * resource — unlike the annotation flow, which needs an unresolved reference
- * and so is coupled to specs 05/06 running first. The format field is shared
+ * and so is coupled to spec 06 running first. The format field is shared
  * by both flows (one `ConfigureGenerationStep`), so covering it once covers it.
  *
  * PDF is in the DEFAULT tier by choice, not `@slow`: a two-page compile

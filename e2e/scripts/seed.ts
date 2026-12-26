@@ -6,11 +6,9 @@
  * specs 02-09 fail at the very first "open resource:" assertion.
  *
  * Seeds two `text/plain` resources (for the text-annotation specs) plus
- * five `application/pdf` resources: a 3-word render smoke fixture (for
- * `14-pdf-render.spec.ts`, the pdf.js browser smoke), a
- * text-layer fixture with a Concept-dense paragraph (for
- * `20-pdf-assisted-detection.spec.ts`, AI detection on a PDF), an
- * unreadable scan (for `22-pdf-scanned-decline.spec.ts` and
+ * four `application/pdf` resources: a text-layer fixture with a Concept-dense
+ * paragraph (for `20-pdf-assisted-detection.spec.ts`, AI detection on a PDF),
+ * an unreadable scan (for `22-pdf-scanned-decline.spec.ts` and
  * `23-pdf-anchored-text.spec.ts`), a legible scan OCR reads reliably (for
  * `23-pdf-anchored-text.spec.ts`), and a hybrid whose two pages are one
  * typed and one scanned (for `24-pdf-hybrid-class-c.spec.ts`). Every PDF
@@ -49,32 +47,10 @@ interface SeedSpec {
 }
 
 /**
- * A minimal, self-contained single-page PDF (300×200) that draws a blue
- * filled rectangle and the text "Smoke Test PDF" — enough that pdf.js
- * renders a non-blank page. Embedded as base64, so the seed is one file
- * and reads nothing else of the repository from the e2e container.
- * Verified to load in pdfjs-dist@6 (numPages=1, text layer
- * "Smoke Test PDF").
- */
-const PDF_FIXTURE_BASE64 =
-  'JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq' +
-  'CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq' +
-  'CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAzMDAg' +
-  'MjAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAw' +
-  'IFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA4MiA+PgpzdHJlYW0KMCAwIDEgcmcKNDAg' +
-  'MTEwIDIyMCA2MCByZQpmCkJUCi9GMSAyNCBUZgowIDAgMCByZwo1MCA2MCBUZAooU21va2UgVGVz' +
-  'dCBQREYpIFRqCkVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3Vi' +
-  'dHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAw' +
-  'MDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAw' +
-  'MDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzcyIDAwMDAwIG4g' +
-  'CnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNDQyCiUlRU9G';
-
-/**
  * A single-page (612×792) text-layer PDF whose content is a Concept-dense
- * essay on cellular respiration (~346 words). Unlike the 3-word "Spatial Smoke
- * PDF" above (a render smoke fixture), it carries enough extractable prose that
- * density-gated AI detection (highlight/comment) reliably finds ≥1 span and
- * entity extraction (reference/linking) finds many Concept entities —
+ * essay on cellular respiration (~346 words). It carries enough extractable
+ * prose that density-gated AI detection (highlight/comment) reliably finds ≥1
+ * span and entity extraction (reference/linking) finds many Concept entities —
  * `20-pdf-assisted-detection.spec.ts` runs delegated commenting + linking against
  * it. Standard Helvetica Type1 font; text drawn with BT/Tf/Td/Tj operators,
  * one positioned line per string advanced by the T-star line-move. Read with
@@ -149,11 +125,9 @@ const TEXT_PDF_FIXTURE_BASE64 =
 // Annotations placed on those source-only characters can't be resolved
 // to rendered positions, and the in-content overlay silently skips them.
 // Plain text has a 1:1 source↔rendered offset mapping, so any selection
-// round-trips and renders. Each has multiple paragraphs so the
-// manual-highlight / manual-reference / comment / hover-beckon specs
-// have text to select.
+// round-trips and renders.
 //
-// The two PDFs are listed FIRST so they are created first → oldest → sort
+// The PDFs are listed FIRST so they are created first → oldest → sort
 /**
  * A single-page (612×792) **scanned** PDF: one full-page raster image and no
  * text operators at all, so `getTextContent()` is empty and the only way to
@@ -482,13 +456,6 @@ const HYBRID_PDF_FIXTURE_BASE64 =
 // last in Discover (see the module doc); the text specs' `.first()` card
 // stays a text resource.
 const SEED_RESOURCES: readonly SeedSpec[] = [
-  {
-    name: 'Spatial Smoke PDF',
-    storageUri: 'file://e2e/seed-spatial.pdf',
-    format: 'application/pdf',
-    language: 'en',
-    bytes: Buffer.from(PDF_FIXTURE_BASE64, 'base64'),
-  },
   {
     name: 'Cellular Respiration PDF',
     storageUri: 'file://e2e/seed-cellular.pdf',

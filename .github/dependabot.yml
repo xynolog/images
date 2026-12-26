@@ -48,7 +48,6 @@ updates:
   - package-ecosystem: npm
     labels: ["dependencies"]
     directories:
-      - /browser
       - /e2e
     schedule:
       interval: cron
@@ -126,7 +125,6 @@ updates:
     labels: ["dependencies"]
     directories:
       - /archivist
-      - /browser
       - /dispatcher
       - /gateway
       - /librarian

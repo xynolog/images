@@ -58,93 +58,62 @@ test.describe('generate from unresolved reference', () => {
   }) => {
     test.setTimeout(120_000);
 
-    // ── Find a resource that has at least one unresolved reference ──
+    // ── Open a resource that has an unresolved reference ───────────────
     //
-    // This test CONSUMES an unresolved reference (it generates against one), so
-    // it needs a pool, and a rerun may find the first candidate already spent.
-    // Hence a list rather than a single target.
+    // This test CONSUMES an unresolved reference (it generates against one).
+    // Spec 06 leaves delegated ones on this seed, and runs before this file
+    // under the suite's single worker.
     //
-    // The candidates are NAMED, and named on purpose. Hunting Discover's
-    // card list instead — the first card, or the first N — couples the test
-    // to KB composition rather than to anything it is about: the newest-first
-    // window fills with uploaded and suite-generated resources, and the seeds
-    // carrying ❓ age out of it.
-    //
-    // These two seeds are where the unresolved references actually come from:
-    // spec 05 leaves a manual one on 'Quantum Computing Primer', spec 06 leaves
-    // delegated ones on 'Photosynthesis Overview'. Both run before this file
-    // under the suite's single worker. Searching by name reaches them however
-    // large the KB grows.
-    const CANDIDATES = ['Quantum Computing Primer', 'Photosynthesis Overview'];
+    // The seed is NAMED, and named on purpose. Hunting Discover's card list
+    // instead — the first card, or the first N — couples the test to KB
+    // composition rather than to anything it is about: the newest-first window
+    // fills with uploaded and suite-generated resources, and the seed carrying
+    // ❓ ages out of it.
+    const SEED = 'Photosynthesis Overview';
+    await openResourceByName(page, SEED);
 
-    let unresolvedFound = false;
-    for (const name of CANDIDATES) {
-      await openResourceByName(page, name);
+    // Enter annotate mode.
+    await page.getByRole('button', { name: /^mode$/i }).click();
+    await page.getByRole('menuitem', { name: /^annotate$/i }).click();
+    await expect(page.locator('.cm-content').first()).toBeVisible({
+      timeout: 8_000,
+    });
 
-      // Enter annotate mode.
-      await page.getByRole('button', { name: /^mode$/i }).click();
-      await page.getByRole('menuitem', { name: /^annotate$/i }).click();
-
-      // Both candidates are text seeds, so CodeMirror is expected — but probe
-      // rather than assert, so a seed changing media type degrades to "try the
-      // next candidate" instead of failing in a way that reads as a product bug.
-      const mounted = await page
-        .locator('.cm-content')
-        .first()
-        .waitFor({ state: 'visible', timeout: 8_000 })
-        .then(
-          () => true,
-          () => false,
-        );
-      if (!mounted) continue;
-
-      // Switch right sidebar to Annotations → References.
-      // The shell state unit persists the active panel across navigations, so
-      // the Annotations button may already be pressed from a previous
-      // iteration. Toggling it unconditionally would close the panel
-      // and hide the 🔵 References tab. Only click if not pressed.
-      const annotationsBtn = page.getByRole('button', {
-        name: /^annotations$/i,
-      });
-      if ((await annotationsBtn.getAttribute('aria-pressed')) !== 'true') {
-        await annotationsBtn.click();
-      }
-      const referencesTab = page.getByRole('button', {
-        name: '🔵',
-        exact: true,
-      });
-      await expect(referencesTab).toBeVisible({ timeout: 10_000 });
-      if ((await referencesTab.getAttribute('aria-pressed')) !== 'true') {
-        await referencesTab.click();
-      }
-
-      // Resolved references render 🔗 (clickable to open the target);
-      // unresolved render ❓ (clickable in annotate mode to open the
-      // wizard).
-      const candidate = page
-        .getByRole('main')
-        .locator('button.xynolog-reference-icon')
-        .filter({ hasText: '❓' })
-        .first();
-
-      try {
-        await expect(candidate).toBeVisible({ timeout: 5_000 });
-        unresolvedFound = true;
-        bus.clear();
-        await candidate.click();
-        break;
-      } catch {
-        // No ❓ left on this seed — try the next candidate. `openResourceByName`
-        // navigates to Discover itself, so there is nothing to reset here.
-      }
+    // Switch right sidebar to Annotations → References.
+    // The shell state unit persists the active panel across navigations, so
+    // the Annotations button may already be pressed. Toggling it
+    // unconditionally would close the panel and hide the 🔵 References tab.
+    // Only click if not pressed.
+    const annotationsBtn = page.getByRole('button', {
+      name: /^annotations$/i,
+    });
+    if ((await annotationsBtn.getAttribute('aria-pressed')) !== 'true') {
+      await annotationsBtn.click();
+    }
+    const referencesTab = page.getByRole('button', {
+      name: '🔵',
+      exact: true,
+    });
+    await expect(referencesTab).toBeVisible({ timeout: 10_000 });
+    if ((await referencesTab.getAttribute('aria-pressed')) !== 'true') {
+      await referencesTab.click();
     }
 
-    expect(
-      unresolvedFound,
-      `no unresolved reference found on any of: ${CANDIDATES.join(', ')}. ` +
-        'These seeds get their ❓ from specs 05 (manual) and 06 (delegated), which run ' +
-        'earlier in the suite — if those failed or were filtered out, this will fail too.',
-    ).toBe(true);
+    // Resolved references render 🔗 (clickable to open the target);
+    // unresolved render ❓ (clickable in annotate mode to open the
+    // wizard).
+    const unresolved = page
+      .getByRole('main')
+      .locator('button.xynolog-reference-icon')
+      .filter({ hasText: '❓' })
+      .first();
+    await expect(
+      unresolved,
+      `no unresolved reference on '${SEED}': spec 06 leaves them there, earlier ` +
+        'in the suite, so if it failed or was filtered out, this fails too',
+    ).toBeVisible({ timeout: 5_000 });
+    bus.clear();
+    await unresolved.click();
 
     // ── Wizard opens at the gather step; click Generate ────────────────
     //
@@ -175,10 +144,8 @@ test.describe('generate from unresolved reference', () => {
     //
     // The configure step has two HTML5-required fields:
     //   - `wizard-title` (pre-filled from the selected text — but we
-    //     overwrite with a unique per-run value so successive test
-    //     runs don't accumulate same-named generated resources at the
-    //     top of Discover, which collides with spec 03's
-    //     "first-two-cards-have-distinct-names" assertion)
+    //     overwrite with a unique per-run value, by which the generated
+    //     resource is found below)
     //   - `wizard-storagePath` (empty by default — we MUST fill this
     //     or the form won't submit)
     // Plus optional prompt / language / temperature / maxTokens.

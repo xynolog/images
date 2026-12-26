@@ -1,13 +1,10 @@
 .DEFAULT_GOAL := build
 
-# Each image by the language of the SDK it builds against: the one place the
-# groups are written (scripts/image-groups.sh reads them). The Rust images share
-# the Rust workspace's toolchain and recipe.
-RUST_IMAGES := gateway archivist dispatcher smelter weaver librarian worker
-TYPESCRIPT_IMAGES := browser
-IMAGE_NAMES := $(RUST_IMAGES) $(TYPESCRIPT_IMAGES)
+# Every image, each a service of the Rust workspace: the one place they are
+# named (scripts/image-names.sh reads it).
+IMAGE_NAMES := gateway archivist dispatcher smelter weaver librarian worker
 
-.PHONY: help build clean $(IMAGE_NAMES) test-rust test-python test-browser check-e2e test-service-suites test-no-hard-links test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
+.PHONY: help build clean $(IMAGE_NAMES) test-rust test-python check-e2e test-service-suites test-no-hard-links test-qdrant-live test-bolt-live test-neo4j-live test-janusgraph-live test-ollama-live stack-up e2e stack-down smoke
 
 # `make help` prints the `##` lines below, in order (build-tools/make-help.awk).
 ##@ Xynolog Images: make [target] [VARIABLE=value ...]
@@ -49,10 +46,6 @@ test-rust:
 ## test-python: Each Python project's type checks, lints, format and tests, in a container of the oldest Python the root project supports
 test-python:
 	@./scripts/test-python.sh
-
-## test-browser: The Browser's tests, the type checks of its sources and tests, and stylelint over its CSS, in its build container
-test-browser:
-	@./scripts/test-browser.sh
 
 ## check-e2e: E2E's specs, fixtures and scripts type-check against the SDK bundle and are in Prettier's format, in a Node container
 check-e2e:

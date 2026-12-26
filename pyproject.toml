@@ -37,8 +37,7 @@ reportUnnecessaryTypeIgnoreComment = "error"
 reportImplicitOverride = "error"
 executionEnvironments = [
   { root = "e2e/scripts", pythonVersion = "3.9" },
-  # These import a module beside them from the directory python3 puts first on its path.
-  { root = "scripts/changed-images.py", pythonVersion = "3.9", extraPaths = ["scripts"] },
+  # This imports a module beside it from the directory python3 puts first on its path.
   { root = "scripts/service-suites-implementations.py", pythonVersion = "3.9", extraPaths = ["scripts"] },
   { root = "scripts/image_arguments.py", pythonVersion = "3.9" },
   { root = "scripts/image_command.py", pythonVersion = "3.9" },

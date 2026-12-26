@@ -5,7 +5,7 @@
  *
  * A NOTICE's component list restates, by hand, what the Dockerfile puts in the
  * image, and nothing kept the two in step. Both directions had drifted:
- * `tini` was installed by all eight service images and credited by none, and
+ * `tini` was installed by every service image and credited by none, and
  * the gateway's NOTICE kept crediting Git after the image stopped installing
  * it. Attribution that omits a shipped component is a licence obligation
  * unmet; attribution of one that is absent misdescribes the image.
@@ -15,8 +15,7 @@
  * that one is FROM, where it is FROM an image of our own, built once
  * (scripts/image_arguments.py says which, from ci-images.json):
  *
- *   - the upstream image under them: `node:<tag>-alpine` ships Node.js and
- *     Alpine Linux;
+ *   - the upstream image under them: `alpine:<tag>` ships Alpine Linux;
  *   - every package named by `apk add`;
  *   - every binary copied out of another image, `COPY --from=<stage>` where the
  *     stage is an upstream image and nothing else;
@@ -26,8 +25,8 @@
  *     A `--from` naming any other build stage is not a component.
  *
  * What a NOTICE credits is its two-space-indented `<name> - <licence>` lines.
- * Names match on their first word, case-insensitively, with a `.js` suffix
- * dropped: `Node.js` is `node`, `Typst (typesetting compiler, …)` is `typst`.
+ * Names match on their first word, case-insensitively: `Typst (typesetting
+ * compiler, …)` is `typst`.
  */
 import { execFileSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync } from 'fs';
@@ -37,23 +36,19 @@ import { fileURLToPath } from 'url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const IMAGES = ROOT;
 
-const key = (name) => name.trim().toLowerCase().split(/[\s(]/)[0].replace(/\.js$/, '');
+const key = (name) => name.trim().toLowerCase().split(/[\s(]/)[0];
 
 /** A Dockerfile's stages, each its text after FROM, in one line for each command. */
 const stagesOf = (path) => readFileSync(join(ROOT, path), 'utf-8').replace(/\\\r?\n/g, ' ').split(/^FROM\s+/m).slice(1);
 
-/** The names an upstream image is credited under: its own, and Alpine's where it is built on Alpine. */
-function creditedAs(image) {
-  const [repo, tag = ''] = image.split(':');
-  const name = key(repo.split('/').pop());
-  return tag.includes('alpine') ? [name, 'alpine'] : [name];
-}
+/** The name an upstream image is credited under: its repository's own. */
+const creditedAs = (image) => key(image.split(':')[0].split('/').pop());
 
 function shipped(service) {
   const { installs, base, stages: upstream } = JSON.parse(
     execFileSync('python3', ['-B', join(ROOT, 'scripts/image_arguments.py'), 'recipe', service], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'inherit'] }),
   );
-  const out = new Set(creditedAs(base));
+  const out = new Set([creditedAs(base)]);
   for (const dockerfile of installs) {
     const stages = stagesOf(dockerfile);
     const last = stages[stages.length - 1];
@@ -72,8 +67,8 @@ function shipped(service) {
 
     for (const [, ref] of last.matchAll(/\bCOPY\s+--from=(\S+)/g)) {
       if (fetching.has(ref)) out.add(key(ref));
-      if (ref in upstream) for (const name of creditedAs(upstream[ref])) out.add(name);
-      if (ref.includes('/') || ref.includes(':')) for (const name of creditedAs(ref)) out.add(name);
+      if (ref in upstream) out.add(creditedAs(upstream[ref]));
+      if (ref.includes('/') || ref.includes(':')) out.add(creditedAs(ref));
     }
   }
   return out;

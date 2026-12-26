@@ -191,7 +191,7 @@ jobs:
         id: sdk-stage
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: echo "id=$(bash scripts/stage-sdk-artifacts.sh rust)" >> "$GITHUB_OUTPUT"
+        run: echo "id=$(bash scripts/stage-sdk-artifacts.sh)" >> "$GITHUB_OUTPUT"
 
       # The license gate runs node; an arm64 runner's image need not carry it.
       - name: Set up Node

@@ -33,8 +33,7 @@ jobs:
 
   # Every run gates upstream.lock.json and builds, restores or downloads the
   # SDK bundle, the artifact `sdk-artifacts`: the image builds install from it,
-  # and the advisories and crates jobs, which run every time, resolve against
-  # it.
+  # the crates job resolves against it, and E2E type-checks against it.
   sdk:
     uses: xynolog/sdk/.github/workflows/upstream.yml@b08eb31e920678c6ae930a2f065639a2de4f8c9e
     with:
@@ -45,13 +44,12 @@ jobs:
     name: Make help and what this run builds
     runs-on: ubuntu-latest
     outputs:
-      groups: ${{ steps.groups.outputs.groups }}
+      groups: ${{ steps.lists.outputs.groups }}
       suites: ${{ steps.lists.outputs.suites }}
       rust: ${{ steps.lists.outputs.rust }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
           submodules: true
 
       - name: Make help lists every public target
@@ -63,25 +61,16 @@ jobs:
       - name: The Rust images share their build stages
         run: node scripts/check-rust-images.mjs
 
-      # The images the service suites run on are built on every run. Any other
-      # is built when this change touches one of its inputs (its Dockerfile's
-      # copies, its language's shared code, what every build reads).
-      - name: Group the images this run builds
-        id: groups
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          groups=$(python3 scripts/changed-images.py "$BASE" "$GITHUB_SHA")
-          echo "groups=$groups" >> "$GITHUB_OUTPUT"
-
-      # Each script says what it can run, and the jobs' matrices are those
-      # lists, so a suite or a part added there runs here.
-      - name: List the service suites and the parts of the Rust checks
+      # Each script says what there is to build or run, and the jobs' matrices
+      # are those lists, so an image, a suite or a part added there runs here.
+      # Every run builds every image: the service suites run on each.
+      - name: List the images by group, the service suites and the parts of the Rust checks
         id: lists
         run: |
+          groups="$(scripts/image-build-groups.sh)"
           suites="$(scripts/run-service-suites.sh --list | jq -Rnc '[inputs]')"
           rust="$(scripts/test-rust.sh --list | jq -Rnc '[inputs]')"
-          printf '%s\n' "suites=$suites" "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "groups=$groups" "suites=$suites" "rust=$rust" | tee -a "$GITHUB_OUTPUT"
 
       - name: Only the broker's implementations name NATS
         run: node scripts/check-broker-boundary.mjs
@@ -126,8 +115,8 @@ jobs:
       - name: Regenerate and compare
         run: npm run generate:model-catalogue:check
 
-  # Each image is built once in a run. The service suites' are handed to their
-  # jobs as Docker saves them, an artifact for each group, kept a day.
+  # Each image is built once in a run, and handed to the service suites' jobs
+  # as Docker saves it, an artifact for each group, kept a day.
   images:
     name: Build ${{ matrix.group.name }}
     needs: [checks, sdk]
@@ -162,18 +151,16 @@ jobs:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
         run: make $IMAGES
 
-      - name: Save the images the service suites run on
-        if: matrix.group.suites != ''
+      - name: Save the images
         env:
-          SUITES: ${{ matrix.group.suites }}
+          IMAGES: ${{ matrix.group.images }}
           JOB: ${{ strategy.job-index }}
         run: |
           tags=()
-          for service in $SUITES; do tags+=("$(scripts/local-image.sh "$service")"); done
+          for service in $IMAGES; do tags+=("$(scripts/local-image.sh "$service")"); done
           docker save "${tags[@]}" | zstd -T0 -o "$RUNNER_TEMP/images-$JOB.tar.zst"
           ls -l "$RUNNER_TEMP/images-$JOB.tar.zst"
       - name: Hand them to the service suites
-        if: matrix.group.suites != ''
         uses: actions/upload-artifact@v7
         with:
           name: service-images-${{ strategy.job-index }}
@@ -185,38 +172,21 @@ jobs:
   # No dependency in any lockfile has a published advisory that advisories.toml
   # does not ignore with a reason, and no ignore outlives its finding
   # (build-tools/advisories.py).
-  # The browser package commits no lock; building it from the SDK bundle, as its
-  # image does, leaves the lock its install resolved.
   advisories:
     name: No dependency has an advisory nobody judged
-    needs: sdk
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: true
-
-      - uses: ./.github/actions/sign-in-to-ghcr
-
-      - name: Download the SDK bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: sdk-artifacts
-          path: ${{ runner.temp }}/sdk-artifacts
 
       - name: Install osv-scanner
         run: |
           bash build-tools/install-osv-scanner.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Resolve the browser package's lock by building it
-        run: bash scripts/build-browser-package.sh "$RUNNER_TEMP/sdk-artifacts"
-
       - name: Scan every lockfile
-        run: python3 build-tools/advisories.py --root . --lockfile .local/browser-lock/package-lock.json
+        run: python3 build-tools/advisories.py --root .
 
   # cargo-deny's bans and sources checks (packages/rust/deny.toml). Advisories are
   # the advisories job's, with every other lockfile's.
@@ -533,34 +503,6 @@ jobs:
           path: ~/.cache/xynolog-images/python
           key: ${{ steps.uv.outputs.cache-primary-key }}
 
-  # The Browser's tests, the type checks of its sources and tests, and
-  # stylelint over its CSS (`make test-browser`, scripts/test-browser.sh),
-  # against the SDK's npm packages from the bundle.
-  browser:
-    name: The Browser passes its tests, its sources and tests type-check, and its CSS lints
-    needs: sdk
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          submodules: true
-
-      - uses: ./.github/actions/sign-in-to-ghcr
-
-      - name: Download the SDK bundle
-        uses: actions/download-artifact@v8
-        with:
-          name: sdk-artifacts
-          path: ${{ runner.temp }}/sdk-artifacts
-
-      - name: Run the Browser's checks
-        env:
-          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: make test-browser
-
   e2e:
     name: E2E's type check and format
     needs: sdk
@@ -692,7 +634,7 @@ jobs:
   gate:
     name: CI Gate
     if: always()
-    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, no-hard-links, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, browser, e2e, service-suites-harness, service-suites]
+    needs: [dco, labels, sdk, checks, model-catalogue, images, advisories, crates, rust, no-hard-links, qdrant-live, bolt-live, neo4j-live, janusgraph-live, ollama-live, python, e2e, service-suites-harness, service-suites]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

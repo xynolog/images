@@ -6,11 +6,10 @@ set -euo pipefail
 # The image half of a split gate. Supervision is decided per RUN by the
 # launcher (XYNOLOG_SUPERVISE), so this gate can only prove an image is
 # CAPABLE of it: tini as PID 1, a boot entrypoint that branches on the flag,
-# the shared supervisor on board, and a conventional exec-form CMD (`node`
-# on an entry module, or a Rust service's binary) — the single statement of
-# what the image runs, in both modes. The launcher
-# half (launcher_test.go) proves local runs actually pass the flag; landing
-# one half without the other is silent unsupervised operation.
+# the shared supervisor on board, and a conventional exec-form CMD (the
+# service's binary) — the single statement of what the image runs, in both
+# modes. The launcher half (launcher_test.go) proves local runs actually pass
+# the flag; landing one half without the other is silent unsupervised operation.
 #
 # The supervisor is at one path in every image, /usr/local/bin/supervise,
 # which boot.sh execs. Which program is there is read from the Dockerfile: an
@@ -35,9 +34,7 @@ BOOT="shared/boot.sh"
 SUPERVISE="/usr/local/bin/supervise"
 BINARY_COPY="COPY --from=supervisor /xynolog-supervisor $SUPERVISE"
 SCRIPT_COPY="COPY $SHARED $SUPERVISE"
-# No exemption list, deliberately, and none for the browser: that a static
-# server has nothing in flight to lose is an argument about the death record,
-# not one against the restart. Every service image is supervised; an
+# No exemption list, deliberately. Every service image is supervised; an
 # exemption list is where the next one would hide.
 
 FAIL=0
@@ -87,8 +84,8 @@ for df in */Dockerfile; do
 
   # CMD is the conventional exec form a Kubernetes user expects to see, and
   # the ONLY statement of the entry path.
-  if ! grep -qE '^CMD \[("node", "/[^"]+\.js"|"/usr/local/bin/[a-z-]+")(, "[^"]+")*\]$' "$df"; then
-    echo "❌ supervision: $df has no exec-form CMD [\"node\", \"<entry>.js\", <args>...] or [\"/usr/local/bin/<binary>\", <args>...]"
+  if ! grep -qE '^CMD \["/usr/local/bin/[a-z-]+"(, "[^"]+")*\]$' "$df"; then
+    echo "❌ supervision: $df has no exec-form CMD [\"/usr/local/bin/<binary>\", <args>...]"
     FAIL=1
   fi
   if sed -n '/^CMD/,$p' "$df" | grep -qE "$SUPERVISE\"|supervise\.sh"; then
