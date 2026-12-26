@@ -5,7 +5,8 @@ use crate::log::listed;
 use crate::shard::shard_path;
 use crate::{Object, RecordError, failed, ids, indented, read_object, write_whole};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -222,8 +223,73 @@ fn begin(resource: &mut Object, event: &Object, payload: &Object) {
     place(resource, "dateCreated", event.get("timestamp"));
 }
 
-/// Apply one event of a resource's stream to its view.
-pub fn apply(view: &mut Object, event: &Object) {
+/// A view's annotations while events are applied to it: each is found by its id,
+/// however many there are.
+struct Annotations {
+    /// In the order they were added, with a gap where one was removed.
+    held: Vec<Option<Value>>,
+    /// Where in `held` the annotation with an id is.
+    places: HashMap<Option<Value>, usize>,
+}
+
+impl Annotations {
+    fn of(list: Vec<Value>) -> Annotations {
+        let mut annotations = Annotations {
+            held: Vec::with_capacity(list.len()),
+            places: HashMap::with_capacity(list.len()),
+        };
+        for annotation in list {
+            annotations.add(annotation);
+        }
+        annotations
+    }
+
+    /// Add `annotation`, unless one with its id is held.
+    fn add(&mut self, annotation: Value) {
+        if let Entry::Vacant(place) = self.places.entry(annotation.get("id").cloned()) {
+            place.insert(self.held.len());
+            self.held.push(Some(annotation));
+        }
+    }
+
+    fn remove(&mut self, id: Option<&Value>) {
+        if let Some(place) = self.places.remove(&id.cloned()) {
+            self.held[place] = None;
+        }
+    }
+
+    fn get_mut(&mut self, id: Option<&Value>) -> Option<&mut Value> {
+        self.held[*self.places.get(&id.cloned())?].as_mut()
+    }
+
+    fn into_list(self) -> Vec<Value> {
+        self.held.into_iter().flatten().collect()
+    }
+}
+
+/// The list of a view's annotations.
+fn listed_annotations(view: &mut Object) -> Option<&mut Vec<Value>> {
+    view.get_mut("annotations")?
+        .get_mut("annotations")?
+        .as_array_mut()
+}
+
+/// Apply events of a resource's stream, in their order, to its view.
+pub fn apply<'a>(view: &mut Object, events: impl IntoIterator<Item = &'a Object>) {
+    let list = listed_annotations(view).map(std::mem::take);
+    let mut annotations = list.map(Annotations::of);
+    for event in events {
+        apply_one(view, annotations.as_mut(), event);
+    }
+    if let Some(list) = listed_annotations(view)
+        && let Some(annotations) = annotations
+    {
+        *list = annotations.into_list();
+    }
+}
+
+/// Apply `event` to `view`, whose annotations are `held` while it is.
+fn apply_one(view: &mut Object, held: Option<&mut Annotations>, event: &Object) {
     let kind = text(event, "type").unwrap_or_default().to_owned();
     let none = Object::new();
     let payload = event
@@ -324,31 +390,21 @@ pub fn apply(view: &mut Object, event: &Object) {
     }
 
     if let Some(annotations) = view.get_mut("annotations").and_then(Value::as_object_mut) {
-        if let Some(held) = annotations
-            .get_mut("annotations")
-            .and_then(Value::as_array_mut)
-        {
+        if let Some(held) = held {
             match kind.as_str() {
                 MarkAdded::NAME => {
-                    if let Some(added) = payload.get("annotation")
-                        && !held.iter().any(|a| a.get("id") == added.get("id"))
-                    {
+                    if let Some(added) = payload.get("annotation") {
                         let mut added = made_with(added, event);
                         if let Some(added) = added.as_object_mut() {
                             drop_empty_body(added);
                         }
-                        held.push(added);
+                        held.add(added);
                     }
                 }
-                MarkRemoved::NAME => {
-                    let removed = payload.get("annotationId");
-                    held.retain(|a| a.get("id") != removed);
-                }
+                MarkRemoved::NAME => held.remove(payload.get("annotationId")),
                 MarkBodyUpdated::NAME => {
-                    let named = payload.get("annotationId");
                     if let Some(annotation) = held
-                        .iter_mut()
-                        .find(|a| a.get("id") == named)
+                        .get_mut(payload.get("annotationId"))
                         .and_then(Value::as_object_mut)
                     {
                         let body = match annotation.get("body") {
@@ -429,9 +485,7 @@ pub fn build(resource_id: &str, events: &[Object]) -> Option<Object> {
             .unwrap_or(0)
     });
     let mut view = empty(resource_id);
-    for event in ordered {
-        apply(&mut view, event);
-    }
+    apply(&mut view, ordered);
     Some(view)
 }
 
@@ -655,12 +709,104 @@ mod tests {
             json!({ "jobId": "job-1", "jobType": "mark", "requester": "did:web:kb.example:users:alice" }),
         );
         let mut after = before.clone();
-        apply(&mut after, &cancelled);
+        apply(&mut after, [&cancelled]);
         let mut expected = before;
         expected["annotations"]["version"] = json!(2);
         expected["annotations"]["updatedAt"] = cancelled["timestamp"].clone();
         expected["lastSequence"] = json!(2);
         assert_eq!(after, expected);
+    }
+
+    /// Annotations are held in the order they were added, each once. One that was
+    /// removed is not held, and goes last when it is added again. A view changed
+    /// event by event is the one its events add up to.
+    #[test]
+    fn annotations_are_held_in_the_order_they_were_added() {
+        let added = |id: &str, said: &str| {
+            let annotation = json!({ "id": id, "motivation": "tagging", "body": [tag(said)] });
+            json!({ "annotation": annotation })
+        };
+        let retagged = |id: &str, said: &str| {
+            let operation = json!({ "op": "replace", "oldItem": tag("one"), "newItem": tag(said) });
+            json!({ "annotationId": id, "operations": [operation] })
+        };
+        let removed = |id: &str| json!({ "annotationId": id });
+        let steps = [
+            (MarkAdded::NAME, added("a", "one"), vec![("a", "one")]),
+            (
+                MarkAdded::NAME,
+                added("b", "one"),
+                vec![("a", "one"), ("b", "one")],
+            ),
+            (
+                MarkAdded::NAME,
+                added("a", "two"),
+                vec![("a", "one"), ("b", "one")],
+            ),
+            (
+                MarkBodyUpdated::NAME,
+                retagged("b", "three"),
+                vec![("a", "one"), ("b", "three")],
+            ),
+            (MarkRemoved::NAME, removed("a"), vec![("b", "three")]),
+            (MarkRemoved::NAME, removed("a"), vec![("b", "three")]),
+            (
+                MarkBodyUpdated::NAME,
+                retagged("a", "four"),
+                vec![("b", "three")],
+            ),
+            (
+                MarkAdded::NAME,
+                added("a", "one"),
+                vec![("b", "three"), ("a", "one")],
+            ),
+            (
+                MarkBodyUpdated::NAME,
+                retagged("a", "five"),
+                vec![("b", "three"), ("a", "five")],
+            ),
+        ];
+        let mut events = vec![created(json!({}))];
+        let mut changed = build("res-1", &events).expect("a view");
+        for (sequence, (kind, payload, expected)) in (2..).zip(steps) {
+            events.push(event(sequence, kind, payload));
+            apply(&mut changed, events.last());
+            let built = build("res-1", &events).expect("a view");
+            let annotations = built["annotations"]["annotations"].as_array();
+            let held: Vec<_> = annotations
+                .expect("a list")
+                .iter()
+                .map(|held| (held["id"].as_str(), held["body"][0]["value"].as_str()))
+                .collect();
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(id, said)| (Some(id), Some(said)))
+                .collect();
+            assert_eq!(held, expected, "after event {sequence}");
+            assert_eq!(changed, built, "after event {sequence}");
+        }
+    }
+
+    /// The log is only sure to hold a payload that is an object. Those with no id
+    /// are one annotation, as those with the same id are.
+    #[test]
+    fn an_annotation_with_no_id_is_held_once_and_ends_nothing() {
+        let kinds = [
+            json!({ "motivation": "tagging" }),
+            json!("a note"),
+            json!(7),
+        ];
+        let events: Vec<_> = (1..)
+            .zip(&kinds)
+            .map(|(n, kind)| event(n, MarkAdded::NAME, json!({ "annotation": kind })))
+            .collect();
+        for first in 0..kinds.len() {
+            let view = build("res-1", &events[first..]).expect("a view");
+            assert_eq!(view["annotations"]["annotations"], json!([kinds[first]]));
+        }
+        let removed = event(9, MarkRemoved::NAME, json!({}));
+        let view = build("res-1", &[events[0].clone(), removed]).expect("a view");
+        assert_eq!(view["annotations"]["annotations"], json!([]));
     }
 
     /// The body of `ann-1`, where it has one, after it is added with `body` and

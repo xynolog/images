@@ -91,9 +91,7 @@ impl Record {
                 }
             };
             let before = view::places(&view);
-            for event in &appended.events {
-                view::apply(&mut view, event);
-            }
+            view::apply(&mut view, &appended.events);
             self.views.save(id, &view)?;
             let after = view::places(&view);
             self.index
