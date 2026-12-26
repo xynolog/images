@@ -17,7 +17,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Output;
 use std::time::Duration;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use xynolog::identity::kb_did;
 use xynolog::read_as;
 use xynolog::service_texts::{
@@ -33,7 +33,9 @@ use xynolog::types::{
     WeaverHealthReconcile, WeaverHealthReconcilePhase, WeaverHealthReconcileSummary,
 };
 use xynolog_service::knowledge_base::confirming_channels;
-use xynolog_service::testing::process::{self, exited, said, service, tell_to_stop};
+use xynolog_service::testing::process::{
+    self, exited, held_port, said, service, tell_to_stop, while_it_runs,
+};
 use xynolog_service::testing::stand_in::{KnowledgeBase, StoodIn, Store};
 use xynolog_weaver_follow::weaver::channels;
 
@@ -558,12 +560,12 @@ async fn told_to_stop_while_it_connects_to_its_graph_it_exits_0() {
     assert_eq!(String::from_utf8(ended.stderr).expect("UTF-8"), "");
 }
 
-/// What the Weaver answers at `port` for its health, once its reconcile has
-/// ended.
-async fn health_once_reconciled(port: u16) -> WeaverHealth {
+/// What the Weaver `running` answers at `port` for its health, once its
+/// reconcile has ended.
+async fn health_once_reconciled(running: &mut Child, port: u16) -> WeaverHealth {
     // The client takes the process's provider, though nothing here is asked over TLS.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    tokio::time::timeout(GETS_THERE_WITHIN, async {
+    while_it_runs(running, GETS_THERE_WITHIN, async {
         loop {
             // Nothing answers there until it follows the record.
             if let Ok(answer) = reqwest::get(format!("http://127.0.0.1:{port}/health")).await {
@@ -583,20 +585,19 @@ async fn health_once_reconciled(port: u16) -> WeaverHealth {
         }
     })
     .await
-    .expect("it reconciles within the time given")
 }
 
 #[tokio::test]
 async fn it_follows_the_record_answers_for_its_health_and_told_to_stop_closes_its_stream_and_exits_0()
  {
     let stood_in = stood_in_with_an_empty_graph().await;
-    let free = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).expect("a port is taken");
-    let port = free.local_addr().expect("the port taken").port();
-    drop(free);
-    let document = following_at("serves", &stood_in, port);
-    let running = stood_in.start(started_on("serves", &document));
+    let port = held_port();
+    // At `info` its log says how far it got, where it does not answer.
+    let followed = following_at("serves", &stood_in, port);
+    let document = with(followed, "logLevel", json!("info"));
+    let mut running = stood_in.start(started_on("serves", &document));
 
-    let health = health_once_reconciled(port).await;
+    let health = health_once_reconciled(&mut running, port).await;
     tell_to_stop(running.id().expect("it is running")).await;
     let ended = exited(running.wait_with_output()).await;
 
