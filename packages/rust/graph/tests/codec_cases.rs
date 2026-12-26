@@ -1,9 +1,9 @@
-//! The graph's two codecs, held to Protocol's
+//! The graph's codecs, held to Protocol's
 //! `specs/src/graph/codec-cases.json`.
 //!
 //! The table is the one every implementation of the codecs runs: what the
-//! graph stores of an annotation and of a resource, what it reads back and
-//! what it refuses are stated there once. A refusal is held to naming the
+//! graph stores of an annotation, a resource, a conversation and a turn, what
+//! it reads back and what it refuses are stated there once. A refusal is held to naming the
 //! word the table gives (the missing field, or the resource an update tried
 //! to move to). Each case has one part, and every part, and every member of
 //! each, is named with no `..`: a table that grows or drops a part fails to
@@ -22,17 +22,17 @@ use xynolog::annotations::{body_source, entity_types};
 use xynolog::protocol_data::{
     GraphCodecCasesAnnotationRead, GraphCodecCasesAnnotationStored,
     GraphCodecCasesAnnotationUpdated, GraphCodecCasesAnnotationUpdatedRefused,
-    GraphCodecCasesCasesItem, GraphCodecCasesRead, GraphCodecCasesReadProperties,
-    GraphCodecCasesRefused, GraphCodecCasesResourceRead, GraphCodecCasesResourceReadRead,
-    GraphCodecCasesResourceReadRefused, GraphCodecCasesResourceStored,
-    GraphCodecCasesResourceStoredRefused, GraphCodecCasesStored, GraphCodecCasesUpdated,
-    graph_codec_cases,
+    GraphCodecCasesCasesItem, GraphCodecCasesConversationStored, GraphCodecCasesRead,
+    GraphCodecCasesReadProperties, GraphCodecCasesRefused, GraphCodecCasesResourceRead,
+    GraphCodecCasesResourceReadRead, GraphCodecCasesResourceReadRefused,
+    GraphCodecCasesResourceStored, GraphCodecCasesResourceStoredRefused, GraphCodecCasesStored,
+    GraphCodecCasesTurnStored, GraphCodecCasesUpdated, graph_codec_cases,
 };
 use xynolog::read_as;
-use xynolog::types::{Annotation, ResourceDescriptor, ResourceId};
+use xynolog::types::{Annotation, ConversationId, ResourceDescriptor, ResourceId, TurnId};
 use xynolog_graph::codec::{
-    CodecError, decode_annotation, decode_resource, encode_annotation, encode_resource,
-    intended_graph_annotation, updated_annotation,
+    CodecError, decode_annotation, decode_resource, encode_annotation, encode_conversation,
+    encode_resource, encode_turn, intended_graph_annotation, updated_annotation,
 };
 
 fn protocol() -> PathBuf {
@@ -225,6 +225,35 @@ fn a_resource_read(why: &str, given: GraphCodecCasesResourceRead) {
     }
 }
 
+fn a_conversation_stored(why: &str, given: GraphCodecCasesConversationStored) {
+    let GraphCodecCasesConversationStored {
+        conversation_id,
+        began,
+        properties,
+    } = given;
+    let id = ConversationId::new(conversation_id).expect("the table's id is one");
+    assert_eq!(
+        written(&encode_conversation(&id, &began)),
+        written(&properties),
+        "{why}"
+    );
+}
+
+fn a_turn_stored(why: &str, given: GraphCodecCasesTurnStored) {
+    let GraphCodecCasesTurnStored {
+        conversation_id,
+        turn_id,
+        properties,
+    } = given;
+    let conversation_id = ConversationId::new(conversation_id).expect("the table's id is one");
+    let turn_id = TurnId::new(turn_id).expect("the table's id is one");
+    assert_eq!(
+        written(&encode_turn(&conversation_id, &turn_id)),
+        written(&properties),
+        "{why}"
+    );
+}
+
 #[test]
 fn every_case_of_the_codec_table_is_answered_as_it_states() {
     let table = graph_codec_cases(&protocol()).expect("the codec table reads as its type");
@@ -237,6 +266,8 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
             annotation_updated,
             resource_stored,
             resource_read,
+            conversation_stored,
+            turn_stored,
         } = case;
         let mut held = Vec::new();
         if let Some(given) = annotation_stored {
@@ -259,6 +290,14 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
             held.push("resourceRead");
             a_resource_read(&why, given);
         }
+        if let Some(given) = conversation_stored {
+            held.push("conversationStored");
+            a_conversation_stored(&why, given);
+        }
+        if let Some(given) = turn_stored {
+            held.push("turnStored");
+            a_turn_stored(&why, given);
+        }
         assert_eq!(
             held.len(),
             1,
@@ -272,6 +311,8 @@ fn every_case_of_the_codec_table_is_answered_as_it_states() {
         "annotationUpdated",
         "resourceStored",
         "resourceRead",
+        "conversationStored",
+        "turnStored",
     ]);
     assert_eq!(
         parts, every,

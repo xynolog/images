@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use xynolog::protocol_data::{GraphCodecCasesResourceStored, graph_codec_cases};
 use xynolog::read_as;
-use xynolog::types::{Annotation, GraphSchemaNodesResource, ResourceDescriptor};
-use xynolog_graph::codec::{encode_annotation, encode_resource};
+use xynolog::types::{
+    Annotation, ConversationId, GraphSchemaNodesResource, ResourceDescriptor, TurnId,
+};
+use xynolog_graph::codec::{encode_annotation, encode_conversation, encode_resource, encode_turn};
 use xynolog_graph::schema::nodes;
 
 fn protocol() -> PathBuf {
@@ -46,6 +48,26 @@ fn written_of(row: &str) -> BTreeSet<String> {
                 .expect("the codec stores the table's resource")
                 .into_iter()
                 .map(|(property, _)| property)
+                .collect()
+        }
+        "conversationStored" => {
+            let stored = cases
+                .find_map(|case| case.conversation_stored)
+                .expect("the codec table stores a conversation");
+            let id = ConversationId::new(stored.conversation_id).expect("the table's id is one");
+            encode_conversation(&id, &stored.began)
+                .into_keys()
+                .collect()
+        }
+        "turnStored" => {
+            let stored = cases
+                .find_map(|case| case.turn_stored)
+                .expect("the codec table stores a turn");
+            let conversation_id =
+                ConversationId::new(stored.conversation_id).expect("the table's id is one");
+            let turn_id = TurnId::new(stored.turn_id).expect("the table's id is one");
+            encode_turn(&conversation_id, &turn_id)
+                .into_keys()
                 .collect()
         }
         other => {

@@ -14,8 +14,13 @@
 //!   codec's row; a `-[:BELONGS_TO]->` to the resource it is on; a
 //!   `-[:REFERENCES]->` to the resource it links to; and a `-[:TAGGED_AS]->`
 //!   to an `(:EntityType {name})` for each entity tag;
-//! - a link's target the graph has not been given yet is a stub, and so is
-//!   a resource that was deleted: a `(:Resource)` of its id and `stub:
+//! - a conversation is a `(:Conversation)` and a turn a `(:Turn)`, their
+//!   properties the codec's rows; a turn has a `-[:PART_OF]->` to its
+//!   conversation, a `-[:COMES_AFTER]->` to the turn it comes after and a
+//!   `-[:HAS_MESSAGE]->` to its message; and a conversation has a
+//!   `-[:WAS_GIVEN]->` to each text a model was given in it;
+//! - a resource that a link, a turn or a conversation goes to and the graph
+//!   has not been given yet is a stub, and so is one that was deleted: a `(:Resource)` of its id and `stub:
 //!   true`, and nothing else. No read answers it, lists it, counts it or
 //!   follows it. Storing the resource fills it in, and the mark goes.
 //!
@@ -51,16 +56,18 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use xynolog::annotations::{body_source, entity_types, target_source};
 use xynolog::types::{
-    Annotation, AnnotationId, Motivation, Neo4jGraphConfig, ResourceDescriptor, ResourceId,
+    Annotation, AnnotationId, ConversationId, Motivation, Neo4jGraphConfig, ResourceDescriptor,
+    ResourceId,
 };
 use xynolog_graph::codec::{
-    decode_annotation, decode_resource, encode_annotation, encode_resource,
-    intended_graph_annotation, updated_annotation,
+    HeldTurn, decode_annotation, decode_conversation, decode_held_conversation, decode_resource,
+    encode_annotation, encode_conversation, encode_resource, encode_turn,
+    intended_graph_annotation, turn_node_id, updated_annotation,
 };
-use xynolog_graph::listing::{search_phrase, search_terms};
+use xynolog_graph::listing::{references_newest_first, search_phrase, search_terms};
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
-    ResourceListing, ResourceQuery,
+    AddedTurn, EntityTypeCount, GraphConnection, GraphConversation, GraphDatabase, GraphError,
+    GraphReader, GraphTurn, Reference, ResourceChange, ResourceListing, ResourceQuery,
 };
 
 use self::connection::{Connection, Row, Statement};
@@ -93,24 +100,56 @@ fn resource(properties: &Value) -> Result<ResourceDescriptor, GraphError> {
     Ok(decode_resource(properties)?)
 }
 
-/// The annotation a node's properties and the names of its tags are. The
-/// codec writes text alone, so a property that is not text is refused.
+/// The annotation a node's properties and the names of its tags are.
 fn annotation(properties: &Value, tags: &Value) -> Result<Annotation, GraphError> {
-    let Value::Object(properties) = properties else {
-        return Err(GraphError::Answered(format!(
-            "an annotation's properties were answered as {properties}"
-        )));
-    };
-    let properties = properties
+    Ok(decode_annotation(&texts(properties)?, &names(tags)?)?)
+}
+
+/// The properties of a node whose row is text alone: one that is not text is
+/// refused.
+fn texts(properties: &Value) -> Result<BTreeMap<String, String>, GraphError> {
+    members(properties)?
         .iter()
         .map(|(name, value)| match value {
             Value::String(text) => Ok((name.clone(), text.clone())),
             other => Err(GraphError::Answered(format!(
-                "an annotation's {name} is {other}, where the codec writes text"
+                "a node's {name} is {other}, where the codec writes text"
             ))),
         })
-        .collect::<Result<BTreeMap<String, String>, GraphError>>()?;
-    Ok(decode_annotation(&properties, &names(tags)?)?)
+        .collect()
+}
+
+/// The items of a list a statement answers under `name`.
+fn listed<'r>(row: &'r Row, name: &str) -> Result<&'r [Value], GraphError> {
+    match field(row, name)? {
+        Value::Array(items) => Ok(items),
+        other => Err(GraphError::Answered(format!(
+            "`{name}` was answered as {other}, where it is a list"
+        ))),
+    }
+}
+
+/// The members of a map a statement answers.
+fn members(answered: &Value) -> Result<&Map<String, Value>, GraphError> {
+    answered
+        .as_object()
+        .ok_or_else(|| GraphError::Answered(format!("a map was answered as {answered}")))
+}
+
+/// The text a value is.
+fn text(answered: &Value) -> Result<String, GraphError> {
+    answered
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| GraphError::Answered(format!("text was answered as {answered}")))
+}
+
+/// A codec's row of text, as a parameter.
+fn row_of(properties: BTreeMap<String, String>) -> Value {
+    properties
+        .into_iter()
+        .map(|(name, text)| (name, Value::from(text)))
+        .collect()
 }
 
 /// The annotations records hold, each as `a` and its `tags`.
@@ -276,13 +315,11 @@ impl Reads {
                 rows.len()
             )));
         };
-        let Value::Array(page) = field(row, "page")? else {
-            return Err(GraphError::Answered(
-                "a listing's page is no list".to_owned(),
-            ));
-        };
         Ok(ResourceListing {
-            resources: page.iter().map(resource).collect::<Result<_, _>>()?,
+            resources: listed(row, "page")?
+                .iter()
+                .map(resource)
+                .collect::<Result<_, _>>()?,
             total: usize::try_from(count(field(row, "total")?)?)
                 .map_err(|past| GraphError::Answered(past.to_string()))?,
         })
@@ -311,17 +348,21 @@ impl Reads {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
+        // A conversation has no motivation, and is not asked for by one.
         let rows = self
             .run(statement(
-                concat!(
-                    "MATCH (a:Annotation)-[:REFERENCES]->(:Resource {id: $id})
-                     WHERE $motivation IS NULL OR a.motivation = $motivation ",
-                    with_tags!(),
-                    " ORDER BY ",
-                    newest_first!("a.created"),
-                    ", a.id"
-                ),
+                "MATCH (r:Resource {id: $id})
+                 RETURN
+                   [(a:Annotation)-[:REFERENCES]->(r)
+                     WHERE $motivation IS NULL OR a.motivation = $motivation |
+                     {a: properties(a), tags: [(a)-[:TAGGED_AS]->(et:EntityType) | et.name]}]
+                     AS annotations,
+                   [(c:Conversation)-[:WAS_GIVEN]->(r) WHERE $motivation IS NULL |
+                     properties(c)]
+                   + [(r)<-[:HAS_MESSAGE]-(:Turn)-[:PART_OF]->(c:Conversation)
+                     WHERE $motivation IS NULL | properties(c)]
+                     AS conversations",
                 [
                     ("id", Value::from(resource_id.as_str())),
                     (
@@ -331,7 +372,20 @@ impl Reads {
                 ],
             ))
             .await?;
-        annotations(&rows)
+        let Some(row) = rows.first() else {
+            return Ok(Vec::new());
+        };
+        let linking = listed(row, "annotations")?.iter().map(|link| {
+            let link = members(link)?;
+            annotation(field(link, "a")?, field(link, "tags")?)
+        });
+        let conversations = listed(row, "conversations")?
+            .iter()
+            .map(|properties| Ok(decode_conversation(&texts(properties)?)?));
+        references_newest_first(
+            linking.collect::<Result<_, _>>()?,
+            conversations.collect::<Result<_, GraphError>>()?,
+        )
     }
 
     async fn get_resource_connections(
@@ -364,20 +418,13 @@ impl Reads {
             .await?;
         rows.iter()
             .map(|row| {
-                let Value::Array(links) = field(row, "links")? else {
-                    return Err(GraphError::Answered(
-                        "a connection's links are no list".to_owned(),
-                    ));
-                };
-                let links = links
+                let links = listed(row, "links")?
                     .iter()
-                    .map(|link| match link {
-                        Value::Object(link) => annotation(field(link, "a")?, field(link, "tags")?),
-                        other => Err(GraphError::Answered(format!(
-                            "a connection's link was answered as {other}"
-                        ))),
+                    .map(|link| {
+                        let link = members(link)?;
+                        annotation(field(link, "a")?, field(link, "tags")?)
                     })
-                    .collect::<Result<_, _>>()?;
+                    .collect::<Result<_, GraphError>>()?;
                 let Value::Bool(back) = field(row, "back")? else {
                     return Err(GraphError::Answered(
                         "whether a connection links back is no boolean".to_owned(),
@@ -498,7 +545,7 @@ macro_rules! reads {
                 &self,
                 resource_id: &ResourceId,
                 motivation: Option<Motivation>,
-            ) -> Result<Vec<Annotation>, GraphError> {
+            ) -> Result<Vec<Reference>, GraphError> {
                 self.0
                     .get_resource_referenced_by(resource_id, motivation)
                     .await
@@ -642,14 +689,7 @@ impl GraphDatabase for Neo4jGraphDatabase {
                 [
                     ("on", Value::from(on.as_str())),
                     ("id", Value::from(stored.id.as_str())),
-                    (
-                        "properties",
-                        Value::from(Map::from_iter(
-                            properties
-                                .into_iter()
-                                .map(|(name, text)| (name, Value::from(text))),
-                        )),
-                    ),
+                    ("properties", row_of(properties)),
                     tags,
                     linked,
                 ],
@@ -702,14 +742,7 @@ impl GraphDatabase for Neo4jGraphDatabase {
                         ),
                         [
                             ("id", Value::from(annotation_id.as_str())),
-                            (
-                                "properties",
-                                Value::from(Map::from_iter(
-                                    properties
-                                        .into_iter()
-                                        .map(|(name, text)| (name, Value::from(text))),
-                                )),
-                            ),
+                            ("properties", row_of(properties)),
                             tags,
                             linked,
                         ],
@@ -725,6 +758,140 @@ impl GraphDatabase for Neo4jGraphDatabase {
             .run(statement(
                 "MATCH (a:Annotation {id: $id}) DETACH DELETE a",
                 [("id", Value::from(annotation_id.as_str()))],
+            ))
+            .await
+            .map(drop)
+    }
+
+    async fn store_turn(&self, added: &AddedTurn) -> Result<(), GraphError> {
+        let AddedTurn {
+            conversation_id,
+            turn_id,
+            turn:
+                GraphTurn {
+                    prior_turn_id,
+                    resource_id,
+                },
+            created,
+        } = added;
+        let prior = prior_turn_id
+            .as_ref()
+            .map(|prior| turn_node_id(conversation_id, prior));
+        // MERGE, so that a turn stored again is the one turn, its edges
+        // exactly what it has. The turns that come after it keep theirs.
+        let rows = self
+            .0
+            .run(statement(
+                "OPTIONAL MATCH (before:Turn {id: $prior})
+                 WITH before WHERE $prior IS NULL OR before IS NOT NULL
+                 MERGE (c:Conversation {id: $conversationId})
+                 ON CREATE SET c = $conversation
+                 MERGE (t:Turn {id: $id})
+                 SET t = $turn
+                 WITH before, c, t
+                 OPTIONAL MATCH (t)-[stale]->()
+                 DELETE stale
+                 WITH DISTINCT before, c, t
+                 MERGE (m:Resource {id: $message})
+                 ON CREATE SET m.stub = true
+                 CREATE (t)-[:PART_OF]->(c), (t)-[:HAS_MESSAGE]->(m)
+                 FOREACH (prior IN CASE WHEN before IS NULL THEN [] ELSE [before] END |
+                   CREATE (t)-[:COMES_AFTER]->(prior))
+                 RETURN t.id AS id",
+                [
+                    ("prior", Value::from(prior)),
+                    ("conversationId", Value::from(conversation_id.as_str())),
+                    (
+                        "conversation",
+                        row_of(encode_conversation(conversation_id, created)),
+                    ),
+                    ("id", Value::from(turn_node_id(conversation_id, turn_id))),
+                    ("turn", row_of(encode_turn(conversation_id, turn_id))),
+                    ("message", Value::from(resource_id.as_str())),
+                ],
+            ))
+            .await?;
+        match prior_turn_id {
+            Some(prior) if rows.is_empty() => Err(GraphError::TurnAbsent {
+                conversation_id: conversation_id.clone(),
+                turn_id: prior.clone(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    async fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> Result<(), GraphError> {
+        let given: Vec<&str> = given.iter().map(ResourceId::as_str).collect();
+        let rows = self
+            .0
+            .run(statement(
+                "MATCH (c:Conversation {id: $id})
+                 FOREACH (text IN $given |
+                   MERGE (r:Resource {id: text})
+                   ON CREATE SET r.stub = true
+                   MERGE (c)-[:WAS_GIVEN]->(r))
+                 RETURN c.id AS id",
+                [
+                    ("id", Value::from(conversation_id.as_str())),
+                    ("given", Value::from(given)),
+                ],
+            ))
+            .await?;
+        if rows.is_empty() {
+            return Err(GraphError::ConversationAbsent(conversation_id.clone()));
+        }
+        Ok(())
+    }
+
+    async fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Option<GraphConversation>, GraphError> {
+        let rows = self
+            .0
+            .run(statement(
+                "MATCH (c:Conversation {id: $id})
+                 RETURN properties(c) AS conversation,
+                   [(t:Turn)-[:PART_OF]->(c) | {
+                     turnId: t.turnId,
+                     after: [(t)-[:COMES_AFTER]->(before:Turn) | before.turnId],
+                     messages: [(t)-[:HAS_MESSAGE]->(m:Resource) | m.id]}] AS turns,
+                   [(c)-[:WAS_GIVEN]->(r:Resource) | r.id] AS given",
+                [("id", Value::from(conversation_id.as_str()))],
+            ))
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let turns = listed(row, "turns")?.iter().map(|turn| {
+            let turn = members(turn)?;
+            Ok(HeldTurn {
+                turn_id: text(field(turn, "turnId")?)?,
+                after: names(field(turn, "after")?)?,
+                messages: names(field(turn, "messages")?)?,
+            })
+        });
+        Ok(Some(decode_held_conversation(
+            &texts(field(row, "conversation")?)?,
+            turns.collect::<Result<_, GraphError>>()?,
+            &names(field(row, "given")?)?,
+        )?))
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<(), GraphError> {
+        self.0
+            .run(statement(
+                "MATCH (c:Conversation {id: $id})
+                 OPTIONAL MATCH (t:Turn {conversationId: $id})
+                 DETACH DELETE t, c",
+                [("id", Value::from(conversation_id.as_str()))],
             ))
             .await
             .map(drop)

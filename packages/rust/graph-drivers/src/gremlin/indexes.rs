@@ -66,6 +66,8 @@ fn found_by_its_value(label: &str, lookup: &str) -> Option<bool> {
     match (label, lookup) {
         // The annotations on a resource.
         ("Annotation", "resourceId") => Some(true),
+        // The turns a conversation takes with it.
+        ("Turn", "conversationId") => Some(true),
         // A listing searches within a name, and filters within the entity
         // types, which are kept as their JSON text: no read asks for one
         // equal to a value.
@@ -177,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_node_is_kept_one_of_its_key_and_annotations_are_found_by_their_resource() {
+    fn each_kind_of_node_is_kept_one_of_its_key_and_found_by_the_lookups_a_read_asks_for() {
         let named: Vec<(String, String, String, bool)> = derived()
             .into_iter()
             .map(|index| (index.name, index.label, index.key, index.unique))
@@ -191,7 +193,10 @@ mod tests {
                 owned("Resource_id", "Resource", "identifier", true),
                 owned("Annotation_id", "Annotation", "identifier", true),
                 owned("EntityType_name", "EntityType", "name", true),
+                owned("Conversation_id", "Conversation", "identifier", true),
+                owned("Turn_id", "Turn", "identifier", true),
                 owned("Annotation_resourceId", "Annotation", "resourceId", false),
+                owned("Turn_conversationId", "Turn", "conversationId", false),
             ]
         );
     }
@@ -206,13 +211,18 @@ mod tests {
     #[test]
     fn an_index_that_is_not_enabled_or_not_as_the_store_makes_it_is_refused_by_name() {
         let mut held: Vec<Held> = derived().iter().map(held).collect();
-        held[0].statuses = vec!["INSTALLED".to_owned()];
-        held[3].unique = true;
+        let at = |held: &[Held], name: &str| {
+            let at = held.iter().position(|index| index.name == name);
+            at.expect("the store keeps it")
+        };
+        let (key, lookup) = (at(&held, "Resource_id"), at(&held, "Annotation_resourceId"));
+        held[key].statuses = vec!["INSTALLED".to_owned()];
+        held[lookup].unique = true;
         let said = kept(&held).expect_err("refused").to_string();
         assert!(said.contains("Resource_id is Held"), "{said}");
         assert!(said.contains("Annotation_resourceId is Held"), "{said}");
         assert!(!said.contains("Annotation_id is"), "{said}");
-        held.remove(2);
+        held.remove(at(&held, "EntityType_name"));
         assert_eq!(
             lacking(&held)
                 .into_iter()

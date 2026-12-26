@@ -4,30 +4,35 @@
 //! the one every test of a service can use. It cannot be shared between
 //! processes, so no deployment is configured with it.
 //!
-//! Nothing here needs serializing, and everything goes through the codec all
-//! the same: a resource and an annotation are kept as the codec reads back
+//! Nothing here needs serializing, and what the codec reads back goes through
+//! it all the same: a resource and an annotation are kept as the codec reads back
 //! what it stores of them, and a change to either is made through the codec.
 //! A store that kept what it was handed would answer with what no database
 //! holds, and hide from every test that runs here what the real stores do.
 //!
 //! A link is the body's own: a link to a resource the graph does not hold is
 //! kept, answered by what links to that resource, and followed once that
-//! resource is stored. A listing, the order annotations are answered in and
-//! the count of entity types are `xynolog_graph::listing`'s.
+//! resource is stored. So is a turn's message, and a text a model was given.
+//! A listing, the order annotations and conversations are answered in and the
+//! count of entity types are `xynolog_graph::listing`'s.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Map, Value};
 use xynolog::annotations::{body_source, target_source};
-use xynolog::types::{Annotation, AnnotationId, Motivation, ResourceDescriptor, ResourceId};
+use xynolog::types::{
+    Annotation, AnnotationId, ConversationId, Motivation, ResourceDescriptor, ResourceId,
+};
 use xynolog_graph::codec::{
     decode_resource, encode_resource, intended_graph_annotation, updated_annotation,
 };
-use xynolog_graph::listing::{entity_type_counts, newest_first, query_resources};
+use xynolog_graph::listing::{
+    entity_type_counts, newest_first, query_resources, references_newest_first,
+};
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
-    ResourceListing, ResourceQuery,
+    AddedTurn, EntityTypeCount, GraphConnection, GraphConversation, GraphDatabase, GraphError,
+    GraphReader, Reference, ResourceChange, ResourceListing, ResourceQuery,
 };
 
 /// What the graph holds, each by its id.
@@ -35,6 +40,7 @@ use xynolog_graph::store::{
 struct Held {
     resources: BTreeMap<ResourceId, ResourceDescriptor>,
     annotations: BTreeMap<AnnotationId, Annotation>,
+    conversations: BTreeMap<ConversationId, GraphConversation>,
 }
 
 impl Held {
@@ -62,7 +68,8 @@ impl Held {
 }
 
 /// A graph in the process's memory: its resources and its annotations, each
-/// as the codec reads it back. See the module's documentation.
+/// as the codec reads it back, and its conversations. See the module's
+/// documentation.
 #[derive(Debug, Default)]
 pub struct MemoryGraphDatabase {
     held: Mutex<Held>,
@@ -121,9 +128,9 @@ impl GraphReader for MemoryGraphDatabase {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
-        let linking = self
-            .held()
+    ) -> Result<Vec<Reference>, GraphError> {
+        let held = self.held();
+        let linking = held
             .annotations
             .values()
             .filter(|annotation| {
@@ -132,7 +139,18 @@ impl GraphReader for MemoryGraphDatabase {
             })
             .cloned()
             .collect();
-        newest_first(linking)
+        let conversations = held
+            .conversations
+            .iter()
+            .filter(|(_, conversation)| {
+                let mut turns = conversation.turns.values();
+                motivation.is_none()
+                    && (conversation.given.contains(resource_id)
+                        || turns.any(|turn| turn.resource_id == *resource_id))
+            })
+            .map(|(id, conversation)| (id.clone(), conversation.created.clone()))
+            .collect();
+        references_newest_first(linking, conversations)
     }
 
     async fn get_resource_connections(
@@ -238,10 +256,64 @@ impl GraphDatabase for MemoryGraphDatabase {
         Ok(())
     }
 
-    async fn clear_database(&self) -> Result<(), GraphError> {
+    async fn store_turn(&self, added: &AddedTurn) -> Result<(), GraphError> {
+        let AddedTurn {
+            conversation_id,
+            turn_id,
+            turn,
+            created,
+        } = added;
         let mut held = self.held();
-        held.resources.clear();
-        held.annotations.clear();
+        if let Some(prior) = &turn.prior_turn_id {
+            let conversation = held.conversations.get(conversation_id);
+            if !conversation.is_some_and(|conversation| conversation.turns.contains_key(prior)) {
+                return Err(GraphError::TurnAbsent {
+                    conversation_id: conversation_id.clone(),
+                    turn_id: prior.clone(),
+                });
+            }
+        }
+        held.conversations
+            .entry(conversation_id.clone())
+            .or_insert_with(|| GraphConversation {
+                created: created.clone(),
+                turns: BTreeMap::new(),
+                given: BTreeSet::new(),
+            })
+            .turns
+            .insert(turn_id.clone(), turn.clone());
+        Ok(())
+    }
+
+    async fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> Result<(), GraphError> {
+        match self.held().conversations.get_mut(conversation_id) {
+            Some(conversation) => conversation.given.extend(given.iter().cloned()),
+            None => return Err(GraphError::ConversationAbsent(conversation_id.clone())),
+        }
+        Ok(())
+    }
+
+    async fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Option<GraphConversation>, GraphError> {
+        Ok(self.held().conversations.get(conversation_id).cloned())
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<(), GraphError> {
+        self.held().conversations.remove(conversation_id);
+        Ok(())
+    }
+
+    async fn clear_database(&self) -> Result<(), GraphError> {
+        *self.held() = Held::default();
         Ok(())
     }
 }

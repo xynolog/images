@@ -27,7 +27,7 @@
 //! writes is the table's labels, edge labels and stub, each vertex exactly
 //! its codec's row; that writers at once leave one vertex of each key; that
 //! a resource rebuilt as it is linked to keeps the link; that every key,
-//! and the one lookup a read finds by, is served by its index; that any
+//! and each lookup a read finds by, is served by its index; that any
 //! text is written into a statement and read back as itself; and that no
 //! transaction is left open.
 
@@ -48,10 +48,17 @@ mod live {
     use serde::Deserialize;
     use serde_json::{Map, Value, json};
     use xynolog::read_as;
-    use xynolog::types::{Annotation, AnnotationId, JanusGraphConfig, ResourceDescriptor};
-    use xynolog_graph::codec::{encode_annotation, encode_resource, intended_graph_annotation};
+    use xynolog::types::{
+        Annotation, AnnotationId, ConversationId, JanusGraphConfig, ResourceDescriptor, TurnId,
+    };
+    use xynolog_graph::codec::{
+        encode_annotation, encode_conversation, encode_resource, encode_turn,
+        intended_graph_annotation,
+    };
     use xynolog_graph::schema::{nodes, schema};
-    use xynolog_graph::store::{GraphDatabase, GraphError, GraphReader};
+    use xynolog_graph::store::{
+        AddedTurn, GraphDatabase, GraphError, GraphReader, GraphTurn, Reference,
+    };
     use xynolog_graph_drivers::gremlin::store::{JanusGraphDatabase, JanusGraphReader};
 
     use super::store_cases;
@@ -184,6 +191,18 @@ mod live {
                 .collect()
         }
 
+        /// What a vertex's edges lead to, each by the label of its kind of
+        /// node and its key, by the edges' labels.
+        async fn edges(&self, label: &str, held: &str) -> BTreeMap<String, Vec<Value>> {
+            serde_json::from_value(
+                self.ask(&format!(
+                    "groovy.json.JsonOutput.toJson(g.V().has('{label}','identifier','{held}').outE().group().by(label()).by(inV().project('label','key').by(label()).by(values('identifier','name')).fold()).next())"
+                ))
+                .await,
+            )
+            .expect("edges")
+        }
+
         async fn counted(&self, traversal: &str) -> u64 {
             self.ask(&format!(
                 "groovy.json.JsonOutput.toJson({traversal}.count().next())"
@@ -232,8 +251,9 @@ mod live {
     }
 
     /// The indexes the store makes: each kind of node kept one of its key,
-    /// with locking, and annotations found by the resource they are on, the
-    /// one lookup a read finds by a value equal to it. Every one enabled.
+    /// with locking; and annotations found by the resource they are on and
+    /// turns by the conversation they are of, the lookups a read finds by a
+    /// value equal to it. Every one enabled.
     fn stated() -> BTreeSet<Index> {
         let enabled = |name: String, label: &str, key: &str, unique: bool| Index {
             name,
@@ -244,7 +264,11 @@ mod live {
             consistency: if unique { "LOCK" } else { "DEFAULT" }.to_owned(),
             statuses: vec!["ENABLED".to_owned()],
         };
-        let annotation = &schema().nodes.annotation;
+        let kinds = &schema().nodes;
+        let found = [
+            (&kinds.annotation.label, "resourceId"),
+            (&kinds.turn.label, "conversationId"),
+        ];
         nodes()
             .into_iter()
             .map(|node| {
@@ -255,12 +279,11 @@ mod live {
                     true,
                 )
             })
-            .chain([enabled(
-                format!("{}_resourceId", annotation.label),
-                &annotation.label,
-                "resourceId",
-                false,
-            )])
+            .chain(
+                found.map(|(label, lookup)| {
+                    enabled(format!("{label}_{lookup}"), label, lookup, false)
+                }),
+            )
             .collect()
     }
 
@@ -293,6 +316,27 @@ mod live {
             ],
         }))
         .expect("an annotation")
+    }
+
+    fn conversation(id: &str) -> ConversationId {
+        ConversationId::new(id).expect("an id")
+    }
+
+    fn turn(id: &str) -> TurnId {
+        TurnId::new(id).expect("an id")
+    }
+
+    /// A turn of a conversation, whose message is the resource.
+    fn turn_of(conversation_id: &str, id: &str, after: Option<&str>, message: &str) -> AddedTurn {
+        AddedTurn {
+            conversation_id: conversation(conversation_id),
+            turn_id: turn(id),
+            turn: GraphTurn {
+                prior_turn_id: after.map(turn),
+                resource_id: resource(message, message).id,
+            },
+            created: "2020-03-04T05:06:07.000Z".to_owned(),
+        }
     }
 
     async fn a_reader_makes_nothing_in_the_graph(live: Arc<Live>) {
@@ -359,6 +403,14 @@ mod live {
         store.create_resource(&on).await.expect("stored");
         let link = linking("ann-link", "res-on", "res-unstored", "Place");
         store.create_annotation(&link).await.expect("stored");
+        let first = turn_of("c-1", "t-1", None, "res-on");
+        store.store_turn(&first).await.expect("stored");
+        let second = turn_of("c-1", "t-2", Some("t-1"), "res-on");
+        store.store_turn(&second).await.expect("stored");
+        store
+            .give_texts(&second.conversation_id, std::slice::from_ref(&on.id))
+            .await
+            .expect("given");
 
         let graph = schema();
         let labels: BTreeSet<String> = nodes().into_iter().map(|node| node.label.clone()).collect();
@@ -373,6 +425,10 @@ mod live {
             &relationships.belongs_to,
             &relationships.references,
             &relationships.tagged_as,
+            &relationships.part_of,
+            &relationships.comes_after,
+            &relationships.has_message,
+            &relationships.was_given,
         ]
         .into_iter()
         .map(|relationship| relationship.r#type.clone())
@@ -421,15 +477,8 @@ mod live {
             ]),
             "a link's target the graph has not been given is a stub: its key and the marker"
         );
-        let edges: BTreeMap<String, Vec<Value>> = serde_json::from_value(
-            live.ask(&format!(
-                "groovy.json.JsonOutput.toJson(g.V().has('{annotation_label}','identifier','ann-link').outE().group().by(label()).by(inV().project('label','key').by(label()).by(values('identifier','name')).fold()).next())"
-            ))
-            .await,
-        )
-        .expect("edges");
         assert_eq!(
-            edges,
+            live.edges(annotation_label, "ann-link").await,
             BTreeMap::from([
                 (
                     relationships.belongs_to.r#type.clone(),
@@ -445,6 +494,53 @@ mod live {
                 ),
             ]),
             "an annotation's edges, each to its kind of node"
+        );
+
+        let conversation_label = &graph.nodes.conversation.label;
+        let turn_label = &graph.nodes.turn.label;
+        let as_kept = |row: BTreeMap<String, String>| -> Map<String, Value> {
+            row.into_iter()
+                .map(|(name, text)| (kept(&name).to_owned(), Value::from(text)))
+                .collect()
+        };
+        assert_eq!(
+            live.vertex(conversation_label, "identifier", "c-1").await,
+            as_kept(encode_conversation(
+                &first.conversation_id,
+                "2020-03-04T05:06:07.000Z"
+            )),
+            "a conversation is its codec's row"
+        );
+        assert_eq!(
+            live.vertex(turn_label, "identifier", "c-1/t-2").await,
+            as_kept(encode_turn(&second.conversation_id, &second.turn_id)),
+            "a turn is its codec's row"
+        );
+        assert_eq!(
+            live.edges(turn_label, "c-1/t-2").await,
+            BTreeMap::from([
+                (
+                    relationships.part_of.r#type.clone(),
+                    vec![json!({"label": conversation_label, "key": "c-1"})]
+                ),
+                (
+                    relationships.comes_after.r#type.clone(),
+                    vec![json!({"label": turn_label, "key": "c-1/t-1"})]
+                ),
+                (
+                    relationships.has_message.r#type.clone(),
+                    vec![json!({"label": resource_label, "key": "res-on"})]
+                ),
+            ]),
+            "a turn's edges, each to its kind of node"
+        );
+        assert_eq!(
+            live.edges(conversation_label, "c-1").await,
+            BTreeMap::from([(
+                relationships.was_given.r#type.clone(),
+                vec![json!({"label": resource_label, "key": "res-on"})]
+            )]),
+            "a conversation's edges, each to a text given in it"
         );
     }
 
@@ -475,6 +571,12 @@ mod live {
                     .await
                     .map(drop)
             }));
+            let store = Arc::clone(&stores[at % 2]);
+            writes.push(tokio::spawn(async move {
+                store
+                    .store_turn(&turn_of(&format!("c-{at}"), "t-1", None, "res-unstored"))
+                    .await
+            }));
         }
         for write in writes {
             write.await.expect("the write ran").expect("the write took");
@@ -484,6 +586,8 @@ mod live {
             ("g.V().has('Resource','identifier','res-unstored')", 1),
             ("g.V().has('EntityType','name','Raced')", 1),
             ("g.V().hasLabel('Annotation')", 8),
+            ("g.V().hasLabel('Conversation')", 8),
+            ("g.V().hasLabel('Turn')", 8),
         ] {
             assert_eq!(live.counted(traversal).await, one, "{traversal}");
         }
@@ -524,12 +628,14 @@ mod live {
                 .get_resource_referenced_by(&raced.id, None)
                 .await
                 .expect("read");
-            let links: Vec<&str> = links.iter().map(|link| link.id.as_str()).collect();
-            assert_eq!(links, ["ann-raced"]);
+            let [Reference::Annotation(link)] = links.as_slice() else {
+                panic!("{links:?} is one link");
+            };
+            assert_eq!(link.id.as_str(), "ann-raced");
         }
     }
 
-    async fn every_key_and_the_lookup_a_read_finds_by_is_served_by_its_index(live: Arc<Live>) {
+    async fn every_key_and_each_lookup_a_read_finds_by_is_served_by_its_index(live: Arc<Live>) {
         live.store().await;
         for index in stated() {
             let label = index
@@ -701,9 +807,9 @@ mod live {
                 |live| Box::pin(a_resource_rebuilt_as_it_is_linked_to_keeps_the_link(live)),
             ),
             (
-                "every key, and the lookup a read finds by, is served by its index",
+                "every key, and each lookup a read finds by, is served by its index",
                 |live| {
-                    Box::pin(every_key_and_the_lookup_a_read_finds_by_is_served_by_its_index(live))
+                    Box::pin(every_key_and_each_lookup_a_read_finds_by_is_served_by_its_index(live))
                 },
             ),
             (
