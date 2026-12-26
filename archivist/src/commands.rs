@@ -165,34 +165,28 @@ fn requester_of(
         })
 }
 
-/// The ids of the annotations a commit passes over, by `events`, the record of
-/// the resource it writes on: those the resource holds, and those somebody
-/// removed while the job `job_id`, which the commit cites, ran. That is since
-/// the job was first assigned there, or at any time where it made the resource,
-/// whose record holds no assignment of it. A removal of what the resource does
-/// not hold removes nothing.
-fn passed_over(events: &[Object], job_id: Option<&str>) -> HashSet<String> {
-    let begun = job_id.map(|job_id| {
-        events
-            .iter()
-            .position(|event| assigns(event, job_id))
-            .unwrap_or_default()
-    });
+/// The ids of the annotations somebody removed while the job `job_id` ran, by
+/// `events`, the record of the resource it writes on: since the job was first
+/// assigned there, or at any time where it made the resource, whose record
+/// holds no assignment of it. A removal of what the resource does not hold
+/// removes nothing.
+fn removed_during(events: &[Object], job_id: &str) -> HashSet<String> {
+    let begun = events
+        .iter()
+        .position(|event| assigns(event, job_id))
+        .unwrap_or_default();
     let mut held = HashSet::new();
     let mut removed = HashSet::new();
     for (at, event) in events.iter().enumerate() {
+        let payload = event.get("payload").unwrap_or(&Value::Null);
         match event.get("type").and_then(Value::as_str) {
             Some(MarkAdded::NAME) => {
-                held.extend(
-                    event["payload"]["annotation"]["id"]
-                        .as_str()
-                        .map(str::to_owned),
-                );
+                held.extend(payload["annotation"]["id"].as_str());
             }
             Some(MarkRemoved::NAME) => {
-                if let Some(id) = event["payload"]["annotationId"].as_str()
+                if let Some(id) = payload["annotationId"].as_str()
                     && held.remove(id)
-                    && begun.is_some_and(|begun| at >= begun)
+                    && at >= begun
                 {
                     removed.insert(id.to_owned());
                 }
@@ -200,8 +194,7 @@ fn passed_over(events: &[Object], job_id: Option<&str>) -> HashSet<String> {
             _ => {}
         }
     }
-    held.extend(removed);
-    held
+    removed
 }
 
 /// What a `yield:create` must pass before anything is recorded for it, and
@@ -614,13 +607,27 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
     if holds_worker_role(command) && job_id.is_none() {
         return Err(archivist_messages_refusals_uncited_worker(CHANNEL).into());
     }
-    // One read says what is held and what was removed: between two, somebody could remove an annotation unseen.
-    let events = archivist.events_to_append(resource_id)?;
-    let requester = match job_id {
-        Some(job_id) => requester_of(&events, CHANNEL, resource_id, job_id, user)?,
-        None => user.to_owned(),
+    let (view, requester, mut passed_over) = match job_id {
+        Some(job_id) => {
+            // Read together: between two reads, somebody could remove an annotation unseen.
+            let (view, events) = archivist.held_to_append(resource_id)?;
+            let requester = requester_of(&events, CHANNEL, resource_id, job_id, user)?;
+            (view, requester, removed_during(&events, job_id))
+        }
+        None => (
+            archivist.held_view(resource_id)?,
+            user.to_owned(),
+            HashSet::new(),
+        ),
     };
-    let mut passed_over = passed_over(&events, job_id);
+    let held = view
+        .as_ref()
+        .and_then(|view| view["annotations"]["annotations"].as_array());
+    passed_over.extend(
+        held.into_iter()
+            .flatten()
+            .filter_map(|annotation| annotation["id"].as_str().map(str::to_owned)),
+    );
     let mut added = Vec::new();
     let all_added = annotations.iter().try_for_each(|annotation| {
         if let Some(id) = text(annotation, "id")
@@ -1208,7 +1215,7 @@ mod tests {
     use super::{
         Creating, SET_BY_THE_KNOWLEDGE_BASE, clone_create, clone_token, cloned, concluded, created,
         frame_add_entity_type, frame_add_tag_schema, job, mark_archive, mark_commit, mark_delete,
-        mark_unarchive, passed_over, principal_profile, yield_clone_persist, yield_create,
+        mark_unarchive, principal_profile, removed_during, yield_clone_persist, yield_create,
         yield_update,
     };
     use crate::archivist::{Archivist, event_payload};
@@ -1805,9 +1812,11 @@ mod tests {
         let new = json!({ "name": "Page", "format": "text/markdown" });
         let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
         assert!(created.is_ok(), "{created:?}");
+        assign(&archivist, &source, "job-1").await;
         let batch = object(json!({
-            "_userId": PERSON,
+            "_userId": SOFTWARE,
             "resourceId": source,
+            "jobId": "job-1",
             "annotations": [annotation("ann-1")],
         }));
 
@@ -1825,9 +1834,46 @@ mod tests {
         done(&archivist, MarkCommit::NAME, &batch).await;
         let held = std::fs::read_to_string(&file).expect("its file is read");
         let lines: Vec<&str> = held.lines().collect();
-        assert_eq!((lines.len(), lines[1]), (3, cut));
+        assert_eq!((lines.len(), lines[2]), (4, cut));
         let events = archivist.events(&source).expect("its events are read");
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The view is put back without the annotation, as a write of it that failed
+    /// leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_sent_again_is_in_the_view_that_did_not_take_it_in() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, mut published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        assign(&archivist, &source, "job-1").await;
+
+        for (id, sent_by) in [
+            ("ann-1", json!({ "_userId": SOFTWARE, "jobId": "job-1" })),
+            ("ann-2", json!({ "_userId": PERSON })),
+        ] {
+            let mut batch =
+                object(json!({ "resourceId": source, "annotations": [annotation(id)] }));
+            batch.extend(object(sent_by));
+            let path = archivist.record().views.path(&source).expect("a path");
+            let before = std::fs::read(&path).expect("its view is read");
+            done(&archivist, MarkCommit::NAME, &batch).await;
+            std::fs::write(&path, before).expect("its view is put back");
+            while published.try_recv().is_ok() {}
+
+            done(&archivist, MarkCommit::NAME, &batch).await;
+            let view = archivist.held_view(&source).expect("a view is read");
+            let view = view.expect("the resource has a view");
+            let held = view["annotations"]["annotations"].as_array();
+            let last = held.and_then(|held| held.last()).expect("one is held");
+            assert_eq!(last["id"], json!(id));
+            let fact = published.try_recv().expect("it is published");
+            assert_eq!(fact["payload"]["annotation"]["id"], json!(id));
+        }
         std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 
@@ -1870,10 +1916,8 @@ mod tests {
         std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 
-    /// Whether a commit passes an annotation over, by its resource's record:
-    /// one that cites `job-1`, and one that cites no job.
     #[test]
-    fn a_commit_passes_over_what_is_held_and_what_was_removed_while_its_job_ran() {
+    fn a_removal_during_a_job_is_one_of_what_was_held_since_it_was_first_assigned() {
         let event =
             |kind: &str, payload: Value| object(json!({ "type": kind, "payload": payload }));
         let made = event(YieldCreated::NAME, json!({ "jobId": "job-1" }));
@@ -1881,27 +1925,22 @@ mod tests {
         let removed = event(MarkRemoved::NAME, json!({ "annotationId": "ann-1" }));
         let assigned = event(JobAssigned::NAME, json!({ "jobId": "job-1" }));
         let another = event(JobAssigned::NAME, json!({ "jobId": "job-2" }));
-        for (events, by_its_job, by_none) in [
-            (vec![&assigned], false, false),
-            (vec![&assigned, &added], true, true),
-            (vec![&added, &removed, &added, &assigned], true, true),
-            (vec![&added, &assigned, &removed], true, false),
-            (vec![&added, &assigned, &removed, &assigned], true, false),
-            (vec![&made, &added, &removed], true, false),
-            (vec![&added, &removed, &assigned], false, false),
-            (vec![&added, &another, &removed, &assigned], false, false),
-            (vec![&added, &removed, &assigned, &removed], false, false),
+        let bare = object(json!({ "type": MarkRemoved::NAME }));
+        for (events, during) in [
+            (vec![&assigned, &added], false),
+            (vec![&assigned, &added, &bare], false),
+            (vec![&added, &assigned, &removed], true),
+            (vec![&added, &assigned, &removed, &assigned], true),
+            (vec![&added, &another, &assigned, &removed], true),
+            (vec![&made, &added, &removed], true),
+            (vec![&added, &removed, &assigned], false),
+            (vec![&added, &another, &removed, &assigned], false),
+            (vec![&added, &removed, &assigned, &removed], false),
         ] {
             let events: Vec<Object> = events.into_iter().cloned().collect();
-            for (job_id, over) in [(Some("job-1"), by_its_job), (None, by_none)] {
-                let expected: &[&str] = if over { &["ann-1"] } else { &[] };
-                let expected = expected.iter().map(|id| (*id).to_owned()).collect();
-                assert_eq!(
-                    passed_over(&events, job_id),
-                    expected,
-                    "{job_id:?}: {events:?}"
-                );
-            }
+            let expected: &[&str] = if during { &["ann-1"] } else { &[] };
+            let expected = expected.iter().map(|id| (*id).to_owned()).collect();
+            assert_eq!(removed_during(&events, "job-1"), expected, "{events:?}");
         }
     }
 

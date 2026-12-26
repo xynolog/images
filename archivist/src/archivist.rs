@@ -330,11 +330,16 @@ impl Archivist {
         })?)
     }
 
-    /// Every event of a resource, oldest first, for an append that hangs on
-    /// them.
-    pub fn events_to_append(&self, resource_id: &str) -> Result<Vec<Object>, Refusal> {
+    /// A resource's view as held, or none, and every event of it, oldest
+    /// first: read together, for an append that hangs on them.
+    pub fn held_to_append(
+        &self,
+        resource_id: &str,
+    ) -> Result<(Option<Object>, Vec<Object>), Refusal> {
         Ok(tokio::task::block_in_place(|| {
-            self.record().resource_events_to_append(resource_id)
+            let mut record = self.record();
+            let events = record.resource_events_to_append(resource_id)?;
+            Ok::<_, RecordError>((record.views.get(resource_id)?, events))
         })?)
     }
 
