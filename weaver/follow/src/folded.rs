@@ -5,13 +5,13 @@
 //! nothing.
 
 use xynolog::channels::{
-    Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
-    MarkRemoved, MarkUnarchived, YieldCreated,
+    Channel, ConversationRunStarted, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded,
+    MarkEntityTagRemoved, MarkRemoved, MarkUnarchived, YieldCreated, YieldTurnAdded,
 };
 use xynolog_core::streams::StreamKind;
 
 /// The kinds of log the Weaver follows.
-pub const FOLLOWS: [StreamKind; 1] = [StreamKind::Resource];
+pub const FOLLOWS: [StreamKind; 2] = [StreamKind::Resource, StreamKind::Conversation];
 
 /// An event of the record the Weaver's fold applies, by its type. What the
 /// fold does with each one is matched on it, with no arm for a type not
@@ -26,6 +26,8 @@ pub enum Folded {
     BodyUpdated,
     EntityTagAdded,
     EntityTagRemoved,
+    TurnAdded,
+    RunStarted,
 }
 
 impl Folded {
@@ -39,6 +41,8 @@ impl Folded {
         Folded::BodyUpdated,
         Folded::EntityTagAdded,
         Folded::EntityTagRemoved,
+        Folded::TurnAdded,
+        Folded::RunStarted,
     ];
 
     /// The event's type, as the record names it: its channel's name.
@@ -52,6 +56,8 @@ impl Folded {
             Folded::BodyUpdated => MarkBodyUpdated::NAME,
             Folded::EntityTagAdded => MarkEntityTagAdded::NAME,
             Folded::EntityTagRemoved => MarkEntityTagRemoved::NAME,
+            Folded::TurnAdded => YieldTurnAdded::NAME,
+            Folded::RunStarted => ConversationRunStarted::NAME,
         }
     }
 

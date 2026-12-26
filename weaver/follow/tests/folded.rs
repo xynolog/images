@@ -33,6 +33,7 @@ fn the_weaver_follows_the_logs_the_table_says() {
             WeaverFoldedFollowsItem::Resource => StreamKind::Resource,
             WeaverFoldedFollowsItem::Vocabulary => StreamKind::Vocabulary,
             WeaverFoldedFollowsItem::Principal => StreamKind::Principal,
+            WeaverFoldedFollowsItem::Conversation => StreamKind::Conversation,
         })
         .collect();
     assert_eq!(follows, FOLLOWS);

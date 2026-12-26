@@ -105,5 +105,9 @@ async fn write<G: GraphDatabase>(graph: &G, write: Write) -> Result<(), GraphErr
             .await
             .map(drop),
         Write::DeleteAnnotation(annotation_id) => graph.delete_annotation(&annotation_id).await,
+        Write::StoreTurn(turn) => graph.store_turn(&turn).await,
+        Write::GiveTexts(conversation_id, given) => {
+            graph.give_texts(&conversation_id, &given).await
+        }
     }
 }

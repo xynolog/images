@@ -14,12 +14,15 @@ use xynolog::service_texts::{
     weaver_messages_logged_divergent_annotation_creator_unrecorded_fields_resource_id,
     weaver_messages_logged_divergent_annotation_set_mismatch_fields_resource_id,
     weaver_messages_logged_divergent_archived_mismatch_fields_resource_id,
+    weaver_messages_logged_divergent_conversation_given_mismatch_fields_conversation_id,
+    weaver_messages_logged_divergent_conversation_turns_mismatch_fields_conversation_id,
     weaver_messages_logged_divergent_entity_types_mismatch_fields_resource_id,
+    weaver_messages_logged_divergent_missing_conversation_fields_conversation_id,
     weaver_messages_logged_divergent_missing_node_fields_resource_id,
     weaver_messages_logged_frame_unrecorded_fields_channel,
     weaver_messages_logged_rebuild_malformed_fields_error,
 };
-use xynolog::types::{Fault, FrameRefusal, ResourceId, SmelterMessagesLoggedItem};
+use xynolog::types::{Fault, FrameRefusal, SmelterMessagesLoggedItem};
 use xynolog_logging::Line;
 
 use crate::reconcile::Divergence;
@@ -58,33 +61,55 @@ pub fn frame_unrecorded(channel: &str, error: &str) -> Line {
     line(row("frame-unrecorded"), fields)
 }
 
-/// A resource of the catalog the graph holds otherwise than the record says,
-/// before it is healed. Its `reason` is its row's own.
-pub fn divergent(resource_id: &ResourceId, divergence: Divergence) -> Line {
-    let (name, resource): (&str, fn(&str) -> String) = match divergence {
+/// The resource, or the conversation, of this id, which the graph holds
+/// otherwise than the record says, before it is healed. Its `reason` is its
+/// row's own.
+pub fn divergent(id: &str, divergence: Divergence) -> Line {
+    let (name, member, text): (&str, &str, fn(&str) -> String) = match divergence {
         Divergence::MissingNode => (
             "divergent-missing-node",
+            "resourceId",
             weaver_messages_logged_divergent_missing_node_fields_resource_id,
         ),
         Divergence::ArchivedMismatch => (
             "divergent-archived-mismatch",
+            "resourceId",
             weaver_messages_logged_divergent_archived_mismatch_fields_resource_id,
         ),
         Divergence::EntityTypesMismatch => (
             "divergent-entity-types-mismatch",
+            "resourceId",
             weaver_messages_logged_divergent_entity_types_mismatch_fields_resource_id,
         ),
         Divergence::AnnotationSetMismatch => (
             "divergent-annotation-set-mismatch",
+            "resourceId",
             weaver_messages_logged_divergent_annotation_set_mismatch_fields_resource_id,
         ),
         Divergence::AnnotationCreatorUnrecorded => (
             "divergent-annotation-creator-unrecorded",
+            "resourceId",
             weaver_messages_logged_divergent_annotation_creator_unrecorded_fields_resource_id,
         ),
         Divergence::AnnotationContentMismatch => (
             "divergent-annotation-content-mismatch",
+            "resourceId",
             weaver_messages_logged_divergent_annotation_content_mismatch_fields_resource_id,
+        ),
+        Divergence::MissingConversation => (
+            "divergent-missing-conversation",
+            "conversationId",
+            weaver_messages_logged_divergent_missing_conversation_fields_conversation_id,
+        ),
+        Divergence::ConversationTurnsMismatch => (
+            "divergent-conversation-turns-mismatch",
+            "conversationId",
+            weaver_messages_logged_divergent_conversation_turns_mismatch_fields_conversation_id,
+        ),
+        Divergence::ConversationGivenMismatch => (
+            "divergent-conversation-given-mismatch",
+            "conversationId",
+            weaver_messages_logged_divergent_conversation_given_mismatch_fields_conversation_id,
         ),
     };
     let row = row(name);
@@ -93,10 +118,7 @@ pub fn divergent(resource_id: &ResourceId, divergence: Divergence) -> Line {
         .get("reason")
         .unwrap_or_else(|| panic!("the {name} row states no reason"));
     let fields = Map::from_iter([
-        (
-            "resourceId".to_owned(),
-            json!(resource(resource_id.as_str())),
-        ),
+        (member.to_owned(), json!(text(id))),
         ("reason".to_owned(), json!(reason)),
     ]);
     line(row, fields)

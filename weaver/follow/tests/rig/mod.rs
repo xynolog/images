@@ -3,9 +3,9 @@
 //!
 //! What stands in for the Archivist is `World`: what the record holds, which
 //! a test adds to as the Archivist does when something happens. The rig
-//! answers the Weaver's reads from it: the catalog over the bus, and the
-//! record by position and a resource's annotations as the Archivist's own
-//! surface does. The catalog and the annotations are answered as a view holds
+//! answers the Weaver's reads from it: the catalog and the list of
+//! conversations over the bus, and the record by position and a resource's
+//! annotations as the Archivist's own surface does. The catalog and the annotations are answered as a view holds
 //! them, which here is what a second graph, folded from the same record,
 //! holds. A test that delivers an event is a Weaver that was following when
 //! it happened, and one that does not is a Weaver whose stream missed it.
@@ -31,15 +31,15 @@ use xynolog::testing::faulty_transport::FaultyTransport;
 use xynolog::timing::ClientTiming;
 use xynolog::transport::{Frame, Transport};
 use xynolog::types::{
-    Annotation, AnnotationId, BusFrame, ConnectionState, GetAnnotationsResponse, KbDid, Motivation,
-    ResourceDescriptor, ResourceId, StoredEventResponse, WeaverHealth,
+    Annotation, AnnotationId, BusFrame, ConnectionState, ConversationId, GetAnnotationsResponse,
+    KbDid, Motivation, ResourceDescriptor, ResourceId, StoredEventResponse, TurnId, WeaverHealth,
     WeaverHealthReconcileSummary,
 };
 use xynolog_core::streams::StreamName;
 use xynolog_graph::codec::{Codec, CodecError};
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphDatabase, GraphError, GraphReader, ResourceChange,
-    ResourceListing, ResourceQuery,
+    AddedTurn, EntityTypeCount, GraphConnection, GraphConversation, GraphDatabase, GraphError,
+    GraphReader, Reference, ResourceChange, ResourceListing, ResourceQuery,
 };
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
@@ -52,6 +52,9 @@ pub const ADA: &str = "did:web:example.org:users:ada";
 
 /// The operation a Weaver asks the catalog with.
 pub const CATALOG: &str = "browse:resources-requested";
+
+/// The operation a Weaver asks the list of conversations with.
+pub const CONVERSATIONS: &str = "browse:conversations-requested";
 
 /// How long a scenario waits for what it waits on before it fails.
 pub const AT_MOST: Duration = Duration::from_secs(20);
@@ -70,6 +73,16 @@ pub fn id(resource: &str) -> ResourceId {
 /// An annotation's id, by its name in a scenario.
 pub fn annotation_id(annotation: &str) -> AnnotationId {
     AnnotationId::new(annotation).expect("a scenario's annotation names are ids")
+}
+
+/// A conversation's id, by its name in a scenario.
+pub fn conversation_id(conversation: &str) -> ConversationId {
+    ConversationId::new(conversation).expect("a scenario's conversation names are ids")
+}
+
+/// A turn's id, by its name in a scenario.
+pub fn turn_id(turn: &str) -> TurnId {
+    TurnId::new(turn).expect("a scenario's turn names are ids")
 }
 
 /// What `future` comes to, failing where it has not come to it within
@@ -240,6 +253,58 @@ pub fn body_updated(
     )
 }
 
+/// A recorded event of `conversation`, at `sequence` in its log. It names no
+/// resource whose log it is of.
+fn in_conversation(kind: &str, conversation: &str, sequence: u64, mut payload: Value) -> Value {
+    payload["conversationId"] = json!(conversation);
+    let mut event = event(kind, conversation, sequence, payload);
+    event
+        .as_object_mut()
+        .expect("an event is an object")
+        .remove("resourceId");
+    event
+}
+
+/// A resource, and the content it had when it was referred to.
+fn at_checksum(resource: &str) -> Value {
+    json!({"resourceId": resource, "contentChecksum": "5f".repeat(32)})
+}
+
+/// The `yield:turn-added` of a turn whose message is `message`, after the
+/// turn `prior` where it names one.
+pub fn turn_added(
+    conversation: &str,
+    sequence: u64,
+    turn: &str,
+    prior: Option<&str>,
+    message: &str,
+) -> Value {
+    let mut payload = json!({"turnId": turn, "message": at_checksum(message)});
+    if let Some(prior) = prior {
+        payload["priorTurnId"] = json!(prior);
+    }
+    in_conversation("yield:turn-added", conversation, sequence, payload)
+}
+
+/// The `conversation:run-started` of a run that answers `turn`, whose model
+/// was given these texts.
+pub fn run_started(conversation: &str, sequence: u64, turn: &str, given: &[&str]) -> Value {
+    let given: Vec<Value> = given.iter().map(|text| at_checksum(text)).collect();
+    let payload = json!({
+        "runId": format!("run-{sequence}"),
+        "answersTurnId": turn,
+        "shownFromTurnId": turn,
+        "given": given,
+    });
+    in_conversation("conversation:run-started", conversation, sequence, payload)
+}
+
+/// The `mark:conversation-named` of a conversation.
+pub fn conversation_named(conversation: &str, sequence: u64) -> Value {
+    let payload = json!({"name": format!("Name {sequence} of {conversation}")});
+    in_conversation("mark:conversation-named", conversation, sequence, payload)
+}
+
 fn read(event: &Value) -> StoredEventResponse {
     read_as(event.clone()).unwrap_or_else(|fault| panic!("{event} is no recorded event: {fault}"))
 }
@@ -280,6 +345,8 @@ struct Kept {
     nobodys: BTreeMap<ResourceId, Vec<Annotation>>,
     /// Whether the Archivist's own surface does not answer for the record.
     unread: bool,
+    /// The most events one read of a log holds, where a test says.
+    a_read_holds: Option<usize>,
     /// The operations the bus answers with a failure, and the failure.
     refusing: BTreeMap<String, Value>,
     /// What the next read of a resource's annotations waits on.
@@ -361,6 +428,21 @@ impl World {
         locked(&self.kept).unread = !answers;
     }
 
+    /// Have one read of a log hold at most so many events.
+    pub fn a_read_holds(&self, at_most: usize) {
+        locked(&self.kept).a_read_holds = Some(at_most);
+    }
+
+    /// Every conversation the record holds.
+    pub fn conversations(&self) -> Vec<ConversationId> {
+        let kept = locked(&self.kept);
+        let of = |log: &StreamName| match log {
+            StreamName::Conversation(id) => Some(id.clone()),
+            StreamName::Resource(_) | StreamName::Vocabulary | StreamName::Principal(_) => None,
+        };
+        kept.record.keys().filter_map(of).collect()
+    }
+
     /// Have the bus answer every request of `operation` with a failure of
     /// this code.
     pub fn refuse(&self, operation: &str, code: &str) {
@@ -385,14 +467,52 @@ impl World {
 
     /// What the Archivist answers a request on the bus with.
     fn answered(&self, operation: &str, payload: &Map<String, Value>) -> Value {
-        assert_eq!(operation, CATALOG, "the Weaver asks one thing on the bus");
+        let number = |name: &str| payload[name].as_u64().expect("a page is of numbers") as usize;
+        let (offset, limit) = (number("offset"), number("limit"));
+        match operation {
+            CATALOG => self.listed(payload, offset, limit),
+            CONVERSATIONS => self.conversations_listed(payload, offset, limit),
+            other => panic!("the Weaver asks nothing on {other}"),
+        }
+    }
+
+    /// A page of the list of conversations.
+    fn conversations_listed(
+        &self,
+        payload: &Map<String, Value>,
+        offset: usize,
+        limit: usize,
+    ) -> Value {
+        assert_eq!(
+            payload.get("conversationIds"),
+            None,
+            "the Weaver asks for every conversation"
+        );
+        let held = self.conversations();
+        let page: Vec<Value> = held
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|id| {
+                json!({
+                    "conversationId": id.as_str(),
+                    "title": format!("Title of {id}"),
+                    "began": RECORDED,
+                    "lastAddedTo": RECORDED,
+                    "writers": [{"@type": "Person", "@id": ADA}],
+                })
+            })
+            .collect();
+        json!({"conversations": page, "total": held.len(), "offset": offset, "limit": limit})
+    }
+
+    /// A page of the catalog.
+    fn listed(&self, payload: &Map<String, Value>, offset: usize, limit: usize) -> Value {
         assert_eq!(
             payload.get("archived"),
             None,
             "the Weaver asks for every resource, the archived among them"
         );
-        let number = |name: &str| payload[name].as_u64().expect("a page is of numbers") as usize;
-        let (offset, limit) = (number("offset"), number("limit"));
         let page = ResourceQuery {
             offset,
             limit,
@@ -412,6 +532,11 @@ impl World {
             "limit": limit,
         })
     }
+}
+
+/// The log of the conversation `id`.
+pub fn log_of_conversation(id: &str) -> StreamName {
+    StreamName::Conversation(conversation_id(id))
 }
 
 /// The log of the resource `id`.
@@ -452,6 +577,7 @@ impl Record for World {
             .into_iter()
             .flatten()
             .filter(|event| event.metadata.sequence_number > sequence)
+            .take(kept.a_read_holds.unwrap_or(usize::MAX))
             .cloned()
             .collect())
     }
@@ -506,6 +632,8 @@ pub struct Graph {
     /// What it holds that reads back as none: a resource itself, or an
     /// annotation on it.
     unreadable: Mutex<BTreeSet<(ResourceId, Option<AnnotationId>)>>,
+    /// The conversations it holds that read back as none.
+    unreadable_conversations: Mutex<BTreeSet<ConversationId>>,
     holding: Mutex<Option<Held>>,
     answering: Mutex<Option<(Writes, Held)>>,
 }
@@ -531,6 +659,12 @@ impl Graph {
     /// as none, until it is removed.
     pub fn hold_unreadably(&self, resource: &str, annotation: Option<&str>) {
         locked(&self.unreadable).insert((id(resource), annotation.map(annotation_id)));
+    }
+
+    /// Hold a conversation in a shape that reads back as none, until it is
+    /// removed.
+    pub fn hold_conversation_unreadably(&self, conversation: &str) {
+        locked(&self.unreadable_conversations).insert(conversation_id(conversation));
     }
 
     /// Answer a read, unless `of` is so of something that reads back as
@@ -635,7 +769,7 @@ impl GraphReader for Graph {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
         self.memory
             .get_resource_referenced_by(resource_id, motivation)
             .await
@@ -722,10 +856,50 @@ impl GraphDatabase for Graph {
         removed
     }
 
+    async fn store_turn(&self, turn: &AddedTurn) -> Result<(), GraphError> {
+        yield_now().await;
+        self.memory.store_turn(turn).await
+    }
+
+    async fn give_texts(
+        &self,
+        conversation_id: &ConversationId,
+        given: &[ResourceId],
+    ) -> Result<(), GraphError> {
+        yield_now().await;
+        self.memory.give_texts(conversation_id, given).await
+    }
+
+    async fn get_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Option<GraphConversation>, GraphError> {
+        yield_now().await;
+        if locked(&self.unreadable_conversations).contains(conversation_id) {
+            return Err(GraphError::Codec(CodecError::Malformed {
+                codec: Codec::Conversation,
+                id: conversation_id.to_string(),
+                said: "its first turn has no message".to_owned(),
+            }));
+        }
+        self.memory.get_conversation(conversation_id).await
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<(), GraphError> {
+        yield_now().await;
+        let removed = self.memory.delete_conversation(conversation_id).await;
+        locked(&self.unreadable_conversations).remove(conversation_id);
+        removed
+    }
+
     async fn clear_database(&self) -> Result<(), GraphError> {
         self.takes(Writes::Clearing)?;
         let cleared = self.memory.clear_database().await;
         locked(&self.unreadable).clear();
+        locked(&self.unreadable_conversations).clear();
         self.answers(Writes::Clearing, cleared).await
     }
 }
@@ -754,6 +928,15 @@ pub async fn annotations_on(
 ) -> Vec<Annotation> {
     let on_it = graph.get_resource_annotations(resource_id).await;
     on_it.expect("the graph answers what is on a resource")
+}
+
+/// What a graph holds of a conversation.
+pub async fn conversation_in(
+    graph: &MemoryGraphDatabase,
+    conversation_id: &ConversationId,
+) -> Option<GraphConversation> {
+    let held = graph.get_conversation(conversation_id).await;
+    held.expect("the graph in memory answers")
 }
 
 // ── The rig ────────────────────────────────────────────────────────────
@@ -1023,22 +1206,27 @@ impl Rig {
             .collect()
     }
 
-    /// The annotations that link to a resource in the graph, by their names.
-    pub async fn linking_to(&self, resource: &str) -> Vec<String> {
-        let linking = self
+    /// What refers to a resource in the graph, by its name: the annotations
+    /// that link to it, and the conversations it is a message of or was given
+    /// in.
+    pub async fn referring_to(&self, resource: &str) -> Vec<String> {
+        let referring = self
             .graph
             .memory
             .get_resource_referenced_by(&id(resource), None)
             .await;
-        linking
+        referring
             .expect("the graph in memory answers")
             .iter()
-            .map(|annotation| annotation.id.as_str().to_owned())
+            .map(|reference| match reference {
+                Reference::Annotation(annotation) => annotation.id.to_string(),
+                Reference::Conversation(conversation_id) => conversation_id.to_string(),
+            })
             .collect()
     }
 
-    /// The graph holds what the record's views hold: every resource, and
-    /// every annotation of each.
+    /// The graph holds what the record's views hold: every resource, every
+    /// annotation of each, and every conversation.
     pub async fn same_as_the_views(&self) {
         let of_record = resources_of(&self.world.views).await;
         assert_eq!(resources_of(&self.graph.memory).await, of_record);
@@ -1050,10 +1238,18 @@ impl Rig {
                 resource.id
             );
         }
+        for conversation_id in self.world.conversations() {
+            assert_eq!(
+                conversation_in(&self.graph.memory, &conversation_id).await,
+                conversation_in(&self.world.views, &conversation_id).await,
+                "the conversation {conversation_id}"
+            );
+        }
     }
 }
 
-/// What a reconcile that checked `resources_checked` resources found and did.
+/// What a reconcile that checked `resources_checked` resources, and no
+/// conversation, found and did.
 pub fn summary(
     resources_checked: u64,
     divergent: u64,
@@ -1063,6 +1259,7 @@ pub fn summary(
 ) -> WeaverHealthReconcileSummary {
     WeaverHealthReconcileSummary {
         resources_checked,
+        conversations_checked: 0,
         divergent,
         healed,
         heal_failures,

@@ -12,7 +12,10 @@ mod rig;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rig::{ADA, Lasting, Rig, added, added_by_nobody, annotation_id, at, created, tag};
+use rig::{
+    ADA, Lasting, Rig, added, added_by_nobody, annotation_id, at, conversation_id, created, id,
+    run_started, tag, turn_added,
+};
 use serde_json::{Map, Value, json};
 use xynolog::channels::{Channel, WeaveRebuild};
 use xynolog::protocol_data::weaver_messages;
@@ -29,6 +32,14 @@ const DIVERGENT: [&str; 6] = [
     "divergent-annotation-set-mismatch",
     "divergent-annotation-creator-unrecorded",
     "divergent-annotation-content-mismatch",
+];
+
+/// A conversation for each way a graph comes to differ from its log, named
+/// the same, in the order a reconcile meets them.
+const DIVERGENT_CONVERSATIONS: [&str; 3] = [
+    "divergent-conversation-given-mismatch",
+    "divergent-conversation-turns-mismatch",
+    "divergent-missing-conversation",
 ];
 
 /// A channel of the record.
@@ -89,6 +100,28 @@ async fn diverge(lasting: &Lasting, row: &str) {
     }
 }
 
+/// The same, of the conversation named by `row`.
+async fn diverge_in_conversation(lasting: &Lasting, row: &str) {
+    let (graph, conversation) = (&lasting.graph.memory, conversation_id(row));
+    let done = match row {
+        "divergent-missing-conversation" => graph.delete_conversation(&conversation).await,
+        "divergent-conversation-given-mismatch" => {
+            graph.give_texts(&conversation, &[id("res-another")]).await
+        }
+        "divergent-conversation-turns-mismatch" => {
+            // The graph holds a turn its log does not.
+            let turn: xynolog::types::StoredEventResponse =
+                xynolog::read_as(turn_added(row, 3, "t-another", None, "res-another"))
+                    .expect("a recorded event");
+            let applied = xynolog_weaver_follow::apply::apply(graph, &turn).await;
+            applied.expect("the graph in memory is written");
+            Ok(())
+        }
+        other => unreachable!("{other} is no divergence here"),
+    };
+    done.expect("the graph in memory is written");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_weaver_meets_what_each_row_is_said_of() {
     logging();
@@ -103,13 +136,27 @@ async fn a_weaver_meets_what_each_row_is_said_of() {
             .happened(&[made, added(resource, 2, &on(resource), &[])])
             .await;
     }
+    for conversation in DIVERGENT_CONVERSATIONS {
+        first
+            .happened(&[
+                turn_added(conversation, 1, "t-1", None, "res-asked"),
+                run_started(conversation, 2, "t-1", &["res-text"]),
+            ])
+            .await;
+    }
     let lasting = first.stop().await;
     for row in DIVERGENT {
         diverge(&lasting, row).await;
     }
+    for row in DIVERGENT_CONVERSATIONS {
+        diverge_in_conversation(&lasting, row).await;
+    }
 
     let rig = Rig::start_on(lasting).await;
-    assert_eq!(rig.reconciled().divergent, DIVERGENT.len() as u64);
+    assert_eq!(
+        rig.reconciled().divergent,
+        (DIVERGENT.len() + DIVERGENT_CONVERSATIONS.len()) as u64
+    );
     rig.carry(CHANNEL, json!({"not": "an event"}), None);
     rig.transport.deliver_refusal(unread(CHANNEL));
     rig.settled().await;
@@ -131,31 +178,37 @@ async fn a_weaver_meets_what_reads_back_as_none() {
             ])
             .await;
     }
+    first
+        .happened(&[turn_added("c-1", 1, "t-1", None, "res-1")])
+        .await;
     let lasting = first.stop().await;
     lasting.graph.hold_unreadably("res-1", None);
     lasting.graph.hold_unreadably("res-2", Some(&on("res-2")));
+    lasting.graph.hold_conversation_unreadably("c-1");
 
     let rig = Rig::start_on(lasting).await;
-    assert_eq!(rig.reconciled().healed, 2);
+    assert_eq!(rig.reconciled().healed, 3);
     rig.stop().await;
 }
 
 #[test]
 fn what_reads_back_as_none_is_said_with_what_is_wrong_with_it() {
-    let mut written: Vec<_> = logged_by("a_weaver_meets_what_reads_back_as_none")
-        .into_iter()
-        .filter(|line| line["message"] == "What the graph holds of a resource cannot be read")
-        .map(|line| {
-            format!(
-                "{} {}: {}",
-                line["level"], line["resourceId"], line["error"]
-            )
-        })
-        .collect();
+    let mut written = Vec::new();
+    for line in logged_by("a_weaver_meets_what_reads_back_as_none") {
+        let id = match line["message"].as_str() {
+            Some("What the graph holds of a resource cannot be read") => &line["resourceId"],
+            Some("What the graph holds of a conversation cannot be read") => {
+                &line["conversationId"]
+            }
+            _ => continue,
+        };
+        written.push(format!("{} {id}: {}", line["level"], line["error"]));
+    }
     written.sort();
     assert_eq!(
         written,
         [
+            r#""warn" "c-1": "Conversation c-1 is not one the protocol states: its first turn has no message""#,
             r#""warn" "res-1": "Resource res-1 is not one the protocol states: its generator is no agent""#,
             r#""warn" "res-2": "Annotation ann-res-2 is not one the protocol states: its generator is no agent""#,
         ]
@@ -192,6 +245,9 @@ fn each_line_the_table_states_is_written_where_its_row_says() {
         .iter()
         .map(|row| line(row, &[("resourceId", row)], json!({})))
         .collect();
+    for row in DIVERGENT_CONVERSATIONS {
+        to_write.push(line(row, &[("conversationId", row)], json!({})));
+    }
     let no_event =
         xynolog::read_as::<xynolog::types::StoredEventResponse>(json!({"not": "an event"}))
             .expect_err("no recorded event");

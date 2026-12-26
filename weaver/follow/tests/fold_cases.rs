@@ -19,22 +19,27 @@
 //! fixture that is no recorded event shows nothing of what the fold does with
 //! one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use xynolog::channels::{
-    Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
-    MarkRemoved, MarkUnarchived, Recorded, YieldCreated,
+    Channel, ConversationRunEnded, ConversationRunStarted, ConversationToolReturned,
+    ConversationToolsCalled, MarkAdded, MarkArchived, MarkBodyUpdated, MarkConversationNamed,
+    MarkEntityTagAdded, MarkEntityTagRemoved, MarkRemoved, MarkUnarchived, Recorded, YieldCreated,
+    YieldTurnAdded,
 };
 use xynolog::protocol_data::{
-    WeaverFoldCasesCasesItem as Case, WeaverFoldCasesGraph, weaver_fold_cases,
+    WeaverFoldCasesCasesItem as Case, WeaverFoldCasesConversationsItem as ConversationStated,
+    WeaverFoldCasesGraph, WeaverFoldCasesTurnsItem as TurnStated, weaver_fold_cases,
 };
 use xynolog::read_as;
-use xynolog::types::{Annotation, ResourceDescriptor, StoredEventResponse};
-use xynolog_graph::store::{GraphReader, ResourceQuery};
+use xynolog::types::{Annotation, ConversationId, ResourceDescriptor, StoredEventResponse};
+use xynolog_core::streams::StreamName;
+use xynolog_graph::store::{GraphDatabase, GraphReader, ResourceQuery};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
+use xynolog_service::follower::log_of;
 use xynolog_weaver_follow::apply::{Unapplied, apply};
 
 fn protocol() -> PathBuf {
@@ -50,7 +55,7 @@ fn written<T: Serialize>(value: &T) -> Value {
 fn table() -> Vec<Case> {
     let table = weaver_fold_cases(&protocol()).expect("the fold table is read as its type");
     assert!(
-        table.cases.len() >= 19,
+        table.cases.len() >= 22,
         "the fold table has fewer cases than it did: a gate that runs less passes on silence"
     );
     table.cases
@@ -84,9 +89,14 @@ fn named<'a>(thing: &'a Value, member: &str) -> &'a str {
 }
 
 /// A graph in one order, so that two that hold the same things are equal:
-/// resources by id, a resource's entity types by name, and annotations by
-/// id. The table states each of them as a set.
-fn ordered(resources: &[Value], annotations: &[Value]) -> Value {
+/// resources by id, a resource's entity types by name, annotations by id,
+/// conversations by id, a conversation's turns by id and the texts given in it
+/// by id. The table states each of them as a set.
+fn ordered(
+    resources: &[Value],
+    annotations: &[Value],
+    mut conversations: Vec<ConversationStated>,
+) -> Value {
     let mut resources = resources.to_vec();
     for resource in &mut resources {
         if let Some(Value::Array(entity_types)) = resource.get_mut("entityTypes") {
@@ -96,7 +106,41 @@ fn ordered(resources: &[Value], annotations: &[Value]) -> Value {
     resources.sort_by(|one, other| named(one, "@id").cmp(named(other, "@id")));
     let mut annotations = annotations.to_vec();
     annotations.sort_by(|one, other| named(one, "id").cmp(named(other, "id")));
-    json!({"resources": resources, "annotations": annotations})
+    for conversation in &mut conversations {
+        conversation
+            .turns
+            .sort_by(|one, other| one.turn_id.cmp(&other.turn_id));
+        conversation.given.sort();
+    }
+    conversations.sort_by(|one, other| one.conversation_id.cmp(&other.conversation_id));
+    json!({
+        "resources": resources,
+        "annotations": annotations,
+        "conversations": conversations,
+    })
+}
+
+/// What the graph holds of a conversation, as the table states one; `None`
+/// where it holds none of its id.
+async fn conversation(
+    graph: &MemoryGraphDatabase,
+    conversation_id: &ConversationId,
+) -> Option<ConversationStated> {
+    let held = graph
+        .get_conversation(conversation_id)
+        .await
+        .expect("the graph answers a conversation it holds")?;
+    let turns = held.turns.into_iter().map(|(turn_id, turn)| TurnStated {
+        turn_id: turn_id.into(),
+        prior_turn_id: turn.prior_turn_id.map(String::from),
+        resource_id: turn.resource_id.into(),
+    });
+    Some(ConversationStated {
+        conversation_id: conversation_id.to_string(),
+        created: held.created,
+        turns: turns.collect(),
+        given: held.given.into_iter().map(String::from).collect(),
+    })
 }
 
 /// What the graph holds, as the table states a graph: every resource, and
@@ -133,6 +177,7 @@ async fn folded(history: &[Value]) -> Result<Value, String> {
     graph.connect().await.expect("there is nothing to reach");
     let mut refused = 0;
     let mut applied: BTreeMap<String, u64> = BTreeMap::new();
+    let mut conversations: BTreeSet<ConversationId> = BTreeSet::new();
     for given in history {
         let event = stored(given);
         let said = format!("{} {}", event.r#type, event.id);
@@ -141,18 +186,29 @@ async fn folded(history: &[Value]) -> Result<Value, String> {
             Err(Unapplied::Refused(_)) => refused += 1,
             Err(stopped) => return Err(format!("{said} stopped its log: {stopped}")),
         }
-        let log = event
-            .resource_id
-            .as_ref()
-            .unwrap_or_else(|| panic!("{said} names no resource whose log it is of"));
-        let taken = applied
-            .entry(log.as_str().to_owned())
-            .or_insert(event.metadata.sequence_number);
-        *taken = (*taken).max(event.metadata.sequence_number);
+        match log_of(&event).unwrap_or_else(|none| panic!("{said} is of no log: {none}")) {
+            StreamName::Resource(id) => {
+                let taken = applied
+                    .entry(id.into())
+                    .or_insert(event.metadata.sequence_number);
+                *taken = (*taken).max(event.metadata.sequence_number);
+            }
+            // How far its log was taken the table does not state: nothing signals it.
+            StreamName::Conversation(id) => {
+                conversations.insert(id);
+            }
+            log @ (StreamName::Vocabulary | StreamName::Principal(_)) => {
+                panic!("{said} is of {log:?}, which the Weaver does not follow")
+            }
+        }
     }
     let (resources, annotations) = held(&graph).await;
+    let mut in_graph = Vec::new();
+    for id in &conversations {
+        in_graph.extend(conversation(&graph, id).await);
+    }
     Ok(json!({
-        "graph": ordered(&resources, &annotations),
+        "graph": ordered(&resources, &annotations, in_graph),
         "refused": refused,
         "applied": applied,
     }))
@@ -179,8 +235,14 @@ fn every_event_of_the_table_is_one_the_bus_could_carry_and_every_graph_one_the_s
                 MarkBodyUpdated::NAME => own::<MarkBodyUpdated>(&event),
                 MarkEntityTagAdded::NAME => own::<MarkEntityTagAdded>(&event),
                 MarkEntityTagRemoved::NAME => own::<MarkEntityTagRemoved>(&event),
+                YieldTurnAdded::NAME => own::<YieldTurnAdded>(&event),
+                MarkConversationNamed::NAME => own::<MarkConversationNamed>(&event),
+                ConversationRunStarted::NAME => own::<ConversationRunStarted>(&event),
+                ConversationToolsCalled::NAME => own::<ConversationToolsCalled>(&event),
+                ConversationToolReturned::NAME => own::<ConversationToolReturned>(&event),
+                ConversationRunEnded::NAME => own::<ConversationRunEnded>(&event),
                 other => panic!(
-                    "{} is {other}, which is no event the fold applies",
+                    "{} is {other}, which is no event of the logs the Weaver follows here",
                     event.id
                 ),
             };
@@ -212,16 +274,18 @@ async fn a_history_leaves_the_graph_the_table_states_refuses_what_it_states_and_
     for Case {
         why,
         history,
-        graph: WeaverFoldCasesGraph {
-            resources,
-            annotations,
-        },
+        graph:
+            WeaverFoldCasesGraph {
+                resources,
+                annotations,
+                conversations,
+            },
         applied,
         refused,
     } in table()
     {
         let stated = json!({
-            "graph": ordered(&resources, &annotations),
+            "graph": ordered(&resources, &annotations, conversations),
             // Stated where there are any.
             "refused": refused.unwrap_or(0),
             "applied": applied,
