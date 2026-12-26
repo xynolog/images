@@ -1,6 +1,13 @@
-import { test, expect } from '../fixtures/auth';
-import { resourceId as ridBrand, type TagSchema } from '@xynolog/sdk';
-import { signInSession } from '../fixtures/sdk-session';
+import {
+  dispatcherMessagesRefusalsTagSchemaNotRegistered,
+  getTagCategory,
+  getTagSchemaId,
+} from '@xynolog/core';
+import type { TagSchema } from '@xynolog/sdk';
+import { QUANTUM_COMPUTING, uploadCopy } from '../fixtures/documents';
+import { doneBy } from '../fixtures/jobs';
+import { show } from '../fixtures/live-query';
+import { test, expect } from '../fixtures/test';
 
 /**
  * Smoke test: the Frame flow's tag-schema runtime registry surface
@@ -11,21 +18,21 @@ import { signInSession } from '../fixtures/sdk-session';
  *
  * Four things are exercised end-to-end:
  *
- * 1. **Registration round-trip.** `client.frame.addTagSchema(SCHEMA)`
+ * 1. **Projection visibility.** `client.frame.addTagSchema(SCHEMA)`
  *    emits `frame:add-tag-schema`; the Archivist's Stower persists a
- *    `frame:tag-schema-added` domain event in the vocabulary's stream
- *    and broadcasts it (a bridged channel — see
- *    `@xynolog/core/src/bridged-channels.ts`). The signed-in test
- *    page's bus capture must observe the broadcast via SSE.
- *
- * 2. **Projection visibility.** After registration, the schema must
- *    appear in `client.browse.tagSchemas()` — proves the
+ *    `frame:tag-schema-added` domain event in the vocabulary's stream. After
+ *    that, the schema must appear in `client.browse.tagSchemas()` — proves the
  *    Archivist wrote `tagschemas.json` and the projection
  *    reader serves it back.
  *
+ * 2. **Broadcast.** The Stower broadcasts the event (a bridged channel — see
+ *    `@xynolog/core/src/bridged-channels.ts`), and another session's open
+ *    `browse.tagSchemas()` query is refreshed on receipt, and says the new
+ *    schema without being asked again.
+ *
  * 3. **Dispatcher rejects unregistered schema.** `mark.delegate` with a
- *    `schemaId` not in the projection must reject synchronously with
- *    `Tag schema not registered: <id>`. The dispatcher does the schema
+ *    `schemaId` not in the projection must reject synchronously. The
+ *    dispatcher does the schema
  *    lookup and the worker has no build-time fallback, so an
  *    unknown schemaId is a synchronous-at-job-creation error rather
  *    than a worker-time "Invalid tag schema".
@@ -41,14 +48,13 @@ import { signInSession } from '../fixtures/sdk-session';
  *
  * What a failure means:
  *
- * - **Bridge** — the test page never receives
- *   `frame:tag-schema-added` even though `frame.addTagSchema` succeeded
- *   on the SDK side. Means `'frame:tag-schema-added'` is missing from
- *   `BRIDGED_CHANNELS` or the gateway isn't fanning the event
- *   to SSE subscribers.
  * - **Materialization** — the projection file isn't being
  *   written, so `browse.tagSchemas()` doesn't surface the registration.
  *   The Archivist's system projections would be the culprit.
+ * - **Bridge** — the other session's query never says the schema even though
+ *   a fresh read does. Means `'frame:tag-schema-added'` is missing from
+ *   `BRIDGED_CHANNELS` or the gateway isn't fanning the event
+ *   to SSE subscribers.
  * - **Dispatcher fallback** — `mark.delegate` against an
  *   unknown schemaId silently succeeds. Means the dispatcher is
  *   either consulting a stale build-time registry or the projection
@@ -63,9 +69,9 @@ import { signInSession } from '../fixtures/sdk-session';
  * registered under its id changes nothing, and nothing is broadcast. The
  * schema is left registered after the test; it's harmless to keep around.
  *
- * Slow because Phase 4 waits for a real LLM round-trip. Budget: 120s
- * (matches spec 09's generation-from-reference budget). If the seeded
- * KB's inference provider is unreachable or slow, the test will time
+ * Slow because the tagging waits for a real LLM round-trip. Budget: 120s
+ * (matches spec 09's generation-from-reference budget). If the knowledge
+ * base's inference provider is unreachable or slow, the test will time
  * out — that's an environmental break, not a flake.
  */
 
@@ -73,7 +79,7 @@ const E2E_TAG_SCHEMA: TagSchema = {
   id: `e2e-test-schema-${Date.now()}`,
   name: 'E2E Test Schema',
   description:
-    'Schema registered + applied by the e2e suite to exercise the runtime registration round-trip. Categories chosen to match content in the seeded "Quantum Computing Primer" so the LLM has something to tag.',
+    'Schema registered + applied by the e2e suite to exercise the runtime registration round-trip. Categories chosen to match the content of its "Quantum Computing Primer" so the LLM has something to tag.',
   domain: 'test',
   tags: [
     {
@@ -97,162 +103,66 @@ const E2E_TAG_SCHEMA: TagSchema = {
   ],
 };
 
+const CATEGORIES = E2E_TAG_SCHEMA.tags.map(({ name }) => name);
+
 test.describe('frame tag-schema registry + tagging round-trip', () => {
   test(
     'register schema, observe bridged broadcast, reject unknown schemaId, apply via mark.delegate, verify annotation body shape',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
       test.setTimeout(120_000);
 
-      // The page is signed in and connected to the gateway's SSE feed.
-      // Operations on a parallel SDK client below generate events on the
-      // gateway; bridged events fan out to the page's bus.
-      await page.goto('/en/know/discover');
-      // Wait for at least one resource card to render — proves the page's
-      // session is fully connected before we start poking via the SDK.
+      // Answered before the registration, so what it says after that it was
+      // told of.
+      const registered = show(otherClient.browse.tagSchemas());
+      await expect.poll(registered).toBeDefined();
+
+      // ── Projection visibility ───────────────────────────────────────
+      await client.frame.addTagSchema(E2E_TAG_SCHEMA);
+      expect(await client.browse.tagSchemas().fresh()).toContainEqual(
+        E2E_TAG_SCHEMA,
+      );
+
+      // ── Broadcast ───────────────────────────────────────────────────
+      await expect.poll(registered).toContainEqual(E2E_TAG_SCHEMA);
+
+      // ── The dispatcher rejects an unknown schemaId ──────────────────
+      //
+      // The contract: the dispatcher resolves schemaId → TagSchema at
+      // job-creation time, so an unknown id surfaces as a synchronous
+      // BusRequestError (job:create-failed) rather than a worker-time
+      // "Invalid tag schema" exception.
+      const resourceId = await uploadCopy(client, QUANTUM_COMPUTING);
+      const schemaId = 'definitely-not-registered-schema-id';
       await expect(
-        page.getByRole('button', { name: /^open resource:/i }).first(),
-      ).toBeVisible({ timeout: 15_000 });
+        client.mark.delegate(resourceId, {
+          motivation: 'tagging',
+          schemaId,
+          categories: CATEGORIES,
+        }),
+      ).rejects.toThrow(
+        dispatcherMessagesRefusalsTagSchemaNotRegistered({ schemaId }),
+      );
 
-      // Build a parallel SDK client. Same gateway, same user. This is the
-      // shape every production caller takes (see seed.ts and the demo-KB
-      // skills); the test exercises the SDK end-to-end rather than poking
-      // bus channels directly.
-      const opened = await signInSession();
-      const client = opened.session.client;
-
-      try {
-        // ── Phase 1: registration round-trip ──────────────────────────
-        bus.clear();
-        await client.frame.addTagSchema(E2E_TAG_SCHEMA);
-
-        // Bridged broadcast must reach the page's bus via SSE. If this
-        // times out, `frame:tag-schema-added` isn't reaching the
-        // frontend (see BRIDGED_CHANNELS).
-        await bus.waitForRecv('frame:tag-schema-added', { timeout: 10_000 });
-
-        // ── Phase 2: projection visibility ────────────────────────────
-        //
-        // The schema must appear in browse.tagSchemas(). The cache
-        // backing this method invalidates on `frame:tag-schema-added`,
-        // so the await will refetch.
-        // Cache reads are not awaitable — `.fresh()` is the explicit
-        // one-shot network read (rejects on failure). Awaiting the
-        // CacheObservable itself silently yields the observable, not the value.
-        const schemas = await client.browse.tagSchemas().fresh();
-        const found = schemas.find((s) => s.id === E2E_TAG_SCHEMA.id);
-        expect(
-          found,
-          'registered schema should appear in browse.tagSchemas()',
-        ).toBeDefined();
-        expect(found!.tags.map((t) => t.name)).toEqual(
-          E2E_TAG_SCHEMA.tags.map((t) => t.name),
-        );
-
-        // ── Phase 3: dispatcher rejects unknown schemaId ──────────────
-        //
-        // mark.delegate against a schemaId that isn't in the projection
-        // must reject synchronously. The contract: the dispatcher
-        // resolves schemaId → TagSchema at job-creation time, so an
-        // unknown id surfaces as a synchronous BusRequestError
-        // (job:create-failed) rather than a worker-time "Invalid tag
-        // schema" exception.
-        //
-        // Find any seeded resource — we just need a valid resourceId for
-        // the call shape.
-        const { resources } = await client.browse
-          .resources({ limit: 50 })
-          .fresh();
-        expect(
-          resources.length,
-          'seeded KB must have ≥1 resource',
-        ).toBeGreaterThan(0);
-        const target =
-          resources.find((r) => r.name === 'Quantum Computing Primer') ??
-          resources[0]!;
-        const targetId = ridBrand(target['@id']);
-
-        await expect(
-          client.mark.delegate(targetId, {
-            motivation: 'tagging',
-            schemaId: 'definitely-not-registered-schema-id',
-            categories: ['Concept'],
-          }),
-        ).rejects.toThrow(/Tag schema not registered/);
-
-        // ── Phase 4: real tagging round-trip ──────────────────────────
-        //
-        // Run the LLM tagging pass against the registered schema.
-        // Awaiting the delegation gives the job's completion (its
-        // JobCompleteCommand). If the worker failed, the await rejects.
-        const done = await client.mark.delegate(targetId, {
+      // ── Real tagging round-trip ─────────────────────────────────────
+      doneBy(
+        await client.mark.delegate(resourceId, {
           motivation: 'tagging',
           schemaId: E2E_TAG_SCHEMA.id,
-          categories: E2E_TAG_SCHEMA.tags.map((t) => t.name),
-        });
-        // Awaited, a delegation resolves on the job's completion. A mark job's
-        // result is its counts or a decline; the counts say it did its work.
-        expect(
-          done.result !== undefined && 'found' in done.result,
-          'the tagging job reports its counts',
-        ).toBe(true);
+          categories: CATEGORIES,
+        }),
+      );
 
-        // Walk the resource's annotations and pick out the ones this
-        // run created — `motivation: 'tagging'` with a classifying body
-        // identifying our schema.
-        const annotations = await client.browse.annotations(targetId).fresh();
-        const ours = annotations.filter((a) => {
-          if (a.motivation !== 'tagging') return false;
-          const bodies = Array.isArray(a.body)
-            ? a.body
-            : a.body
-              ? [a.body]
-              : [];
-          return bodies
-            .filter((b) => b.type === 'TextualBody')
-            .some(
-              (b) =>
-                b.purpose === 'classifying' && b.value === E2E_TAG_SCHEMA.id,
-            );
-        });
-        expect(
-          ours.length,
-          `at least one tagging annotation under schema "${E2E_TAG_SCHEMA.id}" should have been created`,
-        ).toBeGreaterThan(0);
-
-        // Inspect the canonical two-body shape on the first hit. The
-        // dispatcher embeds the full TagSchema in TagDetectionParams,
-        // and the processor stamps `params.schema.id` into the
-        // classifying body — so the value here is load-bearing proof
-        // that the worker pipeline used the embedded schema.
-        const ann = ours[0]!;
-        const bodies = Array.isArray(ann.body)
-          ? ann.body
-          : ann.body
-            ? [ann.body]
-            : [];
-        const textualBodies = bodies.filter((b) => b.type === 'TextualBody');
-        const classifyingBody = textualBodies.find(
-          (b) => b.purpose === 'classifying',
-        );
-        const taggingBody = textualBodies.find((b) => b.purpose === 'tagging');
-
-        expect(
-          classifyingBody,
-          'tagging annotation must carry a classifying body',
-        ).toBeDefined();
-        expect(classifyingBody?.value).toBe(E2E_TAG_SCHEMA.id);
-
-        expect(
-          taggingBody,
-          'tagging annotation must carry a tagging body',
-        ).toBeDefined();
-        expect(
-          E2E_TAG_SCHEMA.tags.map((t) => t.name),
-          'tagging body value must be one of the registered category names',
-        ).toContain(taggingBody?.value);
-      } finally {
-        opened.dispose();
+      // The dispatcher embeds the full TagSchema in TagDetectionParams,
+      // and the processor stamps `params.schema.id` into the
+      // classifying body — so the value here is load-bearing proof
+      // that the worker pipeline used the embedded schema.
+      const stored = await otherClient.browse.annotations(resourceId).fresh();
+      expect(stored.length, 'the job persisted tags').toBeGreaterThan(0);
+      for (const annotation of stored) {
+        expect(annotation.motivation).toBe('tagging');
+        expect(getTagSchemaId(annotation)).toBe(E2E_TAG_SCHEMA.id);
+        expect(CATEGORIES).toContain(getTagCategory(annotation));
       }
     },
   );

@@ -1,177 +1,117 @@
-import { test, expect } from '../fixtures/auth';
-import type { Page, Locator } from '@playwright/test';
+import {
+  getCommentText,
+  getEntityTypes,
+  getExactText,
+  getTargetSelector,
+  parseFragmentSelector,
+} from '@xynolog/core';
+import type { Annotation } from '@xynolog/core';
+import { extractedText } from '../fixtures/anchored-text';
+import { CELLULAR_RESPIRATION_PDF, uploadCopy } from '../fixtures/documents';
+import { doneBy } from '../fixtures/jobs';
+import { test, expect } from '../fixtures/test';
 
-import { openResourceByName } from '../fixtures/discover';
 /**
- * Smoke test: delegated (AI-directed) detection on a **text-layer PDF**
- * (#736, #737).
+ * Smoke test: delegated (AI-directed) detection on a **text-layer PDF**.
  *
  * This proves the *AI-directed* detection pipeline runs end-to-end on a PDF —
  * the worker reads the PDF's anchored text, the model detects spans over that
  * text, and each span is anchored to PDF viewrects (FragmentSelector,
- * RFC 3778). Those render on the PDF canvas as <rect>s in its SVG overlay, and
- * survive a reload.
+ * RFC 3778), which are stored with the words they are on.
  *
- * Two motivations, the two detection body shapes #737 calls out:
+ * Two motivations, for the two shapes of body a detection makes:
  *   - commenting → a generated TextualBody (density-gated),
  *   - linking    → an entity-reference body (entity extraction).
- * Both anchor through `annotationOfSpan`, so both surface as <rect>s; the
+ * Both anchor through `annotationOfSpan`, so both carry rectangles; the
  * per-body-shape detail is covered deterministically elsewhere (the Worker
  * service's conformance suite: its `pdf` cases; @xynolog/core:
  * annotation-of-span).
  *
- * Seed dependency: `scripts/seed.ts` yields an `application/pdf` resource named
- * "Cellular Respiration PDF" — a ~346-word Concept-dense text-layer PDF.
- *
- * Real-LLM spec (like 06-assisted-reference): each test runs a live inference
- * round-trip, so it polls for the outcome with generous timeouts and asserts
- * <rect> *growth* (the KB accumulates across runs), never an absolute count.
+ * Real-LLM spec: each test runs a live inference round-trip, so it asserts
+ * where what the model found is anchored, never what or how much it found.
  */
 
-const IMG = '.xynolog-pdf-annotation-canvas__image';
-const SVG = '.xynolog-pdf-annotation-canvas__svg';
+/** The document's one page, in PDF points. */
+const PAGE = { width: 612, height: 792 };
 
-async function openPdfInAnnotateMode(page: Page) {
-  await openResourceByName(page, 'Cellular Respiration PDF');
+/** Each annotation is on the page, and quotes words the document has. */
+function expectAnchored(annotations: Annotation[], text: string) {
+  expect(annotations.length, 'the job persisted annotations').toBeGreaterThan(
+    0,
+  );
+  for (const { id, target } of annotations) {
+    const selector = getTargetSelector(target);
 
-  // Annotate mode mounts PdfAnnotationCanvas; the SVG overlay mounts once the
-  // page <img> + dimensions are measured.
-  await page.getByRole('button', { name: /^mode$/i }).click();
-  await page.getByRole('menuitem', { name: /^annotate$/i }).click();
-  await expect(page.locator(IMG)).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(SVG)).toBeVisible({ timeout: 15_000 });
+    const rects = [selector]
+      .flat()
+      .filter((s) => s?.type === 'FragmentSelector')
+      .map((s) => parseFragmentSelector(s.value));
+    expect(rects.length, `${id} has a rectangle`).toBeGreaterThan(0);
+    for (const rect of rects) {
+      if (rect === null) throw new Error(`${id} has a selector of no place`);
+      expect(rect.page).toBe(1);
+      expect(rect.x).toBeGreaterThanOrEqual(0);
+      expect(rect.y).toBeGreaterThanOrEqual(0);
+      expect(rect.x + rect.width).toBeLessThanOrEqual(PAGE.width);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(PAGE.height);
+    }
 
-  // Open the right-sidebar Annotations panel so the per-motivation delegate
-  // sections are in the DOM.
-  await page.getByRole('button', { name: /^annotations$/i }).click();
-}
-
-// Annotations sub-tabs are icon-only buttons (aria-pressed) in the panel's tab
-// strip; select by emoji, scoped to the strip so it can't collide elsewhere.
-async function selectSubTab(page: Page, emoji: string) {
-  const tab = page
-    .locator('.xynolog-unified-panel__tabs')
-    .getByRole('button', { name: emoji, exact: true });
-  await expect(tab).toBeVisible({ timeout: 10_000 });
-  if ((await tab.getAttribute('aria-pressed')) !== 'true') await tab.click();
-  await expect(tab).toHaveAttribute('aria-pressed', 'true');
-}
-
-// After a live delegated job + SSE delivery, the detected annotations anchor to PDF
-// viewrects and render as <rect>s on the canvas — reload and confirm they persist.
-async function expectRectsPersist(page: Page, rects: Locator, before: number) {
-  const url = page.url();
-  await page.reload();
-  await expect(page).toHaveURL(url);
-  await expect(page.getByText(/loading resource/i)).toBeHidden({
-    timeout: 30_000,
-  });
-  await page.getByRole('button', { name: /^mode$/i }).click();
-  await page.getByRole('menuitem', { name: /^annotate$/i }).click();
-  await expect(page.locator(SVG)).toBeVisible({ timeout: 30_000 });
-  await expect
-    .poll(async () => rects.count(), { timeout: 30_000 })
-    .toBeGreaterThan(before);
+    const quoted = getExactText(selector);
+    expect(quoted, `${id} quotes its words`).not.toBe('');
+    expect(text).toContain(quoted);
+  }
 }
 
 test.describe('delegated detection on a text-layer PDF', () => {
   test(
-    'delegated commenting on a PDF dispatches, renders rect-anchored annotations, and persists',
+    'delegated commenting on a PDF persists comments anchored to its page',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
       test.setTimeout(150_000); // includes a real LLM comment round-trip
 
-      await openPdfInAnnotateMode(page);
-      const rects = page.locator(`${SVG} rect`);
-      const rectsBefore = await rects.count();
+      const resourceId = await uploadCopy(client, CELLULAR_RESPIRATION_PDF);
+      const { text } = await extractedText(client, resourceId);
 
-      // Comments sub-tab (💬) → expand "Annotate Comments".
-      await selectSubTab(page, '💬');
-      const main = page.getByRole('main');
-      const toggle = main
-        .getByRole('button', { name: /annotate comments/i })
-        .first();
-      await expect(toggle).toBeVisible({ timeout: 10_000 });
-      if ((await toggle.getAttribute('aria-expanded')) !== 'true')
-        await toggle.click();
-
-      // Drop the density cap: the fixture is only ~346 words, so a "N per 2000
-      // words" target rounds toward zero. Unchecked → no density guidance (the
-      // prompt lets the passage decide), so the model comments on what's salient.
-      const densityToggle = page.locator(
-        'input[type="checkbox"][data-variant="comment"]',
+      // No density: the document is only ~346 words, so a "N per 2000 words"
+      // target rounds toward zero. Without one the prompt lets the passage
+      // decide, so the model comments on what's salient.
+      doneBy(
+        await client.mark.delegate(resourceId, { motivation: 'commenting' }),
       );
-      if (await densityToggle.isChecked()) await densityToggle.uncheck();
 
-      bus.clear();
-      const submit = page.locator(
-        'button[data-variant="delegate"][data-type="comment"]',
-      );
-      await expect(submit).toBeEnabled({ timeout: 5_000 });
-      await submit.click();
-
-      // Dispatch — the delegated job crossed the wire as a `mark` job of the commenting motivation.
-      const { request } = await bus.expectRequestResponse('job:create', 30_000);
-      expect(request.channel).toBe('job:create');
-
-      // Outcome — detected comments anchor to PDF viewrects and render as <rect>s.
-      // Poll for growth (LLM + SSE latency); PRE-#736 this job threw on a PDF.
-      await expect
-        .poll(async () => rects.count(), { timeout: 110_000 })
-        .toBeGreaterThan(rectsBefore);
-
-      await expectRectsPersist(page, rects, rectsBefore);
+      const stored = await otherClient.browse.annotations(resourceId).fresh();
+      expectAnchored(stored, text);
+      for (const annotation of stored) {
+        expect(annotation.motivation).toBe('commenting');
+        expect(getCommentText(annotation)).toBeTruthy();
+      }
     },
   );
 
   test(
-    'delegated linking on a PDF dispatches, renders rect-anchored references, and persists',
+    'delegated linking on a PDF persists references anchored to its page',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
       test.setTimeout(150_000); // includes a real LLM entity-extraction round-trip
 
-      await openPdfInAnnotateMode(page);
-      const rects = page.locator(`${SVG} rect`);
-      const rectsBefore = await rects.count();
+      const resourceId = await uploadCopy(client, CELLULAR_RESPIRATION_PDF);
+      const { text } = await extractedText(client, resourceId);
 
-      // References sub-tab (🔵) → expand "Annotate References".
-      await selectSubTab(page, '🔵');
-      const main = page.getByRole('main');
-      const toggle = main
-        .getByRole('button', { name: /annotate references/i })
-        .first();
-      await expect(toggle).toBeVisible({ timeout: 10_000 });
-      if ((await toggle.getAttribute('aria-expanded')) !== 'true')
-        await toggle.click();
-
-      // Select the Concept entity-type chip — the respiration passage is
-      // Concept-dense (glucose, ATP, mitochondria, …), so extraction reliably
-      // yields references. Mirrors 06-assisted-reference's chip flow.
-      const conceptChip = page
-        .locator('.xynolog-delegate-widget__chips .xynolog-chip--selectable')
-        .filter({ hasText: /concept/i });
-      await expect(conceptChip).toBeVisible({ timeout: 10_000 });
-      await conceptChip.click();
-      await expect(conceptChip).toHaveAttribute('data-selected', 'true');
-
-      bus.clear();
-      const submit = page.locator(
-        'button[data-variant="delegate"][data-type="reference"]',
+      // The respiration passage is Concept-dense (glucose, ATP, mitochondria,
+      // …), so extraction reliably yields references.
+      doneBy(
+        await client.mark.delegate(resourceId, {
+          motivation: 'linking',
+          entityTypes: ['Concept'],
+        }),
       );
-      await expect(submit).toBeEnabled({ timeout: 5_000 });
-      await submit.click();
 
-      // Dispatch — the delegated job crossed the wire as a `mark` job of the linking
-      // motivation.
-      const { request } = await bus.expectRequestResponse('job:create', 30_000);
-      expect(request.channel).toBe('job:create');
-
-      // Outcome — detected references anchor to PDF viewrects and render as <rect>s.
-      await expect
-        .poll(async () => rects.count(), { timeout: 110_000 })
-        .toBeGreaterThan(rectsBefore);
-
-      await expectRectsPersist(page, rects, rectsBefore);
+      const stored = await otherClient.browse.annotations(resourceId).fresh();
+      expectAnchored(stored, text);
+      for (const annotation of stored) {
+        expect(annotation.motivation).toBe('linking');
+        expect(getEntityTypes(annotation)).toEqual(['Concept']);
+      }
     },
   );
 });

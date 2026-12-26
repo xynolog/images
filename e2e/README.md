@@ -1,17 +1,20 @@
 # End-to-End Smoke Tests
 
-Real-browser Playwright tests that drive the Browser against a locally
-running gateway. Intended to catch cross-layer regressions (SSE timing,
-React lifecycle, bus round-trips) that unit and component tests can't.
+Playwright tests that drive a locally running stack through its gateway, by
+the TypeScript SDK, as an app does. Intended to catch cross-layer regressions
+(SSE timing, bus round-trips, a job that reports success and stored nothing)
+that unit and component tests can't.
 
-This repository doesn't build the Browser. The specs that open a page drive
-the one the launcher starts, which is a released image.
+The SDK is the one the images are built with. No app's pages are opened: the
+one page a test opens is the issuer's login page, to sign in.
 
 ## Stack smoke test
 
 The image repository builds images only. The optional real-stack smoke script
 uses the separately installed `xynolog` CLI (set `XYNOLOG` to its executable path
-if needed) to start a knowledge base from the selected images:
+if needed) to start a knowledge base from the selected images. It gives the
+suite the SDK's packages too, built from the checkout `SDK_REPO` names
+(`../sdk`), or taken from the bundle `SDK_ARTIFACTS` names:
 
 ```sh
 make build
@@ -43,6 +46,20 @@ choose the test KB's model, and arguments after `--` for Playwright.
 Prereqs: the dev stack is up, with its ports published on the host. Full
 rebuild/start flow in [docs/containers.md](docs/containers.md).
 
+Install the suite the first time, and again when the SDK or the lockfile
+changes. From the root of this repository:
+
+```sh
+# An SDK checkout, at the commit the stack's images were built with.
+export SDK_REPO=../sdk
+# Its packages, in e2e/.sdk, where package.json looks for them.
+python3 e2e/scripts/stage-sdk.py "$(bash build-tools/prepare-sdk-artifacts.sh typescript)" e2e
+cd e2e
+npm ci
+```
+
+Then, from this directory:
+
 ```sh
 # The image tag MUST match the installed library — see "Version pinning" below.
 PW=$(node -p "require('./node_modules/@playwright/test/package.json').version")
@@ -52,7 +69,6 @@ container run --rm \
   -w /workspace/e2e \
   -e E2E_EMAIL=admin@example.com \
   -e E2E_PASSWORD=password \
-  -e E2E_BROWSER_URL=http://localhost:3000 \
   -e E2E_GATEWAY_URL=http://localhost:4000 \
   -e CI=1 \
   "mcr.microsoft.com/playwright:v$PW-noble" \
@@ -67,8 +83,8 @@ container run --rm \
 > A container's own IP (from `container ls`) fails twice over:
 >
 > - **Container IPs change on every stack restart.** Reusing an address read
->   even minutes earlier fails in `globalSetup` with
->   `connect EHOSTUNREACH <ip>:4000`, before a single spec executes.
+>   even minutes earlier fails every test at its sign-in, with
+>   `connect EHOSTUNREACH <ip>:4000`.
 > - **It splits services across hosts.** `19-worker-vitals` derives the
 >   worker's health endpoint as `<gateway-host>:24100`, because the published
 >   ports are co-located on the host. Point the suite at the *gateway
@@ -79,14 +95,13 @@ container run --rm \
 > rejects it with `Error: network host not found`.
 
 > Use `npm test`, not `npx playwright test`: the `pretest` hook typechecks
-> the specs first (`tsc --noEmit`) and aborts before launching a browser.
-> `e2e` is not a root workspace, so this gate is the ONLY thing that
-> typechecks these files — bypassing it means an SDK signature change
-> surfaces as a runtime `TypeError` minutes in, instead of a file:line.
+> the specs first (`tsc --noEmit`) and aborts before running any. Bypassing it
+> means an SDK signature change surfaces as a runtime `TypeError` minutes in,
+> instead of a file:line. CI's `make check-e2e` runs the same check.
 
-> If every test fails in the `signIn` fixture with *"Request failed due
-> to a network error"*, the Playwright container can't reach the
-> host-published gateway — see [Container networking](#container-networking-reaching-the-host).
+> If every test fails at its sign-in with a network error, the Playwright
+> container can't reach the host-published gateway — see
+> [Container networking](#container-networking-reaching-the-host).
 
 ## Version pinning: the image must match the installed library
 
@@ -98,9 +113,7 @@ cannot be stale relative to what is about to run.
 Dependabot bumps `package.json` and `package-lock.json` together, but
 nothing installs them here, so the declared and installed versions diverge
 silently until someone runs `npm ci`; a hard-coded tag would make a third.
-
-**Nothing else catches this on a laptop.** `e2e` is not a root
-workspace, so its dependencies are installed only by a person deciding to. After a Dependabot bump, sync before running:
+After a Dependabot bump, sync before running:
 
 ```sh
 npm ci        # installs the lockfile EXACTLY; never rewrites it
@@ -109,6 +122,10 @@ npm ci        # installs the lockfile EXACTLY; never rewrites it
 Use `npm ci`, not `npm install`: `ci` cannot alter `package-lock.json`, so
 syncing your `node_modules` can never quietly re-resolve the suite's
 dependencies for everyone else. The lockfile is tracked and is the authority.
+
+It says nothing of the SDK's four packages but where they are, `.sdk/`, since
+the SDK pin says which they are. When a new SDK needs other packages than the
+last, `make check-e2e` fails, and `make lock-e2e` writes the lockfile again.
 
 ## Container networking: reaching the host
 
@@ -119,69 +136,42 @@ container's own IP changes on every restart.
 Under Apple `container` the stack publishes what a person opens on the Mac's
 loopback, which no container reaches, and what the containers dial on the
 **host bridge address**, `192.168.64.1`, which every container reaches and
-which is stable across restarts. The Browser and the gateway, which a person
-and a container both open, take a second port there, 10000 above their own:
-`:13000` and `:14000`.
+which is stable across restarts. The gateway, which a person and a container
+both open, takes a second port there, 10000 above its own: `:14000`.
 
 `e2e-localhost-bridge.mjs` joins the two. Run inside the container, it listens
 on the container's `localhost` and forwards each port to where a container
-reaches it: `:3000`→`:13000`, `:4000`→`:14000`, and `:8080` (Keycloak) and
+reaches it: `:4000`→`:14000`, and `:8080` (Keycloak) and
 `:24100` (the worker's health) as they are. The suite then uses
-`http://localhost:*` throughout, which gives Chromium the secure context PKCE
-needs, and the knowledge base it registers is the origin the launcher
-advertises. The launcher's tests hold the bridge's ports to the launcher's own.
+`http://localhost:*` throughout, which is where the stack says it is: a
+sign-in goes to the issuer the gateway names, `http://localhost:8080`. The
+launcher's tests hold the bridge's ports to the launcher's own.
 
 Under Docker, `tests/stack/smoke-stack.sh e2e` runs the suite with
 `--network host`, where `localhost` is the host, and starts no bridge.
 
-> **No CORS origin to configure.** The gateway serves open CORS
-> (`Access-Control-Allow-Origin: *`, bearer-only — no credentials), so the
-> browser signs in from *any* origin.
-
-Run the suite with the bridge in front of it:
-
-```sh
-container run --rm \
-  -v "$(git rev-parse --show-toplevel):/workspace" \
-  -w /workspace/e2e \
-  -e E2E_EMAIL=admin@example.com \
-  -e E2E_PASSWORD=password \
-  -e E2E_BROWSER_URL=http://localhost:3000 \
-  -e E2E_GATEWAY_URL=http://localhost:4000 \
-  -e CI=1 \
-  "mcr.microsoft.com/playwright:v$PW-noble" \
-  sh -c 'node e2e-localhost-bridge.mjs & sleep 1; npm test'
-```
-
 ## Docs
 
-- [Running tests](docs/running.md) — invocation, single spec, headed,
+- [Running tests](docs/running.md) — invocation, single spec,
   `--repeat-each`, host vs. container.
 - [Containers and rebuild flow](docs/containers.md) — Apple container
   CLI, rebuilding images after code changes, IP refresh, Playwright
   image tag.
-- [Writing tests](docs/writing.md) — spec template, fixture ordering,
-  protocol-level assertions, seed assumptions, selector conventions.
-- [Debugging failures](docs/debugging.md) — traces, report UI, JSONL
-  extraction, diagnostic specs, gateway-log tailing, instrument don't
-  speculate.
-- [Bus logging](docs/bus-logging.md) — the `__XYNOLOG_BUS_LOG__` wire
-  logger, the `bus` capture fixture, assertion helpers.
-- [Jaeger evidence](docs/jaeger.md) — the `jaeger` fixture that pulls
-  matching distributed traces on test teardown and attaches them to
+- [Writing tests](docs/writing.md) — spec template, the fixtures, a
+  document of the test's own, waiting without sleeping.
+- [Debugging failures](docs/debugging.md) — the report, the wire log,
+  diagnostic specs, gateway-log tailing, instrument don't speculate.
+- [Bus logging](docs/bus-logging.md) — the wire logger, in the suite's
+  clients and in every service.
+- [Jaeger evidence](docs/jaeger.md) — the fixture that pulls the
+  distributed traces of a failed test's time window and attaches them to
   the Playwright report.
-- [Page errors](docs/page-errors.md) — the `pageErrors` fixture that
-  surfaces uncaught browser-side errors (exceptions, unhandled
-  rejections, `console.error`) — invisible to bus/jaeger captures.
-  Soft by default; flip `PAGE_ERRORS_FAIL=1` once clean.
 - [Live monitoring](docs/live-monitoring.md) — sibling workflow for
   bug-hunting on the running stack (no Playwright). Streaming
   per-container error tails + on-demand snapshot of the last N
   seconds across logs and Jaeger spans. How "live monitoring caught
   X" turns into "e2e spec Y".
-- [Known gotchas](docs/gotchas.md) — sharp edges:
-  `crypto.randomUUID`, form-field ordering,
-  stale tabs, fixture ordering, etc.
+- [Known gotchas](docs/gotchas.md) — sharp edges.
 
 ## The specs
 
@@ -193,26 +183,23 @@ Tests tagged `@model` pass or fail on what the inference model returns: a
 delegated job's annotations, a generation, a structured reply. A model too small
 to answer in valid JSON, or too slow on the machine, fails them while every
 other test passes. They are in the default tier, which `npm test` runs;
-`npm run test:model` runs them alone. CI runs `npm run test:ci`, the default
-tier without them: on a four-core runner with no GPU, neither `gemma3:270m`
-nor `gemma3:1b` answered them correctly within their timeouts.
+`npm run test:model` runs them alone. `make e2e` runs `npm run test:ci`, the
+default tier without them, unless `E2E_SCRIPT` names another: on a four-core
+runner with no GPU, neither `gemma3:270m` nor `gemma3:1b` answered them
+correctly within their timeouts.
 
 ## Scope
 
 - **Not a gate on pull requests.** Run it against a stack you brought up.
-- **Seeded.** Playwright's global setup ([`scripts/seed.ts`](scripts/seed.ts))
-  authenticates through `@xynolog/sdk` and uploads the fixtures the specs
-  assume: text resources for the annotation specs, PDFs for the PDF specs.
-  Each seed has a stable
-  storage URI, so a re-run against a seeded knowledge base skips it. A seed
-  that somebody archived keeps its place, and fails the run.
-- **Real sign-in.** Connect leaves the Browser for the launcher-run
-  Keycloak, and the `signIn` fixture types the credentials into its login
-  page. An account's first sign-in asks for a name, which `xynolog useradd`
-  does not set; the seed's sign-in, always the run's first, gives one.
+- **Own documents.** A test uploads its own copy of what it works on
+  ([`fixtures/documents.ts`](fixtures/documents.ts)), so nothing an earlier
+  test or run left changes what it finds. It leaves its copy behind.
+- **Real sign-in.** Each test signs in as an app does, at the launcher-run
+  Keycloak: a page of Chromium types the credentials into its login page. An
+  account's first sign-in asks for a name, which `xynolog useradd` does not
+  set, and the suite gives one.
 - **One worker, no retries.** Specs share the knowledge base; a flake is
   diagnosed, not retried away.
-- **Chromium only.**
 
 ## CI
 
@@ -234,7 +221,7 @@ xynolog start
 ```
 
 The standalone `tests/stack/smoke-stack.sh` automates this flow for a fresh KB.
-The browser e2e specs can also run directly against a stack already running on
+The specs can also run directly against a stack already running on
 the host; see the [Quick start](#quick-start).
 
 ## Gotchas
@@ -247,11 +234,12 @@ the host; see the [Quick start](#quick-start).
   container can't reach it. Either configure Ollama Desktop with
   `launchctl setenv OLLAMA_HOST 0.0.0.0` (and quit/relaunch), or use
   `xynolog start --config anthropic` to skip Ollama entirely.
-- **Code changes require rebuilding the `:local` images.** `./tests/stack/smoke-stack.sh up` does it
-  for you. On a stack you started yourself, rerun `make build`, then restart
-  the stack with `xynolog start`, its documents naming the `:local` images. Without the
+- **Code changes require rebuilding the `:local` images.** Rerun `make build`:
+  `make stack-up` starts the images there are, and builds none. On a stack you
+  started yourself, then restart it with `xynolog start`, its documents naming
+  the `:local` images. Without the
   rebuild + restart, you'll run yesterday's images with today's source.
-- **SPA tracing is not wired.** Gateway / worker / smelter
-  produce traces; the Browser SPA does not. End-to-end traces
+- **The suite's own spans are not exported.** Gateway / worker / smelter
+  produce traces; the suite's client does not. End-to-end traces
   therefore start at `bus.dispatch:*` (server-side EMIT receive)
-  rather than the SPA's `bus.emit:*`.
+  rather than the client's `bus.emit:*`.

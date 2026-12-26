@@ -2,25 +2,28 @@
 
 ## Requirements
 
-- A running gateway with a known user account.
-- A running Browser pointing at that gateway.
-- Both reachable from the host where Playwright runs.
+- A running gateway with a known user account, reachable from where
+  Playwright runs, and the issuer it signs in at.
+- The suite installed ([README](../README.md#quick-start)): the SDK's packages
+  in `.sdk/`, then `npm ci`.
 
 Bringing the stack up is covered in
 [containers.md](containers.md). This doc covers invocation only.
 
 ## Environment variables
 
-Tests read four env vars. Two are required (no defaults, on purpose —
-we don't want tests to silently use a fallback account); two have
-local-dev defaults.
+Tests read three env vars. Two are required (no defaults, on purpose —
+we don't want tests to silently use a fallback account); one has a
+local-dev default.
 
 | Var | Default | Purpose |
 |---|---|---|
 | `E2E_EMAIL` | (required) | User to sign in as. |
 | `E2E_PASSWORD` | (required) | Password for that user. |
-| `E2E_BROWSER_URL` | `http://localhost:3000` | The Browser the tests drive. |
-| `E2E_GATEWAY_URL` | `http://localhost:4000` | Gateway the sign-in form points at. |
+| `E2E_GATEWAY_URL` | `http://localhost:4000` | The gateway of the knowledge base under test. |
+
+`XYNOLOG_BUS_LOG` turns on [the wire log](bus-logging.md), and three more
+configure [the Jaeger evidence](jaeger.md#configuration).
 
 The user must exist in the stack's issuer. The stack flow in
 [containers.md](containers.md#restarting-the-stack-on-new-images) creates
@@ -31,18 +34,18 @@ The user must exist in the stack's issuer. The stack flow in
 The dev stack runs in Apple containers on the `192.168.64.0/24` bridge. What
 a person opens listens on the Mac's loopback, which no container reaches; what
 the containers dial listens on the **host bridge address, `192.168.64.1`**,
-which is stable across restarts. The Browser and the gateway take a second
-port there for containers, `:13000` and `:14000`. The suite reaches the stack
+which is stable across restarts. The gateway takes a second
+port there for containers, `:14000`. The suite reaches the stack
 through `e2e-localhost-bridge.mjs`, which forwards the container's
-`localhost:3000`, `:4000`, `:8080` and `:24100` to where a container reaches
+`localhost:4000`, `:8080` and `:24100` to where a container reaches
 each, so every URL the suite uses is `http://localhost:*` (see the
 [README](../README.md#container-networking-reaching-the-host)).
 
 **Do not use the containers' own IPs** (from `container ls`). Two things
 break:
 
-- A stale address fails in `globalSetup` with `connect EHOSTUNREACH`, before
-  any spec runs — and container IPs change on *every* stack restart.
+- A stale address fails every test at its sign-in with
+  `connect EHOSTUNREACH` — and container IPs change on *every* stack restart.
 - `19-worker-vitals` derives the worker health endpoint as
   `<gateway-host>:24100`, which is only true when the published ports share a
   host. Aim it at the gateway container and you get `ECONNREFUSED`.
@@ -60,7 +63,6 @@ container run --rm \
   -w /workspace/e2e \
   -e E2E_EMAIL=admin@example.com \
   -e E2E_PASSWORD=password \
-  -e E2E_BROWSER_URL=http://localhost:3000 \
   -e E2E_GATEWAY_URL=http://localhost:4000 \
   -e CI=1 \
   "mcr.microsoft.com/playwright:v$PW-noble" \
@@ -68,10 +70,9 @@ container run --rm \
 ```
 
 > **`npm test`, not `npx playwright test`.** The `pretest` hook runs
-> `tsc --noEmit` first. `e2e` is not a root workspace, so that is the
-> ONLY thing typechecking these specs — skip it and an SDK signature change
-> surfaces as a runtime `TypeError` minutes into a browser run instead of a
-> file:line in seconds. `npm test` also excludes `@slow`; see below.
+> `tsc --noEmit` first: skip it and an SDK signature change
+> surfaces as a runtime `TypeError` minutes into a run instead of a
+> file:line in seconds. `npm test` also excludes `@slow`.
 >
 > **Derive the image tag, never hardcode it.** It must match the installed
 > library exactly.
@@ -85,11 +86,11 @@ container run --rm \
 **Run one test within a spec:** add `-g '<title substring>'`:
 
 ```sh
-… npm test -- -g 'opens the first resource'
+… npm test -- -g 'a rectangle quotes the map'
 ```
 
 **Repeat to catch flakes:** add `--repeat-each 5`. A deterministic
-test passes 5/5; one that races SSE or React lifecycle fails a
+test passes 5/5; one that races SSE fails a
 fraction of the time. Use this any time a test "works on my machine"
 but fails elsewhere, or before claiming a flake is fixed.
 
@@ -97,44 +98,28 @@ but fails elsewhere, or before claiming a flake is fixed.
 … npm test -- specs/02-open-resource.spec.ts --repeat-each 5
 ```
 
-**Install deps into `e2e/node_modules`** (one-time, inside the
-container so its glibc matches what Playwright was built against):
-
-```sh
-container run --rm \
-  -v "$(git rev-parse --show-toplevel):/workspace" \
-  -w /workspace/e2e \
-  "mcr.microsoft.com/playwright:v$PW-noble" \
-  npm install
-```
-
 ## Running from the host
 
-If you have Node + Playwright installed locally:
+If you have Node installed locally:
 
 ```sh
 cd e2e
-npm install
-npx playwright install chromium    # one-time browser download
+npx playwright install chromium    # one-time download, for the login page
 
 export E2E_EMAIL=admin@example.com
 export E2E_PASSWORD=password
 
-# Headless:
 npm test
 
-# With a visible browser (useful for diagnosing failures):
-npm run test:headed
-
-# Step through with the Playwright inspector:
+# Without timeouts, up to the first failure, and stopping in Playwright's
+# inspector at each step of a sign-in:
 npm run test:debug
 
 # Playwright's test runner UI:
 npm run test:ui
 ```
 
-From the **host** (not a container), `http://localhost:3000` /
-`http://localhost:4000` work directly — the stack publishes those ports, and
-the defaults in the table above already point there, so no env override is
-needed. `192.168.64.1` is only required from *inside* a container, where
-`localhost` resolves to the container itself.
+From the **host** (not a container), `http://localhost:4000` works directly —
+the stack publishes that port, and
+the default in the table above already points there, so no env override and no
+bridge is needed.

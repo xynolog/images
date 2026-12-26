@@ -1,69 +1,30 @@
 import { expect } from '@playwright/test';
 import { getPrimaryMediaType, getStorageUri } from '@xynolog/core';
-import type { ResourceDescriptor } from '@xynolog/core';
-import { signInSession } from './sdk-session';
+import type { SupportedMediaType } from '@xynolog/core';
+import type { ResourceId, XynologClient } from '@xynolog/sdk';
 
 /**
- * Read a generated resource's descriptor over a SEPARATE signed-in client.
+ * Asserts that a generated resource is where its job was told to put it, in
+ * the format it was told to write.
  *
  * `job:complete` proves the worker finished; it does not prove what the worker
- * wrote. Asking the gateway afresh is what distinguishes "the generation ran"
- * from "the generation produced the resource the form asked for" — the
- * distinction an authoritative Save location turns on: a worker that derives
- * the filename from the title and discards `storageUri` completes its job too.
- *
- * Polls because `job:complete` and read-model availability are not the same
- * instant.
- */
-export async function generatedDescriptor(
-  name: string,
-  timeout = 60_000,
-): Promise<ResourceDescriptor> {
-  const opened = await signInSession();
-  const client = opened.session.client;
-  try {
-    let hit: ResourceDescriptor | undefined;
-    await expect
-      .poll(
-        async () => {
-          const { resources } = await client.match.resources(name).fresh();
-          hit = resources.find((r) => r.name === name);
-          return hit !== undefined;
-        },
-        {
-          timeout,
-          message: `no generated resource named "${name}" reached the read model`,
-        },
-      )
-      .toBe(true);
-    if (!hit)
-      throw new Error(
-        `unreachable: poll resolved without a descriptor for "${name}"`,
-      );
-    return hit;
-  } finally {
-    opened.dispose();
-  }
-}
-
-/**
- * Assert a generated resource is where the form said and in the format the
- * form chose. `storagePath` is what the user types — the field renders a
- * `file://` adornment and `ConfigureGenerationStep` prepends it on submit.
+ * wrote. A worker that makes the filename from the title and discards
+ * `storageUri` completes its job too. So the resource is read back, by the id
+ * the completion gives, over another session than the one that asked for it.
  */
 export async function expectGeneratedAt(
-  name: string,
+  reader: XynologClient,
+  resourceId: ResourceId,
   storagePath: string,
-  mediaType: string,
-): Promise<ResourceDescriptor> {
-  const descriptor = await generatedDescriptor(name);
+  mediaType: SupportedMediaType,
+): Promise<void> {
+  const descriptor = await reader.browse.resource(resourceId).fresh();
   expect(
     getStorageUri(descriptor),
-    'the artifact landed at the path typed into Save location, not one derived from the title',
+    'the artifact landed at the path the job was given, not one made from its title',
   ).toBe(`file://${storagePath}`);
   expect(
     getPrimaryMediaType(descriptor),
-    'the descriptor names the format chosen in the Format dropdown',
+    'the descriptor states the format the job was asked for',
   ).toBe(mediaType);
-  return descriptor;
 }

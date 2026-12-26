@@ -16,7 +16,6 @@ material you collect feeds directly into closing the coverage gap.
 | You're poking around a new feature pre-CI, want to see what fires | Live monitoring |
 | A user reported "I clicked X and got Y" and you can repro | Live monitoring (snapshot) → write an e2e spec when fixed |
 | A failing e2e spec attached its `jaeger-*.json` artifacts | The auto-attached evidence — see [`jaeger.md`](jaeger.md) |
-| A failing e2e spec attached `page-errors.json` | An uncaught browser error fired during the test — see [`page-errors.md`](page-errors.md) |
 | A failing e2e spec needs the per-test container log slice | Run [`scripts/slice-container-logs.py`](../scripts/slice-container-logs.py) post-hoc |
 
 The relationship is: **live monitoring catches what the e2e suite
@@ -151,8 +150,8 @@ got console errors." Steps:
 
 5. **Write the e2e spec** that would have caught it before the merge —
    in this case [`specs/09-generate-from-reference.spec.ts`](../specs/09-generate-from-reference.spec.ts),
-   which waits for `job:complete` (vs. the dispatch-only assertions in
-   spec 06). The spec failing against the buggy stack with the same
+   which waits for `job:complete`. The spec failing against the buggy
+   stack with the same
    error message confirms it's the right regression target.
 
 6. **Fix the bug**, rebuild, re-run the spec — green = bug stays
@@ -160,11 +159,8 @@ got console errors." Steps:
 
 ## Limitations
 
-- **Browser not in the snapshot's container list.** The static
-  server's stdout is mostly unstructured and not timestamped, so the
-  snapshot's per-line-timestamp filter doesn't apply. For browser
-  errors, watch the browser DevTools console (or add `bus.entries`
-  capture via a Playwright spec).
+- **An app's own errors are not in the snapshot.** It reads the stack's
+  containers. For what went wrong in an app, read that app's console or log.
 - **Live monitoring requires the dev stack to be up** ([`containers.md`](containers.md))
   and Jaeger to be running (the `xynolog start` default; `--no-observe`
   disables it).

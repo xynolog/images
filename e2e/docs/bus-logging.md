@@ -54,17 +54,7 @@ their traffic shows up as the transport calls they make.
 
 ## Enable
 
-### Browser
-
-Run-time toggle in DevTools or e2e init script:
-
-```js
-window.__XYNOLOG_BUS_LOG__ = true;
-```
-
-Clears on refresh.
-
-### Processes (gateway, worker, smelter, MCP, tests)
+### A process (a service, a client, this suite)
 
 Process-env toggle, set to any value that is not empty and read once (in
 Node at module load, in Rust and Python when the first line would be
@@ -74,25 +64,33 @@ written):
 XYNOLOG_BUS_LOG=1 <command>
 ```
 
-Where the lines go depends on what the process is written in. A Node
-process writes them with `console.debug`, to stdout. A Rust process (every
-service but the Browser, and any client of the Rust SDK) writes them to
-stderr. A Python process (a client of the Python SDK) writes them to stdout.
+The lines go to stderr, whatever the process is written in.
 
 The gateway runs in a container, so the variable has to reach the
 container — and the launcher passes a container only the variables its
 config references, so `XYNOLOG_BUS_LOG=1 xynolog start` does not. The
 launcher has no option to set it.
 
+### A page
+
+Run-time toggle, in the console of a page that uses the SDK:
+
+```js
+window.__XYNOLOG_BUS_LOG__ = true;
+```
+
+The lines go to that console, at its debug level. Clears on refresh.
+
 ## A typical full-trace timeline
 
-With both flags on, opening a resource produces a contiguous timeline:
+With the log on in a client and in the gateway, reading a resource produces a
+contiguous timeline:
 
 ```
-[browser] [bus EMIT] browse:resource-requested cid=a89a670a {resourceId, ...}
+[client]   [bus EMIT] browse:resource-requested cid=a89a670a {resourceId, ...}
 [gateway]  [bus EMIT] browse:resource-requested cid=a89a670a {resourceId, _userId, ...}
 [gateway]  [bus SSE]  browse:resource-result    cid=a89a670a {response}
-[browser] [bus RECV] browse:resource-result    cid=a89a670a {response}
+[client]   [bus RECV] browse:resource-result    cid=a89a670a {response}
 ```
 
 A worker generation that uploads new content adds a content line; the
@@ -108,72 +106,20 @@ Failure modes — each obvious from a missing line:
 |----------------|--------------------------------------------------------------------|
 | Gateway `EMIT` | Client never reached the server (auth, CORS, network).             |
 | Gateway `SSE`  | The answering service never emitted a result, or no stream was subscribed to it. |
-| Browser `RECV`| Gateway wrote to the SSE stream but bytes never parsed client-side.|
+| Client `RECV`  | Gateway wrote to the SSE stream but bytes never parsed client-side.|
 
-## E2E capture API
+## In this suite
 
-Automatic. The `bus` fixture in
-[`fixtures/auth.ts`](../fixtures/auth.ts) flips the flag via
-`page.addInitScript` before the page loads, and collects matching
-`console.debug` lines into a structured capture.
+The suite's clients run in Node, so the environment switches their log on.
+`make e2e` passes the variable to the suite's container:
 
-```ts
-import { test, expect } from '../fixtures/auth';
-
-test('...', async ({ signedInPage: page, bus }) => {
-  bus.clear();  // drop earlier traffic if you want to scope assertions
-  await page.getByRole('button', { name: /open/i }).click();
-
-  // Wait for a request/response pair with matching correlationId:
-  await bus.expectRequestResponse('browse:resource-requested');
-
-  // Or target individual events:
-  await bus.waitForEmit('mark:create-request');
-  await bus.waitForRecv('mark:create-ok', { cid: '...' });
-
-  // Or inspect the full log after the fact:
-  const emits = bus.emits('browse:resource-requested');
-  expect(new Set(emits.map(e => e.cid)).size).toBeGreaterThanOrEqual(2);
-});
+```sh
+XYNOLOG_BUS_LOG=1 make e2e
 ```
 
-| Method                                              | Purpose                                                                 |
-|-----------------------------------------------------|-------------------------------------------------------------------------|
-| `bus.entries`                                       | Raw array of all captured entries (in order).                           |
-| `bus.emits(channel)`                                | Filter to `EMIT` on one channel.                                        |
-| `bus.receives(channel)`                             | Filter to `RECV` on one channel.                                        |
-| `bus.sses(channel)`                                 | Filter to `SSE` on one channel (server-side write).                     |
-| `bus.contentPuts()`                                 | Filter to `PUT`: content uploads.                                       |
-| `bus.contentGets()`                                 | Filter to `GET`: content reads.                                         |
-| `bus.byOp(op, channel?)`                            | Generic op + optional channel filter.                                   |
-| `bus.waitForEmit(channel, { cid?, timeout? })`      | Resolve when an `EMIT` is seen, with optional cid match.                |
-| `bus.waitForRecv(channel, { cid?, timeout? })`      | Resolve when a `RECV` is seen, with optional cid match.                 |
-| `bus.waitForOp(op, channel, { cid?, timeout? })`    | Generic poller.                                                         |
-| `bus.expectRequestResponse(req, timeout?)`          | Assert a matching-cid round-trip to `req`'s result (`BUS_OPERATIONS`).  |
-| `bus.clear()`                                       | Empty the capture (use between phases).                                 |
+A run of your own passes it with `-e XYNOLOG_BUS_LOG=1`. The lines a test
+writes are in the terminal as it runs, and in its report under `stderr`.
 
-Each entry is the `BusLogTag` that `@xynolog/core`'s `busLogTagOf` reads
-from the line, with the line itself (`raw`) and when it was captured (`at`).
-Its `op` is one of `ServiceTelemetryLogLinesBusOpsItem`, and every channel a
-helper takes is an `EventName`, so a channel no registry names does not
-compile.
-
-All helpers poll at 50ms and default to a 10-second timeout (20
-seconds for `expectRequestResponse`). Override via the `timeout`
-option.
-
-## Why this matters
-
-Protocol assertions are strictly stronger than UI assertions:
-
-- UI assertion: "the highlight appeared." Passes even if the UI
-  ended up right via a stale cache, a different endpoint, or a
-  broken handler backfilled by a refetch.
-- Protocol assertion: "`mark:create-request` was emitted,
-  `mark:create-ok` arrived with matching correlationId." Fails
-  immediately if the wire protocol regresses — even if the UI
-  eventually converges.
-
-Prefer protocol assertions for any test whose point is verifying a
-round-trip. Keep UI assertions for rendering details (element visible,
-text content, aria state).
+They are there to be read when a test fails. A spec asserts on what the SDK
+gives it, and on what the knowledge base holds when another session reads it
+([writing.md](writing.md)).

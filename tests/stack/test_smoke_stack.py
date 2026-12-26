@@ -66,6 +66,13 @@ elif command in ("stop", "clean", "forget", "useradd", "status"):
         print("    queue    " + os.environ["SMOKE_TEST_QUEUE"])
 """
 DRAINED = "0 pending · 0 running · 4 completed · 0 failed since worker start"
+# The SDK artifact bundle's npm packages, as its artifacts.json lists them, beside a crate, which the
+# suite has no use for.
+BUNDLE = [
+    {"ecosystem": "npm", "package": "@xynolog/core", "version": "0.9.0", "path": "npm/xynolog-core-0.9.0.tgz"},
+    {"ecosystem": "npm", "package": "@xynolog/http-transport", "version": "0.9.0", "path": "npm/xynolog-http-transport-0.9.0.tgz"},
+    {"ecosystem": "cargo", "package": "xynolog-core", "version": "0.9.0", "path": "cargo/xynolog-core-0.9.0.crate"},
+]
 
 
 class Init(TypedDict):
@@ -89,9 +96,17 @@ class SmokeStackTest(unittest.TestCase):
         runtime_helper = self.root / "build-tools/container-runtime.sh"
         runtime_helper.parent.mkdir(parents=True)
         shutil.copyfile(SOURCE.parents[2] / "build-tools/container-runtime.sh", runtime_helper)
-        e2e_package = self.root / "e2e/package.json"
-        e2e_package.parent.mkdir(parents=True)
-        shutil.copyfile(SOURCE.parents[2] / "e2e/package.json", e2e_package)
+        for name in ("e2e/package.json", "e2e/scripts/stage-sdk.py"):
+            copied = self.root / name
+            copied.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SOURCE.parents[2] / name, copied)
+        self.bundle = self.root / "sdk bundle"
+        for artifact in BUNDLE:
+            archive = self.bundle / artifact["path"]
+            archive.parent.mkdir(parents=True, exist_ok=True)
+            archive.write_text(f"{artifact['package']} of the bundle")
+        (self.bundle / "artifacts.json").write_text(json.dumps({"artifacts": BUNDLE}))
+        self.resolve_bundle(f"printf '%s\\n' '{self.bundle}'")
         for directory in ("bin", "state home"):
             (self.root / directory).mkdir(parents=True)
         self.worker_document = self.root / "state home/worker.yaml"
@@ -100,6 +115,10 @@ class SmokeStackTest(unittest.TestCase):
         self.xynolog.write_text(f"#!{sys.executable}\n" + LAUNCHER)
         self.xynolog.chmod(0o755)
         self.use_runtime("smoke-test-runtime", 0)
+
+    def resolve_bundle(self, body: str) -> None:
+        """Stand in for build-tools' script that prints the SDK artifact bundle it verified."""
+        (self.root / "build-tools/prepare-sdk-artifacts.sh").write_text(f"{body}\n")
 
     def use_runtime(self, runtime: str, e2e_status: int) -> None:
         self.runtime = runtime
@@ -119,8 +138,10 @@ class SmokeStackTest(unittest.TestCase):
             # sleep returning at once outran.
             "sleep": '[ "$*" = 10 ] && exit 0\nexec /bin/sleep "$@"',
             runtime: f'printf "%s\\n" "$*" >> "{log}"\n'
-            # The suite's run: after `sh -c <script>`, the shell's $0 and arguments, one per field.
+            # The suite's run: after `sh -c <script>`, the shell's $0 and arguments, one per field, and
+            # what e2e/.sdk holds for it to install.
             'if [ "$1" = run ]; then\n'
+            f'  ls "{self.root / "e2e/.sdk"}" > "{self.root / "staged.log"}"\n'
             '  while [ $# -gt 0 ] && [ "$1" != -c ]; do shift; done\n'
             "  shift 2\n"
             f'  printf "%s\\t" "$@" >> "{self.root / "suites.log"}"\n'
@@ -301,6 +322,26 @@ class SmokeStackTest(unittest.TestCase):
             ["sh", "smoke-test-runtime", "test:ci", "specs/20-x.spec.ts", "--repeat-each=5"],
             ["sh", "smoke-test-runtime", "test:model", "--grep", "two words"],
         ]
+
+    def test_e2e_installs_the_npm_packages_of_the_sdk_bundle(self) -> None:
+        assert self.smoke("up", "0.7.1").returncode == 0
+        staged = self.root / "e2e/.sdk"
+        staged.mkdir()
+        (staged / "xynolog-core.tgz").write_text("an earlier bundle's")
+        (staged / "xynolog-retired.tgz").write_text("a package this bundle has no more")
+        result = self.smoke("e2e")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (self.root / "staged.log").read_text().splitlines() == ["xynolog-core.tgz", "xynolog-http-transport.tgz"]
+        assert (staged / "xynolog-core.tgz").read_text() == "@xynolog/core of the bundle"
+
+    def test_e2e_makes_no_knowledge_base_when_there_is_no_sdk_bundle(self) -> None:
+        assert self.smoke("up", "0.7.1").returncode == 0
+        self.resolve_bundle("echo 'Set SDK_REPO to an SDK checkout' >&2\nexit 2")
+        result = self.smoke("e2e")
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "Set SDK_REPO to an SDK checkout" in result.stderr
+        assert len(self.inits()) == 1, "UP's alone"
+        assert self.suites() == []
 
     def test_run_gives_its_e2e_the_script_and_arguments(self) -> None:
         result = self.smoke("run", "local", "--e2e", "--script", "test:slow", "--", "specs/20-x.spec.ts")

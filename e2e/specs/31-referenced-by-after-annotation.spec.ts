@@ -12,7 +12,7 @@ import { byteSourceOf } from '@xynolog/core';
  * Each annotation is distinct, because an annotation's id is a hash of its
  * content: a repeat would record nothing and change nothing.
  *
- * Self-seeding: its own resource, so it does not depend on the global seed.
+ * Self-seeding: creates its own resource.
  */
 
 const STAMP = `${Date.now().toString(36)}`;

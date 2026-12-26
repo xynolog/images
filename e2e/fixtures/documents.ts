@@ -1,50 +1,82 @@
 /**
- * Seed the e2e KB with the fixture set the spec suite assumes.
+ * The documents the specs work on, and how a spec gets one.
  *
- * The Archivist seeds the default entity types when it starts; resources are
- * not bootstrapped. A freshly-rebuilt template KB starts empty, which makes
- * specs 02-09 fail at the very first "open resource:" assertion.
- *
- * Seeds two `text/plain` resources (for the text-annotation specs) plus
- * four `application/pdf` resources: a text-layer fixture with a Concept-dense
- * paragraph (for `20-pdf-assisted-detection.spec.ts`, AI detection on a PDF),
- * an unreadable scan (for `22-pdf-scanned-decline.spec.ts` and
- * `23-pdf-anchored-text.spec.ts`), a legible scan OCR reads reliably (for
- * `23-pdf-anchored-text.spec.ts`), and a hybrid whose two pages are one
- * typed and one scanned (for `24-pdf-hybrid-class-c.spec.ts`). Every PDF
- * is seeded **first** on purpose: Discover lists resources newest-first
- * (the graph store's order of a listing), so the PDFs
- * sort last and never become the `.first()` card the text specs (02-09)
- * open. Adding a PDF must not displace that card.
- *
- * This module exports two entry points:
- *
- *   - `seedKb(opts)` — seeds the KB the options name. Each seed has a
- *     stable storageUri, so a re-run skips those already present. One
- *     that somebody archived keeps its place, and fails the run.
- *
- *   - default export (`globalSetup`) — reads the suite's env vars and
- *     calls `seedKb`, in the shape Playwright's `globalSetup` expects
- *     (see `playwright.config.ts`).
- *
- * Goes through `@xynolog/sdk` like every other production caller —
- * `sessionFor(...)` (`../lib/session`) to sign in at the issuer, then
- * `client.yield.resource(...)` for each seed. No raw HTTP, no
- * hand-rolled multipart, no parallel implementation of the wire
- * protocol to drift out of sync.
+ * Each spec uploads a copy of its own. An annotation's id is worked out from
+ * what the annotation is, so a job run again over a resource it has annotated
+ * already may record nothing new. On a copy no one else has, what a spec finds
+ * is its own doing, on a knowledge base that is new or one that is years old.
  */
 
-import { byteSourceOf, getStorageUri } from '@xynolog/core';
-import { sessionFor } from '../lib/session';
+import { randomUUID } from 'node:crypto';
+import { byteSourceOf, proposeStoragePath } from '@xynolog/core';
+import type { ResourceId, XynologClient } from '@xynolog/sdk';
 
-interface SeedSpec {
+export interface SourceDocument {
   name: string;
-  storageUri: string;
   format: 'text/plain' | 'application/pdf';
-  language: string;
-  /** Raw resource bytes — text encoded utf-8, PDF decoded from base64. */
   bytes: Buffer;
 }
+
+/**
+ * Uploads a copy of `document`, under a name and at a place no other copy
+ * has, and gives its id.
+ */
+export async function uploadCopy(
+  client: XynologClient,
+  document: SourceDocument,
+  entityTypes: string[] = [],
+): Promise<ResourceId> {
+  const name = `${document.name} ${randomUUID().slice(0, 8)}`;
+  const { resourceId } = await client.yield.resource({
+    name,
+    storageUri: `file://${proposeStoragePath('e2e', name, document.format)}`,
+    file: byteSourceOf(document.bytes),
+    format: document.format,
+    language: 'en',
+    entityTypes,
+  });
+  return resourceId;
+}
+
+/** Dense in concepts, so a model asked for them reliably finds some. */
+export const PHOTOSYNTHESIS: SourceDocument = {
+  name: 'Photosynthesis Overview',
+  format: 'text/plain',
+  bytes: Buffer.from(
+    'Photosynthesis is the process by which plants, algae, and certain bacteria ' +
+      'convert light energy into chemical energy stored in glucose. The overall ' +
+      'reaction transforms carbon dioxide and water into sugar and oxygen, using ' +
+      'sunlight as the energy input.\n\n' +
+      'The light-dependent reactions occur in the thylakoid membranes of ' +
+      'chloroplasts. Chlorophyll absorbs photons and transfers electrons through a ' +
+      'chain of carriers, generating ATP and NADPH while splitting water molecules ' +
+      'and releasing oxygen as a byproduct.\n\n' +
+      'The light-independent reactions, known as the Calvin cycle, take place in ' +
+      'the chloroplast stroma. The enzyme RuBisCO fixes carbon dioxide onto a ' +
+      'five-carbon sugar, and a series of reductions powered by ATP and NADPH ' +
+      'produce glucose and other organic molecules.\n',
+    'utf-8',
+  ),
+};
+
+export const QUANTUM_COMPUTING: SourceDocument = {
+  name: 'Quantum Computing Primer',
+  format: 'text/plain',
+  bytes: Buffer.from(
+    'Quantum computing is a model of computation that uses quantum-mechanical ' +
+      'phenomena, such as superposition and entanglement, to perform operations on ' +
+      'data. Where a classical bit is either zero or one, a qubit can be a ' +
+      'superposition of both states until measured.\n\n' +
+      'A qubit is the quantum analogue of a bit. Its state is described by a ' +
+      'two-dimensional complex vector. Measurement collapses the qubit to one of ' +
+      'the two basis states with probabilities determined by the squared magnitudes ' +
+      'of the amplitudes.\n\n' +
+      'When two or more qubits become entangled, their joint state cannot be ' +
+      'expressed as a product of individual qubit states. Operations on one ' +
+      'entangled qubit instantaneously affect the others, regardless of distance.\n',
+    'utf-8',
+  ),
+};
 
 /**
  * A single-page (612×792) text-layer PDF whose content is a Concept-dense
@@ -53,9 +85,7 @@ interface SeedSpec {
  * span and entity extraction (reference/linking) finds many Concept entities —
  * `20-pdf-assisted-detection.spec.ts` runs delegated commenting + linking against
  * it. Standard Helvetica Type1 font; text drawn with BT/Tf/Td/Tj operators,
- * one positioned line per string advanced by the T-star line-move. Read with
- * pdfjs-dist@6 when it was made: 1 page, 31 text items, text layer beginning
- * "Cellular respiration is the set of metabolic reactions".
+ * one positioned line per string advanced by the T-star line-move.
  */
 const TEXT_PDF_FIXTURE_BASE64 =
   'JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5k' +
@@ -117,46 +147,22 @@ const TEXT_PDF_FIXTURE_BASE64 =
   'MDAgbiAKMDAwMDAwMjg1MSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAw' +
   'IFIgPj4Kc3RhcnR4cmVmCjI5MjEKJSVFT0Y=';
 
-// Names + storageUris are stable so a re-run sees the same KB shape.
-//
-// The two text documents are `text/plain` (NOT `text/markdown`): the
-// markdown MIME type triggers ReactMarkdown rendering in BrowseView,
-// which strips header syntax (`#`, `**`, etc.) from the rendered DOM.
-// Annotations placed on those source-only characters can't be resolved
-// to rendered positions, and the in-content overlay silently skips them.
-// Plain text has a 1:1 source↔rendered offset mapping, so any selection
-// round-trips and renders.
-//
-// The PDFs are listed FIRST so they are created first → oldest → sort
-/**
- * A single-page (612×792) **scanned** PDF: one full-page raster image and no
- * text operators at all, so `getTextContent()` is empty and the only way to
- * read it is OCR. Its raster is dark bars — deliberately NOT glyph-shaped, so
- * the recognizer reliably finds nothing and the job takes the *decline* path
- * (`22-pdf-scanned-decline.spec.ts`).
- *
- * Why not a raster of real words: a synthetic bitmap font is not a typeface,
- * and tesseract misreads it (measured: "SCANNED" read back as "SCHMNE" at
- * confidence 0). Asserting recognized *text* therefore needs a genuine scanned
- * document, which is a live-testing fixture, not a seed constant. What this
- * fixture pins is the deterministic half: a scan that cannot be read declines
- * cleanly and adds no garbage annotations.
- */
+export const CELLULAR_RESPIRATION_PDF: SourceDocument = {
+  name: 'Cellular Respiration PDF',
+  format: 'application/pdf',
+  bytes: Buffer.from(TEXT_PDF_FIXTURE_BASE64, 'base64'),
+};
+
 /**
  * A single-page **scanned** PDF whose raster is LEGIBLE: the words
  * "RECOVERED FROM / THE PIXELS" rendered from a real typeface at 110pt, then
- * flattened to a grayscale image. No text operators, so `getTextContent()` is
- * empty and the only way to read it is OCR — but unlike the smoke scan, OCR
- * reads it, and reads it reliably: measured against the live Smelter at
+ * flattened to a grayscale image. It has no text operators, so the only way to
+ * read it is OCR — but unlike the scan below, OCR reads it, and reads it
+ * reliably: measured against the live Smelter at
  * **95.8% mean confidence, 0 low-confidence words**, returning exactly
- * "RECOVERED FROM\\nTHE PIXELS" across repeated ingests.
+ * "RECOVERED FROM\nTHE PIXELS" across repeated ingests.
  *
- * This is the fixture `23-pdf-anchored-text.spec.ts` quotes from. It exists
- * BECAUSE the smoke scan cannot serve that purpose: the smoke scan is dark
- * bars, deliberately unreadable, so `22-pdf-scanned-decline.spec.ts` can pin
- * the decline path. Two scans, two opposite jobs, two checksums — the
- * anchored-text store is keyed by content checksum, so neither can affect the
- * other.
+ * This is the document `23-pdf-anchored-text.spec.ts` quotes from.
  *
  * Regenerate with smelter/tools/fixtures/scripts/make-legible-scan.py if the text changes.
  */
@@ -375,6 +381,24 @@ const LEGIBLE_SCAN_PDF_FIXTURE_BASE64 =
   'MDAwMDAwMjUxIDAwMDAwIG4gCjAwMDAwMTA1ODggMDAwMDAgbiAKdHJhaWxlcgo8PCAv' +
   'U2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgoxMDY3MQolJUVPRgo=';
 
+export const LEGIBLE_SCAN_PDF: SourceDocument = {
+  name: 'Legible Scan PDF',
+  format: 'application/pdf',
+  bytes: Buffer.from(LEGIBLE_SCAN_PDF_FIXTURE_BASE64, 'base64'),
+};
+
+/**
+ * A single-page (612×792) **scanned** PDF: one full-page raster image and no
+ * text operators at all, so the only way to read it is OCR. Its raster is dark
+ * bars — deliberately NOT glyph-shaped, so the recognizer reliably finds
+ * nothing and the job takes the *decline* path
+ * (`22-pdf-scanned-decline.spec.ts`).
+ *
+ * Why not a raster of real words: a synthetic bitmap font is not a typeface,
+ * and tesseract misreads it (measured: "SCANNED" read back as "SCHMNE" at
+ * confidence 0). What this document pins is the deterministic half: a scan
+ * that cannot be read declines cleanly and adds no garbage annotations.
+ */
 const SCANNED_PDF_FIXTURE_BASE64 =
   'JVBERi0xLjcKJYGBgYEKCjQgMCBvYmoKPDwKL1R5cGUgL1hPYmplY3QKL1N1YnR5cGUg' +
   'L0ltYWdlCi9CaXRzUGVyQ29tcG9uZW50IDgKL1dpZHRoIDI0MAovSGVpZ2h0IDE0MAov' +
@@ -400,23 +424,37 @@ const SCANNED_PDF_FIXTURE_BASE64 =
   'CnN0cmVhbQp4nGNgYPj/n4mBnYEBRDCCCCZGBgEIl5mRcQYDUFAUSDDvYmAAAGPrA6oK' +
   'ZW5kc3RyZWFtCmVuZG9iagoKc3RhcnR4cmVmCjk1NAolJUVPRg==';
 
-// Hybrid fixture (class C) — page 1 carries a real text layer, page 2 is an
-// image-only raster with no text operators. The extractor reads page 1 through
-// the text layer and routes page 2 to OCR, so one document exercises both
-// halves of hybrid routing end to end. The Smelter's tests pin the assembly
-// against a played recognizer (`smelter/extraction/tests/extraction.rs`); this
-// fixture is what carries class C through the live stack instead.
-//
-// The raster is dark bars, NOT rendered glyphs, on purpose: a synthetic bitmap
-// is not a typeface and the recognizer misreads it (measured: 'SCANNED' ->
-// 'SCHMNE' at confidence 0), so any assertion on recovered text would pin
-// engine noise. Page 2 therefore lands on the gap-reporting branch and comes
-// back in `unreadPages` — the honest outcome, and the one a real scan with an
-// unreadable page takes too.
-//
-// Generated with pdf-lib + a minimal zlib PNG encoder; 1694 bytes. Regenerate
-// by drawing the five lines below on a 612x792 page and embedding a 240x140
-// RGB PNG of three dark bars over a second page of the same size.
+export const SCANNED_PDF: SourceDocument = {
+  name: 'Scanned Smoke PDF',
+  format: 'application/pdf',
+  bytes: Buffer.from(SCANNED_PDF_FIXTURE_BASE64, 'base64'),
+};
+
+/**
+ * Hybrid (class C) — page 1 carries a real text layer, page 2 is an
+ * image-only raster with no text operators. The extractor reads page 1 through
+ * the text layer and routes page 2 to OCR, so one document exercises both
+ * halves of hybrid routing end to end. The Smelter's tests pin the assembly
+ * against a played recognizer (`smelter/extraction/tests/extraction.rs`); this
+ * document is what carries class C through the live stack instead.
+ *
+ * The raster is dark bars, NOT rendered glyphs, on purpose: a synthetic bitmap
+ * is not a typeface and the recognizer misreads it, so any assertion on
+ * recovered text would pin engine noise. Page 2 therefore lands on the
+ * gap-reporting branch and comes back in `unreadPages` — the honest outcome,
+ * and the one a real scan with an unreadable page takes too.
+ *
+ * Generated with pdf-lib + a minimal zlib PNG encoder; 1694 bytes. Regenerate
+ * by drawing these lines on a 612x792 page, the first with its baseline at
+ * y=720 and each 20 points under the last, and embedding a 240x140 RGB PNG of
+ * three dark bars over a second page of the same size:
+ *
+ *     Hybrid Smoke PDF
+ *
+ *     This page carries a genuine text layer. Cedar trees grow slowly in
+ *     dry soil, and their roots hold the bank against spring flooding.
+ *     The county surveyed the ridge in 1987 and again after the war.
+ */
 const HYBRID_PDF_FIXTURE_BASE64 =
   'JVBERi0xLjcKJYGBgYEKCjYgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL0xl' +
   'bmd0aCAzMzIKPj4Kc3RyZWFtCnicjVLBSsVADLzvV/QsiGk2O9kF8fBqiwcvQn9AREXR' +
@@ -453,196 +491,8 @@ const HYBRID_PDF_FIXTURE_BASE64 =
   'GZdCZFkZmXWBXOZVQIL1MAMDAJjCBLYKZW5kc3RyZWFtCmVuZG9iagoKc3RhcnR4cmVm' +
   'CjE0NzUKJSVFT0Y=';
 
-// last in Discover (see the module doc); the text specs' `.first()` card
-// stays a text resource.
-const SEED_RESOURCES: readonly SeedSpec[] = [
-  {
-    name: 'Cellular Respiration PDF',
-    storageUri: 'file://e2e/seed-cellular.pdf',
-    format: 'application/pdf',
-    language: 'en',
-    bytes: Buffer.from(TEXT_PDF_FIXTURE_BASE64, 'base64'),
-  },
-  {
-    name: 'Scanned Smoke PDF',
-    storageUri: 'file://e2e/seed-scanned.pdf',
-    format: 'application/pdf',
-    language: 'en',
-    bytes: Buffer.from(SCANNED_PDF_FIXTURE_BASE64, 'base64'),
-  },
-  {
-    // The readable counterpart to the smoke scan — see the fixture's own note.
-    name: 'Legible Scan PDF',
-    storageUri: 'file://e2e/seed-legible-scan.pdf',
-    format: 'application/pdf',
-    language: 'en',
-    bytes: Buffer.from(LEGIBLE_SCAN_PDF_FIXTURE_BASE64, 'base64'),
-  },
-  {
-    name: 'Hybrid Smoke PDF',
-    storageUri: 'file://e2e/seed-hybrid.pdf',
-    format: 'application/pdf',
-    language: 'en',
-    bytes: Buffer.from(HYBRID_PDF_FIXTURE_BASE64, 'base64'),
-  },
-  {
-    name: 'Quantum Computing Primer',
-    storageUri: 'file://e2e/seed-1.txt',
-    format: 'text/plain',
-    language: 'en',
-    bytes: Buffer.from(
-      'Quantum computing is a model of computation that uses quantum-mechanical ' +
-        'phenomena, such as superposition and entanglement, to perform operations on ' +
-        'data. Where a classical bit is either zero or one, a qubit can be a ' +
-        'superposition of both states until measured.\n\n' +
-        'A qubit is the quantum analogue of a bit. Its state is described by a ' +
-        'two-dimensional complex vector. Measurement collapses the qubit to one of ' +
-        'the two basis states with probabilities determined by the squared magnitudes ' +
-        'of the amplitudes.\n\n' +
-        'When two or more qubits become entangled, their joint state cannot be ' +
-        'expressed as a product of individual qubit states. Operations on one ' +
-        'entangled qubit instantaneously affect the others, regardless of distance.\n',
-      'utf-8',
-    ),
-  },
-  {
-    name: 'Photosynthesis Overview',
-    storageUri: 'file://e2e/seed-2.txt',
-    format: 'text/plain',
-    language: 'en',
-    bytes: Buffer.from(
-      'Photosynthesis is the process by which plants, algae, and certain bacteria ' +
-        'convert light energy into chemical energy stored in glucose. The overall ' +
-        'reaction transforms carbon dioxide and water into sugar and oxygen, using ' +
-        'sunlight as the energy input.\n\n' +
-        'The light-dependent reactions occur in the thylakoid membranes of ' +
-        'chloroplasts. Chlorophyll absorbs photons and transfers electrons through a ' +
-        'chain of carriers, generating ATP and NADPH while splitting water molecules ' +
-        'and releasing oxygen as a byproduct.\n\n' +
-        'The light-independent reactions, known as the Calvin cycle, take place in ' +
-        'the chloroplast stroma. The enzyme RuBisCO fixes carbon dioxide onto a ' +
-        'five-carbon sugar, and a series of reductions powered by ATP and NADPH ' +
-        'produce glucose and other organic molecules.\n',
-      'utf-8',
-    ),
-  },
-];
-
-export interface SeedOptions {
-  /** Gateway URL — the same value the suite passes as `E2E_GATEWAY_URL`. */
-  gatewayUrl: string;
-  /** Admin email — same as `E2E_EMAIL`. */
-  email: string;
-  /** Admin password — same as `E2E_PASSWORD`. */
-  password: string;
-  /** Optional logger; defaults to `console.log`. */
-  log?: (msg: string) => void;
-}
-
-/**
- * Seed the KB. Returns how many seeds this run created and how many were
- * already present.
- *
- * A seed already present is a success — the suite only cares
- * that the seed resources are present, not that this run created them.
- */
-export async function seedKb(
-  opts: SeedOptions,
-): Promise<{ created: number; existed: number }> {
-  const log =
-    opts.log ??
-    ((m: string) => {
-      console.log(m);
-    });
-  log(`[seed] gateway=${opts.gatewayUrl} user=${opts.email}`);
-
-  const opened = await sessionFor({
-    baseUrl: opts.gatewayUrl,
-    email: opts.email,
-    password: opts.password,
-  });
-  const client = opened.session.client;
-
-  let created = 0;
-  let existed = 0;
-  try {
-    // Which seeds are already here. Asked ONCE, up front: a resource keeps its
-    // place, so the Archivist refuses a seed sent a second time, and any refusal
-    // below fails the run. An archived one is not listed, as the specs cannot
-    // open it, and is refused so. The message names its place.
-    //
-    // `.fresh()` because `browse.resources()` is a CacheObservable, which is not
-    // awaitable, and this is a one-shot read.
-    const present = new Set<string>();
-    const limit = 500;
-    let offset = 0;
-    let total: number;
-    do {
-      const listed = await client.browse
-        .resources({ limit, offset, archived: false })
-        .fresh();
-      for (const r of listed.resources) {
-        const uri = getStorageUri(r);
-        if (uri) present.add(uri);
-      }
-      total = listed.total;
-      offset += limit;
-    } while (offset < total);
-
-    for (const spec of SEED_RESOURCES) {
-      if (present.has(spec.storageUri)) {
-        log(`[seed] · already   ${spec.storageUri}`);
-        existed++;
-        continue;
-      }
-      // `client.yield.resource(...)` returns an UploadObservable that
-      // resolves to `{ resourceId }` on success. Errors come through
-      // as observable errors — typically APIError with the gateway's
-      // status + code — and any of them fails the seed.
-      try {
-        // Awaiting the UploadObservable yields the awaitable shape
-        // (`{ resourceId }`) directly — same as every other production
-        // caller. The Observable surface (subscribe → progress events)
-        // is for callers that want to render an upload progress bar;
-        // the seed script doesn't.
-        const result = await client.yield.resource({
-          name: spec.name,
-          storageUri: spec.storageUri,
-          file: byteSourceOf(spec.bytes),
-          format: spec.format,
-          language: spec.language,
-        });
-        log(`[seed] ✓ created  ${spec.storageUri}  → ${result.resourceId}`);
-        created++;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(`seed failed for ${spec.storageUri}: ${msg}`);
-      }
-    }
-  } finally {
-    opened.dispose();
-  }
-
-  log(`[seed] done — ${created} created, ${existed} already present`);
-  return { created, existed };
-}
-
-/**
- * Default export shaped for Playwright's `globalSetup` config option:
- * a function that takes the resolved `FullConfig` and returns a
- * promise. Reads the same env vars the suite uses (`E2E_GATEWAY_URL`,
- * `E2E_EMAIL`, `E2E_PASSWORD`).
- */
-export default async function globalSetup(): Promise<void> {
-  const gatewayUrl = process.env.E2E_GATEWAY_URL ?? 'http://localhost:4000';
-  const email = process.env.E2E_EMAIL;
-  const password = process.env.E2E_PASSWORD;
-
-  if (!email || !password) {
-    // The config's `requireEnv` already gates these, but leave a clean
-    // diagnostic in case this runs outside the Playwright runner.
-    throw new Error('seed: E2E_EMAIL and E2E_PASSWORD must be set');
-  }
-
-  await seedKb({ gatewayUrl, email, password });
-}
+export const HYBRID_PDF: SourceDocument = {
+  name: 'Hybrid Smoke PDF',
+  format: 'application/pdf',
+  bytes: Buffer.from(HYBRID_PDF_FIXTURE_BASE64, 'base64'),
+};

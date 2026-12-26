@@ -57,7 +57,7 @@ for raw in sys.stdin:
     try:
         e: JSON = json.loads(raw)
     except json.JSONDecodeError:
-        # non-JSON: emit as-is (boot lines, frontend stdout, etc.)
+        # non-JSON: emit as-is (boot lines, panic traces, etc.)
         print(f"[{src}] (raw) {raw}", flush=True)
         continue
     if not isinstance(e, dict):

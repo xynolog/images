@@ -1,7 +1,7 @@
-import { test, expect } from '../fixtures/auth';
-import type { Page } from '@playwright/test';
+import { settledText } from '../fixtures/anchored-text';
+import { SCANNED_PDF, uploadCopy } from '../fixtures/documents';
+import { test, expect } from '../fixtures/test';
 
-import { openResourceByName } from '../fixtures/discover';
 /**
  * A scanned PDF whose text cannot be recognized declines cleanly.
  *
@@ -12,23 +12,20 @@ import { openResourceByName } from '../fixtures/discover';
  *
  *   1. the job completes rather than failing — a scan we cannot read is not an
  *      error, nothing broke;
- *   2. the user is told why, as an INFO toast (`useOutcomeToasts` →
- *      `declinedMessage`), not a success toast ("Annotation complete" would be
- *      a lie) and not an error toast (alarming, and nothing is wrong);
+ *   2. it says why, by a code an app words for its reader, and never as a job
+ *      that did its work and found nothing;
  *   3. **no annotations are created** — no garbage rects anchored to text the
  *      recognizer never actually read.
  *
- * Seed dependency: `scripts/seed.ts` yields "Scanned Smoke PDF" — a full-page
- * raster with no text operators, whose image is dark bars rather than glyphs so
- * recognition reliably finds nothing.
+ * The document is a full-page raster with no text operators, whose image is
+ * dark bars rather than glyphs so recognition reliably finds nothing. Nothing
+ * of it reaches a model: a job with nothing to read asks for no inference.
  *
- * **What this spec cannot prove, and where that is pinned instead.** It asserts
- * the user-visible outcome of a decline. It cannot distinguish "OCR ran and
- * recognized nothing" from "OCR never ran at all" — both produce the identical
- * `no-text-layer` decline and the identical toast. Nothing separating them
- * reaches the browser: `ocrConfidence` and `unreadPages` are deliberately
- * operator-facing (extraction quality is logged, never stored on annotations),
- * and widening the protocol to make a test easier would be the wrong trade.
+ * **What this spec cannot prove, and where that is pinned instead.** It cannot
+ * distinguish "OCR ran and recognized nothing" from "OCR never ran at all" —
+ * both produce the identical `no-text-layer` decline. Nothing separating them
+ * is in the answer, and widening the protocol to make a test easier would be
+ * the wrong trade.
  *
  * A defect that sends every real scan down the second path — a reader that
  * cannot decode a JPEG-coded image, say — leaves this spec passing.
@@ -39,106 +36,31 @@ import { openResourceByName } from '../fixtures/discover';
  * not asked for a document that has none. Change either and this spec still
  * passes.
  *
- * NOT covered here, deliberately: a scan OCR *can* read. This seed's bitmap
- * font is not a typeface, and a recognizer misreads it (measured: "SCANNED" →
- * "SCHMNE" at confidence 0), so asserting recognized text against a seed
- * constant would pin engine noise rather than behavior. The Smelter's tests
- * read a legible scan with the real engine
- * (`smelter/pdfium/tests/extraction_cases.rs`), and cover the merge
- * deterministically with the engine played (`extraction.rs`).
+ * NOT covered here, deliberately: a scan OCR *can* read. That is
+ * `23-pdf-anchored-text.spec.ts`, whose document is drawn in a real typeface.
  */
 
-const IMG = '.xynolog-pdf-annotation-canvas__image';
-const SVG = '.xynolog-pdf-annotation-canvas__svg';
-
-async function openScannedPdfInAnnotateMode(page: Page) {
-  await openResourceByName(page, 'Scanned Smoke PDF');
-
-  await page.getByRole('button', { name: /^mode$/i }).click();
-  await page.getByRole('menuitem', { name: /^annotate$/i }).click();
-  // A scan still RENDERS — it is a normal PDF page, just one made of pixels.
-  await expect(page.locator(IMG)).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(SVG)).toBeVisible({ timeout: 15_000 });
-
-  await page.getByRole('button', { name: /^annotations$/i }).click();
-}
-
-async function selectSubTab(page: Page, emoji: string) {
-  const tab = page
-    .locator('.xynolog-unified-panel__tabs')
-    .getByRole('button', { name: emoji, exact: true });
-  await expect(tab).toBeVisible({ timeout: 10_000 });
-  if ((await tab.getAttribute('aria-pressed')) !== 'true') await tab.click();
-  await expect(tab).toHaveAttribute('aria-pressed', 'true');
-}
-
 test.describe('delegated detection on an unreadable scanned PDF', () => {
-  test(
-    'completes with a decline notice and creates no annotations',
-    { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
-      test.setTimeout(120_000);
+  test('completes with the reason it was declined, and creates no annotations', async ({
+    client,
+    otherClient,
+  }) => {
+    test.setTimeout(120_000);
 
-      await openScannedPdfInAnnotateMode(page);
-      const rects = page.locator(`${SVG} rect`);
-      const rectsBefore = await rects.count();
+    const resourceId = await uploadCopy(client, SCANNED_PDF);
+    expect(await settledText(client, resourceId)).toMatchObject({
+      kind: 'declined',
+      declined: 'no-text-layer',
+    });
 
-      await selectSubTab(page, '💬');
-      const main = page.getByRole('main');
-      const toggle = main
-        .getByRole('button', { name: /annotate comments/i })
-        .first();
-      await expect(toggle).toBeVisible({ timeout: 10_000 });
-      if ((await toggle.getAttribute('aria-expanded')) !== 'true')
-        await toggle.click();
+    const { result } = await client.mark.delegate(resourceId, {
+      motivation: 'commenting',
+    });
+    expect(result).toEqual({ declined: true, reason: 'no-text-layer' });
 
-      bus.clear();
-      const submit = page.locator(
-        'button[data-variant="delegate"][data-type="comment"]',
-      );
-      await expect(submit).toBeEnabled({ timeout: 5_000 });
-      await submit.click();
-
-      // Dispatch — the delegated job crosses the wire like any other detection job. The
-      // decline happens in the worker, after it tries to read the page.
-      const { request } = await bus.expectRequestResponse('job:create', 30_000);
-      expect(request.channel).toBe('job:create');
-
-      // (1) the job COMPLETES rather than failing. Race the two so a genuine
-      // failure surfaces with its message instead of a bare timeout (09's
-      // pattern). A decline is not an error — `job:fail` here would mean the
-      // worker throws on an unreadable page.
-      const completeOrFail = await Promise.race([
-        bus
-          .waitForRecv('job:complete', { timeout: 90_000 })
-          .then((e) => ({ kind: 'complete' as const, entry: e })),
-        bus
-          .waitForRecv('job:fail', { timeout: 90_000 })
-          .then((e) => ({ kind: 'fail' as const, entry: e })),
-      ]);
-      if (completeOrFail.kind === 'fail') {
-        throw new Error(
-          'Expected job:complete (a decline), got job:fail. Recent bus entries:\n' +
-            bus.entries
-              .slice(-15)
-              .map((e) => `  [${e.op}] ${e.channel} ${e.raw}`)
-              .join('\n'),
-        );
-      }
-
-      // (2) the user is told why, as INFO. The bus log records only a payload
-      // prefix, so the *reason* is asserted where it actually reaches a
-      // human — the toast from `decline_no-text-layer` (en.json). Matched loosely:
-      // the copy uses a curly apostrophe in "couldn’t", which is not worth pinning.
-      await expect(page.getByText(/scan whose text.*recognized/i)).toBeVisible({
-        timeout: 15_000,
-      });
-      await expect(page.getByText(/annotation complete/i)).toBeHidden();
-
-      // (3) the point: nothing was invented from text the recognizer never read.
-      await expect
-        .poll(async () => rects.count(), { timeout: 10_000 })
-        .toBe(rectsBefore);
-    },
-  );
+    // The point: nothing was invented from text the recognizer never read.
+    expect(await otherClient.browse.annotations(resourceId).fresh()).toEqual(
+      [],
+    );
+  });
 });

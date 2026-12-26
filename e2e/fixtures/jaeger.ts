@@ -1,46 +1,30 @@
 /**
  * Jaeger evidence capture for e2e tests.
  *
- * Companion to the `bus` fixture. Where `bus` captures `[bus OP]` lines
- * from the browser's console (Tier 1 grep timeline), this fixture
- * pulls the corresponding **distributed spans** from Jaeger (Tier 2)
- * and attaches them to the Playwright report — so a failing test's
- * artifact bundle includes the cross-process trace tree.
- *
- * The bus log emits `trace=<first8>` — the first 8 hex of the W3C
- * trace-id. Jaeger's query API doesn't accept prefixes, so we query by
- * service + time window and filter results by the captured prefixes.
+ * Pulls from Jaeger the **distributed spans** of every service of the stack
+ * while a test ran, and attaches them to the Playwright report — so a failing
+ * test's artifact bundle includes the cross-process trace tree. A trace names
+ * no test, so a test's traces are those of its time window.
  *
  * Configuration via env vars (with sensible defaults):
  *   - `JAEGER_QUERY_URL`  — Jaeger UI/Query base URL.
  *                           Default: `http://192.168.64.1:16686`
  *   - `JAEGER_SERVICES`   — Comma-separated services to query.
- *                           Default: `xynolog-gateway,xynolog-worker,xynolog-smelter,xynolog-browser`
+ *                           Default: `xynolog-gateway,xynolog-worker,xynolog-smelter`
  *   - `JAEGER_ATTACH`     — `failure` (default), `always`, or `off`.
  *                           Controls when the fixture attaches spans
  *                           to the Playwright report.
- *
- * Limitations:
- *   - Browser doesn't emit OTel spans by default — the
- *     captured trace prefixes are mostly gateway-originated. The
- *     fixture queries the browser service for a build that does.
- *   - Trace-id prefixes have a small chance of collision (8 hex = 32
- *     bits, so within a single test window collisions are unlikely
- *     but not impossible). We surface every trace whose ID starts
- *     with one of the captured prefixes; false positives are cheap
- *     diagnostic noise, not silent failures.
  */
 
 import { promises as fs } from 'fs';
 import type { TestInfo } from '@playwright/test';
-import type { BusLogCapture } from './bus-log';
 
 const JAEGER_QUERY_URL =
   process.env.JAEGER_QUERY_URL ?? 'http://192.168.64.1:16686';
 
 const JAEGER_SERVICES = (
   process.env.JAEGER_SERVICES ??
-  'xynolog-gateway,xynolog-worker,xynolog-smelter,xynolog-browser'
+  'xynolog-gateway,xynolog-worker,xynolog-smelter'
 )
   .split(',')
   .map((s) => s.trim())
@@ -69,15 +53,6 @@ interface JaegerTrace {
 
 interface JaegerTracesResponse {
   data: JaegerTrace[];
-}
-
-/** Captured at test entry; queried on teardown. */
-export class JaegerCapture {
-  readonly startedAtMs: number;
-
-  constructor() {
-    this.startedAtMs = Date.now();
-  }
 }
 
 /**
@@ -109,120 +84,44 @@ async function fetchTracesForService(
   return body?.data ?? [];
 }
 
-/** Filter traces whose ID starts with any of the captured prefixes. */
-function filterByPrefix(
-  traces: JaegerTrace[],
-  prefixes: Set<string>,
-): JaegerTrace[] {
-  if (prefixes.size === 0) return [];
-  return traces.filter((t) => {
-    const p8 = t.traceID.slice(0, 8);
-    return prefixes.has(p8);
-  });
-}
-
 /**
- * Build the per-test evidence package: traces from every configured
- * service in the test's time window, with prefix-matching to the bus
- * log when the browser exports OTel spans.
- *
- * Two captures, ordered by relevance:
- *
- *   - **matched** — traces whose ID prefix-matches a `[bus … trace=…]`
- *     line the browser emitted. Tightest correlation; empty when the
- *     browser doesn't have an OTel SDK initialized.
- *   - **window** — every trace from every service that overlapped the
- *     test's time window. Always populated (when Jaeger has data).
- *     Useful when the browser isn't OTel-instrumented and we still
- *     want the cross-service span tree for the test.
- */
-async function gatherEvidence(
-  bus: BusLogCapture,
-  startedAtMs: number,
-): Promise<{
-  prefixesSeen: string[];
-  servicesQueried: string[];
-  matched: { service: string; traces: JaegerTrace[] }[];
-  window: { service: string; traces: JaegerTrace[] }[];
-  unmatchedPrefixes: string[];
-}> {
-  const prefixes = new Set<string>();
-  for (const e of bus.entries) {
-    if (e.trace) prefixes.add(e.trace);
-  }
-  // Pad the time window: bus events captured *before* the spans' OTel
-  // export pipeline flushes them. Add 5s of slack on each side.
-  const startUs = (startedAtMs - 5_000) * 1000;
-  const endUs = (Date.now() + 5_000) * 1000;
-
-  const results = await Promise.all(
-    JAEGER_SERVICES.map(async (service) => {
-      const all = await fetchTracesForService(service, startUs, endUs);
-      const matched = filterByPrefix(all, prefixes);
-      return { service, all, matched };
-    }),
-  );
-
-  const matched = results
-    .map(({ service, matched }) => ({ service, traces: matched }))
-    .filter((r) => r.traces.length > 0);
-  const window = results
-    .map(({ service, all }) => ({ service, traces: all }))
-    .filter((r) => r.traces.length > 0);
-
-  const matchedPrefixes = new Set<string>();
-  for (const { traces } of matched) {
-    for (const t of traces) matchedPrefixes.add(t.traceID.slice(0, 8));
-  }
-  const unmatchedPrefixes = [...prefixes].filter(
-    (p) => !matchedPrefixes.has(p),
-  );
-
-  return {
-    prefixesSeen: [...prefixes],
-    servicesQueried: JAEGER_SERVICES,
-    matched,
-    window,
-    unmatchedPrefixes,
-  };
-}
-
-/**
- * Attach Jaeger evidence to the Playwright test report if appropriate.
- * Called from the fixture's teardown.
+ * Attach the traces of a test's time window, from every configured service,
+ * to its Playwright report if appropriate. Called when the test is over.
  */
 export async function attachJaegerEvidence(
   testInfo: TestInfo,
-  bus: BusLogCapture,
-  jaeger: JaegerCapture,
+  startedAtMs: number,
 ): Promise<void> {
   if (JAEGER_ATTACH === 'off') return;
   const failed = testInfo.status !== testInfo.expectedStatus;
   if (JAEGER_ATTACH === 'failure' && !failed) return;
 
-  const evidence = await gatherEvidence(bus, jaeger.startedAtMs);
   const endedAtMs = Date.now();
-  const matchedCount = evidence.matched.reduce(
-    (n, m) => n + m.traces.length,
-    0,
+  // Pad the window by 5s on each side: a service exports its spans after they
+  // end.
+  const startUs = (startedAtMs - 5_000) * 1000;
+  const endUs = (endedAtMs + 5_000) * 1000;
+  const found = await Promise.all(
+    JAEGER_SERVICES.map(async (service) => ({
+      service,
+      traces: await fetchTracesForService(service, startUs, endUs),
+    })),
   );
-  const windowCount = evidence.window.reduce((n, m) => n + m.traces.length, 0);
+  const traces = found.filter((r) => r.traces.length > 0);
+
   const summary = {
     test: testInfo.title,
     status: testInfo.status,
-    // Absolute ISO timestamps so a host-side post-process (e.g.
-    // `e2e/scripts/slice-container-logs.mjs`) can slice container
+    // Absolute ISO timestamps so a host-side post-process
+    // (`e2e/scripts/slice-container-logs.py`) can slice container
     // logs to the precise test window without re-deriving from the
     // Playwright report.
-    startedAtIso: new Date(jaeger.startedAtMs).toISOString(),
+    startedAtIso: new Date(startedAtMs).toISOString(),
     endedAtIso: new Date(endedAtMs).toISOString(),
-    durationMs: endedAtMs - jaeger.startedAtMs,
+    durationMs: endedAtMs - startedAtMs,
     jaegerQueryUrl: JAEGER_QUERY_URL,
-    prefixesSeen: evidence.prefixesSeen,
-    servicesQueried: evidence.servicesQueried,
-    matchedTraceCount: matchedCount,
-    windowTraceCount: windowCount,
-    unmatchedPrefixes: evidence.unmatchedPrefixes,
+    servicesQueried: JAEGER_SERVICES,
+    windowTraceCount: traces.reduce((n, r) => n + r.traces.length, 0),
   };
 
   // Write through `testInfo.outputPath` and attach by `path` (rather
@@ -235,30 +134,22 @@ export async function attachJaegerEvidence(
     'jaeger-summary.json',
     JSON.stringify(summary, null, 2),
   );
-
-  // Prefer matched (tightest correlation) when available; fall back to
-  // the full time-window capture so the developer always gets a usable
-  // span tree even when the browser isn't OTel-instrumented.
-  const traces =
-    evidence.matched.length > 0 ? evidence.matched : evidence.window;
   if (traces.length === 0) return;
 
-  const filenameStem =
-    evidence.matched.length > 0
-      ? 'jaeger-matched-traces'
-      : 'jaeger-window-traces';
   await writeAttachment(
     testInfo,
-    `${filenameStem}.json`,
+    'jaeger-window-traces.json',
     JSON.stringify(traces, null, 2),
   );
-
-  const traceLinks = traces
-    .flatMap((m) =>
-      m.traces.map((t) => `${JAEGER_QUERY_URL}/trace/${t.traceID}`),
-    )
-    .join('\n');
-  await writeAttachment(testInfo, 'jaeger-trace-links.txt', traceLinks);
+  await writeAttachment(
+    testInfo,
+    'jaeger-trace-links.txt',
+    traces
+      .flatMap((r) =>
+        r.traces.map((t) => `${JAEGER_QUERY_URL}/trace/${t.traceID}`),
+      )
+      .join('\n'),
+  );
 }
 
 async function writeAttachment(

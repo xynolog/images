@@ -1,81 +1,55 @@
-import { test, expect } from '../fixtures/auth';
-import { resourceId as rid } from '@xynolog/sdk';
-import { proposeStoragePath, folderOf, getStorageUri } from '@xynolog/core';
+import { folderOf, getStorageUri, proposeStoragePath } from '@xynolog/core';
+import { PHOTOSYNTHESIS, uploadCopy } from '../fixtures/documents';
 import { expectGeneratedAt } from '../fixtures/generated';
-import { openConfigureStep, runGeneration } from '../fixtures/generate';
-import { signInSession } from '../fixtures/sdk-session';
+import { doneBy } from '../fixtures/jobs';
+import { test, expect } from '../fixtures/test';
 
 /**
- * An UNTOUCHED Save location generates to the PROPOSED path.
+ * A generation to the PROPOSED path lands there.
  *
- * Every other generation spec fills `#wizard-storagePath` — and filling is
- * exactly what marks the field touched, so the whole suite exercised only the
- * hand-edited branch. This spec covers the untouched branch: the form
- * proposes `<source-folder>/<title-slug><ext>`, the proposal follows the title
- * and the format while untouched, and submitting WITHOUT touching it lands the
- * artifact exactly there. The worker has no fallback for the Save location, so
- * a broken proposal would fail every default-path generation in the product
- * while every other spec stayed green.
+ * Every other generation spec makes up a path of its own, in letters no
+ * working tree could mind. An app does not: until a person types one, it
+ * proposes `<source-folder>/<title-slug><ext>`, made by @xynolog/core's
+ * `proposeStoragePath` from the title as the person wrote it. The worker has
+ * no fallback for the Save location, so a proposal the knowledge base refuses
+ * would fail every default-path generation in the product while every other
+ * spec stayed green.
  *
- * The expected value is DERIVED from @xynolog/core's own proposeStoragePath/
- * folderOf against the source's real descriptor — restating the slug rule
- * here would be a mirror. "Stops following once edited" is pinned at the unit
- * level (ConfigureGenerationStep tests); this spec stays on the wire-reaching
- * branch.
+ * The expected value is DERIVED from core's own proposeStoragePath/folderOf
+ * against the source's real descriptor — restating the slug rule here would
+ * be a mirror.
  */
-
-const resourceIdFromUrl = (url: string) => url.split('/').pop()!.split('?')[0]!;
-
-async function sourceStorageUri(id: string): Promise<string> {
-  const opened = await signInSession();
-  const client = opened.session.client;
-  try {
-    const descriptor = await client.browse.resource(rid(id)).fresh();
-    const uri = getStorageUri(descriptor);
-    if (!uri) throw new Error(`source ${id} has no storageUri`);
-    return uri;
-  } finally {
-    opened.dispose();
-  }
-}
-
 test.describe('generate to the proposed save location', () => {
   test(
-    'an untouched Save location follows title and format, and the artifact lands at the proposal',
+    'a title as a person writes one proposes a path, and the artifact lands at the proposal',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
       test.setTimeout(180_000);
 
-      const modal = await openConfigureStep(page, bus);
+      const source = await uploadCopy(client, PHOTOSYNTHESIS);
       const folder = folderOf(
-        await sourceStorageUri(resourceIdFromUrl(page.url())),
+        getStorageUri(await client.browse.resource(source).fresh()),
       );
-
-      const title = `e2e-27-${Date.now()}`;
-      const pathInput = modal.locator('#wizard-storagePath');
-
-      // Typing the TITLE is not touching the path: the proposal follows it.
-      await modal.locator('#wizard-title').fill(title);
-      await expect(
-        pathInput,
-        'the proposal derives from source folder + title + format',
-      ).toHaveValue(proposeStoragePath(folder, title, 'text/markdown'));
-
-      // Switching format re-proposes the extension — which is also why the
-      // form's extension/format mismatch refusal is unreachable from an
-      // untouched form (see spec 26).
-      await modal.locator('#wizard-outputFormat').selectOption('text/plain');
+      const title = `Où va l'énergie ? Notes & Queries, no. 27 (${Date.now()})`;
       const proposed = proposeStoragePath(folder, title, 'text/plain');
-      await expect(
-        pathInput,
-        'a format switch rewrites the proposed extension',
-      ).toHaveValue(proposed);
-      await expect(modal.locator('#wizard-format-mismatch')).toHaveCount(0);
 
-      // Submit with the path NEVER touched: the proposal is what reaches the
-      // worker, and the worker (which has no fallback) writes exactly there.
-      await runGeneration(modal, bus, 120_000);
-      await expectGeneratedAt(title, proposed, 'text/plain');
+      const made = doneBy(
+        await client.yield.delegate({
+          context: await client.gather.resource(source),
+          title,
+          storageUri: `file://${proposed}`,
+          outputMediaType: 'text/plain',
+        }),
+      );
+      expect(made.resourceName, 'the title is kept as it was written').toBe(
+        title,
+      );
+      await expectGeneratedAt(
+        otherClient,
+        made.resourceId,
+        proposed,
+        'text/plain',
+      );
     },
   );
 });

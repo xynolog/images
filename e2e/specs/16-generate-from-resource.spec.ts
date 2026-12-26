@@ -1,169 +1,105 @@
-import { test, expect } from '../fixtures/auth';
+import { getBodySource, getTargetSelector } from '@xynolog/core';
+import type { GatheredContext } from '@xynolog/sdk';
+import { QUANTUM_COMPUTING, uploadCopy } from '../fixtures/documents';
 import { expectGeneratedAt } from '../fixtures/generated';
+import { doneBy } from '../fixtures/jobs';
+import { test, expect } from '../fixtures/test';
 
 /**
- * Smoke test: the required end-to-end coverage of the resource-generate flow
- * (the Generate button on the Resource Info panel), through the real bus.
+ * Smoke test: the required end-to-end coverage of the resource-generate flow,
+ * through the real bus.
  *
- * Flow (ResourceViewerPage → ResourceInfoPanel → ResourceGenerateModal):
- *   Resource Info panel → **Generate** button (above Clone)
- *     → modal opens as one composite stack
- *     → exclude an entity type from recall
- *     → Gather → real `gather:resource-requested`→`-complete` round-trip
- *     → evidence unfolds below; generation params mount under it
- *     → Generate → `yield.delegate` (resource focus) runs the `yield` job → new derived resource.
+ * Flow:
+ *   `gather.resource`, with an entity type excluded from recall
+ *     → real `gather:resource-requested`→`-complete` round-trip
+ *     → `yield.delegate` (resource focus) runs the `yield` job
+ *     → new derived resource, which the source links to.
  *
- * Covers the seams unit tests can't reach:
- * the real bus request/reply gather, the cold-`StreamObservable.run()` job
- * lifecycle, and the button → modal → viewer wiring. The two LLM round-trips
- * (gather + generation) make this slow — hence the long timeout.
- *
- * Selectors are label-independent where it matters: the Info panel opens via the
- * Toolbar's `button[data-panel="info"]`; the recall chips are
- * `.xynolog-form__recall-chip`; progress is asserted on the bus
- * (i18n-independent). The few accessible-name selectors use the `ResourceGenerate`
- * / `ResourceInfoPanel` en.json labels — only **Generate** and **Gather**.
- *
- * Requires: the seeded KB has the default entity types (for the entity-type exclusion).
+ * Covers the seams unit tests can't reach: the real vector index behind the
+ * recall, the real bus request/reply gather, and the cold delegation's job
+ * lifecycle. The generation is a real LLM round-trip — hence the long timeout.
  */
+
+/** Of the default vocabulary, and what one of the copies below is tagged with. */
+const EXCLUDED = 'Event';
+
+/** The resources a context recalls as similar to its focus. */
+const recalledIn = ({ semanticContext }: GatheredContext) =>
+  semanticContext?.similar.map(({ resourceId }) => resourceId);
+
 test.describe('generate from resource', () => {
-  test('Generate button → gather round-trips → generation yields a derived resource', async ({
-    signedInPage: page,
-    bus,
+  test('a gather leaves out an excluded entity type, and the generation yields a derived resource', async ({
+    client,
+    otherClient,
   }) => {
     test.setTimeout(180_000);
-
-    // Open the first resource.
-    await page.goto('/en/know/discover');
-    const firstCard = page
-      .getByRole('button', { name: /^open resource:/i })
-      .first();
-    await expect(firstCard).toBeVisible({ timeout: 15_000 });
-    await firstCard.click();
-    await expect(page.getByText(/loading resource/i)).toBeHidden({
-      timeout: 30_000,
-    });
-
-    // ── Resource Info panel: the terse `Generate` button renders ABOVE Clone ──
-    await page.locator('button[data-panel="info"]').click();
-    const infoPanel = page.locator('.xynolog-resource-info-panel');
-    await expect(infoPanel).toBeVisible({ timeout: 10_000 });
-    // The DelegateShell adds a collapsible "Generate ›" section header, so match
-    // the ✨ prefix — literal in ResourceInfoPanel, unlike the translated word.
-    const generateBtn = infoPanel.getByRole('button', {
-      name: /✨.*generate/i,
-    });
-    const cloneBtn = infoPanel.getByRole('button', { name: /clone/i });
-    await expect(generateBtn).toBeVisible();
-    await expect(cloneBtn).toBeVisible();
-    const genBox = await generateBtn.boundingBox();
-    const cloneBox = await cloneBtn.boundingBox();
-    if (!genBox || !cloneBox)
-      throw new Error('Generate/Clone button has no bounding box');
-    expect(genBox.y, 'Generate renders above Clone').toBeLessThan(cloneBox.y);
-
-    // ── Click Generate → the modal opens as ONE composite stack ──
-    await generateBtn.click();
-    // Scope to the visible panel, not the headlessui Dialog wrapper: the
-    // role="dialog" element is a zero-box positioning wrapper Playwright treats
-    // as "hidden". `--gather` is unique to this modal (excludes the info-panel
-    // Generate button still in the background DOM).
-    const modal = page.locator('.xynolog-search-modal__panel--gather');
-    await expect(modal).toBeVisible({ timeout: 10_000 });
-    await expect(modal.locator('.xynolog-wizard__step-scroll')).toBeVisible();
-
-    // ── Exclude an entity type from recall (threaded as excludeEntityTypes) ──
-    // Inverted UI: every type is IN recall until crossed off, so clicking
-    // EXCLUDES it — data-included flips true → false.
-    const recallChips = modal.locator('.xynolog-form__recall-chip');
-    await expect(recallChips.first()).toBeVisible({ timeout: 10_000 });
-    const firstChip = recallChips.first();
-    await expect(firstChip).toHaveAttribute('data-included', 'true');
-    await firstChip.click();
-    await expect(
-      firstChip,
-      'clicking a recall chip EXCLUDES that type',
-    ).toHaveAttribute('data-included', 'false');
-    // (The selected type rides into the `gather` call as excludeEntityTypes; the
-    //  recall-omission effect is LLM-output-dependent, so we assert the threading
-    //  via the UI selection + the gather round-trip below, not the recall contents.)
-
-    bus.clear();
-
-    // ── Gather → real gather.resource round-trips, evidence unfolds in place ──
-    await modal.getByRole('button', { name: /gather/i }).click();
-    await bus.expectRequestResponse('gather:resource-requested', 60_000);
-
-    // The spent controls fold into a receipt, gated on `gatherFired`.
-    const receipt = modal.locator('.xynolog-gather-receipt');
-    await expect(receipt).toBeVisible({ timeout: 30_000 });
-
-    // ConfigureGenerationStep mounts only under `gatherFired && gatherContext`,
-    // so the params appearing means the GatheredContext arrived.
-    const titleInput = modal.locator('#wizard-title');
-    await expect(titleInput).toBeAttached({ timeout: 30_000 });
-
-    // The fold: gather at the top, generation params at the bottom.
-    const receiptBox = await receipt.boundingBox();
-    const paramsBox = await titleInput.boundingBox();
-    if (!receiptBox || !paramsBox)
-      throw new Error('receipt/params has no bounding box');
-    expect(
-      receiptBox.y,
-      'gather receipt sits above the generation params',
-    ).toBeLessThan(paramsBox.y);
-
-    // No Back in a single stack.
-    await expect(modal.getByRole('button', { name: /^back$/i })).toHaveCount(0);
-
-    // ConfigureGenerationStep is an HTML `<form>` with two `required` fields —
-    // `#wizard-title` (pre-filled) and `#wizard-storagePath` (EMPTY by default).
-    // The Generate button is `type="submit"`, so leaving storagePath empty makes
-    // the browser block submission (no `onGenerate`, no job) — exactly as spec 09
-    // documents. Fill both (unique per-run title so successive runs don't pile up
-    // same-named derived resources at the top of Discover).
     const runId = Date.now();
-    const title = `e2e-spec-16-${runId}`;
+
+    // Three copies of one text, which names this run. Nothing is more similar
+    // to a text than the same text, so the source recalls the other two before
+    // the copies earlier runs left, whatever the embedding model.
+    const text = {
+      ...QUANTUM_COMPUTING,
+      bytes: Buffer.concat([
+        QUANTUM_COMPUTING.bytes,
+        Buffer.from(`\nThis copy was made in run ${runId}.\n`, 'utf-8'),
+      ]),
+    };
+    const source = await uploadCopy(client, text);
+    const plain = await uploadCopy(client, text);
+    const tagged = await uploadCopy(client, text, [EXCLUDED]);
+
+    // Both are recalled before anything is excluded: the Smelter has indexed
+    // them, so the one missing below is missing because it was excluded.
+    await expect
+      .poll(async () => recalledIn(await client.gather.resource(source)), {
+        timeout: 60_000,
+      })
+      .toEqual(expect.arrayContaining([plain, tagged]));
+
+    // ── Exclude an entity type from recall ─────────────────────────────
+    const context = await client.gather.resource(source, {
+      excludeEntityTypes: [EXCLUDED],
+    });
+    const recalled = recalledIn(context);
+    expect(recalled, 'a resource of no excluded type').toContain(plain);
+    expect(recalled, 'a resource of an excluded type').not.toContain(tagged);
+    expect(
+      context.semanticContext?.excludedEntityTypes,
+      'the context says what was left out of it',
+    ).toEqual([EXCLUDED]);
+
+    // ── Generate from it ───────────────────────────────────────────────
     const storagePath = `generated/e2e-16-${runId}.md`;
-    await titleInput.fill(title);
-    await modal.locator('#wizard-storagePath').fill(storagePath);
-
-    bus.clear();
-
-    // ── Generate → yield.delegate runs the `yield` job → derived resource ──
-    // Same job lifecycle as spec 09 (the one follower): job:create
-    // (jobType yield) → job:created → job:complete (carrying the new
-    // result.resourceId; the worker also mints the source→derived provenance ref).
-    await modal
-      .getByRole('button', { name: /generate/i })
-      .last()
-      .click();
-
-    const { request: createReq } = await bus.expectRequestResponse(
-      'job:create',
-      30_000,
+    const made = doneBy(
+      await client.yield.delegate({
+        context,
+        title: `e2e-spec-16-${runId}`,
+        storageUri: `file://${storagePath}`,
+      }),
     );
-    expect(
-      createReq.cid,
-      'generation job:create must carry a correlationId',
-    ).toBeTruthy();
+    await expectGeneratedAt(
+      otherClient,
+      made.resourceId,
+      storagePath,
+      'text/markdown',
+    );
 
-    const outcome = await Promise.race([
-      bus
-        .waitForRecv('job:complete', { timeout: 120_000 })
-        .then((e) => ({ kind: 'complete' as const, entry: e })),
-      bus
-        .waitForRecv('job:fail', { timeout: 120_000 })
-        .then((e) => ({ kind: 'fail' as const, entry: e })),
+    // ── The provenance the worker records ──────────────────────────────
+    // One link, from the source as a whole to what was made from it.
+    const annotations = await otherClient.browse.annotations(source).fresh();
+    expect(
+      annotations.map(({ motivation, target, body }) => ({
+        motivation,
+        selector: getTargetSelector(target),
+        linkedTo: getBodySource(body),
+      })),
+    ).toEqual([
+      {
+        motivation: 'linking',
+        selector: undefined,
+        linkedTo: made.resourceId,
+      },
     ]);
-    expect(
-      outcome.kind,
-      'generation produced job:complete (a new derived resource), not job:fail',
-    ).toBe('complete');
-
-    // ── The artifact is where the form said ────────────────────────────────
-    // `job:complete` only proves the worker finished: a worker that reads the
-    // title and DISCARDS storageUri passes every assertion above.
-    await expectGeneratedAt(title, storagePath, 'text/markdown');
   });
 });

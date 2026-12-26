@@ -2,99 +2,102 @@
 
 ## Minimal spec
 
-Signed-in page + protocol-level assertion:
+A document of its own, something done to it, and what the knowledge base
+holds afterwards:
 
 ```ts
 // specs/NN-short-name.spec.ts
-import { test, expect } from '../fixtures/auth';
+import { PHOTOSYNTHESIS, uploadCopy } from '../fixtures/documents';
+import { doneBy } from '../fixtures/jobs';
+import { test, expect } from '../fixtures/test';
 
 test.describe('short description', () => {
-  test('does the thing', async ({ signedInPage: page, bus }) => {
-    await page.goto('/en/know/discover');
-    bus.clear();  // scope assertions to what follows
+  test('does the thing', async ({ client, otherClient }) => {
+    const resourceId = await uploadCopy(client, PHOTOSYNTHESIS);
 
-    await page.getByRole('button', { name: /some action/i }).click();
+    doneBy(
+      await client.mark.delegate(resourceId, {
+        motivation: 'linking',
+        entityTypes: ['Concept'],
+      }),
+    );
 
-    // Assert protocol (strongest), not just UI:
-    await bus.expectRequestResponse('foo:requested', 'foo:result');
-
-    // And/or UI:
-    await expect(page.getByText(/success/i)).toBeVisible();
+    // Read by another session: this is what was stored.
+    const stored = await otherClient.browse.annotations(resourceId).fresh();
+    expect(stored.length).toBeGreaterThan(0);
   });
 });
 ```
 
-The `signedInPage` fixture (in [`fixtures/auth.ts`](../fixtures/auth.ts))
-leaves the page on `/en/know/discover` with a live authenticated
-session. The `bus` fixture enables and captures the Browser's
-[wire-level bus log](bus-logging.md).
+## The fixtures
 
-## Fixture ordering matters
+`test`, from [`fixtures/test.ts`](../fixtures/test.ts), is Playwright's with
+these. Each is made only for a test that names it.
 
-The `bus` fixture's `addInitScript` must run **before** `page.goto` —
-the init script flips the `__XYNOLOG_BUS_LOG__` flag that the Browser
-reads at startup. That ordering is guaranteed when you:
+| Fixture | What it is |
+|---|---|
+| `client` | A `XynologClient` of `@xynolog/sdk`, signed in for this test, and disposed when it ends. That ends its live queries too, so a test unsubscribes nothing. |
+| `otherClient` | A second sign-in of the same person. What it reads comes from the knowledge base, never from what `client` holds; what `client` hears of its doing came over the wire. |
 
-- Destructure `bus` in the test params, **or**
-- Use `signedInPage` (which depends on `bus` — see its definition).
+The [spans of a failed test](jaeger.md) are attached with no fixture named.
 
-If you build a helper that creates its own `page` context, re-attach
-the bus log there with `attachBusLog(page)` before the first
-`goto`.
+Beside it, one file each:
 
-## Assert on protocol, not just UI
+- [`documents.ts`](../fixtures/documents.ts) — the documents, and `uploadCopy`.
+- [`live-query.ts`](../fixtures/live-query.ts) — `show`, a live query held
+  open, as an app holds it.
+- [`jobs.ts`](../fixtures/jobs.ts) — `doneBy`, what a completed job did. A job
+  that could read nothing completes too, so its completion alone proves
+  nothing.
+- [`generated.ts`](../fixtures/generated.ts) — `expectGeneratedAt`, a
+  generation's artifact read back.
+- [`anchored-text.ts`](../fixtures/anchored-text.ts) — a PDF's text once the
+  Smelter has read it, and the selectors of a rectangle on a page.
+- [`large-document.ts`](../fixtures/large-document.ts) — a text too long for
+  one inference call.
+- [`sdk-session.ts`](../fixtures/sdk-session.ts) — `signInSession`, the
+  sign-in itself, for a spec that needs more of it than a client.
 
-"The highlight appeared on screen" is a weak assertion. It passes even
-if the UI accidentally ended up right via a stale cache, a different
-endpoint, or a broken handler that got backfilled by a refetch.
+## A document of the test's own
 
-"A `mark:create-request` was emitted, and a `mark:create-ok` arrived
-with matching correlationId" is a strong assertion. If the wire
-protocol regresses, this fails immediately.
+Upload what the test works on; never look for something already there. An
+annotation's id is worked out from what the annotation is, so a job run again
+over a resource it has annotated already may record nothing new, and a count
+of what a job added would be wrong on the second run.
 
-Use `bus.expectRequestResponse('req', 'ok')` whenever the action
-you're testing is a request/response round-trip. Use
-`bus.waitForEmit` / `bus.waitForRecv` for fire-and-forget events.
-Use raw `bus.entries` when you need to assert on counts or ordering.
+The knowledge base is shared all the same, and so is what is not in a
+resource: the vocabulary, the search index, the queue. Give what a test adds
+there a name of the run's (`e2e-…-${Date.now()}`), and assert on that name,
+never on a count of everything.
 
-See [bus-logging.md](bus-logging.md) for the full capture API.
+A test makes the state it needs, so there is nothing to skip for. Never leave
+a test passing because it silently returned early.
 
-## Seed assumptions
+## Assert on what was stored
 
-Playwright's global setup, [`scripts/seed.ts`](../scripts/seed.ts),
-uploads the resources the specs assume — text resources for the
-annotation specs, PDFs for the PDF specs — and the Archivist bootstraps
-the entity types. A spec that needs a fixture of its own adds it there,
-with a stable `storageUri` so a re-run skips it; `openResourceByName`
-(`fixtures/discover.ts`)
-opens it by name. There is no per-test isolation: specs share one
-knowledge base, so:
+"The job completed" is a weak assertion. It passes for a worker that dropped
+every entity it extracted, and for one that wrote its artifact somewhere else
+than it was told.
 
-- Assert properties that hold whatever earlier specs created (e.g. "the
-  first resource"), not exact counts,
-- Or `test.skip(...)` with a one-line reason when the state a spec needs
-  is absent.
+"The annotations are on the resource when another session reads it" is a
+strong one. Read back with `otherClient`, by `.fresh()`, which asks the
+knowledge base and never answers from a cache.
 
-Skipping is **explicit, never implicit**. Never leave a test passing
-because it silently returned early.
+## Wait for things, not for time
 
-## Selectors
-
-Prefer role + accessible name over CSS classes or text. When that
-isn't enough (e.g. a raw input with only a `placeholder`), fall back
-to `getByPlaceholder`. There's no `data-testid` convention.
-
-If a test fails because "the button isn't visible", it's usually one of:
-
-- The aria-label text changed (likely in an i18n bundle).
-- The component was restructured and lost its role.
-- The element is off-screen (CSS changed).
-
-Update the selector in the test, not the test's assertion.
+- A command or an upload is answered once it is recorded, and a job completes
+  once what it made is. A `.fresh()` read after either sees it: do not poll.
+- What follows later needs `expect.poll`: the search index and a PDF's text,
+  which the Smelter derives, and another session's live query, which an event
+  refreshes.
+- To prove that something did *not* arrive, send something later the same way
+  and wait for that
+  ([`17-tag-schema-single-delivery`](../specs/17-tag-schema-single-delivery.spec.ts)).
+  A sleep proves nothing on a slow machine and wastes time on a fast one.
 
 ## What to target
 
 The bar for adding an e2e test: **a path that has broken before and
-which unit tests can't catch.** Cross-layer regressions — SSE timing,
-React lifecycle + bus interaction, navigation + subscription tear-down
-— are the sweet spot. Pure component logic should stay in unit tests.
+which unit tests can't catch.** Cross-layer regressions — SSE timing, a job
+whose result was never stored, what one session does reaching another — are
+the sweet spot. Logic inside one component should stay in unit tests.
