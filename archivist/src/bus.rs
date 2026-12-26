@@ -18,9 +18,10 @@ use xynolog::channels::{
     BrowseEventsRequested, BrowseKbRequested, BrowseProfilesRequested, BrowseResourceRequested,
     BrowseResourcesRequested, BrowseTagSchemasRequested, Channel, FrameAddEntityType,
     FrameAddTagSchema, JobAssign, JobComplete, JobConclude, JobFail, JobStart, MarkArchive,
-    MarkBodyUpdateFailed, MarkCommit, MarkCreateRequest, MarkDelete, MarkUnarchive, MarkUpdateBody,
-    MarkUpdateEntityTypes, PrincipalProfile, SmeltSettled, YieldCloneCreate, YieldClonePersist,
-    YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate, YieldUpdate,
+    MarkBodyUpdateFailed, MarkCommit, MarkCommitOk, MarkCreateRequest, MarkDelete, MarkUnarchive,
+    MarkUpdateBody, MarkUpdateEntityTypes, PrincipalProfile, SmeltSettled, YieldCloneCreate,
+    YieldClonePersist, YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate,
+    YieldUpdate,
 };
 use xynolog::errors::TransportError;
 use xynolog::service_texts::{
@@ -220,16 +221,40 @@ pub async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> O
     })
 }
 
-/// What a requester is told when the answer to its request, on `replied`,
-/// could not be sent, `message`: on the operation's failure channel, so it
-/// fails at once rather than when it stops waiting. None for a reply that is
-/// not the operation's result: a failure that could not be sent is not
-/// answered again.
-fn unsent(channel: &str, request: &Object, replied: &str, message: String) -> Option<Reply> {
+/// Why a reply was not sent.
+enum Unsent {
+    /// Its JSON is of `bytes`, more than the `largest` the gateway takes.
+    TooLarge { bytes: usize, largest: usize },
+    /// The transport gave up on it, for this reason.
+    GivenUp(String),
+}
+
+impl Unsent {
+    fn message(&self) -> String {
+        match self {
+            Unsent::TooLarge { bytes, largest } => {
+                archivist_messages_unsent_too_large(&bytes.to_string(), &largest.to_string())
+            }
+            Unsent::GivenUp(reason) => archivist_messages_unsent_not_sent(reason),
+        }
+    }
+}
+
+/// What a requester is told when the answer to its request, on `replied`, was
+/// not sent, and `why`: on the operation's failure channel, so it fails at
+/// once rather than when it stops waiting. None for a reply that is not the
+/// operation's result: a failure that could not be sent is not answered again.
+/// None for a batch of annotations whose answer the transport gave up on: it
+/// is recorded, where the failure channel would say that it was refused, and
+/// whoever hears nothing of it sends it again.
+fn unsent(channel: &str, request: &Object, replied: &str, why: &Unsent) -> Option<Reply> {
     let operation = operation(channel)?;
-    if replied != operation.result {
+    if replied != operation.result
+        || (replied == MarkCommitOk::NAME && matches!(why, Unsent::GivenUp(_)))
+    {
         return None;
     }
+    let message = why.message();
     let payload = match channel {
         BrowseDirectoryRequested::NAME => payload_of(&BrowseDirectoryFailed {
             code: None,
@@ -278,20 +303,19 @@ async fn answer(archivist: &Archivist, transport: &dyn Transport, frame: Frame) 
         let bytes = xynolog::json_number::to_string(&reply.payload)
             .expect("a JSON value holds only finite numbers")
             .len();
-        // The gateway refuses a frame larger than this, so it is not sent.
-        let message = if bytes > largest {
-            archivist_messages_unsent_too_large(&bytes.to_string(), &largest.to_string())
+        let why = if bytes > largest {
+            Unsent::TooLarge { bytes, largest }
         } else {
             match send(transport, reply, envelope.clone()).await {
                 Ok(()) => return,
-                Err(error) => archivist_messages_unsent_not_sent(&error.to_string()),
+                Err(error) => Unsent::GivenUp(error.to_string()),
             }
         };
         xynolog_logging::error(
             "A reply was not sent",
-            json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": message }),
+            json!({ "component": "archivist", "channel": channel, "correlationId": frame.bus_frame.correlation_id, "error": why.message() }),
         );
-        if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, message)
+        if let Some(told) = unsent(&frame.bus_frame.channel, &frame.bus_frame.payload, channel, &why)
             && let Err(error) = send(transport, told, envelope).await
         {
             xynolog_logging::error(
@@ -397,4 +421,45 @@ pub fn publish_facts(
             archivist.unpublished.fetch_sub(1, Ordering::SeqCst);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Unsent, unsent};
+    use xynolog::channels::{Channel, MarkCommit, MarkCommitOk, MarkDelete, MarkDeleteOk};
+    use xynolog_archivist_record::Object;
+
+    /// The one that is sent again is the batch. Whoever sent anything else is told at once, and so is whoever sent a
+    /// batch whose answer is too large, since the next would be as large.
+    #[test]
+    fn an_answer_that_was_not_sent_is_a_failure_but_that_of_a_batch_the_transport_gave_up_on() {
+        let given_up = Unsent::GivenUp("the gateway is gone".to_owned());
+        let too_large = Unsent::TooLarge {
+            bytes: 2,
+            largest: 1,
+        };
+        for (channel, replied, why, told) in [
+            (MarkCommit::NAME, MarkCommitOk::NAME, &given_up, None),
+            (
+                MarkCommit::NAME,
+                MarkCommitOk::NAME,
+                &too_large,
+                Some("mark:commit-failed"),
+            ),
+            (
+                MarkDelete::NAME,
+                MarkDeleteOk::NAME,
+                &given_up,
+                Some("mark:delete-failed"),
+            ),
+        ] {
+            let reply = unsent(channel, &Object::new(), replied, why);
+            assert_eq!(
+                reply.map(|reply| reply.channel),
+                told,
+                "{channel}: {}",
+                why.message()
+            );
+        }
+    }
 }

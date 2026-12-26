@@ -8,7 +8,7 @@ the test stack from this repository.
 
 | Container | What's inside | Where it comes from |
 |---|---|---|
-| `xynolog-browser` | Vite-built SPA served on `:3000` | published image, or `:local` via `make build` |
+| `xynolog-browser` | Vite-built SPA served on `:3000` | published image; this repository doesn't build it |
 | `xynolog-<kb>-gateway` | the gateway (Rust, `gateway`) on `:4000` | published image, or `:local` via `make build` |
 | `xynolog-<kb>-archivist`, `xynolog-<kb>-librarian`, `xynolog-<kb>-dispatcher`, `xynolog-worker`, `xynolog-<kb>-smelter`, `xynolog-<kb>-weaver` | The services behind the gateway: the record, search, the job queue, inference jobs, and the two projection pipelines | published images, or `:local` via `make build` |
 | plus: `xynolog-<kb>-neo4j`, `xynolog-qdrant`, `xynolog-ollama`, `xynolog-postgres`, `xynolog-<kb>-nats`, `xynolog-keycloak`, `xynolog-jaeger` | Storage, inference, messaging, identity, traces | started by `xynolog start` |
@@ -20,17 +20,15 @@ worker, Ollama and Jaeger are shared by every knowledge base, and keep
 `xynolog-<name>`. See
 [the launcher's names](https://github.com/xynolog/docs/blob/main/operator/services/OVERVIEW.md#the-launchers-names).
 
-**Key fact:** `make build` builds all eight images from this checkout and tags
-them `ghcr.io/xynolog/xynolog-<service>:local`. It does not publish npm
-packages or push container images. `make <service>` rebuilds one
-image. The knowledge base must be configured to use a `:local` image for that
+**Key fact:** `make build` builds every image of this checkout and tags them
+`ghcr.io/xynolog/xynolog-<service>:local`. It pushes nothing. `make <service>`
+rebuilds one image. The knowledge base must be configured to use a `:local` image for that
 image to run; an image still named `:latest` is pulled as published.
 
 So the "full rebuild" flow depends on what changed:
 
 | Change in | Rebuild | Restart |
 |---|---|---|
-| `browser` | `make browser` | browser |
 | `gateway`, `archivist`, `dispatcher`, `librarian`, `smelter`, `weaver`, or `worker` | `make <service>` | the stack: `xynolog start` |
 | Several images or shared image inputs | `make build` | the affected services |
 
@@ -76,15 +74,14 @@ container ls | grep -E 'xynolog-(browser|.+-gateway)'    # inspection only
 ## Building the `:local` images
 
 ```sh
-make build                      # build all eight images
-make browser                    # build one image
-make gateway
+make build                      # build every image
+make gateway                    # build one image
 ```
 
 The script:
 
 1. Detects the available container runtime, or uses `CONTAINER_RUNTIME` if set.
-2. Builds the selected image or all eight images from their Dockerfiles.
+2. Builds the selected image, or every image, from its Dockerfile.
 3. Tags the images `ghcr.io/xynolog/xynolog-<service>:local` in that runtime.
 
 Images remain local and are not pushed.
@@ -97,8 +94,7 @@ template KB:
 ```sh
 cd /path/to/kb-template
 # The documents in .xynolog/stack/ name the :local images, and the
-# Browser's and the worker's own documents name theirs (once):
-perl -pi -e 's#(xynolog-browser):\S+#$1:local#' "$(xynolog settings browser --path)"
+# worker's own document names its own (once):
 perl -pi -e 's#(xynolog-worker):\S+#$1:local#' "$(xynolog settings worker --path)"
 # xynolog start reads ANTHROPIC_API_KEY from env when --config anthropic.
 # Source your secrets first if it's not already exported.

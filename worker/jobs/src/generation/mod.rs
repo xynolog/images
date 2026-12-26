@@ -24,7 +24,7 @@ use xynolog::media_types::{MEDIA_TYPES, MediaTypeCapabilities};
 use xynolog::prelude::YieldNamespace;
 use xynolog::service_texts::worker_messages_errors_unsupported_output;
 use xynolog::types::{
-    AnnotationBodies, AnnotationBody, AnnotationSelector, BodyPurpose,
+    Annotation, AnnotationBodies, AnnotationBody, AnnotationSelector, BodyPurpose,
     JobProgressCompleteGenerated, JobProgressCreatingResource, JobProgressGeneratingResource,
     JobProgressMessage, Motivation, PutBinaryRequest, ResourceId, SpecificResource,
     SupportedMediaType, YieldJobDone, YieldJobResult, byte_source_of,
@@ -147,10 +147,9 @@ impl<Model: InferenceClient> Generating<'_, Model> {
             self.link(&new).await?;
         }
         // The citations are on the new resource, and are one batch.
-        let citations = self.cited(&made.cites, made.truncated, &new).await?;
+        let citations = self.cited(&made.cites, &new).await?;
         let committed = citations.len();
-        let instrument = Some(self.at.instrument.to_vec());
-        self.job.commit(&new, citations, instrument).await?;
+        self.commit(&new, citations).await?;
         Ok(Ended::Completed(YieldJobResult::YieldJobDone(
             YieldJobDone {
                 resource_id: new,
@@ -176,7 +175,8 @@ impl<Model: InferenceClient> Generating<'_, Model> {
     }
 
     /// Says the document is made, and whether it is whole: the last a job
-    /// says, and what it says again while it waits for a PDF's text.
+    /// says, and what it says again while it waits for a PDF's text or for
+    /// the record.
     fn say_complete(&self, truncated: bool) {
         let complete = JobProgressCompleteGenerated::new(truncated);
         self.say(
@@ -286,8 +286,19 @@ impl<Model: InferenceClient> Generating<'_, Model> {
     async fn link(&self, new: &ResourceId) -> Result<(), WorkError> {
         let source = &self.job.record().resource_id;
         let link = annotation_of_resource(source, Motivation::Linking, Some(linking_to(new, None)));
+        self.commit(source, vec![link]).await
+    }
+
+    /// Commits `annotations` to `resource`, and says it is still at it for as
+    /// long as that takes.
+    async fn commit(
+        &self,
+        resource: &ResourceId,
+        annotations: Vec<Annotation>,
+    ) -> Result<(), WorkError> {
         let instrument = Some(self.at.instrument.to_vec());
-        Ok(self.job.commit(source, vec![link], instrument).await?)
+        let commit = self.job.commit(resource, annotations, instrument);
+        Ok(self.reports.while_committing(commit).await?)
     }
 }
 

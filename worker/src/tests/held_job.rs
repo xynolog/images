@@ -101,7 +101,6 @@ async fn a_mark_job_is_started_read_committed_checkpointed_and_completed_in_that
             "attempt": 1,
             "result": { "found": 1, "persisted": 1 },
             "instrument": instrument(),
-            "durability": "acknowledged",
         })]
     );
     says_what_it_was_done_with(&rig, &["job:start", "mark:commit"]);

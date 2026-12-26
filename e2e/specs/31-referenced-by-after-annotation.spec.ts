@@ -7,9 +7,7 @@ import { byteSourceOf } from '@xynolog/core';
  * after an annotation is recorded on it.
  *
  * Those seconds are when the record has just changed under every reader of
- * it. Spec 05 passes through the same moment (it makes a reference, and the
- * page then asks what refers to the resource) and asserts nothing about the
- * answer. This spec asks again and again after each of several annotations.
+ * it. This spec asks again and again after each of several annotations.
  *
  * Each annotation is distinct, because an annotation's id is a hash of its
  * content: a repeat would record nothing and change nothing.

@@ -15,7 +15,7 @@ import {
  * Leaves the page on `/en/know/discover` with a live authenticated session.
  * Idempotent: re-invocation on an already-signed-in page is a no-op.
  */
-export async function signIn(page: Page): Promise<void> {
+async function signIn(page: Page): Promise<void> {
   // Start at the root; the locale redirect drops us on /en and eventually
   // /en/know/discover after session resolution.
   await page.goto('/');

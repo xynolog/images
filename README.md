@@ -1,6 +1,6 @@
 # Xynolog Images
 
-This repository builds and publishes the Xynolog service and Browser container images for macOS, Linux, and Windows container hosts.
+This repository builds and publishes the container images of Xynolog's services for macOS, Linux, and Windows container hosts.
 
 ## Images
 
@@ -13,7 +13,6 @@ This repository builds and publishes the Xynolog service and Browser container i
 | `ghcr.io/xynolog/xynolog-smelter` | [smelter](smelter/) | 24101 | Content extraction and embedding |
 | `ghcr.io/xynolog/xynolog-weaver` | [weaver](weaver/) | 24102 | Knowledge graph projection |
 | `ghcr.io/xynolog/xynolog-worker` | [worker](worker/) | 24100 | Asynchronous detection, generation, and inference |
-| `ghcr.io/xynolog/xynolog-browser` | [browser](browser/) | 3000 | Browser user interface |
 
 ## Build locally
 
@@ -32,8 +31,8 @@ Builds are local and are not pushed. `CONTAINER_RUNTIME` can select an installed
 
 Each top-level service directory contains its image source and Dockerfile. `shared/` contains runtime files copied into images. `e2e/`, `tests/`, and `scripts/` hold image integration coverage and tooling.
 
-`packages/` holds the Rust workspace the Rust images build from. `protocol/` is not part of the repository: a build checks Protocol out there, at the commit the SDK bundle of `upstream.lock.json` records (`build-tools/checkout-protocol.sh`).
+`packages/` holds the Rust workspace the images build from. `protocol/` is not part of the repository: a build checks Protocol out there, at the commit the SDK bundle of `upstream.lock.json` records (`build-tools/checkout-protocol.sh`).
 
 ## Publishing
 
-Images are published to GitHub Container Registry by the workflows in `.github/workflows/`. Service images and the Browser image have separate release workflows. Published images are multi-architecture OCI images and use the `xynolog-*` image names.
+Images are published to GitHub Container Registry by `.github/workflows/publish-service-images.yml`. Published images are multi-architecture OCI images and use the `xynolog-*` image names.

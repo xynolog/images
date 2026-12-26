@@ -118,12 +118,7 @@ async fn a_new_file_is_flushed_before_it_is_given_its_name_and_after() {
     let test = "content::tests::a_new_file_is_flushed_before_it_is_given_its_name_and_after";
     let (tree, path) = Tree::with_sketches();
     let Some(seen) = traced::seen(test, &tree.root) else {
-        let root = std::env::temp_dir();
-        let bounds = Bounds {
-            flush: Duration::ZERO,
-            max_wait: Duration::ZERO,
-        };
-        let content = Content::new(&root, staging_for(&root, false, bounds));
+        let content = at_the_temporary_directory();
         let stored = content.store_new(PLACE, STROKES, &checksum(STROKES)).await;
         assert_eq!(stored, Ok(Stored::New));
         traced::say("stored");
@@ -168,6 +163,106 @@ async fn a_new_file_whose_name_cannot_be_flushed_is_not_left_there() {
     let stored = tree.store_new().await;
     assert!(stored.is_err(), "{stored:?}");
     assert_eq!(names_beside(&path), Vec::<OsString>::new());
+}
+
+/// Two names of one place, of which only the first has `HELD` on its way.
+const BY_ONE_NAME: &str = "file://sketches/inner/a.drawing";
+const BY_ANOTHER: &str = "file://linked/a.drawing";
+const HELD: &str = "sketches";
+
+/// Runs the test named `test` again where the flush of `HELD` takes a second
+/// and then fails, and answers whether this is the process it was called in
+/// first. In the other, the working tree is the temporary directory.
+fn passed_where_a_flush_is_held_and_fails(test: &str) -> bool {
+    let tree = Tree::new();
+    let held = tree.root.join(HELD);
+    std::fs::create_dir_all(held.join("inner")).expect("the directories are made");
+    symlink("sketches/inner", tree.root.join("linked")).expect("a link to one is made");
+    let holding = [
+        "strace",
+        "-f",
+        "-qq",
+        "-o",
+        "/dev/null",
+        "-P",
+        held.to_str().expect("a path of letters"),
+        "-e",
+        "inject=fsync:error=EIO:delay_enter=1s",
+    ];
+    let Some(ran) = traced::again(test, &holding, &tree.root) else {
+        return false;
+    };
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success() && printed.contains("1 passed"),
+        "{printed}{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    true
+}
+
+/// Stores a file by one name of its place, whose flush is held and fails, and
+/// has `meanwhile` done once the file has that name. Answers what came of both.
+async fn stored_and_meanwhile<T>(
+    content: &Content,
+    meanwhile: impl Future<Output = T>,
+) -> (Result<Stored, String>, T) {
+    let path = content.resolve(BY_ONE_NAME).expect("a place in the tree");
+    let once_it_is_named = async {
+        while std::fs::metadata(&path).map_or(0, |there| there.len()) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        meanwhile.await
+    };
+    let sum = checksum(STROKES);
+    tokio::join!(
+        content.store_new(BY_ONE_NAME, STROKES, &sum),
+        once_it_is_named
+    )
+}
+
+fn at_the_temporary_directory() -> Content {
+    let root = std::env::temp_dir();
+    let bounds = Bounds {
+        flush: Duration::ZERO,
+        max_wait: Duration::ZERO,
+    };
+    Content::new(&root, staging_for(&root, false, bounds))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_that_fails_leaves_the_file_another_has_stored_by_another_name() {
+    let test =
+        "content::tests::a_store_that_fails_leaves_the_file_another_has_stored_by_another_name";
+    if passed_where_a_flush_is_held_and_fails(test) {
+        return;
+    }
+    let content = at_the_temporary_directory();
+    let sum = checksum(STROKES);
+    let (failed, taken_in) = stored_and_meanwhile(&content, async {
+        content.store_new(BY_ANOTHER, STROKES, &sum).await?;
+        content.register(BY_ANOTHER, Some(&sum)).await
+    })
+    .await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(taken_in, Ok(sum));
+    let path = content.resolve(BY_ANOTHER).expect("a place in the tree");
+    assert_eq!(read(&path), STROKES);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_taken_out_again_is_not_taken_into_the_record_first() {
+    let test = "content::tests::a_file_that_is_taken_out_again_is_not_taken_into_the_record_first";
+    if passed_where_a_flush_is_held_and_fails(test) {
+        return;
+    }
+    let content = at_the_temporary_directory();
+    let (failed, taken_in) =
+        stored_and_meanwhile(&content, content.register(BY_ANOTHER, None)).await;
+    assert!(failed.is_err(), "{failed:?}");
+    let path = content.resolve(BY_ANOTHER).expect("a place in the tree");
+    assert_eq!(names_beside(&path), Vec::<OsString>::new());
+    assert!(taken_in.is_err(), "{taken_in:?}");
 }
 
 #[tokio::test]
@@ -273,6 +368,18 @@ async fn a_place_we_may_not_look_at_is_an_error_and_not_another_files() {
     for (uri, answer) in answers {
         assert!(answer.is_err(), "{uri}: {answer:?}");
     }
+}
+
+/// To open a pipe is to wait for whoever writes to it, and every upload would
+/// wait too.
+#[tokio::test]
+async fn a_pipe_is_not_taken_into_the_record_nor_waited_for() {
+    let tree = Tree::new();
+    let made = Command::new("mkfifo").arg(tree.root.join("pipe")).status();
+    assert!(made.expect("mkfifo runs").success());
+    let refused = tree.content.register("file://pipe", None).await;
+    let why = "cannot read file://pipe: it is not a file";
+    assert_eq!(refused, Err(why.to_owned()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

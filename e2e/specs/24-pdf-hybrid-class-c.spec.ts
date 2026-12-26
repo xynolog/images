@@ -61,8 +61,8 @@ async function openHybridInAnnotateMode(page: Page) {
 }
 
 /** Highlight + Rectangle. Motivation menuitems TOGGLE and persist, so reset to
- *  None first (14's note). A page takes a drawing only while the canvas holds
- *  the document's text, so this first waits for the canvas to say it does. */
+ *  None first. A page takes a drawing only while the canvas holds the
+ *  document's text, so this first waits for the canvas to say it does. */
 async function armRectangleDrawing(page: Page) {
   await expect(page.locator(CANVAS)).toHaveAttribute(
     'data-annotate-deferred',

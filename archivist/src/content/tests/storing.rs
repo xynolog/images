@@ -100,7 +100,8 @@ async fn a_file_is_taken_back_unless_somebody_has_saved_another_there_since() {
     assert_eq!(tree.store_new().await, Ok(Stored::New));
     std::fs::write(&path, ANOTHERS).expect("somebody saves there");
     let kept = tree.content.take_back(PLACE, &sum).await;
-    assert_eq!(kept, Err(format!("another file is at {PLACE} by now")));
+    let why = "another file is there by now";
+    assert_eq!(kept, Err(format!("cannot take back {PLACE}: {why}")));
     assert_eq!(read(&path), ANOTHERS);
 }
 

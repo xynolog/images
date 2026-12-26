@@ -75,10 +75,8 @@ does not change. See [containers.md § IP refresh](containers.md#ip-refresh).
 `make build` builds every Xynolog image as a local-only `:local`
 tag — but the KB stack runs them only when its documents name them:
 `ghcr.io/xynolog/xynolog-<service>:local` for each `image` in
-`.xynolog/stack/*.yaml`, and the Browser's and the worker's in their own
-documents, the files `xynolog settings browser --path` and `xynolog settings
-worker --path` print. An image
-still named `:latest` is pulled as **published**, and your local code
-changes are invisible.
+`.xynolog/stack/*.yaml`, and the worker's in its own document, the file
+`xynolog settings worker --path` prints. An image still named `:latest` is
+pulled as **published**, and your local code changes are invisible.
 Forgetting this leads to "why isn't my gateway code change visible?"
 confusion. See [containers.md § Restarting the stack on new images](containers.md#restarting-the-stack-on-new-images).
