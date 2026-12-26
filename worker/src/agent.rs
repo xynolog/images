@@ -9,7 +9,9 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use xynolog::bus::reply_channels_for;
-use xynolog::channels::{BrowseResourceRequested, Channel, JobLimitsRequested};
+use xynolog::channels::{
+    BrowseAnnotationRequested, BrowseResourceRequested, Channel, JobLimitsRequested,
+};
 use xynolog::claims::{JOB_CLAIM_CHANNELS, JOB_COMMIT_CHANNELS};
 use xynolog::retry::REFRESH;
 use xynolog_http_transport::agent::AgentSignInError;
@@ -19,14 +21,17 @@ use xynolog_inference::limits_report::answer_limits_requests;
 use crate::engine::{EngineAtWork, There};
 use crate::unserved::Unserved;
 
-/// What the agent's stream names: what claiming and committing read, among
-/// them the replies to a read of an annotation; the replies to a read of a
-/// resource; and the request the agent answers.
+/// What the agent's stream names: what claiming and committing read; the
+/// replies to what a job asks itself, a read of a resource and of an
+/// annotation; and the request the agent answers.
 pub(crate) fn channels() -> Vec<&'static str> {
     JOB_CLAIM_CHANNELS
         .into_iter()
         .chain(JOB_COMMIT_CHANNELS)
-        .chain(reply_channels_for(&[BrowseResourceRequested::NAME]))
+        .chain(reply_channels_for(&[
+            BrowseResourceRequested::NAME,
+            BrowseAnnotationRequested::NAME,
+        ]))
         .chain([JobLimitsRequested::NAME])
         .collect()
 }

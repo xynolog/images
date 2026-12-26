@@ -1,8 +1,12 @@
 //! A `yield` job for a text: what is uploaded of it, what links it to its
 //! source, and the claims it cites.
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
+use tokio::time::sleep;
 use xynolog::service_texts::worker_messages_errors_unsupported_output;
+use xynolog::timing::INFERENCE_HEARTBEAT;
 use xynolog::types::FailureClass;
 use xynolog_logging::testing::{logged_by, logging};
 
@@ -150,6 +154,28 @@ async fn a_job_focused_on_a_resource_links_that_resource_as_a_whole_to_what_was_
     says_nothing_of_its_making(link);
     assert_eq!(rig.instruments("mark:commit"), [json!(instrument())]);
     assert!(link["created"].is_string());
+}
+
+/// F16. A generation has said all it has to say before its first commit.
+#[tokio::test(start_paused = true)]
+async fn a_job_whose_link_waits_for_the_record_says_again_that_its_document_is_made() {
+    let rig = Rig::for_a_job();
+    let take = rig.hold("mark:commit");
+    let (job, writer) = (job(json!({})), Writer::writing(&["Body."]));
+    let running = rig.written(job, &writer);
+    tokio::pin!(running);
+
+    tokio::select! {
+        _ = &mut running => panic!("the job ended with its link not recorded"),
+        () = sleep(2 * INFERENCE_HEARTBEAT + Duration::from_secs(1)) => {}
+    }
+    take.send_replace(true);
+    running.await.result();
+    let made = complete(false);
+    assert_eq!(
+        rig.reports(),
+        [generating(), creating(), made.clone(), made.clone(), made]
+    );
 }
 
 #[tokio::test(start_paused = true)]
