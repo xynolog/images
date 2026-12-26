@@ -16,8 +16,7 @@ const STAMP = `${Date.now().toString(36)}`;
  *
  * This spec holds that shape at the system level: ingest a large
  * document, delegate a linking job (`mark.delegate`), assert annotations **persisted**.
- * Pure SDK round-trip (no browser), per the spec-15/18 pattern — spec 06
- * already covers the browser path for the same flow at small size.
+ * Spec 06 covers the same flow at small size.
  *
  * ── DEFAULT OFF (@slow) ────────────────────────────────────────────────────
  *

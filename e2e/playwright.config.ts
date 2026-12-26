@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig } from '@playwright/test';
 
 /**
  * Read required env vars early and fail fast with a clear message.
@@ -20,12 +20,8 @@ function requireEnv(name: string): string {
   return value;
 }
 
-// The Browser the tests drive. Default matches the local container exposure.
-export const BROWSER_URL =
-  process.env.E2E_BROWSER_URL ?? 'http://localhost:3000';
-
-// Gateway the Browser points at. Separate from BROWSER_URL because the
-// sign-in form asks for host/port/protocol explicitly.
+// The gateway of the knowledge base under test. Default matches the launcher's
+// port for a machine's first knowledge base.
 export const GATEWAY_URL =
   process.env.E2E_GATEWAY_URL ?? 'http://localhost:4000';
 
@@ -38,22 +34,15 @@ export default defineConfig({
   testDir: './specs',
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false, // Single worker until tests + fixtures are isolated.
+  fullyParallel: false, // One test at a time: they share a stack, and its model.
   workers: 1,
   retries: 0, // Flakes should be diagnosed, not retried away.
   reporter: [['list'], ['html', { open: 'never' }]],
-  // Seed the KB with the minimum fixtures the suite assumes (≥2
-  // resources). A re-run skips the seeds already present; one that
-  // somebody archived fails it. Goes through `@xynolog/sdk` like every other
-  // production caller. See `scripts/seed.ts`.
-  globalSetup: require.resolve('./scripts/seed.ts'),
+  // The one page a test opens is the issuer's login page, to sign in.
   use: {
-    baseURL: BROWSER_URL,
     trace: 'retain-on-failure',
-    video: 'retain-on-failure',
     screenshot: 'only-on-failure',
     actionTimeout: 10_000,
     navigationTimeout: 30_000,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

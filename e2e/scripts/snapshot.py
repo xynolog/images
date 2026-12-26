@@ -24,9 +24,8 @@ Dumps:
 Defaults:
 
 - ``--seconds 60`` — window size. Bump up for longer interactions.
-- ``--containers gateway,worker,smelter`` — the stack's structured-log
-  containers. Frontend is omitted (its logs are mostly unstructured
-  static-server stdout). Each entry is a full container name or a
+- ``--containers gateway,worker,smelter`` — the containers whose logs
+  are read. Each entry is a full container name or a
   bare product, as ``container_names.py`` resolves it.
 - ``--jaeger-url http://localhost:16686`` — local Jaeger from
   ``xynolog start`` (on by default; ``--no-observe`` skips it).

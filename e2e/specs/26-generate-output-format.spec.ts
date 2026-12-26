@@ -1,33 +1,24 @@
-import { test, expect } from '../fixtures/auth';
+import type { SupportedMediaType } from '@xynolog/core';
+import type { ResourceId, XynologClient } from '@xynolog/sdk';
+import { PHOTOSYNTHESIS, uploadCopy } from '../fixtures/documents';
 import { expectGeneratedAt } from '../fixtures/generated';
-import { openConfigureStep, runGeneration } from '../fixtures/generate';
+import { doneBy } from '../fixtures/jobs';
+import { test, expect } from '../fixtures/test';
 
 /**
- * The Format dropdown decides what the worker writes — and where.
+ * The output format of a generation decides what the worker writes — and where.
  *
- * Both Generate flows have a `#wizard-outputFormat` select. Specs 09 and 16
- * exercise the flows themselves, but always at the default (`text/markdown`),
- * so nothing in the suite proves that choosing a different row changes the
- * artifact. This file covers the other two rows and the refusal
- * that guards them.
+ * Specs 09 and 16 exercise the two generate flows themselves, but always at
+ * the default (`text/markdown`), so nothing in them proves that choosing a
+ * different format changes the artifact. This file covers the other two.
  *
- * Three seams, none reachable from unit tests:
+ * Two seams, neither reachable from unit tests:
  *
- *   1. **text/plain** — the dropdown value reaches the worker and the
+ *   1. **text/plain** — the format reaches the worker and the
  *      descriptor names it. A defect here is silent: markdown rendered as
  *      plain text still reads fine, so only the descriptor catches it.
  *   2. **application/pdf** — the worker's Typst compile-and-repair loop runs
  *      for real. This is the only place in the suite that exercises it.
- *   3. **the mismatch refusal** — a `.md` path with PDF selected must
- *      disable the primary action and say why, INLINE beside Save location.
- *      Asserted on the same open modal as (1) rather than in its own test:
- *      the configure step only mounts after a gather round-trip, so a
- *      separate test would spend a full LLM call to check a form-state rule.
- *
- * Both tests use the resource flow (Info panel → Generate), which needs only a
- * resource — unlike the annotation flow, which needs an unresolved reference
- * and so is coupled to spec 06 running first. The format field is shared
- * by both flows (one `ConfigureGenerationStep`), so covering it once covers it.
  *
  * PDF is in the DEFAULT tier by choice, not `@slow`: a two-page compile
  * finishes well inside the generation budget against a live stack. If it
@@ -35,96 +26,61 @@ import { openConfigureStep, runGeneration } from '../fixtures/generate';
  * to tag it `@slow` — not to widen the timeout.
  */
 
+/** Generates a resource in `outputMediaType` at `storagePath`, and gives its id. */
+async function generate(
+  client: XynologClient,
+  storagePath: string,
+  outputMediaType: SupportedMediaType,
+): Promise<ResourceId> {
+  const source = await uploadCopy(client, PHOTOSYNTHESIS);
+  const context = await client.gather.resource(source);
+  const { resourceId } = doneBy(
+    await client.yield.delegate({
+      context,
+      title: 'e2e-spec-26',
+      storageUri: `file://${storagePath}`,
+      outputMediaType,
+    }),
+  );
+  return resourceId;
+}
+
 test.describe('generate output format', () => {
   test(
-    'a mismatched extension is refused, and text/plain yields a text/plain resource at the typed path',
+    'text/plain yields a text/plain resource at the path given',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
       test.setTimeout(180_000);
 
-      const modal = await openConfigureStep(page, bus);
-      const runId = Date.now();
-      const title = `e2e-spec-26-plain-${runId}`;
-      const storagePath = `generated/e2e-26-${runId}.txt`;
-
-      await modal.locator('#wizard-title').fill(title);
-      const pathInput = modal.locator('#wizard-storagePath');
-      const formatSelect = modal.locator('#wizard-outputFormat');
-      const generateBtn = modal
-        .getByRole('button', { name: /generate/i })
-        .last();
-
-      // ── PDF selected, `.md` typed → refused inline, action disabled ────────
-      // The message is i18n'd, so assert the element (`#wizard-format-mismatch`,
-      // role=alert) and the aria wiring rather than its words.
-      //
-      // ORDER IS LOAD-BEARING. An untouched Save location is PROPOSED
-      // from the title + format, and a proposal always matches — the
-      // refusal is reachable only on a hand-edited path. Filling the path FIRST
-      // is what makes it hand-edited; select PDF first and the proposal would
-      // rewrite the extension to .pdf, no mismatch would exist, and every
-      // assertion below would silently test nothing. (Spec 27 pins the
-      // untouched-proposal behavior itself.)
-      await pathInput.fill(`generated/e2e-26-${runId}.md`);
-      await formatSelect.selectOption('application/pdf');
-
-      const mismatch = modal.locator('#wizard-format-mismatch');
-      await expect(
-        mismatch,
-        'a format/extension mismatch says why, inline',
-      ).toBeVisible();
-      await expect(mismatch).toHaveAttribute('role', 'alert');
-      await expect(
-        pathInput,
-        'the Save location field is the one marked invalid',
-      ).toHaveAttribute('aria-invalid', 'true');
-      await expect(pathInput).toHaveAttribute(
-        'aria-describedby',
-        'wizard-format-mismatch',
-      );
-      await expect(
-        generateBtn,
-        'the refusal disables the primary action',
-      ).toBeDisabled();
-
-      // ── Correct the pair → the refusal clears and submission is allowed ────
-      await formatSelect.selectOption('text/plain');
-      await pathInput.fill(storagePath);
-      await expect(mismatch).toHaveCount(0);
-      await expect(pathInput).toHaveAttribute('aria-invalid', 'false');
-      await expect(generateBtn).toBeEnabled();
-
-      await runGeneration(modal, bus, 120_000);
-      await expectGeneratedAt(title, storagePath, 'text/plain');
+      const storagePath = `generated/e2e-26-${Date.now()}.txt`;
+      const made = await generate(client, storagePath, 'text/plain');
+      await expectGeneratedAt(otherClient, made, storagePath, 'text/plain');
     },
   );
 
   test(
-    'application/pdf yields a PDF resource at the typed path',
+    'application/pdf yields a PDF resource at the path given',
     { tag: ['@model'] },
-    async ({ signedInPage: page, bus }) => {
+    async ({ client, otherClient }) => {
+      // Longer than the plain text's budget: this waits on a Typst compile
+      // (and, if the first pass does not compile, the worker's repair
+      // round-trip) on top of the inference call.
       test.setTimeout(240_000);
 
-      const modal = await openConfigureStep(page, bus);
-      const runId = Date.now();
-      const title = `e2e-spec-26-pdf-${runId}`;
-      const storagePath = `generated/e2e-26-${runId}.pdf`;
+      const storagePath = `generated/e2e-26-${Date.now()}.pdf`;
+      const made = await generate(client, storagePath, 'application/pdf');
+      await expectGeneratedAt(
+        otherClient,
+        made,
+        storagePath,
+        'application/pdf',
+      );
 
-      await modal.locator('#wizard-title').fill(title);
-      await modal
-        .locator('#wizard-outputFormat')
-        .selectOption('application/pdf');
-      await modal.locator('#wizard-storagePath').fill(storagePath);
-      await expect(
-        modal.locator('#wizard-format-mismatch'),
-        'a matching pair is not refused',
-      ).toHaveCount(0);
-
-      // Longer than the markdown budget: this waits on a Typst compile (and, if
-      // the first pass does not compile, the worker's repair round-trip) on top
-      // of the inference call.
-      await runGeneration(modal, bus, 180_000);
-      await expectGeneratedAt(title, storagePath, 'application/pdf');
+      const { data } = await otherClient.browse.resourceRepresentation(made);
+      expect(
+        Buffer.from(data).subarray(0, 5).toString('latin1'),
+        'the bytes are a PDF, not the markup it is compiled from',
+      ).toBe('%PDF-');
     },
   );
 });

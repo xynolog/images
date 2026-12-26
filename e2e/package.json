@@ -2,7 +2,7 @@
   "name": "@xynolog/tests-e2e",
   "version": "0.0.0",
   "private": true,
-  "description": "End-to-end smoke tests. Runs against a locally-running gateway and frontend; see README.md.",
+  "description": "End-to-end specs of a booted stack, driven through the TypeScript SDK; see README.md.",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "format:check": "prettier --check \"**/*.{ts,mjs}\"",
@@ -14,7 +14,6 @@
     "test:ci": "playwright test --grep-invert \"@slow|@model\"",
     "pretest:model": "npm run typecheck",
     "test:model": "playwright test --grep @model",
-    "test:headed": "playwright test --headed",
     "test:debug": "playwright test --debug",
     "test:ui": "playwright test --ui",
     "show-report": "playwright show-report"
@@ -22,8 +21,10 @@
   "devDependencies": {
     "@playwright/test": "1.66.0",
     "@types/node": "^26.6.12",
-    "@xynolog/core": "0.8.3",
-    "@xynolog/sdk": "0.8.3",
+    "@xynolog/core": "file:.sdk/xynolog-core.tgz",
+    "@xynolog/http-transport": "file:.sdk/xynolog-http-transport.tgz",
+    "@xynolog/observability": "file:.sdk/xynolog-observability.tgz",
+    "@xynolog/sdk": "file:.sdk/xynolog-sdk.tgz",
     "prettier": "3.10.2",
     "typescript": "^6.0.2"
   }

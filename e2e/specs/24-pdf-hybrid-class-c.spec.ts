@@ -1,7 +1,8 @@
-import { test, expect } from '../fixtures/auth';
-import type { Page } from '@playwright/test';
+import { getAnnotationExactText } from '@xynolog/core';
+import { extractedText, selectorsOf } from '../fixtures/anchored-text';
+import { HYBRID_PDF, uploadCopy } from '../fixtures/documents';
+import { test, expect } from '../fixtures/test';
 
-import { openResourceByName } from '../fixtures/discover';
 /**
  * A hybrid PDF — one typed page, one scanned — works through the live stack.
  *
@@ -18,155 +19,61 @@ import { openResourceByName } from '../fixtures/discover';
  * reported in both directions. Mocking the engine is what lets those tests
  * assert recovered text at all, and that is the right place for it. What no unit
  * test reaches is the same document travelling the real path: smelted at ingest,
- * served to a browser, rendered, annotated. Every other seeded PDF is
- * class A (typed) or a class B scan; none carries a hybrid.
+ * served, annotated. Every other PDF of this suite is class A (typed) or a
+ * class B scan; none carries a hybrid.
  *
- * **Why nothing here asserts recognized text.** The fixture's second page is a
+ * **Why nothing here asserts recognized text.** The document's second page is a
  * raster of dark bars, not rendered glyphs. A synthetic bitmap is not a typeface
  * and the recognizer misreads it (measured: 'SCANNED' -> 'SCHMNE' at confidence
- * 0), so a seed constant compared against OCR output would pin engine noise.
+ * 0), so a constant compared against OCR output would pin engine noise.
  * Page 2 lands on the gap-reporting branch instead — not a consolation prize:
  * it is the branch a real scan with one unreadable page takes, and asserting the
  * document still works *around* that gap is the point.
- *
- * **Selectors are structural, deliberately.** Annotate mode renders the
- * virtualized continuous-scroll layout (`annotate-renderers.tsx` passes
- * `pageLayout="scroll"`), where every page is a `__slot[data-page]` and only
- * on-screen slots mount a raster. Page-number *text* is i18n'd through
- * `t('pageOf')`, so matching it would pin a translation string; `data-page`
- * is the stable contract. It also keeps `__image` scoped to one page — with a
- * multi-page document a bare `.__image` locator matches several and trips
- * Playwright's strict mode, which is why the single-page specs get away with it
- * and this one must not.
  */
 
-const CONTAINER = '.xynolog-pdf-annotation-canvas__container';
-const CANVAS = '.xynolog-pdf-annotation-canvas';
-const slot = (page: number) =>
-  `.xynolog-pdf-annotation-canvas__slot[data-page="${page}"]`;
-const stripPage = (page: number) =>
-  `button.xynolog-pdf-annotation-canvas__strip-page[data-page="${page}"]`;
-
-/** Drawn on page 1 by the fixture generator; see `scripts/seed.ts`. */
+/** On page 1; see the document's note in `fixtures/documents.ts`. */
 const NATIVE_PHRASE = 'genuine text layer';
 
-async function openHybridInAnnotateMode(page: Page) {
-  await openResourceByName(page, 'Hybrid Smoke PDF');
-
-  await page.getByRole('button', { name: /^mode$/i }).click();
-  await page.getByRole('menuitem', { name: /^annotate$/i }).click();
-  await expect(page.locator(slot(1)).locator(CONTAINER)).toBeVisible({
-    timeout: 30_000,
-  });
-}
-
-/** Highlight + Rectangle. Motivation menuitems TOGGLE and persist, so reset to
- *  None first. A page takes a drawing only while the canvas holds the
- *  document's text, so this first waits for the canvas to say it does. */
-async function armRectangleDrawing(page: Page) {
-  await expect(page.locator(CANVAS)).toHaveAttribute(
-    'data-annotate-deferred',
-    'false',
-    { timeout: 60_000 },
-  );
-
-  await page.getByRole('button', { name: /^motivation$/i }).click();
-  await page.getByRole('menuitem', { name: /^none$/i }).click();
-  await page.getByRole('button', { name: /^motivation$/i }).click();
-  await page.getByRole('menuitem', { name: /^highlight$/i }).click();
-  await page.getByRole('button', { name: /^shape$/i }).click();
-  await page.getByRole('menuitem', { name: /^rectangle$/i }).click();
-  await expect(page.locator(slot(1)).locator(CONTAINER)).toHaveAttribute(
-    'data-drawing-mode',
-    'rectangle',
-    { timeout: 5_000 },
-  );
-}
+/**
+ * Generously over page 1's text, whose baselines run from y=720 down to y=640
+ * in PDF points.
+ */
+const RECT = { page: 1, x: 60, y: 622, width: 480, height: 110 };
 
 test.describe('a hybrid PDF (typed page + scanned page)', () => {
-  test('both pages survive ingest, and the typed page is annotatable', async ({
-    signedInPage: page,
-    bus,
+  test('the scanned page is reported and nothing is invented from it, and the typed page is annotatable', async ({
+    client,
+    otherClient,
   }) => {
     test.setTimeout(120_000);
 
-    await openHybridInAnnotateMode(page);
+    const resourceId = await uploadCopy(client, HYBRID_PDF);
+    const anchored = await extractedText(client, resourceId);
 
-    // A hybrid must not be truncated to the half the extractor could read.
-    // Slots exist for every page whether or not a raster is mounted, so this
-    // asks about the document rather than about virtualization.
-    await expect(page.locator(slot(1))).toHaveCount(1, { timeout: 15_000 });
-    await expect(page.locator(slot(2))).toHaveCount(1);
-    await expect(
-      page.locator('.xynolog-pdf-annotation-canvas__slot'),
-    ).toHaveCount(2);
-
-    const img = page.locator(
-      `${slot(1)} .xynolog-pdf-annotation-canvas__image`,
+    // A gap in extraction is not a gap in the document: page 2 is named as a
+    // page nothing was read from — "reported, not invented", the contract
+    // `unreadPages` exists to keep — and the text is page 1's alone.
+    expect(anchored.unreadPages).toEqual([2]);
+    expect(new Set(anchored.items.map(({ page }) => page))).toEqual(
+      new Set([1]),
     );
-    await expect(img).toBeVisible({ timeout: 30_000 });
 
-    await armRectangleDrawing(page);
-    bus.clear();
-
-    // Page 1's text runs from y=720 down to y=640 in PDF points — the upper
-    // band. PDF space is bottom-left origin, so that is canvas y≈72..152 on a
-    // 792pt page; drawn generously across it.
-    const box = await img.boundingBox();
-    if (!box) throw new Error('page 1 has no bounding box');
-    const scale = box.height / 792;
-    await page.mouse.move(box.x + 60 * scale, box.y + 60 * scale);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 540 * scale, box.y + 170 * scale, {
-      steps: 10,
+    const { annotationId } = await client.mark.annotation({
+      motivation: 'highlighting',
+      target: {
+        type: 'SpecificResource',
+        source: resourceId,
+        selector: selectorsOf(anchored, RECT),
+      },
     });
-    await page.mouse.up();
-
-    await bus.expectRequestResponse('mark:create-request', 30_000);
 
     // The payoff, and the class-C-specific part: the quote comes from the NATIVE
-    // text layer of a document that also holds OCR'd content. If appending had
+    // text layer of a document that also holds an OCR'd page. If appending had
     // shifted native offsets, this quote would be wrong or empty even though the
     // rectangle is in the right place.
-    await expect(page.locator('.xynolog-unified-panel')).toBeVisible({
-      timeout: 10_000,
-    });
-    await expect
-      .poll(
-        async () =>
-          (
-            await page.locator('.xynolog-unified-panel').innerText()
-          ).toLowerCase(),
-        { timeout: 30_000 },
-      )
-      .toContain(NATIVE_PHRASE);
-  });
-
-  test('the scanned page is reachable and carries no invented annotations', async ({
-    signedInPage: page,
-  }) => {
-    test.setTimeout(120_000);
-
-    await openHybridInAnnotateMode(page);
-
-    // Page 2 is the unreadable half. A gap in extraction is not a gap in the
-    // document — a reader still has to be able to look at it. The strip tick is
-    // the layout's own way there, and clicking it scrolls page 2 into view,
-    // which is what mounts its raster under virtualization.
-    await page.locator(stripPage(2)).click();
-
-    const img2 = page.locator(
-      `${slot(2)} .xynolog-pdf-annotation-canvas__image`,
-    );
-    await expect(img2).toBeVisible({ timeout: 30_000 });
-
-    // And nothing was fabricated from it. The recognizer read this page and
-    // found nothing legible, so the document's text is page 1's alone — the
-    // "reported, not invented" contract `unreadPages` exists to keep. Asserted
-    // as an absence that has had its chance to appear: the raster above is
-    // already on screen, so an overlay would have rendered by now.
-    await expect(
-      page.locator(`${slot(2)} .xynolog-pdf-annotation-canvas__svg rect`),
-    ).toHaveCount(0);
+    const stored = await otherClient.browse
+      .annotation(resourceId, annotationId)
+      .fresh();
+    expect(getAnnotationExactText(stored)).toContain(NATIVE_PHRASE);
   });
 });

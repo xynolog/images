@@ -1,47 +1,48 @@
-import { test, expect } from '../fixtures/auth';
+import { Refused } from '@xynolog/sdk';
 import type { TagSchema } from '@xynolog/sdk';
-import { signInSession } from '../fixtures/sdk-session';
+import { PHOTOSYNTHESIS, uploadCopy } from '../fixtures/documents';
+import { test, expect } from '../fixtures/test';
 
 /**
- * `frame:tag-schema-added` must reach a resource-subscribed page EXACTLY ONCE:
- * no channel sits in `BRIDGED ∩ RESOURCE_SCOPED`.
+ * `frame:tag-schema-added` must reach a client that holds a resource EXACTLY
+ * ONCE: no channel sits in `BRIDGED ∩ RESOURCE_SCOPED`.
  *
  * `BRIDGED_CHANNELS` is the global fan-in every client subscribes to, and
  * `RESOURCE_SCOPED_CHANNELS` the per-resource subscription opened by
- * `subscribeToResource`. A page with a resource open subscribes to a channel
- * in **both** twice on one SSE connection —
- * once via `?channel=` (global, `scope=undefined`, ephemeral id) and once via
- * `?scoped=` (`scope=<rId>`, persisted id). Two different SSE ids defeat the
- * client's `seenEventIds` dedup, so **both** copies are delivered onto the
- * client bus. With no bridged channel in `RESOURCE_SCOPED_CHANNELS`, there is
- * the single global delivery.
+ * `subscribeToResource`. A client with a resource open subscribes to a channel
+ * in **both** twice on one SSE connection — once in its `global` list
+ * (`scope=undefined`, ephemeral id) and once in a `scoped` entry
+ * (`scope=<rId>`, persisted id). Two different SSE ids defeat the client's
+ * dedup, so **both** copies are delivered. With no bridged channel in
+ * `RESOURCE_SCOPED_CHANNELS`, there is the single global delivery.
  *
  * Why this is the *deterministic* half of duplicate delivery: unlike
  * a reconnect overlap, this double-delivery needs no make-before-break
  * race — it happens on any steady-state resource-subscribed connection.
- * (The reconnect-overlap half is guarded below the Browser: one id per frame
+ * (The reconnect-overlap half is guarded elsewhere: one id per frame
  * on every connection, `protocol/conformance/ocaml/gateway/stream.ml`, and the
  * client's overlap dedup,
  * `@xynolog/http-transport/src/transport/__tests__/actor-state-unit.test.ts`.)
  *
- * Signal: `[bus RECV]` is logged at `actor-state-unit.ts` only for events that
- * pass the `seenEventIds` dedup, so `bus.receives(channel).length` is the
- * post-dedup client-bus delivery count — **2 with the overlap, 1 without**.
- *
  * Mechanics:
- *  - The PAGE holds the resource-subscribed connection (the one that
- *    would double-deliver); its console bus-log is what the `bus` fixture captures.
- *  - A parallel SDK client (same gateway/user, like spec 11) only *triggers*
- *    one `frame:tag-schema-added`; the event fans out to the page over SSE.
- *  - The schema's id carries a per-run timestamp: a schema equal to the one
- *    registered under its id changes nothing, and nothing is broadcast.
+ *  - `client` holds the resource, so its connection is the one that would
+ *    double-deliver, and counts what it is given after the dedup.
+ *  - `otherClient` triggers one `frame:tag-schema-added`.
+ *  - Nothing is waited out. The stream keeps the order of each subscription,
+ *    so what is sent later on both is heard after every copy of what is
+ *    counted.
  */
 
-const DEDUP_SCHEMA: TagSchema = {
-  id: `e2e-dedup-schema-${Date.now()}`,
-  name: 'E2E Dedup Schema',
+/**
+ * A schema that is registered and never applied. Its id carries a per-run
+ * timestamp: a schema equal to the one registered under its id changes
+ * nothing, and nothing is broadcast.
+ */
+const schemaCalled = (name: string): TagSchema => ({
+  id: `e2e-delivery-${name}-${Date.now()}`,
+  name: `E2E Delivery Schema (${name})`,
   description:
-    'Registered by the e2e suite solely to emit one frame:tag-schema-added and assert it is delivered to a resource-subscribed page exactly once.',
+    'Registered by the e2e suite solely to emit one frame:tag-schema-added and count its deliveries to a client that holds a resource.',
   domain: 'test',
   tags: [
     {
@@ -51,59 +52,67 @@ const DEDUP_SCHEMA: TagSchema = {
       examples: ['n/a'],
     },
   ],
-};
+});
 
 test.describe('frame:tag-schema-added single delivery (BRIDGED ∩ RESOURCE_SCOPED)', () => {
-  test('a resource-subscribed page receives the bridged broadcast exactly once', async ({
-    signedInPage: page,
-    bus,
+  test('a client that holds a resource receives the bridged broadcast exactly once', async ({
+    client,
+    otherClient,
   }) => {
-    test.setTimeout(60_000);
+    const resourceId = await uploadCopy(client, PHOTOSYNTHESIS);
+    const comment = (value: string) =>
+      otherClient.mark.annotation({
+        motivation: 'commenting',
+        target: { source: resourceId },
+        body: [{ type: 'TextualBody', value, purpose: 'commenting' }],
+      });
 
-    // ── Open a resource → activate the resource-scoped SSE subscription ──
-    // `subscribeToResource` (driven by the resource view's scoped browse
-    // query) is what adds RESOURCE_SCOPED_CHANNELS to this connection — the
-    // source of a second, scoped delivery for a channel in both sets.
-    await page.goto('/en/know/discover');
-    const firstCard = page
-      .getByRole('button', { name: /^open resource:/i })
-      .first();
-    await expect(firstCard).toBeVisible({ timeout: 15_000 });
-    await firstCard.click();
-    await expect(page.getByText(/loading resource/i)).toBeHidden({
-      timeout: 30_000,
+    // ── Hold the resource, and hear both subscriptions ─────────────────
+    // The ids of what is delivered, in the order it came: a frame that was
+    // refused is in its place, as its refusal.
+    const schemas: string[] = [];
+    client.wire.frames('frame:tag-schema-added').subscribe((frame) => {
+      schemas.push(
+        frame instanceof Refused
+          ? JSON.stringify(frame.refusal)
+          : frame.payload.payload.schema.id,
+      );
     });
-    // Let the make-before-break scope reconnect fully settle, so the scoped
-    // subscription is live AND the old (global-only) connection is gone before
-    // we trigger the event. This keeps us out of the racy reconnect-overlap
-    // path and isolates the deterministic global+scoped overlap.
-    await page.waitForTimeout(2_000);
+    // Reading a channel of the resource takes on its scope, as an open
+    // resource does.
+    const comments: string[] = [];
+    client.wire.frames('mark:added', resourceId).subscribe((frame) => {
+      comments.push(
+        frame instanceof Refused
+          ? JSON.stringify(frame.refusal)
+          : frame.payload.payload.annotation.id,
+      );
+    });
 
-    // ── Trigger exactly one frame:tag-schema-added from a parallel client ──
-    const opened = await signInSession();
-    const client = opened.session.client;
-    try {
-      bus.clear();
-      await client.frame.addTagSchema(DEDUP_SCHEMA);
+    // The scope is on the stream once a comment is heard on it. One recorded
+    // before that is never sent on it, so each ask records another.
+    let probes = 0;
+    await expect
+      .poll(async () => {
+        await comment(`Is the scope on the stream? (${++probes})`);
+        return comments.length;
+      })
+      .toBeGreaterThan(0);
 
-      // The bridged broadcast must reach the page (≥1). If this times out,
-      // `frame:tag-schema-added` isn't bridged at all (a different defect).
-      await bus.waitForRecv('frame:tag-schema-added', { timeout: 10_000 });
+    // ── One broadcast, then something later on each subscription ───────
+    const counted = schemaCalled('counted');
+    const later = schemaCalled('later');
+    await otherClient.frame.addTagSchema(counted);
+    await otherClient.frame.addTagSchema(later);
+    const { annotationId } = await comment('Later than the broadcast.');
+    await expect.poll(() => schemas).toContain(later.id);
+    await expect.poll(() => comments).toContain(annotationId);
 
-      // A duplicate arrives on the same connection immediately after
-      // the first copy; wait long enough that it would have arrived and been
-      // ingested before we count.
-      await page.waitForTimeout(2_000);
-
-      const deliveries = bus.receives('frame:tag-schema-added');
-      expect(
-        deliveries.length,
-        `frame:tag-schema-added must be delivered to a resource-subscribed page exactly once; ` +
-          `${deliveries.length} means the channel sits in BRIDGED ∩ RESOURCE_SCOPED ` +
-          `(global + scoped dual-forward). delivery scopes=${JSON.stringify(deliveries.map((d) => d.scope))}`,
-      ).toBe(1);
-    } finally {
-      opened.dispose();
-    }
+    expect(
+      schemas.filter((id) => id === counted.id).length,
+      'frame:tag-schema-added must be delivered to a client that holds a resource exactly once: ' +
+        'none means it is not bridged, and two that the channel sits in BRIDGED ∩ RESOURCE_SCOPED ' +
+        '(global + scoped dual-forward)',
+    ).toBe(1);
   });
 });

@@ -26,5 +26,6 @@ protocol/.git
 **/.pytest_cache
 **/.ruff_cache
 
+e2e/.sdk
 e2e/test-results
 e2e/playwright-report

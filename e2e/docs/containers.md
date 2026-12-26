@@ -1,21 +1,20 @@
 # Containers and rebuild flow
 
-The e2e harness drives the Browser **container**, which talks to the
-gateway **container**. This doc describes how to rebuild the images used by
+The e2e harness drives a stack of **containers**, through the
+gateway's. This doc describes how to rebuild the images used by
 the test stack from this repository.
 
 ## The moving parts
 
 | Container | What's inside | Where it comes from |
 |---|---|---|
-| `xynolog-browser` | Vite-built SPA served on `:3000` | published image; this repository doesn't build it |
 | `xynolog-<kb>-gateway` | the gateway (Rust, `gateway`) on `:4000` | published image, or `:local` via `make build` |
 | `xynolog-<kb>-archivist`, `xynolog-<kb>-librarian`, `xynolog-<kb>-dispatcher`, `xynolog-worker`, `xynolog-<kb>-smelter`, `xynolog-<kb>-weaver` | The services behind the gateway: the record, search, the job queue, inference jobs, and the two projection pipelines | published images, or `:local` via `make build` |
 | plus: `xynolog-<kb>-neo4j`, `xynolog-qdrant`, `xynolog-ollama`, `xynolog-postgres`, `xynolog-<kb>-nats`, `xynolog-keycloak`, `xynolog-jaeger` | Storage, inference, messaging, identity, traces | started by `xynolog start` |
 
 A knowledge base's containers are named `xynolog-<kb>-<product>`, where
 `<kb>` is its did:web domain made safe for a name: `did:web:example.org:my-kb`
-runs its gateway as `xynolog-example.org-my-kb-gateway`. The Browser, the
+runs its gateway as `xynolog-example.org-my-kb-gateway`. The
 worker, Ollama and Jaeger are shared by every knowledge base, and keep
 `xynolog-<name>`. See
 [the launcher's names](https://github.com/xynolog/docs/blob/main/operator/services/OVERVIEW.md#the-launchers-names).
@@ -56,20 +55,21 @@ services at once with `[svc]` prefixes.)
 
 Apple's container runtime assigns a **fresh bridge IP** on every
 `container run` and every `container start`. The `192.168.64.x` value
-from your last session is stale the moment either the gateway or
-Browser restarts, even if you didn't rebuild.
+from your last session is stale the moment the gateway
+restarts, even if you didn't rebuild.
 
-Symptom: every request in your first test times out because the
-browser is dialing a dead address.
+Symptom: every test fails at its sign-in, which is
+dialing a dead address.
 
 ```sh
-container ls | grep -E 'xynolog-(browser|.+-gateway)'    # inspection only
+container ls | grep -E 'xynolog-.+-gateway'    # inspection only
 ```
 
 > Useful for *seeing* what is running. Do **not** feed these IPs to the e2e
 > suite — they change on every restart, and pointing the suite at the gateway
 > container also breaks `19-worker-vitals`, which expects the worker's `:24100`
-> on the same host as the gateway. Use `192.168.64.1` for both URLs.
+> on the same host as the gateway. Use `http://localhost:4000`, through the
+> [bridge](../README.md#container-networking-reaching-the-host).
 
 ## Building the `:local` images
 
@@ -106,8 +106,8 @@ The `ollama-gemma` Inference document avoids the API-key requirement if
 you only need to exercise non-inference paths.
 
 `xynolog start` stops and recreates the running containers, so their IPs
-change. **That is exactly why e2e should not use them** — target the host
-bridge gateway `192.168.64.1`, which routes to the published ports and is
+change. **That is exactly why e2e should not use them** — its bridge goes to
+the host bridge address, `192.168.64.1`, which is
 stable across restarts. See
 [running.md](running.md#running-from-a-container-recommended-on-macos).
 
@@ -115,7 +115,7 @@ stable across restarts. See
 
 The container invocation must use a tag matching the installed
 `@playwright/test`. Derive it (`PW=$(node -p "require('./node_modules/@playwright/test/package.json').version")`)
-rather than hardcoding. If `npm install` upgrades the library, pull the
+rather than hardcoding. When the library is upgraded, pull the
 matching image:
 
 ```sh

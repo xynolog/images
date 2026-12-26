@@ -8,15 +8,11 @@ import { byteSourceOf } from '@xynolog/core';
  * Live gate — semantic fallback: when a lexical search returns nothing, the
  * server embeds the query once and answers from the vector index instead.
  *
- * Pure **SDK round-trip** (no browser), per the spec-15/18 pattern.
- *
- * No browser by choice, not for want of something rendered:
- * `ResourceDiscoveryPage` renders a
- * notice for a semantic result set, pinned by its own component test. What this
- * spec adds is the other half: that the label arriving over the real wire says
- * `semantic` for a semantic answer and `lexical` for a lexical one. A browser
- * leg would re-test the render this spec cannot make more trustworthy; the wire
- * value is what only a live stack can prove.
+ * An app tells its reader which of the two answered: `@xynolog/react-ui`'s
+ * `ResourceDiscoveryPage` renders a notice for a semantic result set, pinned by
+ * its own component test. What this spec adds is the other half, which only a
+ * live stack can prove: that the label arriving over the real wire says
+ * `semantic` for a semantic answer and `lexical` for a lexical one.
  *
  * ── What this pins that the unit tests cannot ──────────────────────────────
  *

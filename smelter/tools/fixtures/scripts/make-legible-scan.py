@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the LEGIBLE_SCAN_PDF_FIXTURE_BASE64 constant in e2e/scripts/seed.ts.
+"""Regenerate the LEGIBLE_SCAN_PDF_FIXTURE_BASE64 constant in e2e/fixtures/documents.ts.
 
 Emits a single-page PDF whose only content is a grayscale RASTER of real text
 drawn from a real typeface — no text operators at all, so `getTextContent()` is
@@ -23,7 +23,7 @@ From the repository root, run it in a container with Pillow and DejaVu:
        apt-get install -y -qq fonts-dejavu-core && \
        python smelter/tools/fixtures/scripts/make-legible-scan.py /out/legible-scan.pdf'
 
-Then base64 the result into seed.ts. Measured against the live Smelter: 95.8%
+Then base64 the result into documents.ts. Measured against the live Smelter: 95.8%
 mean OCR confidence, 0 low-confidence words, text "RECOVERED FROM\nTHE PIXELS".
 """
 

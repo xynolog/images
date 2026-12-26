@@ -27,8 +27,7 @@ const STAMP = `${Date.now().toString(36)}`;
  * `@xynolog/sdk`'s `mark-annotation-target.test.ts`; this is the system-level
  * guard against the live stack.)
  *
- * Self-seeding: creates its own two resources, so it doesn't depend on the
- * global seed's fixtures.
+ * Self-seeding: creates its own two resources.
  */
 test.describe('resource-level anchor', () => {
   test('a source-only (whole-resource) annotation is created, served, and its edge resolves', async () => {

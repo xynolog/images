@@ -40,8 +40,6 @@ Limitations
   Lines without a parseable timestamp (boot banners, panic dumps,
   unstructured stdout) are skipped — they show up in the verbatim
   ``<container>.full.log`` capture if ``--keep-full`` is passed.
-* The frontend container's logs are mostly unstructured and not
-  timestamped; it's omitted from the default container list.
 
 Implemented in Python (not Node) because the host runs ``container
 logs`` directly — the script can't move into a container without

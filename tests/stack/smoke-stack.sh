@@ -7,7 +7,7 @@
 #                                                       # another npm script, a knowledge base bound to another
 #                                                       # model, Playwright's arguments after --
 #   tests/stack/smoke-stack.sh down              # stop it, and check every port is released
-#   tests/stack/smoke-stack.sh run 0.6.5 --e2e   # all three in one run, as Stack Smoke does
+#   tests/stack/smoke-stack.sh run 0.6.5 --e2e   # all three in one run
 #
 # The launcher CLI is installed separately as `xynolog`; set XYNOLOG to use a
 # specific executable. This repository owns only the images and their build.
@@ -43,9 +43,12 @@
 # made against a knowledge base no earlier run touched: some of them hold only
 # on a fresh one. The image reaches the stack at localhost
 # through `--network host` on Docker and Podman, or the existing localhost
-# bridge on Apple container. The suite's packages, @xynolog/core and
-# @xynolog/sdk, link to this checkout's packages/, which must be built:
-# scripts/build-session.sh builds them, as `npm run build:packages` does.
+# bridge on Apple container. The suite's SDK packages are those of the SDK
+# artifact bundle `make build` builds the images with: the one SDK_ARTIFACTS
+# names, or the one the checkout SDK_REPO names resolves. They are laid in
+# e2e/.sdk, which e2e/package.json takes them from. XYNOLOG_BUS_LOG reaches the
+# suite as it is set here: with it, each test's report holds the bus log of its
+# clients.
 #
 # DOWN stops, cleans, forgets and removes each knowledge base a failed E2E
 # left, then stops UP's stack, puts back the Worker's document as UP found it
@@ -59,7 +62,8 @@
 # derived from its domain, and UP's domain is the same on every run, so UP
 # cleans that state before it boots (whatever an interrupted run left).
 #
-# Requires: a responding container runtime (CONTAINER_RUNTIME selects one), git, curl, nc.
+# Requires: a responding container runtime (CONTAINER_RUNTIME selects one), git, curl, nc; for E2E,
+# python3 and SDK_ARTIFACTS or SDK_REPO.
 
 set -uo pipefail
 
@@ -341,6 +345,13 @@ if [ -z "$IMAGES" ]; then
   echo "$KB/.xynolog/stack/knowledge-base.yaml names no gateway image, so the images up ran cannot be read." >&2
   exit 1
 fi
+head_ "The suite's SDK packages"
+if BUNDLE=$(bash "$REPO_ROOT/build-tools/prepare-sdk-artifacts.sh" typescript) \
+  && python3 "$REPO_ROOT/e2e/scripts/stage-sdk.py" "$BUNDLE" "$REPO_ROOT/e2e"; then
+  ok "e2e/.sdk holds those of $BUNDLE"
+else
+  bad "no SDK artifact bundle to install them from: the reason is above"; exit 1
+fi
 RUN=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 E2E_KB="$(mktemp -d)/kb"
 # finish_e2e: a run that passed leaves nothing behind. One that failed leaves
@@ -385,8 +396,8 @@ STARTED=$SECONDS
 if "$RUNTIME" run --rm -m 8g ${E2E_NETWORK[@]+"${E2E_NETWORK[@]}"} \
   -v "$REPO_ROOT":/workspace -w /workspace/e2e \
   -e E2E_EMAIL -e E2E_PASSWORD \
-  -e E2E_BROWSER_URL=http://localhost:3000 \
   -e "E2E_GATEWAY_URL=$GATEWAY" \
+  -e XYNOLOG_BUS_LOG \
   -e PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/report.json \
   -e CI=1 \
   "mcr.microsoft.com/playwright:v$PLAYWRIGHT-noble" \

@@ -14,6 +14,11 @@ make build
 ./tests/stack/smoke-stack.sh run local --e2e
 ```
 
+`e2e` installs the suite with the SDK's packages, as `make build` builds the
+images with its crates: from the checkout `SDK_REPO` names, or from the bundle
+`SDK_ARTIFACTS` names. Set one of them. `make e2e` and `make smoke` set
+`SDK_REPO` to `../sdk`.
+
 A published image tag can replace `local`. `up` starts a fresh knowledge base,
 checks service health and identity, and leaves it running. `e2e`
 creates a separate knowledge base and user, then runs the selected Playwright tier.
