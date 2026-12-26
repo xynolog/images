@@ -29,8 +29,9 @@ The spec is compiled into the binary. The SDK, at the commit
 document, the Archivist's, and the component schemas as JSON Schema draft 7
 (OpenAPI 3.0's `nullable` made a type). Every schema's Rust type, the
 configuration documents among them, is the SDK's (`xynolog::types`). The
-binary embeds those three documents, and takes each bus channel's schema and
-attributes from the SDK (`xynolog::channels::{CHANNEL_SCHEMAS, CHANNEL_ATTRIBUTES}`).
+binary embeds those three documents, and takes each bus channel's facts, the
+schema its payload is validated against among them, from the SDK
+(`xynolog::channels::CHANNEL_FACTS`).
 `xynolog_core::spec` reads them: validators by schema name, each channel's
 schema, and which channels are replies and which write; the registry's
 operations are the SDK's (`xynolog::bus::operation`). Its tests compile every
@@ -137,8 +138,8 @@ plane. No second broker is planned; the in-process plane is the interface's
 second implementation.
 
 Who may emit a channel is Protocol's: the bus registry's `mayEmit`, which the
-Rust SDK states on each channel's attributes (`CHANNEL_ATTRIBUTES`'s
-`may_emit`). Before an emit's payload is read,
+Rust SDK states among each channel's facts (`CHANNEL_FACTS`'s `may_emit`).
+Before an emit's payload is read,
 [routes/bus.rs](../src/routes/bus.rs) refuses it 403 by a principal whose token
 does not carry the channel's role, and 400 on a channel no principal emits
 through the gateway. The gateway's own publishes go to the plane directly and
