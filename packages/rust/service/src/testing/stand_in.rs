@@ -37,14 +37,18 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use xynolog::archivist_http::LIST_STREAMS;
-use xynolog::channels::{BrowseKbRequested, BrowseResourcesRequested, Channel, JobClaim, Request};
+use xynolog::channels::{
+    BrowseConversationsRequested, BrowseKbRequested, BrowseResourcesRequested, Channel, JobClaim,
+    Request,
+};
 use xynolog::gateway_http::{EMIT_ON_BUS, GET_CURRENT_USER, Method, Route, SUBSCRIBE_TO_BUS};
 use xynolog::identity::kb_did;
 use xynolog::read_as;
 use xynolog::types::{
-    ArchivistStreamsResponse, BrowseKbResult, BrowseResourcesRequest, BrowseResourcesResult,
-    BusEmitAccepted, BusEmitRequest, BusEventMessageEvent, BusFrame, BusSubscribeRequest,
-    CommandError, CommandErrorCode, KbDescription, ListResourcesResponse, UserId, UserResponse,
+    ArchivistStreamsResponse, BrowseConversationsRequest, BrowseConversationsResult,
+    BrowseKbResult, BrowseResourcesRequest, BrowseResourcesResult, BusEmitAccepted, BusEmitRequest,
+    BusEventMessageEvent, BusFrame, BusSubscribeRequest, CommandError, CommandErrorCode,
+    KbDescription, ListConversationsResponse, ListResourcesResponse, UserId, UserResponse,
 };
 
 use super::process::{exited, tell_to_stop};
@@ -55,6 +59,8 @@ type Answered = <BrowseKbRequested as Request>::Result;
 type Failed = <BrowseKbRequested as Request>::Failure;
 /// The channel a page of the catalog comes on.
 type Listed = <BrowseResourcesRequested as Request>::Result;
+/// The channel a page of the list of conversations comes on.
+type Conversations = <BrowseConversationsRequested as Request>::Result;
 /// The channel a claim that is handed no job is answered on.
 type Unclaimed = <JobClaim as Request>::Failure;
 
@@ -373,6 +379,7 @@ impl Asked {
         let method = match route.method {
             Method::Get => "GET",
             Method::Post => "POST",
+            Method::Put => "PUT",
         };
         self.method == method && self.path == route.path
     }
@@ -623,6 +630,18 @@ async fn emitted(connection: TcpStream, asked: &Asked, shared: Arc<Shared>) {
             },
         };
         (Listed::NAME, serde_json::to_value(none))
+    } else if emit.channel == BrowseConversationsRequested::NAME {
+        let page: BrowseConversationsRequest = read_as(Value::Object(emit.payload))
+            .unwrap_or_else(|fault| panic!("a page asked for that is not its shape: {fault}"));
+        let none: <Conversations as Channel>::Payload = BrowseConversationsResult {
+            response: ListConversationsResponse {
+                conversations: Vec::new(),
+                total: 0,
+                offset: page.offset.expect("a page starts somewhere"),
+                limit: u64::from(page.limit.expect("a page has an end")),
+            },
+        };
+        (Conversations::NAME, serde_json::to_value(none))
     } else if emit.channel == JobClaim::NAME {
         let none: <Unclaimed as Channel>::Payload = CommandError {
             code: Some(shared.seen().claims_refused_with),

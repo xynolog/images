@@ -37,8 +37,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 use xynolog::archivist_http::{
-    CONNECT_SECONDS, GET_PRINCIPAL_EVENTS, GET_RESOURCE_ANNOTATIONS, GET_RESOURCE_CONTENT,
-    GET_RESOURCE_EVENTS, GET_VOCABULARY_EVENTS, LIST_STREAMS, READ_SECONDS,
+    CONNECT_SECONDS, GET_CONVERSATION_EVENTS, GET_PRINCIPAL_EVENTS, GET_RESOURCE_ANNOTATIONS,
+    GET_RESOURCE_CONTENT, GET_RESOURCE_EVENTS, GET_VOCABULARY_EVENTS, LIST_STREAMS, READ_SECONDS,
 };
 use xynolog::identity::encode_uri_component;
 use xynolog::types::{
@@ -290,6 +290,9 @@ fn read_of(log: &StreamName) -> String {
         StreamName::Principal(did) => GET_PRINCIPAL_EVENTS
             .path
             .replace("{principalDid}", &encode_uri_component(did)),
+        StreamName::Conversation(id) => {
+            GET_CONVERSATION_EVENTS.path.replace("{conversationId}", id)
+        }
     }
 }
 

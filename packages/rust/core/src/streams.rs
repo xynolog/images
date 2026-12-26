@@ -8,13 +8,16 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use xynolog::channels::{
-    Channel, FrameEntityTypeAdded, FrameTagSchemaAdded, PERSISTED_EVENT_TYPES, PrincipalProfiled,
+    Channel, ConversationRunEnded, ConversationRunStarted, ConversationToolReturned,
+    ConversationToolsCalled, FrameEntityTypeAdded, FrameTagSchemaAdded, MarkConversationNamed,
+    PERSISTED_EVENT_TYPES, PrincipalProfiled, YieldTurnAdded,
 };
 use xynolog::service_tables::archivist_layout;
 use xynolog::service_texts::{
-    archivist_layout_streams_principal_name, archivist_layout_streams_resource_name,
+    archivist_layout_streams_conversation_name, archivist_layout_streams_principal_name,
+    archivist_layout_streams_resource_name,
 };
-use xynolog::types::{InvalidIdentifier, PrincipalDid, ResourceId};
+use xynolog::types::{ConversationId, InvalidIdentifier, PrincipalDid, ResourceId};
 
 static VOCABULARY: LazyLock<String> = LazyLock::new(|| {
     archivist_layout()
@@ -30,6 +33,7 @@ pub enum StreamKind {
     Resource,
     Vocabulary,
     Principal,
+    Conversation,
 }
 
 /// The kind of stream an event of the type `event` is in. None for a type
@@ -38,6 +42,12 @@ fn kind_of(event: &str) -> Option<StreamKind> {
     match event {
         FrameEntityTypeAdded::NAME | FrameTagSchemaAdded::NAME => Some(StreamKind::Vocabulary),
         PrincipalProfiled::NAME => Some(StreamKind::Principal),
+        YieldTurnAdded::NAME
+        | MarkConversationNamed::NAME
+        | ConversationRunStarted::NAME
+        | ConversationToolsCalled::NAME
+        | ConversationToolReturned::NAME
+        | ConversationRunEnded::NAME => Some(StreamKind::Conversation),
         event if PERSISTED_EVENT_TYPES.contains(&event) => Some(StreamKind::Resource),
         _ => None,
     }
@@ -50,6 +60,17 @@ pub enum StreamName {
     Vocabulary,
     /// A person's, or an agent's.
     Principal(PrincipalDid),
+    Conversation(ConversationId),
+}
+
+/// What an event states of what its stream is of. The one of these its
+/// stream is named by is its type's to say.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stated<'e> {
+    pub resource_id: Option<&'e str>,
+    pub user_id: Option<&'e str>,
+    /// The one its payload states.
+    pub conversation_id: Option<&'e str>,
 }
 
 /// What names no stream: a name that is not one, or an event that is in none.
@@ -71,23 +92,24 @@ impl From<InvalidIdentifier> for NoStream {
 }
 
 impl StreamName {
-    /// The stream an event of the type `event` is in, whose `resourceId` and
-    /// `userId` are these.
-    pub fn of(
-        event: &str,
-        resource_id: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<StreamName, NoStream> {
+    /// The stream an event of the type `event` is in, which states `stated`.
+    pub fn of(event: &str, stated: Stated<'_>) -> Result<StreamName, NoStream> {
         let lacks = |member: &str| NoStream(format!("{event} has no {member}"));
         match kind_of(event) {
             Some(StreamKind::Resource) => {
-                let id = resource_id.ok_or_else(|| lacks("resourceId"))?;
+                let id = stated.resource_id.ok_or_else(|| lacks("resourceId"))?;
                 Ok(StreamName::Resource(ResourceId::new(id)?))
             }
             Some(StreamKind::Vocabulary) => Ok(StreamName::Vocabulary),
             Some(StreamKind::Principal) => {
-                let did = user_id.ok_or_else(|| lacks("userId"))?;
+                let did = stated.user_id.ok_or_else(|| lacks("userId"))?;
                 Ok(StreamName::Principal(PrincipalDid::new(did)?))
+            }
+            Some(StreamKind::Conversation) => {
+                let id = stated
+                    .conversation_id
+                    .ok_or_else(|| lacks("payload.conversationId"))?;
+                Ok(StreamName::Conversation(ConversationId::new(id)?))
             }
             None => Err(NoStream(format!("{event} is no event of the record"))),
         }
@@ -98,6 +120,7 @@ impl StreamName {
             StreamName::Resource(_) => StreamKind::Resource,
             StreamName::Vocabulary => StreamKind::Vocabulary,
             StreamName::Principal(_) => StreamKind::Principal,
+            StreamName::Conversation(_) => StreamKind::Conversation,
         }
     }
 }
@@ -109,6 +132,9 @@ impl fmt::Display for StreamName {
             StreamName::Vocabulary => f.write_str(&VOCABULARY),
             StreamName::Principal(did) => {
                 f.write_str(&archivist_layout_streams_principal_name(did))
+            }
+            StreamName::Conversation(id) => {
+                f.write_str(&archivist_layout_streams_conversation_name(id))
             }
         }
     }
@@ -127,22 +153,26 @@ impl FromStr for StreamName {
         if let Some(did) = name.strip_prefix(&archivist_layout_streams_principal_name("")) {
             return Ok(StreamName::Principal(PrincipalDid::new(did)?));
         }
+        if let Some(id) = name.strip_prefix(&archivist_layout_streams_conversation_name("")) {
+            return Ok(StreamName::Conversation(ConversationId::new(id)?));
+        }
         Err(NoStream(format!("{name:?} is no stream's name")))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{StreamKind, StreamName, kind_of};
+    use super::{Stated, StreamKind, StreamName, kind_of};
     use std::collections::BTreeSet;
     use std::path::Path;
     use xynolog::channels::PERSISTED_EVENT_TYPES;
     use xynolog::protocol_data::{BusRegistryChannelsItem, BusRegistryKind, bus_registry};
     use xynolog::read_as;
-    use xynolog::types::{ArchivistStreamName, PrincipalDid, ResourceId};
+    use xynolog::types::{ArchivistStreamName, ConversationId, PrincipalDid, ResourceId};
 
     const RESOURCE: &str = "res-1";
     const PRINCIPAL: &str = "did:web:example.org:users:ada%40example.org";
+    const CONVERSATION: &str = "c-1";
 
     /// Each recorded event is in the stream its channel's row says, named by
     /// the member it says: one that is added, or moved to another kind of
@@ -162,10 +192,20 @@ mod tests {
                 BusRegistryKind::Resource => (StreamKind::Resource, Some("/resourceId")),
                 BusRegistryKind::Vocabulary => (StreamKind::Vocabulary, None),
                 BusRegistryKind::Principal => (StreamKind::Principal, Some("/userId")),
+                BusRegistryKind::Conversation => {
+                    (StreamKind::Conversation, Some("/payload/conversationId"))
+                }
             };
             assert_eq!(kind_of(name), Some(kind), "{name}");
             assert_eq!(stream.named_by.as_deref(), named_by, "{name}");
-            let of = StreamName::of(name, Some(RESOURCE), Some(PRINCIPAL));
+            let of = StreamName::of(
+                name,
+                Stated {
+                    resource_id: Some(RESOURCE),
+                    user_id: Some(PRINCIPAL),
+                    conversation_id: Some(CONVERSATION),
+                },
+            );
             assert_eq!(of.map(|stream| stream.kind()), Ok(kind), "{name}");
         }
         assert_eq!(recorded, PERSISTED_EVENT_TYPES.iter().copied().collect());
@@ -182,6 +222,10 @@ mod tests {
             (
                 StreamName::Principal(PrincipalDid::new(PRINCIPAL).expect("a DID")),
                 format!("principals/{PRINCIPAL}"),
+            ),
+            (
+                StreamName::Conversation(ConversationId::new(CONVERSATION).expect("an id")),
+                "conversations/c-1".to_owned(),
             ),
         ] {
             assert_eq!(stream.to_string(), name);
@@ -201,14 +245,22 @@ mod tests {
             "principals/ada",
             "principals/did:web:example.org",
             "vocabulary/Person",
+            "conversations",
+            "conversations/",
+            "conversations/C-1",
             "things/one",
         ] {
             assert!(name.parse::<StreamName>().is_err(), "{name}");
             let listed = read_as::<ArchivistStreamName>(name.into());
             assert!(listed.is_err(), "the schema admits {name}");
         }
-        assert!(StreamName::of("yield:created", None, Some(PRINCIPAL)).is_err());
-        assert!(StreamName::of("principal:profiled", None, None).is_err());
-        assert!(StreamName::of("principal:profile", Some(RESOURCE), Some(PRINCIPAL)).is_err());
+        let sent = Stated {
+            user_id: Some(PRINCIPAL),
+            ..Stated::default()
+        };
+        assert!(StreamName::of("yield:created", sent).is_err());
+        assert!(StreamName::of("yield:turn-added", sent).is_err());
+        assert!(StreamName::of("principal:profiled", Stated::default()).is_err());
+        assert!(StreamName::of("principal:profile", sent).is_err());
     }
 }

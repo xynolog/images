@@ -1,8 +1,8 @@
 //! Following the record: a cursor for each log, moved by one.
 //!
 //! The record is a set of logs, one for each resource, one for the knowledge
-//! base's vocabulary and one for each principal, each numbered from 1 with no
-//! holes. A service that keeps a projection of the record follows the logs of
+//! base's vocabulary, one for each principal and one for each conversation,
+//! each numbered from 1 with no holes. A service that keeps a projection of the record follows the logs of
 //! the kinds its projection is made of. It keeps a cursor for each log it
 //! follows, the last event of it taken, and moves a cursor only by taking the
 //! event right after it. A delivered event is a hint: at or below the cursor
@@ -53,7 +53,7 @@ use xynolog::transport::Frame;
 use xynolog::types::{
     ConnectionState, FollowerFollowing, FollowerFollowingSweep, ResourceId, StoredEventResponse,
 };
-use xynolog_core::streams::{NoStream, StreamKind, StreamName};
+use xynolog_core::streams::{NoStream, Stated, StreamKind, StreamName};
 
 /// How many logs a sweep takes at a time: each reads the record, and a
 /// start that takes every log takes them a few at a time.
@@ -72,8 +72,17 @@ pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 /// The log an event is in.
 pub fn log_of(event: &StoredEventResponse) -> Result<StreamName, NoStream> {
-    let resource_id = event.resource_id.as_ref().map(ResourceId::as_str);
-    StreamName::of(&event.r#type, resource_id, Some(event.user_id.as_str()))
+    StreamName::of(
+        &event.r#type,
+        Stated {
+            resource_id: event.resource_id.as_ref().map(ResourceId::as_str),
+            user_id: Some(event.user_id.as_str()),
+            conversation_id: event
+                .payload
+                .get("conversationId")
+                .and_then(serde_json::Value::as_str),
+        },
+    )
 }
 
 /// The event of the record a frame carries: none for a frame on a channel
