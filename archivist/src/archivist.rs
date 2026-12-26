@@ -330,6 +330,14 @@ impl Archivist {
         })?)
     }
 
+    /// Every event of a resource, oldest first, for an append that hangs on
+    /// them.
+    pub fn events_to_append(&self, resource_id: &str) -> Result<Vec<Object>, Refusal> {
+        Ok(tokio::task::block_in_place(|| {
+            self.record().resource_events_to_append(resource_id)
+        })?)
+    }
+
     /// A stream's events from sequence `from` on, at most `at_most` of them,
     /// and the sequence number of its last event, read together.
     pub fn events_from(

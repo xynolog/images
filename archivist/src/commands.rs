@@ -615,7 +615,7 @@ pub async fn mark_commit(archivist: &Archivist, command: &Object) -> Result<Mark
         return Err(archivist_messages_refusals_uncited_worker(CHANNEL).into());
     }
     // One read says what is held and what was removed: between two, somebody could remove an annotation unseen.
-    let events = archivist.events(resource_id)?;
+    let events = archivist.events_to_append(resource_id)?;
     let requester = match job_id {
         Some(job_id) => requester_of(&events, CHANNEL, resource_id, job_id, user)?,
         None => user.to_owned(),
@@ -1792,6 +1792,42 @@ mod tests {
         delete(&made).await;
         commit(&made, Some("job-1")).await;
         assert_eq!(added(), none, "on what the job made");
+        std::fs::remove_dir_all(base).expect("the directory is removed");
+    }
+
+    /// The file is put back with part of a line after its last, as a write that
+    /// failed leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_after_one_whose_log_could_not_be_read_is_on_a_line_of_its_own() {
+        let base = std::env::temp_dir().join(format!("archivist-commands-{}", ids::mint()));
+        let (archivist, _published) = with_two_files(&base).await;
+        let source = ids::mint();
+        let new = json!({ "name": "Page", "format": "text/markdown" });
+        let created = yield_create(&archivist, &naming(SHOWN, new), &source).await;
+        assert!(created.is_ok(), "{created:?}");
+        let batch = object(json!({
+            "_userId": PERSON,
+            "resourceId": source,
+            "annotations": [annotation("ann-1")],
+        }));
+
+        let stream = StreamName::Resource(source.parse().expect("an id"));
+        let dir = archivist.record().log.stream_dir(&stream);
+        let file = dir.join(archivist_layout_event_file_name(1));
+        let whole = std::fs::read_to_string(&file).expect("its file is read");
+        std::fs::remove_file(&file).expect("its file is taken away");
+        std::fs::create_dir(&file).expect("a directory is in its place");
+        assert!(mark_commit(&archivist, &batch).await.is_err());
+        std::fs::remove_dir(&file).expect("the directory is taken away");
+        let cut = &whole[..whole.len() / 2];
+        std::fs::write(&file, format!("{whole}{cut}")).expect("its file is put back");
+
+        done(&archivist, MarkCommit::NAME, &batch).await;
+        let held = std::fs::read_to_string(&file).expect("its file is read");
+        let lines: Vec<&str> = held.lines().collect();
+        assert_eq!((lines.len(), lines[1]), (3, cut));
+        let events = archivist.events(&source).expect("its events are read");
+        assert_eq!(events.len(), 2);
         std::fs::remove_dir_all(base).expect("the directory is removed");
     }
 
