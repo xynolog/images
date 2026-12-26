@@ -288,6 +288,34 @@ async fn it_answers_one_command_and_emits_one_signal() {
     rig.close().await;
 }
 
+#[tokio::test]
+async fn a_message_is_indexed_from_its_own_record_and_its_conversation_s_is_never_read() {
+    let rig = Rig::start(Setup::default()).await;
+    // The turn names the resource that is its message, and is no event of that resource's.
+    let turn = rig.world.turn("c-1", "res-1");
+    rig.happened(std::slice::from_ref(&turn)).await;
+    assert_eq!(rig.index.count().await.expect("counted"), 0);
+
+    rig.happened(&[rig.world.put("res-1", TEXT, MARKDOWN)])
+        .await;
+    let once = rig.indexed().await;
+    assert_eq!(once.stamps, by_name(vec![("res-1", stamp(TEXT, &[]))]));
+
+    // The sweep lists the conversation's record beside the resource's.
+    rig.happened(&[turn, rig.world.turn("c-1", "res-1")]).await;
+    rig.reopened().await;
+    assert_eq!(rig.indexed().await, once);
+    assert_eq!(rig.signals(), vec![indexed("res-1", TEXT)]);
+    let kept = rig.kept();
+    rig.close().await;
+
+    // And so does the start of one that is started again.
+    let again = Rig::start_with(kept, Setup::default()).await;
+    again.started().await;
+    assert_eq!(again.indexed().await, once);
+    again.close().await;
+}
+
 // ── What each event does ───────────────────────────────────────────────
 
 #[tokio::test]

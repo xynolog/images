@@ -29,6 +29,7 @@ fn the_smelter_follows_the_logs_the_table_says() {
             SmelterAppliedFollowsItem::Resource => StreamKind::Resource,
             SmelterAppliedFollowsItem::Vocabulary => StreamKind::Vocabulary,
             SmelterAppliedFollowsItem::Principal => StreamKind::Principal,
+            SmelterAppliedFollowsItem::Conversation => StreamKind::Conversation,
         })
         .collect();
     assert_eq!(follows, FOLLOWS);
