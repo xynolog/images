@@ -15,4 +15,5 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["process", "fs", "sync", "time", "rt", "macros"] }
 
 [dev-dependencies]
+xynolog-logging = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

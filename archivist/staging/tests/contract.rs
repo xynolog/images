@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use xynolog::service_texts::archivist_messages_boot_not_a_checkout;
 use xynolog_archivist_staging::{Bounds, Staging, staging_for};
+use xynolog_logging::testing::{logged_by, logging};
 
 const QUICK: Bounds = Bounds {
     flush: Duration::from_millis(20),
@@ -503,17 +504,66 @@ async fn a_batch_that_outlived_the_retries_is_queued_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_permanent_failure_degrades_and_is_not_queued_again() {
+    logging();
     let tree = Tree::checkout();
     let staging = staging_for(&tree.root, true, bounds(5, 20));
     // The pathspec matches nothing: git fails, always.
     staging.stage(Path::new("never-existed.txt"));
     staging.flush().await;
 
-    // Were the batch queued again, this flush would fail the good path with it.
+    // Were it queued again, it would fail and be logged again by now.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     staging.stage(&tree.write("good.txt", "x"));
     staging.flush().await;
     assert_eq!(tree.index(), ["good.txt"]);
     staging.dispose().await;
+}
+
+// A file that is gone, and one that is reached through a link: git adds neither,
+// and nothing else that the command names.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_git_refuses_costs_no_other_its_place_in_the_index() {
+    logging();
+    let tree = Tree::checkout();
+    let staging = staging_for(&tree.root, true, NEVER_ON_ITS_OWN);
+    std::fs::create_dir(tree.at("kept")).expect("make a directory");
+    std::os::unix::fs::symlink("kept", tree.at("link")).expect("make a link");
+    tree.write("kept/linked.txt", "x");
+    let others = ["a.txt", "b.txt", "m.txt", "y.txt", "z.txt"];
+    for name in others {
+        staging.stage(&tree.write(name, "x"));
+    }
+    staging.stage(&tree.at("gone.txt"));
+    staging.stage(&tree.at("link/linked.txt"));
+
+    staging.flush().await;
+    assert_eq!(tree.index(), others);
+}
+
+#[test]
+fn a_path_git_refuses_is_logged_once_by_its_name() {
+    for (test, refused) in [
+        (
+            "a_permanent_failure_degrades_and_is_not_queued_again",
+            &["never-existed.txt"][..],
+        ),
+        (
+            "a_path_git_refuses_costs_no_other_its_place_in_the_index",
+            &["gone.txt", "linked.txt"],
+        ),
+    ] {
+        let mut named: Vec<String> = logged_by(test)
+            .iter()
+            .filter(|line| line["level"] == "error")
+            .map(|line| {
+                let path = Path::new(line["path"].as_str().expect("the line names a path"));
+                let name = path.file_name().expect("the path is a file's");
+                name.display().to_string()
+            })
+            .collect();
+        named.sort();
+        assert_eq!(named, refused, "{test}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

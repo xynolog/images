@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use crate::archivist::{
     Archivist, CloneToken, Refusal, display, event, event_payload, locked, read_as, recorded, text,
 };
-use crate::representations::is_held;
+use crate::representations::{is_held, refuse_unsendable};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use xynolog::Held;
@@ -229,6 +229,7 @@ fn creating<'a>(archivist: &Archivist, command: &'a Object) -> Result<Creating<'
         None => user.to_owned(),
     };
     let derived = attribution(&requester, user);
+    refuse_unsendable(required(CHANNEL, command, "format")?)?;
     let uri = required(CHANNEL, command, "storageUri")?;
     archivist.content.resolve_sent(uri)?;
     Ok(Creating {
@@ -400,6 +401,7 @@ async fn clone_persist_as(
 ) -> Result<(), Refusal> {
     let user = sender(channel, command)?;
     let instrument = instrument_of(channel, command)?;
+    refuse_unsendable(required(channel, command, "format")?)?;
     let uri = required(channel, command, "storageUri")?;
     archivist.content.resolve_sent(uri)?;
     refuse_if_held(archivist, uri)?;
@@ -1032,7 +1034,7 @@ pub async fn clone_token(
         .and_then(|r| r.get("storageUri"))
         .and_then(Value::as_str);
     let there = match uri {
-        Some(uri) => archivist.content.exists(uri).await.unwrap_or(false),
+        Some(uri) => archivist.content.exists(uri).await?,
         None => false,
     };
     if !there {

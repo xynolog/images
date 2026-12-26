@@ -6,6 +6,7 @@ use crate::archivist::{
 };
 use crate::content::{InTheWay, Stored, checksum};
 use axum::body::Bytes;
+use axum::http::HeaderValue;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use xynolog::channels::YieldRepresentationAdded;
@@ -43,6 +44,17 @@ pub fn said_made_with(sent: &str) -> Result<Vec<Instrument>, String> {
     match xynolog_core::spec::problems("Annotation/properties/instrument", &said) {
         Some(problems) => Err(no_list(problems)),
         None => xynolog::read_as(said).map_err(no_list),
+    }
+}
+
+/// Refuse a media type that no `Content-Type` carries, as one with a line break
+/// in it: a file kept as that could never be answered.
+pub fn refuse_unsendable(format: &str) -> Result<(), String> {
+    match HeaderValue::from_str(format) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(format!(
+            "format is {format:?}, which no Content-Type carries"
+        )),
     }
 }
 
@@ -87,6 +99,7 @@ impl Addition {
             .map(said_made_with)
             .transpose()
             .map_err(Unaddable::Fields)?;
+        refuse_unsendable(format).map_err(Unaddable::Fields)?;
         let base = base_media_type(format);
         if capabilities_of(&base).is_none() {
             return Err(Unaddable::MediaType(base));

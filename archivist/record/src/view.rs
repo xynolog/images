@@ -1,11 +1,14 @@
 //! A resource's view: what the events of its stream add up to.
 
 use crate::index::place_of;
+use crate::log::listed;
 use crate::shard::shard_path;
-use crate::{Object, RecordError, ids, indented, read_object, write_whole};
+use crate::{Object, RecordError, failed, ids, indented, read_object, write_whole};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use xynolog::channels::{
     Channel, MarkAdded, MarkArchived, MarkBodyUpdated, MarkEntityTagAdded, MarkEntityTagRemoved,
     MarkRemoved, MarkUnarchived, YieldCloned, YieldCreated, YieldMoved, YieldRepresentationAdded,
@@ -13,6 +16,13 @@ use xynolog::channels::{
 };
 use xynolog::service_texts::archivist_layout_view_path;
 use xynolog::types::RepresentationRel;
+use xynolog_core::spec::spec;
+
+/// The members every view has.
+static MEMBERS: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    let required = spec().required("ResourceView");
+    required.into_iter().map(|(member, _)| member).collect()
+});
 
 /// The views of a knowledge base: one file per resource.
 pub struct Views {
@@ -363,7 +373,13 @@ pub fn apply(view: &mut Object, event: &Object) {
                                 _ => {}
                             }
                         }
-                        annotation.insert("body".into(), Value::Array(body));
+                        // There is no empty list: an annotation with nothing to
+                        // say has no `body`.
+                        if body.is_empty() {
+                            annotation.shift_remove("body");
+                        } else {
+                            annotation.insert("body".into(), Value::Array(body));
+                        }
                         annotation.insert("modified".into(), timestamp.clone());
                     }
                 }
@@ -425,43 +441,58 @@ impl Views {
             .join(archivist_layout_view_path(&shard_path(id), id)))
     }
 
-    /// A resource's view, or none: when there is no file, and when the file
-    /// is not a view, which is left for the next write to replace.
+    /// A resource's view, or none: when there is no file, and when what is there
+    /// cannot be read as a view. That is logged, and left for the next write to
+    /// replace. What the view would say, the log does.
     pub fn get(&self, resource_id: &str) -> Result<Option<Object>, RecordError> {
-        let path = self.path(resource_id)?;
-        match read_object(&path) {
-            Ok(view) => Ok(view),
-            Err(_) if path.exists() => Ok(None),
-            Err(error) => Err(error),
-        }
+        Ok(read(&self.path(resource_id)?))
     }
 
     pub fn save(&self, resource_id: &str, view: &Object) -> Result<(), RecordError> {
         write_whole(&self.path(resource_id)?, &indented(view))
     }
 
-    /// Every view file, with the resource it says it is of.
-    pub fn all(&self) -> Vec<(PathBuf, Option<Object>)> {
+    /// Every view file, with the view in it where it can be read. A directory of
+    /// them that cannot be listed is a failure: its views would be left out.
+    pub fn all(&self) -> Result<Vec<(PathBuf, Option<Object>)>, RecordError> {
         let mut found = Vec::new();
         let mut pending = vec![self.state_dir.join("resources")];
         while let Some(dir) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut paths: Vec<PathBuf> =
-                entries.filter_map(Result::ok).map(|e| e.path()).collect();
-            paths.sort();
-            for path in paths {
-                if path.is_dir() {
-                    pending.push(path);
-                } else if path.extension().is_some_and(|e| e == "json") {
-                    let view = read_object(&path).ok().flatten();
+            let mut entries = listed(&dir)?;
+            entries.sort_by_key(DirEntry::path);
+            for entry in entries {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "json") {
+                    let view = read(&path);
                     found.push((path, view));
+                } else if !entry
+                    .file_type()
+                    .map_err(|error| failed("cannot look at", &path, error))?
+                    .is_file()
+                {
+                    pending.push(path);
                 }
             }
         }
-        found
+        Ok(found)
     }
+}
+
+/// The view at `path`, or none, as `Views::get` answers it.
+fn read(path: &Path) -> Option<Object> {
+    let why = match read_object(path) {
+        Ok(None) => return None,
+        Ok(Some(view)) if MEMBERS.iter().all(|member| view.contains_key(*member)) => {
+            return Some(view);
+        }
+        Ok(Some(_)) => failed("cannot read", path, "it is not a view"),
+        Err(why) => why,
+    };
+    xynolog_logging::error(
+        "A view cannot be read, and the event log is read in its place",
+        json!({ "component": "archivist", "error": why.to_string() }),
+    );
+    None
 }
 
 #[cfg(test)]
@@ -624,13 +655,17 @@ mod tests {
         assert_eq!(after, expected);
     }
 
-    /// The body of `ann-1` after it is added with `body` and then updated by
-    /// each list of operations in turn.
-    fn body_after(body: Value, updates: &[Value]) -> Value {
+    /// The body of `ann-1`, where it has one, after it is added with `body` and
+    /// then updated by each list of operations in turn.
+    fn body_after(body: Option<Value>, updates: &[Value]) -> Option<Value> {
+        let mut annotation = json!({ "id": "ann-1", "motivation": "linking" });
+        if let Some(body) = body {
+            annotation["body"] = body;
+        }
         let mut events = vec![event(
             1,
             MarkAdded::NAME,
-            json!({ "annotation": { "id": "ann-1", "motivation": "linking", "body": body } }),
+            json!({ "annotation": annotation }),
         )];
         for (at, operations) in updates.iter().enumerate() {
             events.push(event(
@@ -640,7 +675,8 @@ mod tests {
             ));
         }
         let view = build("res-1", &events).expect("a stream with events has a view");
-        view["annotations"]["annotations"][0]["body"].clone()
+        let annotation = &view["annotations"]["annotations"][0];
+        annotation.get("body").cloned()
     }
 
     fn add(item: Value) -> Value {
@@ -659,32 +695,32 @@ mod tests {
             { "op": "add", "item": tag("Animal") },
         ])];
         assert_eq!(
-            body_after(json!([]), &updates),
-            json!([link("res-2", Some("linking")), tag("Animal")]),
+            body_after(None, &updates),
+            Some(json!([link("res-2", Some("linking")), tag("Animal")])),
             "the body bound"
         );
         updates.push(add(link("res-3", Some("linking"))));
         assert_eq!(
-            body_after(json!([]), &updates),
-            json!([link("res-3", Some("linking")), tag("Animal")]),
+            body_after(None, &updates),
+            Some(json!([link("res-3", Some("linking")), tag("Animal")])),
             "the body bound again"
         );
         updates.push(add(identifying.clone()));
         assert_eq!(
-            body_after(json!([]), &updates),
-            json!([identifying, tag("Animal")]),
+            body_after(None, &updates),
+            Some(json!([identifying, tag("Animal")])),
             "the body bound to its link for another purpose"
         );
         updates.push(add(link("res-3", None)));
         assert_eq!(
-            body_after(json!([]), &updates),
-            json!([identifying, tag("Animal")]),
+            body_after(None, &updates),
+            Some(json!([identifying, tag("Animal")])),
             "the body bound to its link with no purpose"
         );
         updates.push(json!([{ "op": "remove", "item": identifying }]));
         assert_eq!(
-            body_after(json!([]), &updates),
-            json!([tag("Animal")]),
+            body_after(None, &updates),
+            Some(json!([tag("Animal")])),
             "the body unbound"
         );
     }
@@ -692,20 +728,52 @@ mod tests {
     #[test]
     fn removing_a_link_a_later_bind_replaced_finds_nothing_and_unbinding_the_later_leaves_none() {
         let replaced = body_after(
-            json!([link("res-2", Some("linking"))]),
+            Some(json!([link("res-2", Some("linking"))])),
             &[
                 add(link("res-3", Some("linking"))),
                 json!([{ "op": "remove", "item": link("res-2", Some("linking")) }]),
             ],
         );
-        assert_eq!(replaced, json!([link("res-3", Some("linking"))]));
+        assert_eq!(replaced, Some(json!([link("res-3", Some("linking"))])));
         let unbound = body_after(
-            json!([link("res-2", Some("linking"))]),
+            Some(json!([link("res-2", Some("linking"))])),
             &[
                 add(link("res-3", Some("linking"))),
                 json!([{ "op": "remove", "item": link("res-3", Some("linking")) }]),
             ],
         );
-        assert_eq!(unbound, json!([]));
+        assert_eq!(unbound, None);
+    }
+
+    #[test]
+    fn an_annotation_left_with_nothing_to_say_has_no_body() {
+        let held = link("res-2", Some("linking"));
+        let remove = |item: &Value| json!([{ "op": "remove", "item": item }]);
+        for (said, body, updates) in [
+            (
+                "its one item removed",
+                Some(json!([held])),
+                vec![remove(&held)],
+            ),
+            (
+                "its one item, no list, removed",
+                Some(held.clone()),
+                vec![remove(&held)],
+            ),
+            ("nothing to remove", None, vec![remove(&held)]),
+            ("no operations", None, vec![json!([])]),
+            (
+                "an empty list and no operations",
+                Some(json!([])),
+                vec![json!([])],
+            ),
+            (
+                "an item added and removed",
+                None,
+                vec![add(held.clone()), remove(&held)],
+            ),
+        ] {
+            assert_eq!(body_after(body, &updates), None, "{said}");
+        }
     }
 }

@@ -3,6 +3,7 @@
 
 use crate::shard::{hashed, shard_path};
 use crate::{Object, RecordError, disk, failed};
+use jsonschema::Validator;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
@@ -16,6 +17,7 @@ use xynolog::service_texts::{
     archivist_layout_streams_resource_path, archivist_messages_logged_not_an_event_fields_what,
 };
 use xynolog::types::{ArchivistLayout, PrincipalDid, ResourceId};
+use xynolog_core::spec::spec;
 use xynolog_core::streams::StreamName;
 
 static LAYOUT: LazyLock<ArchivistLayout> = LazyLock::new(|| {
@@ -120,7 +122,7 @@ fn cannot_flush(path: &Path, error: std::io::Error) -> RecordError {
 }
 
 /// A stream as read: its events, oldest first, and a note for each line that
-/// was not an event. An event is a JSON object that states its `type`.
+/// was not an event (`event_in`).
 pub struct Stream {
     pub events: Vec<Object>,
     pub unread: Vec<String>,
@@ -137,12 +139,22 @@ pub struct Streams {
     pub unread: Vec<(PathBuf, RecordError)>,
 }
 
-/// The event a line of the log is, or none.
+/// What a line states that is an event: each member a stored event must have,
+/// and what it must be.
+static STATED: LazyLock<Vec<(&str, &Validator)>> =
+    LazyLock::new(|| spec().required("StoredEventResponse"));
+
+/// The event a line of the log is, or none. Whoever reads an event may count on
+/// what every stored event has. What it may also have, its `instrument` say, is
+/// not looked at here.
 pub fn event_in(line: &[u8]) -> Option<Object> {
-    match serde_json::from_slice(line) {
-        Ok(Value::Object(event)) if event.get("type").is_some_and(Value::is_string) => Some(event),
-        _ => None,
-    }
+    let Ok(Value::Object(event)) = serde_json::from_slice(line) else {
+        return None;
+    };
+    STATED
+        .iter()
+        .all(|(member, shape)| event.get(*member).is_some_and(|said| shape.is_valid(said)))
+        .then_some(event)
 }
 
 /// The number of the event file named `name`: its digits, when the layout
@@ -169,7 +181,7 @@ fn is_shard(name: &str) -> bool {
 
 /// What a directory holds, and nothing where there is none. A listing that
 /// fails part-way is a failure: it never passes for all there is.
-fn listed(dir: &Path) -> Result<Vec<DirEntry>, RecordError> {
+pub(crate) fn listed(dir: &Path) -> Result<Vec<DirEntry>, RecordError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -696,13 +708,11 @@ mod tests {
     use crate::agents::a_text_made_by;
     use crate::record::Record;
     use crate::traced::{self, Seen};
-    use serde_json::{Map, json};
+    use serde_json::{Value, json};
     use std::collections::BTreeSet;
     use std::ops::RangeInclusive;
     use std::path::{Path, PathBuf};
-    use xynolog::channels::{
-        Channel, MarkArchived, MarkUnarchived, PrincipalProfiled, YieldCreated,
-    };
+    use xynolog::channels::{Channel, MarkArchived, PrincipalProfiled, YieldCreated};
     use xynolog::service_tables::archivist_messages;
     use xynolog::service_texts::{
         archivist_layout_event_file_name, archivist_messages_logged_not_an_event_fields_what,
@@ -721,65 +731,100 @@ mod tests {
         StreamName::Resource(ResourceId::new(id).expect("an id"))
     }
 
-    /// An event that says its type and no more.
+    /// An event `kind` of `sender`'s, as one is appended.
+    fn sent(kind: &str, sender: &str) -> Object {
+        let event = json!({ "type": kind, "userId": sender, "version": 1, "payload": {} });
+        event.as_object().expect("an event is an object").clone()
+    }
+
     fn an_event() -> Object {
-        Map::from_iter([("type".to_owned(), json!(MarkArchived::NAME))])
+        sent(MarkArchived::NAME, SOMEBODY)
+    }
+
+    /// `event` as the log holds it under the sequence number `n`.
+    fn stored(mut event: Object, n: u64) -> Object {
+        event.insert("id".into(), json!(uuid::Uuid::new_v4().to_string()));
+        event.insert("timestamp".into(), json!(super::now()));
+        event.insert("metadata".into(), json!({ "sequenceNumber": n }));
+        event
+    }
+
+    /// The line `event` is in the log.
+    fn line_of(event: Object) -> String {
+        Value::Object(event).to_string() + "\n"
     }
 
     /// The lines of a file that holds the events of these sequence numbers.
     fn lines(sequences: RangeInclusive<u64>) -> String {
-        sequences
-            .map(|n| {
-                json!({ "type": MarkArchived::NAME, "metadata": { "sequenceNumber": n } })
-                    .to_string()
-                    + "\n"
-            })
-            .collect()
+        sequences.map(|n| line_of(stored(an_event(), n))).collect()
     }
 
+    /// The members are those Protocol's schema of a stored event requires.
     #[test]
-    fn a_line_is_an_event_only_when_it_states_its_type() {
+    fn a_line_is_an_event_only_when_it_states_what_every_event_does() {
+        let whole = stored(an_event(), 1);
+        let without = |member: &str| {
+            let mut event = stored(an_event(), 9);
+            event.shift_remove(member).expect("an event has it");
+            line_of(event)
+        };
+        let otherwise = |member: &str, said: Value| {
+            let mut event = stored(an_event(), 9);
+            event
+                .insert(member.to_owned(), said)
+                .expect("an event has it");
+            line_of(event)
+        };
+        let mut none = vec![
+            "this line is not JSON\n".to_owned(),
+            "[1]\n".to_owned(),
+            json!({ "event": stored(an_event(), 9), "metadata": { "sequenceNumber": 9 } })
+                .to_string()
+                + "\n",
+        ];
+        none.extend(whole.keys().map(|member| without(member)));
+        none.extend(whole.keys().map(|member| otherwise(member, Value::Null)));
+        none.extend([
+            otherwise("type", json!(7)),
+            otherwise("payload", json!("text")),
+            otherwise("userId", json!("somebody")),
+            otherwise("metadata", json!({})),
+            otherwise("metadata", json!({ "sequenceNumber": 0 })),
+        ]);
+
         let root = a_place();
         let mut log = Log::new(&root);
         let stream = &of("a-stream");
         let dir = log.stream_dir(stream);
         std::fs::create_dir_all(&dir).expect("the stream's directory is made");
         let path = dir.join(archivist_layout_event_file_name(1));
-        let lines = [
-            json!({ "type": MarkArchived::NAME, "metadata": { "sequenceNumber": 1 } }).to_string(),
-            String::new(),
-            "this line is not JSON".to_owned(),
-            json!({ "event": { "type": MarkUnarchived::NAME }, "metadata": { "sequenceNumber": 7 } })
-                .to_string(),
-            "[1]".to_owned(),
-            json!({ "type": 7, "metadata": { "sequenceNumber": 9 } }).to_string(),
+        // What it may also have is not looked at.
+        let mut second = stored(an_event(), 2);
+        second.insert("instrument".into(), json!("a pencil"));
+        let held = [
+            line_of(whole.clone()),
+            "\n".to_owned(),
+            line_of(second.clone()),
         ];
-        std::fs::write(&path, lines.join("\n") + "\n").expect("the stream's file is written");
+        std::fs::write(&path, held.concat() + &none.concat()).expect("the file is written");
 
         let read = log.read(stream).expect("the stream is read");
-        let mut next = Map::new();
-        next.insert("type".into(), json!(MarkUnarchived::NAME));
-        let appended = log.append(stream, vec![next]);
+        let appended = log.append(stream, vec![an_event()]);
         std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 
-        let types: Vec<_> = read
-            .events
-            .iter()
-            .map(|event| event["type"].clone())
-            .collect();
-        assert_eq!(types, [json!(MarkArchived::NAME)]);
-        let note = |line: u32| {
+        assert_eq!(read.events, [whole, second]);
+        let notes = (4..4 + none.len()).map(|line| {
             archivist_messages_logged_not_an_event_fields_what(
                 &path.display().to_string(),
                 &line.to_string(),
             )
-        };
-        assert_eq!(read.unread, [note(3), note(4), note(5), note(6)]);
+        });
+        assert!(notes.eq(read.unread), "a line is passed over and not noted");
         // A line that is not an event gives the stream no sequence number:
         // the next event follows the last one read.
         assert_eq!(
             appended.expect("the event is appended").events[0]["metadata"],
-            json!({ "sequenceNumber": 2 })
+            json!({ "sequenceNumber": 3 })
         );
     }
 
@@ -898,7 +943,8 @@ mod tests {
         let dir = log.stream_dir(stream);
         std::fs::create_dir_all(&dir).expect("the stream's directory is made");
         let file = |number: u64| dir.join(archivist_layout_event_file_name(number));
-        std::fs::write(file(1), lines(1..=most - 1)).expect("the first file is written");
+        let held = lines(1..=most - 1);
+        std::fs::write(file(1), &held).expect("the first file is written");
         let unsure = log.append(stream, vec![an_event(); 3]);
         let left = [1, 2].map(|number| std::fs::read_to_string(file(number)));
         let again = Log::new(&root).append(stream, vec![an_event(); 3]);
@@ -907,7 +953,7 @@ mod tests {
 
         assert!(matches!(unsure, Err(NotAppended::Unsure(_))), "{unsure:?}");
         let left = left.map(|held| held.expect("the file is read"));
-        assert!(left == [lines(1..=most - 1), String::new()]);
+        assert!(left == [held, String::new()]);
         assert_eq!(again.expect("they are appended").events.len(), 3);
         let read = read.expect("the stream is read");
         let sequences = read.events.iter().filter_map(super::sequence_of);
@@ -1098,7 +1144,7 @@ mod tests {
         let stream = &of("a-stream");
         let mut deep = an_event();
         let nested = (0..127).fold(json!(1), |inner, _| json!([inner]));
-        deep.insert("payload".into(), nested);
+        deep.insert("payload".into(), json!({ "nested": nested }));
         let refused = log.append(stream, vec![deep]).is_err();
         let appended = log.append(stream, vec![an_event()]);
         let read = log.read(stream);
@@ -1242,7 +1288,7 @@ mod tests {
 
     /// The line of an event `did` sent.
     fn sent_by(did: &str) -> String {
-        json!({ "type": PrincipalProfiled::NAME, "userId": did }).to_string() + "\n"
+        line_of(stored(sent(PrincipalProfiled::NAME, did), 1))
     }
 
     /// Whether an event file that holds `held` is misplaced in `dir`.
