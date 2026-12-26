@@ -66,23 +66,26 @@ jobs:
           - name: up to 10,000 resources
             logs: --log 100x5 --log 1000x5 --log 10000x5
             runs: 5
-          - name: 30,000 resources
-            logs: --log 30000x5
-            runs: 3
-          - name: 100,000 resources
-            logs: --log 100000x5
+          - name: 50,000 resources
+            logs: --log 50000x5
             runs: 3
           - name: 250,000 events in few resources
-            logs: --log 1000x250 --log 100x2500 --log 20x12500
+            logs: --log 100x2500 --log 20x12500 --log 5x50000
             runs: 3
-          - name: a slower disk
-            logs: --log 1000x5 --log 10000x5 --states settled,copied
+          - name: up to 10,000 resources on an ordinary file system
+            logs: --log 1000x5 --log 10000x5
+            runs: 3
+            flush: 0
+          - name: 50,000 resources on an ordinary file system
+            logs: --log 50000x5
             runs: 2
-            flush: 5
-          - name: uploads
+            flush: 0
+          - name: uploads on an ordinary file system
             uploads: 640
-          - name: uploads to a slower disk
-            uploads: 320
+            flush: 0
+          - name: a slower disk
+            logs: --log 1000x5 --log 3000x5 --log 10000x5 --states settled,copied
+            runs: 2
             flush: 5
     steps:
       - uses: actions/checkout@v7.0.1
@@ -90,14 +93,15 @@ jobs:
         with:
           name: archivist-for-start-time
           path: ${{ runner.temp }}/built
-      - name: Make the disk slower
-        if: matrix.flush
-        run: start-time/slower-disk.sh "$RUNNER_TEMP/start-time" "${{ matrix.flush }}"
+      - name: Make the file system
+        if: matrix.flush != null
+        run: start-time/file-system.sh "$RUNNER_TEMP/start-time" "${{ matrix.flush }}"
       - name: What the machine and its disk are
         run: |
           mkdir -p "$RUNNER_TEMP/start-time"
           uname -a; nproc; free -h
           findmnt -T "$RUNNER_TEMP/start-time"
+          grep "$(findmnt -n -o SOURCE -T "$RUNNER_TEMP/start-time")" /proc/mounts || true
           df -h -T "$RUNNER_TEMP/start-time"; df -i "$RUNNER_TEMP/start-time"
           lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,VENDOR,ROTA,SCHED
           grep -H . /sys/block/*/queue/write_cache /sys/block/*/queue/fua || true

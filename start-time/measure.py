@@ -252,6 +252,11 @@ def start(program, work, root, state, port, gateway, under=(), while_healthy=lam
         "logLevel": "info",
         "logFormat": "json",
     }))
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5)
+        raise SystemExit(f"Something answers on port {port} already")
+    except OSError:
+        pass
     said, lines = {}, []
     began = time.monotonic()
     process = subprocess.Popen(
@@ -283,11 +288,12 @@ def start(program, work, root, state, port, gateway, under=(), while_healthy=lam
             time.sleep(0.01)
     if healthy is not None:
         while_healthy()
-    process.send_signal(signal.SIGTERM)
-    try:
-        process.wait(30)
-    except subprocess.TimeoutExpired:
-        process.kill()
+    # strace lets what it runs go on without it, so the Archivist is stopped, and strace ends after it.
+    archivist = process.pid
+    if under:
+        archivist = int(subprocess.run(["pgrep", "-P", str(process.pid)], check=True, capture_output=True, text=True).stdout.split()[0])
+    os.kill(archivist, signal.SIGTERM)
+    process.wait(60)
     listener.join(5)
     if healthy is None:
         raise SystemExit("The Archivist did not become healthy:\n" + "\n".join(lines[-40:]))
