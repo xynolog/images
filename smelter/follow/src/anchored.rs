@@ -55,10 +55,10 @@ use xynolog::types::{
     AnchoredTextStamp, AnchoredTextWrite, ExtractedText, ExtractedTextKind, ExtractionDeclined,
     ExtractionDeclinedKind, ExtractionOutcome, PdfTextItem, ResourceId,
 };
+use xynolog_pdf_text::extraction::PdfExtractor;
+use xynolog_pdf_text::ocr_engine::OcrEngine;
+use xynolog_pdf_text::pdf_reader::PdfReader;
 use xynolog_service::archivist::Authorizes;
-use xynolog_smelter_extraction::extraction::PdfExtractor;
-use xynolog_smelter_extraction::ocr_engine::OcrEngine;
-use xynolog_smelter_extraction::pdf_reader::PdfReader;
 
 /// What is said of a read the Archivist did not answer.
 const UNREAD: &str = "An anchored-text entry was not read back, and is derived again";

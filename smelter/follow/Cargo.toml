@@ -21,8 +21,8 @@ xynolog = { workspace = true, features = ["charsets"] }
 xynolog-core.workspace = true
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true
+xynolog-pdf-text.workspace = true
 xynolog-service.workspace = true
-xynolog-smelter-extraction.workspace = true
 xynolog-text.workspace = true
 xynolog-vectors.workspace = true
 

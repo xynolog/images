@@ -29,8 +29,8 @@ xynolog-inference-drivers = { workspace = true, features = ["anthropic", "google
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true
 xynolog-service.workspace = true
+xynolog-typst.workspace = true
 xynolog-worker-jobs.workspace = true
-xynolog-worker-typst.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "process", "rt", "test-util", "time"] }

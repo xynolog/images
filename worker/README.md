@@ -13,7 +13,7 @@ serves every knowledge base on its list at once, each apart from the others.
 | Image | `ghcr.io/xynolog/xynolog-worker` |
 | Port | 24100 (`/health`, and nothing else) |
 | Command | `/usr/local/bin/xynolog-worker --config /etc/xynolog/worker.json` |
-| Code | Rust, in this directory: [src](src), and its crates [jobs](jobs) and [typst](typst) |
+| Code | Rust: [src](src) and its crate [jobs](jobs) in this directory, and its crate [typst](../packages/rust/typst/README.md) |
 | Specification | [protocol/contract/WORKER-SERVICE.md](https://github.com/xynolog/protocol/blob/main/contract/WORKER-SERVICE.md) |
 | Judged by | [protocol/conformance/ocaml/worker_service](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/worker_service/README.md) |
 | Published | to no package index: the image only |
@@ -214,7 +214,7 @@ Its three crates are members of the Rust workspace in
 | --- | --- |
 | `xynolog-worker`, [src](src) | The process: what it is started with, what it refuses to start on, the clients it makes, its agent at each knowledge base, its health |
 | `xynolog-worker-jobs`, [jobs](jobs) | What it does of a job: what it asks a model for, the pieces it asks about a text in, what it reads a reply as, and the citations of what it generates |
-| `xynolog-worker-typst`, [typst](typst) | Its PDFs: the `typst` program, run to compile a source, and to say where each cited claim of it ended |
+| `xynolog-typst`, [packages/rust/typst](../packages/rust/typst/README.md) | Its PDFs: the `typst` program, run to compile a source, and to say where each cited claim of it ended |
 
 [`make test-rust`](../Makefile) runs every crate's tests. They ask no model: a job's work, and
 what the binary's parts do around it, run over the SDK's doubles, with the dispatcher, the

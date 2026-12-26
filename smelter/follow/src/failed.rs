@@ -6,9 +6,9 @@
 use std::fmt;
 
 use xynolog::errors::{RequestFailure, TransportError};
+use xynolog_pdf_text::extraction::ExtractionFailed;
 use xynolog_service::archivist::AnnotationsUnread;
 use xynolog_service::content::ContentUnread;
-use xynolog_smelter_extraction::extraction::ExtractionFailed;
 use xynolog_vectors::embedding::EmbeddingError;
 use xynolog_vectors::store::StoreError;
 

@@ -12,7 +12,7 @@ use xynolog::types::{AnchorMethod, JobId, Motivation, ResourceId};
 use xynolog_inference::client::StructuredResponse;
 use xynolog_logging::Line;
 use xynolog_logging::testing::line_of;
-use xynolog_worker_typst::Landed;
+use xynolog_typst::Landed;
 
 use super::*;
 use crate::chunk_size::SizingBounds;

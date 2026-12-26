@@ -9,8 +9,8 @@ use std::path::Path;
 
 use xynolog::protocol_data::annotations_pdf_locate_cases;
 use xynolog::types::{AnchoredText, PdfTextItem};
+use xynolog_typst::Landed;
 use xynolog_worker_jobs::claim_search::{find_claim_spans, find_landed_claim};
-use xynolog_worker_typst::Landed;
 
 fn offset(stated: i64) -> u64 {
     u64::try_from(stated).expect("the table states an offset or a page")

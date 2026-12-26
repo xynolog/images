@@ -41,18 +41,18 @@ use xynolog::types::{
     ResourceId, StoredEventResponse,
 };
 use xynolog_core::streams::StreamName;
-use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
-use xynolog_service::content::{Content, ContentReads, ContentUnread};
-use xynolog_service::follower::{Cursors, Record, RecordUnread};
-use xynolog_smelter_extraction::extraction::PdfExtractor;
-use xynolog_smelter_extraction::ocr_engine::{
+use xynolog_pdf_text::extraction::PdfExtractor;
+use xynolog_pdf_text::ocr_engine::{
     OcrEngine, OcrFailed, OcrLine, OcrParagraph, OcrRead, OcrWord, Rect,
 };
-use xynolog_smelter_extraction::pdf_reader::{Matrix, PdfReader, Pixels, Run, Unopened};
-use xynolog_smelter_extraction::scripted::{
+use xynolog_pdf_text::pdf_reader::{Matrix, PdfReader, Pixels, Run, Unopened};
+use xynolog_pdf_text::scripted::{
     ScriptedDocument, ScriptedImage, ScriptedOcrEngine, ScriptedOpened, ScriptedPage,
     ScriptedPdfReader,
 };
+use xynolog_service::archivist::{AnnotationReads, AnnotationsUnread};
+use xynolog_service::content::{Content, ContentReads, ContentUnread};
+use xynolog_service::follower::{Cursors, Record, RecordUnread};
 use xynolog_smelter_follow::anchored::{AnchoredTexts, StoreFailed};
 use xynolog_smelter_follow::smelter::{Kit, Parts, Smelter, channels};
 use xynolog_text::Chunking;

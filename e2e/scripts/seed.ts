@@ -404,8 +404,8 @@ const SCANNED_PDF_FIXTURE_BASE64 =
 // image-only raster with no text operators. The extractor reads page 1 through
 // the text layer and routes page 2 to OCR, so one document exercises both
 // halves of hybrid routing end to end. The Smelter's tests pin the assembly
-// against a played recognizer (`smelter/extraction/tests/extraction.rs`); this
-// fixture is what carries class C through the live stack instead.
+// against a played recognizer (`packages/rust/pdf-text/tests/extraction.rs`);
+// this fixture is what carries class C through the live stack instead.
 //
 // The raster is dark bars, NOT rendered glyphs, on purpose: a synthetic bitmap
 // is not a typeface and the recognizer misreads it (measured: 'SCANNED' ->

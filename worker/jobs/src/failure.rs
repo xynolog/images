@@ -20,7 +20,7 @@ use xynolog::service_texts::{
 use xynolog::types::{FailureClass, InvalidIdentifier, ResourceId};
 use xynolog_inference::error::InferenceError;
 use xynolog_logging::chain;
-use xynolog_worker_typst::CompilerFailed;
+use xynolog_typst::CompilerFailed;
 
 use crate::inference_call::InferenceTimeoutError;
 

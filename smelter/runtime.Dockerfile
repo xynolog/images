@@ -6,8 +6,8 @@
 #                           linked against musl dynamically unwinds through.
 #   tesseract-ocr           the `tesseract` program, which the Smelter runs
 #                           once for each image of a page that has no text of
-#                           its own (smelter/tesseract). It is found on the
-#                           path.
+#                           its own (packages/rust/tesseract). It is found on
+#                           the path.
 #   tesseract-ocr-data-eng  the English data the program is run with. The
 #                           program finds it where Alpine installs it, and
 #                           reading a page reaches no network.

@@ -1,0 +1,25 @@
+[package]
+name = "xynolog-pdfium"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "The Smelter's PDF reader: PDFium, through pdfium-render's raw bindings, on the one thread every call into PDFium is made on. The Smelter's only unsafe code. It starts no process."
+
+[dependencies]
+# PDFium's calls, bound to the libpdfium.so the binary is linked against
+# (`static`: DT_NEEDED, through pdfium-render's PDFIUM_DYNAMIC_LIB_PATH at
+# build time), and safe to make from the one thread that makes them all
+# (`thread_safe`). `pdfium_7881` is the API of the PDFium that pdfium.json
+# pins, by check-pdfium-api.sh's rule. No feature of this crate's own: the
+# workspace's --all-features would turn two of pdfium-render's APIs on at once.
+pdfium-render = { workspace = true, features = ["thread_safe", "static", "pdfium_7881"] }
+tokio = { workspace = true, features = ["sync"] }
+xynolog-pdf-text.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
+xynolog.workspace = true
+# The extraction table is run with the real engine as well as this reader.
+xynolog-tesseract.workspace = true

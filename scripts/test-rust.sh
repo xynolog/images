@@ -21,8 +21,8 @@
 # as the crates job and the Rust images stage them. The container is the
 # toolchain's (rust:<channel>-bookworm, the channel rust-toolchain.toml names)
 # with the `typst` compiler the worker's image ships, which the tests of
-# worker/typst run, and `strace`, which the Archivist's tests of its flushes
-# run. Every check runs, and the run fails if any did.
+# packages/rust/typst run, and `strace`, which the Archivist's tests of its
+# flushes run. Every check runs, and the run fails if any did.
 #
 # Cargo's registry and target directory outlive the container, under the XDG
 # cache's xynolog-images/rust, so a run compiles only what changed since the
@@ -35,9 +35,9 @@
 # drive is installed: Alpine's `tesseract` program and its
 # English data, `make`, which the Smelter's allocator (jemalloc) is built
 # with as the images' builders build it, and the PDFium
-# smelter/pdfium/pdfium.json pins, fetched and unpacked at /opt/pdfium by
-# smelter/pdfium/fetch.sh as the Smelter's image build fetches it, with its
-# library where musl's loader looks. They are built as
+# packages/rust/pdfium/pdfium.json pins, fetched and unpacked at /opt/pdfium by
+# packages/rust/pdfium/fetch.sh as the Smelter's image build fetches it, with
+# its library where musl's loader looks. They are built as
 # the Smelter's image builds them, dynamic against musl, so PDFium is linked
 # when the binary is (pdfium-render's PDFIUM_DYNAMIC_LIB_PATH), into a target
 # of their own beside the first. The supervisor is tested there too: its
@@ -77,7 +77,7 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/xynolog-images/rust"
 mkdir -p "$cache/registry" "$cache/target" "$cache/target-alpine" "$cache/pdfium"
 
 # The crates tested only in the second container.
-alpine_only=(xynolog-smelter xynolog-smelter-pdfium xynolog-smelter-tesseract xynolog-supervisor)
+alpine_only=(xynolog-smelter xynolog-pdfium xynolog-tesseract xynolog-supervisor)
 
 # in_toolchain <commands> [argument ...]: runs the commands, in bash, in the
 # toolchain's container, at packages/rust in a copy of the checkout, with the
@@ -150,7 +150,7 @@ alpine() {
       tar -C /source --exclude=.git --exclude=target --exclude=.claude --exclude=.local --exclude=node_modules -cf - . \
         | tar -C /tmp/images -xf -
       cp /sdk/cargo-local/config.toml /usr/local/cargo/config.toml
-      sh /tmp/images/smelter/pdfium/fetch.sh /pdfium /opt/pdfium
+      sh /tmp/images/packages/rust/pdfium/fetch.sh /pdfium /opt/pdfium
       ln -s /opt/pdfium/lib/libpdfium.so /usr/lib/libpdfium.so
       export RUSTFLAGS="-C target-feature=-crt-static" PDFIUM_DYNAMIC_LIB_PATH=/opt/pdfium/lib
       cd /tmp/images/packages/rust
@@ -158,7 +158,7 @@ alpine() {
       for crate in "$@"; do picked="$picked -p $crate"; done
       status=0
       cargo test $picked --locked --no-fail-fast || status=1
-      sh /tmp/images/smelter/pdfium/check-pdfium-api.sh || status=1
+      sh /tmp/images/packages/rust/pdfium/check-pdfium-api.sh || status=1
       exit "$status"' sh "${alpine_only[@]}"
 }
 
