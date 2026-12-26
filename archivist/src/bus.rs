@@ -5,7 +5,7 @@
 //! only for a channel the bus registry declares.
 
 use crate::archivist::{Archivist, Refusal};
-use crate::{browse, commands};
+use crate::{browse, commands, conversations};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -14,14 +14,15 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use xynolog::bus::operation;
 use xynolog::channels::{
     BindUpdateBody, BrowseAnnotationHistoryRequested, BrowseAnnotationRequested,
-    BrowseDirectoryRequested, BrowseEnginesRequested, BrowseEntityTypesRequested,
-    BrowseEventsRequested, BrowseKbRequested, BrowseProfilesRequested, BrowseResourceRequested,
-    BrowseResourcesRequested, BrowseTagSchemasRequested, Channel, FrameAddEntityType,
-    FrameAddTagSchema, JobAssign, JobComplete, JobConclude, JobFail, JobStart, MarkArchive,
-    MarkBodyUpdateFailed, MarkCommit, MarkCommitOk, MarkCreateRequest, MarkDelete, MarkUnarchive,
-    MarkUpdateBody, MarkUpdateEntityTypes, PrincipalProfile, SmeltSettled, YieldCloneCreate,
-    YieldClonePersist, YieldCloneResourceRequested, YieldCloneTokenRequested, YieldCreate,
-    YieldUpdate,
+    BrowseConversationsRequested, BrowseDirectoryRequested, BrowseEnginesRequested,
+    BrowseEntityTypesRequested, BrowseEventsRequested, BrowseKbRequested, BrowseProfilesRequested,
+    BrowseResourceRequested, BrowseResourcesRequested, BrowseTagSchemasRequested, Channel,
+    ConversationCallTools, ConversationEndRun, ConversationReturnTool, ConversationStartRun,
+    FrameAddEntityType, FrameAddTagSchema, JobAssign, JobComplete, JobConclude, JobFail, JobStart,
+    MarkArchive, MarkBodyUpdateFailed, MarkCommit, MarkCommitOk, MarkCreateRequest, MarkDelete,
+    MarkNameConversation, MarkUnarchive, MarkUpdateBody, MarkUpdateEntityTypes, PrincipalProfile,
+    SmeltSettled, YieldAddTurn, YieldCloneCreate, YieldClonePersist, YieldCloneResourceRequested,
+    YieldCloneTokenRequested, YieldCreate, YieldUpdate,
 };
 use xynolog::errors::TransportError;
 use xynolog::service_texts::{
@@ -34,7 +35,7 @@ use xynolog_archivist_record::{Object, ids};
 
 /// The commands: each channel's frames are handled one at a time, in the
 /// order they arrive.
-pub const COMMANDS: [&str; 20] = [
+pub const COMMANDS: [&str; 26] = [
     YieldCreate::NAME,
     YieldClonePersist::NAME,
     YieldUpdate::NAME,
@@ -55,13 +56,20 @@ pub const COMMANDS: [&str; 20] = [
     JobComplete::NAME,
     JobFail::NAME,
     JobConclude::NAME,
+    YieldAddTurn::NAME,
+    MarkNameConversation::NAME,
+    ConversationStartRun::NAME,
+    ConversationCallTools::NAME,
+    ConversationReturnTool::NAME,
+    ConversationEndRun::NAME,
 ];
 
 /// The reads, and the Smelter's signal: answered as they arrive, in no
 /// particular order.
-pub const READS: [&str; 14] = [
+pub const READS: [&str; 15] = [
     BrowseResourceRequested::NAME,
     BrowseResourcesRequested::NAME,
+    BrowseConversationsRequested::NAME,
     BrowseAnnotationRequested::NAME,
     BrowseAnnotationHistoryRequested::NAME,
     BrowseEventsRequested::NAME,
@@ -195,8 +203,19 @@ pub async fn handle(archivist: &Archivist, channel: &str, payload: &Object) -> O
         FrameAddTagSchema::NAME => {
             replied(commands::frame_add_tag_schema(archivist, payload).await)
         }
+        YieldAddTurn::NAME => replied(conversations::add_turn(archivist, payload).await),
+        MarkNameConversation::NAME => replied(conversations::name(archivist, payload).await),
+        ConversationStartRun::NAME => replied(conversations::start_run(archivist, payload).await),
+        ConversationCallTools::NAME => replied(conversations::call_tools(archivist, payload).await),
+        ConversationReturnTool::NAME => {
+            replied(conversations::return_tool(archivist, payload).await)
+        }
+        ConversationEndRun::NAME => replied(conversations::end_run(archivist, payload).await),
         BrowseResourceRequested::NAME => replied(browse::resource(archivist, payload).await),
         BrowseResourcesRequested::NAME => replied(browse::resources(archivist, payload).await),
+        BrowseConversationsRequested::NAME => {
+            replied(browse::conversations(archivist, payload).await)
+        }
         BrowseAnnotationRequested::NAME => replied(browse::annotation(archivist, payload).await),
         BrowseAnnotationHistoryRequested::NAME => {
             replied(browse::annotation_history(archivist, payload).await)

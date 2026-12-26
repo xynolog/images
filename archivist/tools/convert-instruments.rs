@@ -1448,7 +1448,7 @@ mod tests {
         let mut record = Record::new(&kb.root, &kb.root.join("state"));
         let rebuilt = record.rebuild().expect("the views are rebuilt");
 
-        assert_eq!((rebuilt.views, rebuilt.failed), (1, vec![]));
+        assert_eq!((rebuilt.views, rebuilt.unread.failed), (1, vec![]));
         let view = record.views.get(RESOURCE).expect("the view is read");
         let view = Value::Object(view.expect("the resource has a view"));
         let view: ResourceView = xynolog::read_as(view).expect("the view is as its schema has it");
