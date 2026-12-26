@@ -1,7 +1,8 @@
 //! The gateway's calls onto the Archivist's HTTP surface
 //! (protocol/specs/src/archivist/openapi.json): an upload is stored and recorded there,
 //! bytes, a resource's JSON-LD description, its annotations and its anchored text are read
-//! back, and a scope's persisted events are read for a replay. The gateway
+//! back, and so are a conversation and a run of one, and a scope's persisted
+//! events are read for a replay. The gateway
 //! parses none of it; it forwards, and maps the answer onto its own
 //! responses. It reaches the Archivist as itself, with its service account's
 //! token, and waits for it as the Archivist's document says (its
@@ -9,7 +10,7 @@
 
 use crate::http::ApiError;
 use axum::body::Body;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::Response;
 use bytes::Bytes;
 use futures::{Stream, StreamExt, TryStreamExt};
@@ -20,18 +21,20 @@ use std::task::Poll;
 use std::time::Duration;
 use xynolog::identity::encode_uri_component;
 use xynolog::service_texts::{
+    archivist_messages_http_conversation_read_not_found,
+    archivist_messages_http_run_read_no_conversation, archivist_messages_http_run_read_not_found,
     gateway_messages_messages_content_store_unavailable,
     gateway_messages_messages_representation_not_found,
     gateway_messages_messages_resource_not_found,
 };
 use xynolog::timing::TransportTiming;
-use xynolog::types::{AddRepresentationResponse, ResourceId};
+use xynolog::types::{AddRepresentationResponse, ConversationId, ResourceId, RunId, TurnId};
 use xynolog_core::spec::{Spec, spec};
 use xynolog_http_transport::service_account::{Credential, ServiceToken};
 
 /// The Archivist operations the gateway calls. The embedded Archivist
 /// document must declare each, or the gateway does not start.
-const CALLS: [(&str, &str); 7] = [
+const CALLS: [(&str, &str); 11] = [
     ("POST", "/resources"),
     ("POST", "/resources/{id}/representations"),
     ("GET", "/resources/{id}/content"),
@@ -39,6 +42,10 @@ const CALLS: [(&str, &str); 7] = [
     ("GET", "/resources/{id}/annotations"),
     ("GET", "/resources/{id}/anchored-text"),
     ("GET", "/events/resources/{resourceId}"),
+    ("PUT", "/conversations/{conversationId}/turns/{turnId}"),
+    ("POST", "/given-texts"),
+    ("GET", "/conversations/{conversationId}"),
+    ("GET", "/conversations/{conversationId}/runs/{runId}"),
 ];
 
 /// What an upload is sent to the Archivist with, beside its body.
@@ -46,9 +53,10 @@ pub struct Upload<'a> {
     pub content_type: &'a str,
     /// Whom this gateway verified it is from.
     pub principal: &'a str,
+    /// The roles the principal has, for an operation that takes them.
     pub roles: &'a [String],
-    /// Its `Idempotency-Key`.
-    pub key: &'a str,
+    /// Its `Idempotency-Key`, for an operation that takes one.
+    pub key: Option<&'a str>,
 }
 
 pub struct Archivist {
@@ -223,6 +231,20 @@ async fn in_client_span<T>(operation: &str, work: impl std::future::Future<Outpu
     .await
 }
 
+/// The id of the resource an upload is, in the Archivist's `answer` to it.
+fn recorded_id(answer: &Value) -> Result<ResourceId, ApiError> {
+    let named = answer.get("resourceId").and_then(Value::as_str);
+    named
+        .and_then(|id| ResourceId::new(id).ok())
+        .ok_or_else(|| {
+            xynolog_logging::error(
+                "Archivist recorded an upload and answered no resource id",
+                client(json!({ "resourceId": named })),
+            );
+            unavailable()
+        })
+}
+
 impl Archivist {
     /// The Archivist at `host` and `port`, reached on clients of its own; the
     /// service account's token is asked for on `http`, the issuer's client.
@@ -264,17 +286,41 @@ impl Archivist {
         body: Body,
         upload: Upload<'_>,
     ) -> Result<ResourceId, ApiError> {
-        let answer = self.forward("/resources", body, upload).await?;
-        let named = answer.get("resourceId").and_then(Value::as_str);
-        named
-            .and_then(|id| ResourceId::new(id).ok())
-            .ok_or_else(|| {
-                xynolog_logging::error(
-                    "Archivist recorded an upload and answered no resource id",
-                    client(json!({ "resourceId": named })),
-                );
-                unavailable()
-            })
+        let answer = self
+            .forward(Method::POST, "/resources", body, upload)
+            .await?;
+        recorded_id(&answer)
+    }
+
+    /// Forward an upload of a message, as a turn of a conversation; answer
+    /// the id of the resource the message is.
+    pub async fn put_message(
+        &self,
+        conversation_id: &ConversationId,
+        turn_id: &TurnId,
+        body: Body,
+        upload: Upload<'_>,
+    ) -> Result<ResourceId, ApiError> {
+        let path = format!(
+            "/conversations/{}/turns/{}",
+            encode_uri_component(conversation_id),
+            encode_uri_component(turn_id)
+        );
+        let answer = self.forward(Method::PUT, &path, body, upload).await?;
+        recorded_id(&answer)
+    }
+
+    /// Forward an upload of a text a model is given; answer the id of the
+    /// resource that holds it.
+    pub async fn put_given_text(
+        &self,
+        body: Body,
+        upload: Upload<'_>,
+    ) -> Result<ResourceId, ApiError> {
+        let answer = self
+            .forward(Method::POST, "/given-texts", body, upload)
+            .await?;
+        recorded_id(&answer)
     }
 
     /// Forward an upload that adds a representation to a resource; answer the
@@ -289,7 +335,7 @@ impl Archivist {
             "/resources/{}/representations",
             encode_uri_component(resource_id)
         );
-        let answer = self.forward(&path, body, upload).await?;
+        let answer = self.forward(Method::POST, &path, body, upload).await?;
         serde_json::from_value(answer).map_err(|error| {
             xynolog_logging::error(
                 "Archivist added a representation and answered none",
@@ -300,11 +346,17 @@ impl Archivist {
     }
 
     /// Forward an upload to `path`, streamed and untouched, naming the
-    /// principal this gateway verified, with the upload's `Idempotency-Key`;
-    /// answer what the Archivist does. Its 400, 404, 409 and 500 come back
+    /// principal this gateway verified, with the upload's `Idempotency-Key`
+    /// when it has one; answer what the Archivist does. Its 400, 404, 409 and 500 come back
     /// with its message, and its 422 as `unprocessable`; anything else is a
     /// 503.
-    async fn forward(&self, path: &str, body: Body, upload: Upload<'_>) -> Result<Value, ApiError> {
+    async fn forward(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body,
+        upload: Upload<'_>,
+    ) -> Result<Value, ApiError> {
         let Upload {
             content_type,
             principal,
@@ -326,12 +378,14 @@ impl Archivist {
             }));
         let mut request = self
             .uploads
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .header("authorization", authorization)
             .header("content-type", content_type)
             .header("xynolog-principal", principal)
-            .header("idempotency-key", key)
             .body(reqwest::Body::wrap_stream(bytes));
+        if let Some(key) = key {
+            request = request.header("idempotency-key", key);
+        }
         if !roles.is_empty() {
             request = request.header("xynolog-roles", roles.join(","));
         }
@@ -503,6 +557,59 @@ impl Archivist {
             return Err(unavailable());
         }
         Ok(Body::from_stream(self.waits.parts(response)))
+    }
+
+    /// A conversation, or the run of it that is `run_id`: the Archivist's
+    /// answer, streamed as it arrives and never read. Its 404 says which of
+    /// the two is not there.
+    pub async fn conversation(
+        &self,
+        conversation_id: &ConversationId,
+        run_id: Option<&RunId>,
+    ) -> Result<Body, ApiError> {
+        let authorization = self.authorized("conversations.get").await?;
+        let mut path = format!("/conversations/{}", encode_uri_component(conversation_id));
+        if let Some(run_id) = run_id {
+            path.push_str("/runs/");
+            path.push_str(&encode_uri_component(run_id));
+        }
+        let request = self
+            .reads
+            .get(format!("{}{path}", self.base))
+            .header("authorization", authorization);
+        let response = in_client_span("conversations.get", self.waits.answer(request))
+            .await
+            .map_err(|error| {
+                xynolog_logging::error(
+                    "Archivist unreachable for a conversation",
+                    client(json!({ "path": path, "error": error })),
+                );
+                unavailable()
+            })?;
+        let status = response.status();
+        if status == StatusCode::OK {
+            return Ok(Body::from_stream(self.waits.parts(response)));
+        }
+        if status == StatusCode::NOT_FOUND
+            && let Ok(answer) = self.waits.json(response).await
+            && let Some(said) = answer.get("error").and_then(Value::as_str)
+        {
+            let no_conversation = match run_id {
+                None => archivist_messages_http_conversation_read_not_found(),
+                Some(_) => archivist_messages_http_run_read_no_conversation(),
+            };
+            if said == no_conversation {
+                return Err(ApiError::no_conversation());
+            }
+            if run_id.is_some() && said == archivist_messages_http_run_read_not_found() {
+                return Err(ApiError::no_run());
+            }
+        }
+        xynolog_logging::error(
+            "Archivist conversation read failed",
+            client(json!({ "path": path, "status": status.as_u16() })),
+        );
+        Err(unavailable())
     }
 
     /// The Archivist's answer to a read of a resource's bytes, its display's or

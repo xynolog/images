@@ -1,13 +1,15 @@
-//! Bytes in and out, through the Archivist: an upload, of a resource or of
-//! one more file for one, is forwarded to it whole; the pipe serves a
-//! representation's bytes verbatim, never negotiated or transcoded; the
-//! JSON-LD description is its answer, and so is a resource's anchored text,
-//! passed through unread.
+//! Bytes in and out, through the Archivist: an upload, of a resource, of one
+//! more file for one, of a message or of a text a model is given, is
+//! forwarded to it whole; the pipe serves a representation's bytes verbatim,
+//! never negotiated or transcoded; the JSON-LD description is its answer, and
+//! so are a resource's anchored text, a conversation and a run of one, passed
+//! through unread.
 
 use crate::app::App;
 use crate::archivist::Upload;
 use crate::http::{
-    ApiError, Authenticated, MediaOrBearer, ResourcePath, idempotency_key, json_response,
+    ApiError, Authenticated, ConversationPath, MediaOrBearer, ResourcePath, RunPath, TurnPath,
+    idempotency_key, json_response,
 };
 use crate::principal::Principal;
 use axum::body::Body;
@@ -30,20 +32,31 @@ fn caller_trace(headers: &HeaderMap) -> opentelemetry::Context {
     xynolog::trace::continued(get("traceparent"), get("tracestate"))
 }
 
-/// Forward an upload of `principal`'s by `send`, under its key, which must be
-/// of one of `lengths`. An upload the Archivist took is a write, so the
-/// principal making it is named on the record.
+/// What tells the Archivist that an upload is one it has.
+enum ToldBy {
+    /// Its `Idempotency-Key`, of one of these lengths.
+    Key(&'static RangeInclusive<usize>),
+    /// Its path or its bytes. It has no key, and no roles go with it: the
+    /// operation takes neither.
+    Itself,
+}
+
+/// Forward an upload of `principal`'s by `send`. An upload the Archivist took
+/// is a write, so the principal making it is named on the record.
 async fn forwarded<T>(
     app: &App,
     principal: &Principal,
     headers: &HeaderMap,
-    lengths: &RangeInclusive<usize>,
+    told_by: ToldBy,
     body: Body,
     send: impl AsyncFnOnce(Body, Upload<'_>) -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    let key = match idempotency_key(headers, lengths) {
-        Ok(key) => key,
-        Err(refusal) => return Err(once_sent(body, refusal).await),
+    let (key, roles) = match told_by {
+        ToldBy::Key(lengths) => match idempotency_key(headers, lengths) {
+            Ok(key) => (Some(key), principal.roles.as_deref().unwrap_or_default()),
+            Err(refusal) => return Err(once_sent(body, refusal).await),
+        },
+        ToldBy::Itself => (None, &[][..]),
     };
     let upload = Upload {
         content_type: headers
@@ -51,7 +64,7 @@ async fn forwarded<T>(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default(),
         principal: &principal.did,
-        roles: principal.roles.as_deref().unwrap_or_default(),
+        roles,
         key,
     };
     let answer = xynolog_telemetry::in_span(
@@ -86,15 +99,20 @@ pub async fn upload(
         &app,
         &principal,
         &headers,
-        &crate::limits::limits().upload_key_length,
+        ToldBy::Key(&crate::limits::limits().upload_key_length),
         body,
         async |body, upload| app.archivist.record_upload(body, upload).await,
     )
     .await?;
-    Ok(json_response(
+    Ok(recorded(resource_id))
+}
+
+/// 202, with the id of the resource an upload is.
+fn recorded(resource_id: ResourceId) -> Response {
+    json_response(
         StatusCode::ACCEPTED,
         &CreateResourceResponse { resource_id },
-    ))
+    )
 }
 
 /// `POST /resources/{id}/representations`: the multipart body goes to the
@@ -115,12 +133,62 @@ pub async fn add_representation(
         &app,
         &principal,
         &headers,
-        &crate::limits::limits().representation_key_length,
+        ToldBy::Key(&crate::limits::limits().representation_key_length),
         body,
         async |body, upload| app.archivist.add_representation(&id, body, upload).await,
     )
     .await?;
     Ok(json_response(StatusCode::ACCEPTED, &added))
+}
+
+/// `PUT /conversations/{conversationId}/turns/{turnId}`: the multipart body
+/// goes to the Archivist untouched, naming the sender; 202 with the id of the
+/// resource the message is.
+pub async fn put_message(
+    State(app): State<Arc<App>>,
+    Authenticated(principal): Authenticated,
+    turn: Result<TurnPath, ApiError>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let TurnPath(conversation_id, turn_id) = match turn {
+        Ok(turn) => turn,
+        Err(refusal) => return Err(once_sent(body, refusal).await),
+    };
+    let resource_id = forwarded(
+        &app,
+        &principal,
+        &headers,
+        ToldBy::Itself,
+        body,
+        async |body, upload| {
+            app.archivist
+                .put_message(&conversation_id, &turn_id, body, upload)
+                .await
+        },
+    )
+    .await?;
+    Ok(recorded(resource_id))
+}
+
+/// `POST /given-texts`: the multipart body goes to the Archivist untouched,
+/// naming the sender; 202 with the id of the resource that holds the text.
+pub async fn put_given_text(
+    State(app): State<Arc<App>>,
+    Authenticated(principal): Authenticated,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let resource_id = forwarded(
+        &app,
+        &principal,
+        &headers,
+        ToldBy::Itself,
+        body,
+        async |body, upload| app.archivist.put_given_text(body, upload).await,
+    )
+    .await?;
+    Ok(recorded(resource_id))
 }
 
 /// `refusal`, answered once the whole upload has arrived. A client still
@@ -256,6 +324,11 @@ pub async fn annotations(
             gateway_messages_messages_resource_not_found(),
         ));
     };
+    Ok(live(body))
+}
+
+/// The Archivist's JSON `body`, of what changes: never cached.
+fn live(body: Body) -> Response {
     let mut response = Response::new(body);
     let out = response.headers_mut();
     out.insert(
@@ -263,7 +336,33 @@ pub async fn annotations(
         HeaderValue::from_static("application/json"),
     );
     out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    response
+}
+
+/// `GET /conversations/{conversationId}`: the Archivist's answer, as it
+/// arrives.
+pub async fn conversation(
+    State(app): State<Arc<App>>,
+    Authenticated(_): Authenticated,
+    ConversationPath(id): ConversationPath,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    use opentelemetry::context::FutureExt;
+    let held = app.archivist.conversation(&id, None);
+    Ok(live(held.with_context(caller_trace(&headers)).await?))
+}
+
+/// `GET /conversations/{conversationId}/runs/{runId}`: the Archivist's
+/// answer, as it arrives.
+pub async fn conversation_run(
+    State(app): State<Arc<App>>,
+    Authenticated(_): Authenticated,
+    RunPath(id, run_id): RunPath,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    use opentelemetry::context::FutureExt;
+    let held = app.archivist.conversation(&id, Some(&run_id));
+    Ok(live(held.with_context(caller_trace(&headers)).await?))
 }
 
 /// `GET /resources/{id}/anchored-text`: the Archivist's answer, as it
@@ -280,12 +379,5 @@ pub async fn anchored_text(
         .anchored_text(&id)
         .with_context(caller_trace(&headers))
         .await?;
-    let mut response = Response::new(body);
-    let out = response.headers_mut();
-    out.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    out.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    Ok(response)
+    Ok(live(body))
 }
