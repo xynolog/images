@@ -728,7 +728,6 @@ mod tests {
     use std::fs::File;
     use std::ops::RangeInclusive;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
     use xynolog::channels::{
         Channel, MarkArchived, MarkUnarchived, PrincipalProfiled, YieldCreated,
     };
@@ -1131,7 +1130,7 @@ mod tests {
         let root = a_place();
         let file = written(&root, 1).remove(0);
         std::fs::remove_file(&file).expect("the file is taken away");
-        let made = Command::new("mkfifo").arg(&file).status();
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
         assert!(made.expect("mkfifo runs").success());
         let held = File::options().read(true).write(true).open(&file);
         let flushed = Log::new(&root).flush();
