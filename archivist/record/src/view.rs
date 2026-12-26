@@ -63,6 +63,15 @@ fn made_with(made: &Value, event: &Object) -> Value {
     made
 }
 
+/// Take away an annotation's `body` where it is an empty list. There is no empty
+/// list: an annotation with nothing to say has no `body`.
+fn drop_empty_body(annotation: &mut Object) {
+    let body = annotation.get("body").and_then(Value::as_array);
+    if body.is_some_and(Vec::is_empty) {
+        annotation.shift_remove("body");
+    }
+}
+
 /// A view no event has been applied to.
 pub fn empty(resource_id: &str) -> Object {
     let mut view = Object::new();
@@ -324,7 +333,11 @@ pub fn apply(view: &mut Object, event: &Object) {
                     if let Some(added) = payload.get("annotation")
                         && !held.iter().any(|a| a.get("id") == added.get("id"))
                     {
-                        held.push(made_with(added, event));
+                        let mut added = made_with(added, event);
+                        if let Some(added) = added.as_object_mut() {
+                            drop_empty_body(added);
+                        }
+                        held.push(added);
                     }
                 }
                 MarkRemoved::NAME => {
@@ -373,13 +386,8 @@ pub fn apply(view: &mut Object, event: &Object) {
                                 _ => {}
                             }
                         }
-                        // There is no empty list: an annotation with nothing to
-                        // say has no `body`.
-                        if body.is_empty() {
-                            annotation.shift_remove("body");
-                        } else {
-                            annotation.insert("body".into(), Value::Array(body));
-                        }
+                        annotation.insert("body".into(), Value::Array(body));
+                        drop_empty_body(annotation);
                         annotation.insert("modified".into(), timestamp.clone());
                     }
                 }
@@ -760,6 +768,7 @@ mod tests {
                 Some(held.clone()),
                 vec![remove(&held)],
             ),
+            ("added with an empty list", Some(json!([])), vec![]),
             ("nothing to remove", None, vec![remove(&held)]),
             ("no operations", None, vec![json!([])]),
             (
