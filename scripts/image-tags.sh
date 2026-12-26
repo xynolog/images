@@ -7,9 +7,9 @@
 #          moves with each release published
 #   sha    the checkout's short commit
 #
-# One decider for every publishing job that names a tag: publish-browser.yml's,
-# and publish-service-images.yml's matrix legs and manifest job, which tags the
-# platform images a service's per-architecture legs pushed by digest.
+# One decider for the publishing jobs that name a tag: publish-service-images.yml's
+# matrix legs, and its manifest job, which tags the platform images a service's
+# per-architecture legs pushed by digest.
 set -eu
 USAGE="usage: image-tags.sh <service> <version>"
 SERVICE="${1:?$USAGE}"

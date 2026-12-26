@@ -75,13 +75,6 @@ def arguments(service: str) -> dict[str, str]:
     return found
 
 
-def inputs(service: str) -> list[str]:
-    """The files the images built once are made from, of those the service's is built from (changed-images.py)."""
-    _, builds = declared()
-    made = [builds[name] for name in arguments(service).values() if name in builds]
-    return [path for build in made for path in (build["dockerfile"], *build["inputs"])]
-
-
 def references(service: str, command: str) -> list[str]:
     """The service's build arguments: a pulled image's copy, and one built once as ci-images.py's `command` gives it."""
     pulls, _ = declared()

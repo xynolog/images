@@ -2,7 +2,7 @@
 # rust-builder.sh <image> — names the builder stage a Rust image's Dockerfile
 # has, by its text: the images whose builders are the same text
 # (check-rust-images.mjs) share one compile, so they share a scope in GitHub's
-# cache (build-session.sh) and a job in CI (changed-images.py).
+# cache (build-session.sh) and a job in CI (image-build-groups.sh).
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "Usage: $0 <image>" >&2; exit 2; }

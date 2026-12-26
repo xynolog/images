@@ -6,12 +6,11 @@ import { openResourceByName } from '../fixtures/discover';
  * Smoke test: delegated (AI-directed) detection on a **text-layer PDF**
  * (#736, #737).
  *
- * User-directed PDF annotation already round-trips (14-pdf-render.spec.ts).
  * This proves the *AI-directed* detection pipeline runs end-to-end on a PDF —
  * the worker reads the PDF's anchored text, the model detects spans over that
  * text, and each span is anchored to PDF viewrects (FragmentSelector,
- * RFC 3778). Those render on the PDF canvas as
- * <rect>s in the same SVG overlay 14 asserts on, and survive a reload.
+ * RFC 3778). Those render on the PDF canvas as <rect>s in its SVG overlay, and
+ * survive a reload.
  *
  * Two motivations, the two detection body shapes #737 calls out:
  *   - commenting → a generated TextualBody (density-gated),
@@ -22,9 +21,7 @@ import { openResourceByName } from '../fixtures/discover';
  * annotation-of-span).
  *
  * Seed dependency: `scripts/seed.ts` yields an `application/pdf` resource named
- * "Cellular Respiration PDF" — a ~346-word Concept-dense text-layer PDF. (The
- * "Spatial Smoke PDF" is 3 words: enough to render, too thin for detection to
- * reliably fire.)
+ * "Cellular Respiration PDF" — a ~346-word Concept-dense text-layer PDF.
  *
  * Real-LLM spec (like 06-assisted-reference): each test runs a live inference
  * round-trip, so it polls for the outcome with generous timeouts and asserts
@@ -38,7 +35,7 @@ async function openPdfInAnnotateMode(page: Page) {
   await openResourceByName(page, 'Cellular Respiration PDF');
 
   // Annotate mode mounts PdfAnnotationCanvas; the SVG overlay mounts once the
-  // page <img> + dimensions are measured (see 14-pdf-render).
+  // page <img> + dimensions are measured.
   await page.getByRole('button', { name: /^mode$/i }).click();
   await page.getByRole('menuitem', { name: /^annotate$/i }).click();
   await expect(page.locator(IMG)).toBeVisible({ timeout: 30_000 });
@@ -61,8 +58,7 @@ async function selectSubTab(page: Page, emoji: string) {
 }
 
 // After a live delegated job + SSE delivery, the detected annotations anchor to PDF
-// viewrects and render as <rect>s on the canvas — reload and confirm they
-// persist. Mirrors 14's persistence tail.
+// viewrects and render as <rect>s on the canvas — reload and confirm they persist.
 async function expectRectsPersist(page: Page, rects: Locator, before: number) {
   const url = page.url();
   await page.reload();

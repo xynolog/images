@@ -7,10 +7,9 @@ cd "$ROOT"
   echo 'Set SDK_ARTIFACTS to a verified SDK artifact bundle.' >&2
   exit 2
 }
-[[ $# -gt 0 ]] || { echo 'Usage: stage-sdk-artifacts.sh <language>...' >&2; exit 2; }
 
 # Verified against the SDK commit upstream.lock.json names, and the Protocol that SDK pins.
-bundle="$(bash build-tools/prepare-sdk-artifacts.sh "$@")"
+bundle="$(bash build-tools/prepare-sdk-artifacts.sh rust)"
 bash build-tools/checkout-protocol.sh "$bundle" protocol
 
 bundle_id="$(basename "$bundle")"
@@ -27,7 +26,5 @@ if [[ -e "$current_link" && ! -L "$current_link" ]]; then
   exit 2
 fi
 ln -sfn "$bundle_id" "$current_link"
-if [[ " $* " == *" rust "* ]]; then
-  python3 scripts/prepare-rust-sdk-artifacts.py "$bundle_dir" "$bundle_dir/cargo-local"
-fi
+python3 scripts/prepare-rust-sdk-artifacts.py "$bundle_dir" "$bundle_dir/cargo-local"
 printf '%s\n' "$bundle_id"

@@ -9,11 +9,3 @@ reason = "paste is unmaintained. It is a procedural macro tikv-jemalloc-ctl uses
 [[ignore]]
 id = "RUSTSEC-2026-0543"
 reason = "chrono is unmaintained; no vulnerability is published against it. It arrives only through opentelemetry-stdout, which requires it even in 0.33.1, its newest release, for the span and metric exporters xynolog-observability falls back to when no OTLP endpoint is set. They use it only to print the times of the service's own spans and metrics; it parses nothing from outside. The images' own crates keep their times with jiff."
-
-[[ignore]]
-id = "GHSA-rj75-hqrm-r3gf"
-reason = "postcss-selector-parser 6.0.10 (quadratic time on a long flat selector) is pinned exactly by @tailwindcss/typography, whose newest release (0.5.20) still names it. It runs only while the browser image builds, over this repository's own stylesheet; nothing of it is served."
-
-[[ignore]]
-id = "GHSA-67xj-gfww-g738"
-reason = "postcss-selector-parser 6.0.10 (quadratic time on a crafted selector, in four more places) is held where GHSA-rj75-hqrm-r3gf is, by the same exact pin of @tailwindcss/typography 0.5.20. It runs only while the browser image builds, over this repository's own stylesheet, a use the advisory says is not affected; nothing of it is served."

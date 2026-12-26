@@ -85,7 +85,7 @@ async function openScannedPdfInAnnotateMode(page: Page) {
 
 /**
  * Arm drawing: Highlight motivation + Rectangle shape. Motivation menuitems
- * TOGGLE and persist to localStorage, so reset to None first (14's note).
+ * TOGGLE and persist to localStorage, so reset to None first.
  * A page takes a drawing only while the canvas holds the document's text, so
  * this first waits for the canvas to say it does.
  */

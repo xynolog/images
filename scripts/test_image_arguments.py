@@ -53,7 +53,3 @@ def test_an_argument_that_names_no_declared_image_is_refused(root: Path) -> None
     (root / "service/Dockerfile").write_text("FROM ${OTHER_IMAGE}\n")
     with pytest.raises(SystemExit, match="does not declare one other"):
         image_arguments.references("service", "tag")
-
-
-def test_a_services_image_is_made_from_the_files_of_the_images_built_once_under_it(root: Path) -> None:
-    assert image_arguments.inputs("service") == ["shared/runtime/Dockerfile"]
