@@ -6,11 +6,11 @@ use icu_properties::props::DefaultIgnorableCodePoint;
 use ring::digest::{Context, SHA256};
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use xynolog::service_texts::{
     archivist_messages_refusals_checksum_mismatch, archivist_messages_refusals_storage_uri_hidden,
     archivist_messages_refusals_storage_uri_outside,
@@ -33,8 +33,7 @@ pub enum Stored {
 /// What keeps a file from its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InTheWay {
-    /// An empty file, which an Archivist that ended as it stored one there may
-    /// have left.
+    /// An empty file, which an Archivist may have left as it stored one there.
     Empty,
     Another,
 }
@@ -42,8 +41,10 @@ pub enum InTheWay {
 pub struct Content {
     root: PathBuf,
     staging: Arc<dyn Staging>,
-    /// Held while a file is given its name, so that the empty file that is there
-    /// for that moment is not taken for one that stays.
+    /// Held while a file is given its name, until that name is flushed or the
+    /// file is taken out again. Whoever looks with it held finds neither the
+    /// empty file that is there for a moment nor a file that may yet go, by
+    /// whatever name of its place, one that nobody knows among them.
     naming: Arc<Mutex<()>>,
 }
 
@@ -150,6 +151,39 @@ fn replace_empty(beside: &Path, target: &Path, made: File) -> std::io::Result<()
     })
 }
 
+/// Open the file at `path`. A pipe is none: opening one waits for whoever
+/// writes to it.
+fn open_file(path: &Path) -> std::io::Result<File> {
+    match std::fs::metadata(path)?.is_file() {
+        true => File::open(path),
+        false => Err(std::io::Error::other("it is not a file")),
+    }
+}
+
+/// The checksum of what `file` holds, read through.
+fn checksum_of(mut file: File) -> std::io::Result<String> {
+    let mut context = Context::new(&SHA256);
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hex(context.finish().as_ref())),
+            Ok(read) => context.update(&buffer[..read]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Take out the file at `path`, whose checksum is to be `checksum`, unless
+/// somebody has saved another there since.
+fn take_out(path: &Path, checksum: &str) -> Result<(), String> {
+    let failed = |error: std::io::Error| error.to_string();
+    if open_file(path).and_then(checksum_of).map_err(failed)? != checksum {
+        return Err("another file is there by now".to_owned());
+    }
+    std::fs::remove_file(path).map_err(failed)
+}
+
 /// What the file at `target`, which is another than the one to go there, is in
 /// its way as.
 fn as_what_it_is_in_the_way(target: &Path) -> InTheWay {
@@ -226,7 +260,8 @@ impl Content {
         }
     }
 
-    /// Do what must not meet a file that is just being given its name.
+    /// Do what must not meet a file that is just being given its name. It must
+    /// not wait for anybody: whoever stores a file waits for it.
     async fn while_none_is_named<T: Send + 'static>(
         &self,
         act: impl FnOnce() -> T + Send + 'static,
@@ -261,8 +296,9 @@ impl Content {
     }
 
     /// Put `bytes`, whose checksum is `checksum`, at `uri` where nothing is. A
-    /// file whose name cannot be flushed is taken back, so that the next one is
-    /// given it anew.
+    /// file whose name cannot be flushed is taken out again, so that the next
+    /// one is given it anew, and before anybody can have taken it into the
+    /// record.
     pub async fn store_new(
         &self,
         uri: &str,
@@ -279,23 +315,19 @@ impl Content {
                 };
             }
         };
-        let place = target.clone();
+        let (root, sum) = (self.root.clone(), checksum.to_owned());
         let named = self
-            .while_none_is_named(move || give_name(&beside, &place))
+            .while_none_is_named(move || -> std::io::Result<std::io::Result<()>> {
+                give_name(&beside, &target)?;
+                Ok(disk::flush_name(&root, &target).inspect_err(|_| {
+                    let _ = take_out(&target, &sum);
+                }))
+            })
             .await
             .map_err(|e| format!("cannot write {uri}: {e}"))?;
         match named {
-            Ok(()) => {
-                let root = self.root.clone();
-                let flushed = tokio::task::spawn_blocking(move || disk::flush_name(&root, &target))
-                    .await
-                    .unwrap_or_else(|error| Err(error.into()));
-                if let Err(error) = flushed {
-                    let _ = self.take_back(uri, checksum).await;
-                    return Err(format!("cannot flush the name of {uri}: {error}"));
-                }
-                Ok(Stored::New)
-            }
+            Ok(Ok(())) => Ok(Stored::New),
+            Ok(Err(error)) => Err(format!("cannot flush the name of {uri}: {error}")),
             // Something has it, whatever a look says: only its bytes tell what.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if self
@@ -319,40 +351,40 @@ impl Content {
     /// the working tree's files alone since before it was put there, and has
     /// recorded nothing, so no resource holds it.
     pub async fn take_back(&self, uri: &str, checksum: &str) -> Result<(), String> {
-        if self.checksum_at(uri).await? != checksum {
-            return Err(format!("another file is at {uri} by now"));
-        }
-        tokio::fs::remove_file(self.resolve(uri)?)
+        let (path, sum) = (self.resolve(uri)?, checksum.to_owned());
+        tokio::task::spawn_blocking(move || take_out(&path, &sum))
             .await
-            .map_err(|e| format!("cannot take back {uri}: {e}"))
+            .unwrap_or_else(|error| Err(error.to_string()))
+            .map_err(|why| format!("cannot take back {uri}: {why}"))
     }
 
     /// The checksum of what is at `uri`, read through.
     async fn checksum_at(&self, uri: &str) -> Result<String, String> {
         let path = self.resolve(uri)?;
-        let mut file = tokio::fs::File::open(&path)
+        tokio::task::spawn_blocking(move || open_file(&path).and_then(checksum_of))
             .await
-            .map_err(|e| format!("cannot read {uri}: {e}"))?;
-        let mut context = Context::new(&SHA256);
-        let mut buffer = vec![0u8; 64 * 1024];
-        loop {
-            let read = file
-                .read(&mut buffer)
-                .await
-                .map_err(|e| format!("cannot read {uri}: {e}"))?;
-            if read == 0 {
-                break;
-            }
-            context.update(&buffer[..read]);
-        }
-        Ok(hex(context.finish().as_ref()))
+            .unwrap_or_else(|error| Err(error.into()))
+            .map_err(|e| format!("cannot read {uri}: {e}"))
+    }
+
+    /// The file at `uri`, which nobody who stored it takes out again.
+    async fn open_settled(&self, uri: &str) -> Result<File, String> {
+        let path = self.resolve(uri)?;
+        self.while_none_is_named(move || open_file(&path))
+            .await
+            .unwrap_or_else(|error| Err(error.into()))
+            .map_err(|e| format!("cannot read {uri}: {e}"))
     }
 
     /// Take the file already at `uri` into the record: it must be the
     /// checksum expected, and is then flushed, with its name, and staged.
     /// Answers its checksum.
     pub async fn register(&self, uri: &str, expected: Option<&str>) -> Result<String, String> {
-        let checksum = self.checksum_at(uri).await?;
+        let file = self.open_settled(uri).await?;
+        let checksum = tokio::task::spawn_blocking(move || checksum_of(file))
+            .await
+            .unwrap_or_else(|error| Err(error.into()))
+            .map_err(|e| format!("cannot read {uri}: {e}"))?;
         if let Some(expected) = expected
             && expected != checksum
         {
