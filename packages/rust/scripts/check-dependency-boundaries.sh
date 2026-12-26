@@ -18,24 +18,23 @@
 #     cuts a text by it.
 #   - xynolog-archivist-record reaches no network and runs no git: it links no
 #     HTTP, git or NATS crate.
-#   - The Smelter's drivers each link only what they drive:
-#     xynolog-smelter-pdfium no OCR engine's crate, xynolog-smelter-tesseract
-#     no PDF reader's crate and no library of Tesseract's (it runs the
-#     program), neither the other, and neither an HTTP or NATS crate or a
-#     -drivers crate. xynolog-smelter-pdfium reaches pdfium-render: proof the
-#     rows that refuse a PDFium crate see one. smelter/pdfium's clippy.toml
-#     holds its source side: it starts no process.
-#   - xynolog-smelter-extraction, the Smelter's rules, links no reader's or
-#     engine's library: no PDFium, Tesseract or Leptonica crate, nothing that
-#     loads a library at run time, no HTTP or NATS crate, and no -drivers
-#     crate. Its clippy.toml holds the source side: it starts no process.
+#   - The Smelter's drivers each link only what they drive: xynolog-pdfium no
+#     OCR engine's crate, xynolog-tesseract no PDF reader's crate and no
+#     library of Tesseract's (it runs the program), neither the other, and
+#     neither an HTTP or NATS crate or a -drivers crate. xynolog-pdfium reaches
+#     pdfium-render: proof the rows that refuse a PDFium crate see one. Its
+#     clippy.toml holds its source side: it starts no process.
+#   - xynolog-pdf-text, the Smelter's rules, links no reader's or engine's
+#     library: no PDFium, Tesseract or Leptonica crate, nothing that loads a
+#     library at run time, no HTTP or NATS crate, and no -drivers crate. Its
+#     clippy.toml holds the source side: it starts no process.
 #   - xynolog-smelter-follow, what the Smelter does as it follows the
 #     record, links no driver: no -drivers crate, neither of the Smelter's
 #     drivers, no reader's or engine's library and nothing that loads one at
 #     run time, and no vendor's crate. The binary, xynolog-smelter, hands it
 #     the ones its configuration names.
-#   - Of the workspace, xynolog-smelter alone links xynolog-smelter-pdfium and
-#     xynolog-smelter-tesseract, and it and xynolog-librarian alone link
+#   - Of the workspace, xynolog-smelter alone links xynolog-pdfium and
+#     xynolog-tesseract, and it and xynolog-librarian alone link
 #     xynolog-vectors-drivers: every other crate that links one is refused, by
 #     its name.
 #   - xynolog-service, which every service of a knowledge base beside the
@@ -70,9 +69,8 @@
 #     xynolog-worker, hands it the one a job's engine names. Its tests ask
 #     xynolog-inference-drivers' mock, a dev-dependency, which a check of
 #     normal dependencies does not see.
-#   - xynolog-worker-typst, the Worker's PDFs, runs the `typst` program: it
-#     links no library of Typst's, no HTTP or NATS crate and no -drivers
-#     crate.
+#   - xynolog-typst, the Worker's PDFs, runs the `typst` program: it links no
+#     library of Typst's, no HTTP or NATS crate and no -drivers crate.
 #   - xynolog-inference, what a service asks of a model, links no HTTP
 #     crate, no NATS crate and no -drivers crate: it reaches the bus through
 #     the SDK, and no provider at all. Its drivers,
@@ -161,17 +159,17 @@ if [[ -z "$reached" ]]; then
 fi
 refuse xynolog-text 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 refuse xynolog-archivist-record 'reqwest|hyper|axum|git2|gix|xynolog-http-[a-z]+|async-nats'
-refuse xynolog-smelter-pdfium 'tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|xynolog-smelter-tesseract|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
-refuse xynolog-smelter-tesseract 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|xynolog-smelter-pdfium|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
-reached="$(linked xynolog-smelter-pdfium 'pdfium[a-z0-9_-]*')"
+refuse xynolog-pdfium 'tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|xynolog-tesseract|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
+refuse xynolog-tesseract 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|xynolog-pdfium|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
+reached="$(linked xynolog-pdfium 'pdfium[a-z0-9_-]*')"
 if [[ -z "$reached" ]]; then
-  echo "xynolog-smelter-pdfium no longer reaches a PDFium crate: the rows that refuse one can no longer see it" >&2
+  echo "xynolog-pdfium no longer reaches a PDFium crate: the rows that refuse one can no longer see it" >&2
   status=1
 fi
-refuse xynolog-smelter-extraction 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
-refuse xynolog-smelter-follow 'xynolog-[a-z-]+-drivers|xynolog-smelter-pdfium|xynolog-smelter-tesseract|pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|async-nats|qdrant-client'
-linkers_are xynolog-smelter-pdfium 'xynolog-smelter'
-linkers_are xynolog-smelter-tesseract 'xynolog-smelter'
+refuse xynolog-pdf-text 'pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|reqwest|hyper|axum|async-nats|xynolog-[a-z-]+-drivers'
+refuse xynolog-smelter-follow 'xynolog-[a-z-]+-drivers|xynolog-pdfium|xynolog-tesseract|pdfium[a-z0-9_-]*|tesseract[a-z0-9_-]*|leptess|leptonica[a-z0-9_-]*|libloading|async-nats|qdrant-client'
+linkers_are xynolog-pdfium 'xynolog-smelter'
+linkers_are xynolog-tesseract 'xynolog-smelter'
 linkers_are xynolog-vectors-drivers 'xynolog-librarian xynolog-smelter'
 linkers_are xynolog-inference-drivers 'xynolog-librarian xynolog-worker'
 linkers_are xynolog-graph-drivers 'xynolog-librarian xynolog-weaver'
@@ -194,7 +192,7 @@ refuse xynolog-graph 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|neo4r
 refuse xynolog-weaver-follow 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
 refuse xynolog-librarian-answers 'xynolog-[a-z-]+-drivers|xynolog-bolt|neo4rs|neo4j[a-z0-9_-]*|gremlin[a-z0-9_-]*|async-nats|qdrant-client'
 refuse xynolog-worker-jobs 'xynolog-[a-z-]+-drivers|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|opentelemetry-otlp'
-refuse xynolog-worker-typst 'typst[a-z0-9_-]*|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
+refuse xynolog-typst 'typst[a-z0-9_-]*|reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 
 refuse xynolog-inference 'reqwest|hyper|axum|h2|xynolog-http-[a-z]+|async-nats|xynolog-[a-z-]+-drivers'
 reached="$(linked xynolog-inference-drivers 'reqwest')"

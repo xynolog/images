@@ -8,7 +8,7 @@ use xynolog::errors::TransportError;
 use xynolog::timing::GENERATED_TEXT_ASKS_COUNT;
 use xynolog::types::AnchoredTextAnswer;
 use xynolog_logging::testing::{logged_by, logging};
-use xynolog_worker_typst::Landed;
+use xynolog_typst::Landed;
 
 use super::compiler::{Compiler, landing_of};
 use super::made::{

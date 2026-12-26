@@ -34,10 +34,10 @@ use xynolog::types::{
     Motivation, SmelterHealthIndex, SmelterHealthReconcile, SmelterHealthReconcilePhase,
     SmelterReconcileSummary,
 };
+use xynolog_pdf_text::extraction::LARGEST_PDF_BYTES;
+use xynolog_pdf_text::pdf_reader::{PdfEncrypted, PdfUnreadable, Unopened};
+use xynolog_pdf_text::scripted::ScriptedDocument;
 use xynolog_service::content::Content;
-use xynolog_smelter_extraction::extraction::LARGEST_PDF_BYTES;
-use xynolog_smelter_extraction::pdf_reader::{PdfEncrypted, PdfUnreadable, Unopened};
-use xynolog_smelter_extraction::scripted::ScriptedDocument;
 use xynolog_smelter_follow::anchored::AnchoredTexts;
 use xynolog_text::{Chunking, chunk_text};
 use xynolog_vectors::store::{

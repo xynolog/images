@@ -5,7 +5,8 @@
 ARG RUST_ALPINE_IMAGE
 FROM ${RUST_ALPINE_IMAGE}
 # make builds jemalloc, the allocator tikv-jemalloc-sys compiles into the
-# binaries. curl and jq fetch the Smelter's PDFium (smelter/pdfium/fetch.sh).
+# binaries. curl and jq fetch the Smelter's PDFium
+# (packages/rust/pdfium/fetch.sh).
 RUN apk add --no-cache make curl jq
 # cargo-auditable writes the crates the binary links into the binary itself,
 # which is how the image scan (Trivy) sees them in an image with no Cargo.lock.

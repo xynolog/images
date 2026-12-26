@@ -23,8 +23,8 @@ use xynolog::types::{InferenceProvider, WorkerEngineConfig};
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
 use xynolog_logging::testing::logged_by;
+use xynolog_typst::TypstCompiler;
 use xynolog_worker_jobs::testing::{Rig, SOURCE, job, window};
-use xynolog_worker_typst::TypstCompiler;
 
 use crate::agent::channels;
 use crate::engine::{EngineAtWork, There};

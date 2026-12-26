@@ -26,7 +26,7 @@ use std::ops::Range;
 
 use xynolog::text_offsets::Offsets;
 use xynolog::types::{AnchoredText, PdfTextItem};
-use xynolog_worker_typst::Landed;
+use xynolog_typst::Landed;
 
 /// How far, in points, a landing may be before the start of the word a place
 /// ends in, or after its end, and still be at it.

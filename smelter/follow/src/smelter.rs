@@ -77,14 +77,14 @@ use xynolog::types::{
     SmelterReconcileSummary, StoredEventResponse,
 };
 use xynolog_core::streams::StreamName;
+use xynolog_pdf_text::extraction::PdfExtractor;
+use xynolog_pdf_text::ocr_engine::OcrEngine;
+use xynolog_pdf_text::pdf_reader::PdfReader;
 use xynolog_service::archivist::AnnotationReads;
 use xynolog_service::content::{ContentReads, ContentUnread};
 use xynolog_service::follower::{
     Cursors, Failure, Follower, OwnStart, Projection, Record, Unfinished, WithNoCursor,
 };
-use xynolog_smelter_extraction::extraction::PdfExtractor;
-use xynolog_smelter_extraction::ocr_engine::OcrEngine;
-use xynolog_smelter_extraction::pdf_reader::PdfReader;
 use xynolog_text::Chunking;
 use xynolog_vectors::embedding::EmbeddingProvider;
 use xynolog_vectors::store::VectorStore;

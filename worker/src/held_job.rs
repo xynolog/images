@@ -24,11 +24,11 @@ use xynolog::service_texts::{worker_messages_errors_not_served, worker_messages_
 use xynolog::trace::continuing;
 use xynolog::types::{Instrument, JobFailure, JobId, JobReached, JobType};
 use xynolog_inference::client::InferenceClient;
+use xynolog_typst::TypstCompiler;
 use xynolog_worker_jobs::failure::{DeterministicJobError, WorkError};
 use xynolog_worker_jobs::generation::generate;
 use xynolog_worker_jobs::mark::{mark, motivation_of};
 use xynolog_worker_jobs::work::{AtWork, Ended, Stood};
-use xynolog_worker_typst::TypstCompiler;
 
 use crate::said;
 use crate::telemetry::{JobOutcome, NamedJob};

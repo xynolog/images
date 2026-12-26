@@ -1,8 +1,8 @@
 # The container scripts/test-rust.sh runs the Rust workspace's checks in: the
 # toolchain's, with the typst compiler the worker's image ships, which the
-# tests of worker/typst run, and strace, with which the Archivist's tests watch
-# its flushes and fail them. ci-images.json builds it once for each change of
-# this file or of either image.
+# tests of packages/rust/typst run, and strace, with which the Archivist's
+# tests watch its flushes and fail them. ci-images.json builds it once for each
+# change of this file or of either image.
 ARG RUST_IMAGE
 ARG TYPST_IMAGE
 

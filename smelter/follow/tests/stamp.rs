@@ -5,8 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use xynolog_smelter_extraction::extraction::PdfExtractor;
-use xynolog_smelter_extraction::scripted::{ScriptedOcrEngine, ScriptedPdfReader};
+use xynolog_pdf_text::extraction::PdfExtractor;
+use xynolog_pdf_text::scripted::{ScriptedOcrEngine, ScriptedPdfReader};
 use xynolog_smelter_follow::anchored::stamp_of;
 
 fn extractor(reader: &str, engine: &str) -> PdfExtractor<ScriptedPdfReader, ScriptedOcrEngine> {

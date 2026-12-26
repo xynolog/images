@@ -1,5 +1,0 @@
-# The PDFium reader starts no process. The Smelter's OCR engine runs the
-# `tesseract` program from a crate of its own, beside this one.
-disallowed-types = [
-  { path = "std::process::Command", reason = "xynolog-smelter-pdfium starts no process" },
-]

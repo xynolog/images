@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use xynolog::types::{AnchoredTextAnswer, SupportedMediaType};
 use xynolog_logging::testing::{logged_by, logging};
+use xynolog_typst::TypstCompiler;
 use xynolog_worker_jobs::failure::WorkError;
 use xynolog_worker_jobs::generation::prompt::{Repair, generation_prompt};
-use xynolog_worker_typst::TypstCompiler;
 
 use super::compiler::{Compiler, landing_of, pdf_of, refusal_of};
 use super::made::{

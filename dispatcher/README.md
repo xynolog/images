@@ -10,7 +10,7 @@ the gateway's [bus](https://github.com/xynolog/protocol/blob/main/contract/EVENT
 | Image | `ghcr.io/xynolog/xynolog-dispatcher` |
 | Port | 24105 (`/health`, and nothing else: everything it answers is on the bus) |
 | Command | `/usr/local/bin/xynolog-dispatcher --config /etc/xynolog/dispatcher.json` |
-| Code | Rust, in this directory: [src](src), and its crates [handlers](handlers) and [jetstream](jetstream) |
+| Code | Rust: [src](src) in this directory, and its crates [dispatcher-handlers](../packages/rust/dispatcher-handlers/README.md) and [dispatcher-jetstream](../packages/rust/dispatcher-jetstream/README.md) |
 | Specification | [protocol/contract/JOBS.md](https://github.com/xynolog/protocol/blob/main/contract/JOBS.md) |
 | Judged by | [protocol/conformance/ocaml/dispatcher](https://github.com/xynolog/protocol/blob/main/conformance/ocaml/dispatcher/README.md) |
 | Published | to no package index: the image only |
@@ -47,8 +47,8 @@ Three crates of the repository's Rust workspace, split so the broker stays behin
 
 | Crate | Path | What |
 | --- | --- | --- |
-| `xynolog-dispatcher-handlers` | [`handlers/`](handlers) | The `JobQueue` trait and the ten handlers, generic over the queue, and what each change makes of a job's record, whatever queue holds it, and whether everyone is told. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
-| `xynolog-dispatcher-jetstream` | [`jetstream/`](jetstream) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). It has the queue's clocks: the leases, the sweep, retention, and what is yet to be announced. |
+| `xynolog-dispatcher-handlers` | [`packages/rust/dispatcher-handlers`](../packages/rust/dispatcher-handlers/README.md) | The `JobQueue` trait and the ten handlers, generic over the queue, and what each change makes of a job's record, whatever queue holds it, and whether everyone is told. No NATS in its dependencies: `scripts/check-broker-boundary.mjs` checks it. |
+| `xynolog-dispatcher-jetstream` | [`packages/rust/dispatcher-jetstream`](../packages/rust/dispatcher-jetstream/README.md) | The queue on JetStream: the one implementation of the trait, and the only code here that names the broker (`lint:broker-boundary`). It has the queue's clocks: the leases, the sweep, retention, and what is yet to be announced. |
 | `xynolog-dispatcher` | [`src/`](src) | The binary: reads its document, signs in, opens the queue, and answers the bus through the SDK's bus client (`xynolog`) over its HTTP transport (`xynolog-http-transport`), with `xynolog-observability`'s telemetry and `xynolog-logging`'s log lines, and answers `GET /health` through `xynolog-service`'s health endpoint. |
 
 ## What it talks to
@@ -139,14 +139,16 @@ a process on the wire (`make test-service-suites`).
 The suite reaches the dispatcher through a gateway, which refuses a payload that is not its
 channel's before it is published. What the dispatcher does with a frame, or a stored record, that
 does not decode is therefore held below the bus, by the crates' own tests:
-[`handlers/tests`](handlers/tests), the handlers over a queue that records what it is asked, and the
-unit tests of [`jetstream/src/lib.rs`](jetstream/src/lib.rs). So is what each change writes over a
-job's record, which decides who is said to have cancelled a job, whether its worker is still thought
-to live, and whether everyone is told
-([`handlers/tests/transitions.rs`](handlers/tests/transitions.rs)); which job is announced next, and
-when a lease can be settled ([`jetstream/src/announcing.rs`](jetstream/src/announcing.rs)); and which
-of a job's progress reports is written
-([`jetstream/src/reports.rs`](jetstream/src/reports.rs)).
+[`dispatcher-handlers/tests`](../packages/rust/dispatcher-handlers/tests), the handlers over a queue
+that records what it is asked, and the unit tests of
+[`dispatcher-jetstream/src/lib.rs`](../packages/rust/dispatcher-jetstream/src/lib.rs). So is what
+each change writes over a job's record, which decides who is said to have cancelled a job, whether
+its worker is still thought to live, and whether everyone is told
+([`dispatcher-handlers/tests/transitions.rs`](../packages/rust/dispatcher-handlers/tests/transitions.rs));
+which job is announced next, and when a lease can be settled
+([`dispatcher-jetstream/src/announcing.rs`](../packages/rust/dispatcher-jetstream/src/announcing.rs));
+and which of a job's progress reports is written
+([`dispatcher-jetstream/src/reports.rs`](../packages/rust/dispatcher-jetstream/src/reports.rs)).
 
 ## Building it
 

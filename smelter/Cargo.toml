@@ -21,12 +21,12 @@ xynolog-core.workspace = true
 xynolog-http-transport.workspace = true
 xynolog-logging.workspace = true
 xynolog-observability.workspace = true
+xynolog-pdf-text.workspace = true
+xynolog-pdfium.workspace = true
 xynolog-service.workspace = true
 xynolog-service-account.workspace = true
-xynolog-smelter-extraction.workspace = true
 xynolog-smelter-follow.workspace = true
-xynolog-smelter-pdfium.workspace = true
-xynolog-smelter-tesseract.workspace = true
+xynolog-tesseract.workspace = true
 xynolog-text.workspace = true
 xynolog-vectors.workspace = true
 # Every vendor's driver: an image serves whichever its configuration names.

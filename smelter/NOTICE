@@ -45,7 +45,7 @@ components:
     Parts of it are under the Apache-2.0 License, whose text its license
     carries too. The image carries bblanchon/pdfium-binaries' build of it for
     musl (https://github.com/bblanchon/pdfium-binaries), at the chromium
-    build smelter/pdfium/pdfium.json pins, unpacked whole at /opt/pdfium.
+    build packages/rust/pdfium/pdfium.json pins, unpacked whole at /opt/pdfium.
     That build's packaging is under the MIT License (/opt/pdfium/LICENSE).
     Built into its libpdfium.so, each under its own license, whose text is in
     /opt/pdfium/licenses:

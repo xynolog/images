@@ -61,7 +61,7 @@ use xynolog_service::health::bind_health;
 use xynolog_service::knowledge_base::{Unconfirmed, confirmed, confirming_channels};
 use xynolog_service::stopping::told_to_stop;
 use xynolog_service::stream;
-use xynolog_worker_typst::TypstCompiler;
+use xynolog_typst::TypstCompiler;
 
 use crate::config::SigningKey;
 use crate::engine::{EngineAtWork, There};

@@ -6,7 +6,7 @@
 //! compiler's points are of its layout.
 
 use xynolog_inference::client::InferenceClient;
-use xynolog_worker_typst::{Landed, Refused, read_escapes};
+use xynolog_typst::{Landed, Refused, read_escapes};
 
 use super::prompt::Repair;
 use super::{Cites, Document, Generating, Made, PdfCitation, document, within_budget};

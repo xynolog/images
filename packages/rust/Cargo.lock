@@ -3602,6 +3602,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-pdf-text"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+ "tokio",
+ "xynolog",
+]
+
+[[package]]
+name = "xynolog-pdfium"
+version = "0.0.0"
+dependencies = [
+ "pdfium-render",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "xynolog",
+ "xynolog-pdf-text",
+ "xynolog-tesseract",
+]
+
+[[package]]
 name = "xynolog-service"
 version = "0.0.0"
 dependencies = [
@@ -3640,24 +3662,15 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-pdf-text",
+ "xynolog-pdfium",
  "xynolog-service",
  "xynolog-service-account",
- "xynolog-smelter-extraction",
  "xynolog-smelter-follow",
- "xynolog-smelter-pdfium",
- "xynolog-smelter-tesseract",
+ "xynolog-tesseract",
  "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
-]
-
-[[package]]
-name = "xynolog-smelter-extraction"
-version = "0.0.0"
-dependencies = [
- "miniz_oxide",
- "tokio",
- "xynolog",
 ]
 
 [[package]]
@@ -3679,35 +3692,11 @@ dependencies = [
  "xynolog-http-transport",
  "xynolog-logging",
  "xynolog-observability",
+ "xynolog-pdf-text",
  "xynolog-service",
- "xynolog-smelter-extraction",
  "xynolog-text",
  "xynolog-vectors",
  "xynolog-vectors-drivers",
-]
-
-[[package]]
-name = "xynolog-smelter-pdfium"
-version = "0.0.0"
-dependencies = [
- "pdfium-render",
- "serde_json",
- "sha2",
- "tokio",
- "xynolog",
- "xynolog-smelter-extraction",
- "xynolog-smelter-tesseract",
-]
-
-[[package]]
-name = "xynolog-smelter-tesseract"
-version = "0.0.0"
-dependencies = [
- "sha2",
- "tokio",
- "xynolog",
- "xynolog-smelter-extraction",
- "xynolog-smelter-pdfium",
 ]
 
 [[package]]
@@ -3729,9 +3718,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "xynolog-tesseract"
+version = "0.0.0"
+dependencies = [
+ "sha2",
+ "tokio",
+ "xynolog",
+ "xynolog-pdf-text",
+ "xynolog-pdfium",
+]
+
+[[package]]
 name = "xynolog-text"
 version = "0.0.0"
 dependencies = [
+ "xynolog",
+]
+
+[[package]]
+name = "xynolog-typst"
+version = "0.0.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
  "xynolog",
 ]
 
@@ -3824,8 +3836,8 @@ dependencies = [
  "xynolog-logging",
  "xynolog-observability",
  "xynolog-service",
+ "xynolog-typst",
  "xynolog-worker-jobs",
- "xynolog-worker-typst",
 ]
 
 [[package]]
@@ -3843,19 +3855,7 @@ dependencies = [
  "xynolog-logging",
  "xynolog-telemetry",
  "xynolog-text",
- "xynolog-worker-typst",
-]
-
-[[package]]
-name = "xynolog-worker-typst"
-version = "0.0.0"
-dependencies = [
- "jiff",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
- "xynolog",
+ "xynolog-typst",
 ]
 
 [[package]]

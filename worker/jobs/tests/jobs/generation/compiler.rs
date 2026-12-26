@@ -8,7 +8,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use xynolog_worker_typst::{LandedCompile, Refused, TypstCompiler};
+use xynolog_typst::{LandedCompile, Refused, TypstCompiler};
 
 /// A compiler whose sources are kept in a directory of its own, which goes
 /// with it.

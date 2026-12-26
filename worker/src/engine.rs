@@ -13,9 +13,9 @@ use xynolog::types::{
     ClaimOptions, Engine, HeldJobStall, KbDid, WorkerEngineConfig, WorkerEngineHealth,
 };
 use xynolog_inference::client::InferenceClient;
+use xynolog_typst::TypstCompiler;
 use xynolog_worker_jobs::instrument::instrument;
 use xynolog_worker_jobs::work::AtWork;
-use xynolog_worker_typst::TypstCompiler;
 
 use crate::held_job::hold;
 use crate::said;

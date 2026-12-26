@@ -30,7 +30,7 @@ use xynolog::types::{
     SupportedMediaType, YieldJobDone, YieldJobResult, byte_source_of,
 };
 use xynolog_inference::client::InferenceClient;
-use xynolog_worker_typst::TypstCompiler;
+use xynolog_typst::TypstCompiler;
 
 pub(crate) use cited::PdfCitation;
 

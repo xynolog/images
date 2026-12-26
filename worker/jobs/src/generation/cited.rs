@@ -27,7 +27,7 @@ use xynolog::types::{
 };
 use xynolog_inference::client::InferenceClient;
 use xynolog_logging::chain;
-use xynolog_worker_typst::Landed;
+use xynolog_typst::Landed;
 
 use super::{Cites, Generating, linking_to};
 use crate::claim_search::find_landed_claim;

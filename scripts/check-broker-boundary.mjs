@@ -5,9 +5,9 @@
  *
  * The gateway reaches the broker through its signal plane (`SignalPlane` and
  * `SharedTable`, gateway/src/signal/mod.rs); the dispatcher's handlers
- * through `JobQueue` (dispatcher/handlers/src/queue.rs). A module that
- * used the NATS client beside them would tie the rest to the broker, and
- * nothing would say so. So:
+ * through `JobQueue` (packages/rust/dispatcher-handlers/src/queue.rs). A
+ * module that used the NATS client beside them would tie the rest to the
+ * broker, and nothing would say so. So:
  *
  *   - the `async_nats` crate is named only in the gateway's NATS plane, in the
  *     dispatcher's JetStream queue, and in xynolog-core's broker helpers (its
@@ -39,7 +39,7 @@ const RULES = [
     what: 'the async_nats crate',
     uses: /\basync_nats\b/,
     scope: rustSource,
-    allowed: ['gateway/src/signal/nats.rs', 'dispatcher/jetstream/src/lib.rs', 'packages/rust/core/src/nats.rs'],
+    allowed: ['gateway/src/signal/nats.rs', 'packages/rust/dispatcher-jetstream/src/lib.rs', 'packages/rust/core/src/nats.rs'],
   },
   {
     what: "the gateway's NATS plane",
