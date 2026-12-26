@@ -120,11 +120,21 @@ def stored(chance, sequence, kind, resource, payload):
     return json.dumps(event, separators=(",", ":"))
 
 
+def place_of(resource):
+    return f"documents/{resource[:2]}/{resource}.txt"
+
+
+def text_of(resource):
+    return f"A made-up text, {resource}.\n" * 20
+
+
 def events_of(chance, resource, events):
     yield stored(chance, 1, "yield:created", resource, {
         "name": f"A made-up text, {resource[:8]}",
         "format": "text/plain",
-        "contentChecksum": hashlib.sha256(resource.encode()).hexdigest(),
+        "contentChecksum": hashlib.sha256(text_of(resource).encode()).hexdigest(),
+        "contentByteSize": len(text_of(resource)),
+        "storageUri": f"file://{place_of(resource)}",
         "generator": ALICE,
         "creator": ALICE,
         "wasAttributedTo": [ALICE],
@@ -164,6 +174,9 @@ def make_log(root, resources, events):
         resource = an_id(chance)
         directory = settings / "events" / shard(resource) / resource
         directory.mkdir(parents=True)
+        file = root / place_of(resource)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text_of(resource))
         lines = list(events_of(chance, resource, events))
         for number, first in enumerate(range(0, len(lines), EVENTS_PER_FILE), start=1):
             (directory / f"events-{number:06}.jsonl").write_text("\n".join(lines[first:first + EVENTS_PER_FILE]) + "\n")
@@ -367,7 +380,7 @@ def measure(args, resources, events, gateway):
         began = time.monotonic()
         if kind == "copied":
             copy.mkdir()
-            subprocess.run(["cp", "-r", str(root / ".xynolog"), str(copy)], check=True)
+            subprocess.run(["cp", "-r", str(root / ".xynolog"), str(root / "documents"), str(copy)], check=True)
         else:
             subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", str(root), str(copy)], check=True)
         return copy, time.monotonic() - began
