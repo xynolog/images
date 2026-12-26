@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# build.sh OUT NAME=COMMIT ...: the Archivist of each commit, built for release
-# as its image is, in the toolchain's container, against the SDK's crates from
-# the bundle. Each is OUT/NAME.
+# build.sh OUT NAME=COMMIT[:AT_ONCE] ...: the Archivist of each commit, built for
+# release as its image is, in the toolchain's container, against the SDK's
+# crates from the bundle. Each is OUT/NAME. With AT_ONCE, its start flushes so
+# many files at once.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
@@ -16,9 +17,14 @@ mkdir "$work/cargo-local"
 python3 "$ROOT/scripts/prepare-rust-sdk-artifacts.py" "$bundle" "$work/cargo-local"
 mkdir "$work/sources"
 for built in "${@:2}"; do
-  mkdir "$work/sources/${built%%=*}"
-  git archive "${built#*=}" | tar -C "$work/sources/${built%%=*}" -xf -
-  cp -R "$ROOT/protocol" "$work/sources/${built%%=*}/"
+  source="$work/sources/${built%%=*}" commit="${built#*=}"
+  mkdir "$source"
+  git archive "${commit%:*}" | tar -C "$source" -xf -
+  cp -R "$ROOT/protocol" "$source/"
+  if [[ "$commit" == *:* ]]; then
+    sed -i "s/^const FLUSHED_AT_ONCE: usize = .*;/const FLUSHED_AT_ONCE: usize = ${commit#*:};/" "$source/archivist/record/src/log.rs"
+    grep -x "const FLUSHED_AT_ONCE: usize = ${commit#*:};" "$source/archivist/record/src/log.rs"
+  fi
 done
 "$RT" run --rm --volume "$work/sources:/sources:ro" --volume "$work/cargo-local:/sdk/cargo-local:ro" --volume "$out:/out" \
   --env CARGO_TARGET_DIR=/target "$toolchain_image" bash -euo pipefail -c '

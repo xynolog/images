@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """How long the Archivist takes from its start until its health check answers.
 
-    measure.py --archivist PROGRAM --work DIRECTORY --out RESULTS.json
+    measure.py --archivist NAME=PROGRAM ... --work DIRECTORY --out RESULTS.json
                --log RESOURCESxEVENTS ... [--runs N] [--states settled,cold,copied,cloned]
+               [--starts-alone]
 
 It makes up a log of so many resources with so many events each, starts the
 real Archivist on it against a stand-in for its issuer and gateway, and times
@@ -18,6 +19,7 @@ The states a start finds the log in:
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -357,7 +359,7 @@ def measure(args, resources, events, gateway):
     root, state = work / "kb", work / "state"
     make_log(root, resources, events)
     # The first start adds the vocabulary a knowledge base begins with.
-    start(args.archivist, work, root, state, args.port, gateway)
+    start(next(iter(args.archivist.values())), work, root, state, args.port, gateway)
     files, directories = flushed(root)
     found = {
         "resources": resources,
@@ -385,20 +387,23 @@ def measure(args, resources, events, gateway):
             subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", str(root), str(copy)], check=True)
         return copy, time.monotonic() - began
 
-    def record(kind, took, wrote=None):
-        row = {"state": kind, **took, **({"writing the files": round(wrote, 3)} if wrote is not None else {})}
+    def record(name, kind, took, wrote=None):
+        row = {"archivist": name, "state": kind, **took, **({"writing the files": round(wrote, 3)} if wrote is not None else {})}
         found["starts"].append(row)
         print(json.dumps(row), flush=True)
 
     for _ in range(args.runs):
-        for kind in args.states:
+        for kind, (name, program) in itertools.product(args.states, args.archivist.items()):
             if kind in ("copied", "cloned"):
                 copy, wrote = fresh(kind)
-                outcome = start(args.archivist, work, copy, work / "copy-state", args.port, gateway)
-                record(kind, parts(*outcome, resources), wrote)
+                outcome = start(program, work, copy, work / "copy-state", args.port, gateway)
+                record(name, kind, parts(*outcome, resources), wrote)
             else:
                 {"settled": settle, "cold": forget}[kind]()
-                record(kind, parts(*start(args.archivist, work, root, state, args.port, gateway), resources))
+                record(name, kind, parts(*start(program, work, root, state, args.port, gateway), resources))
+    if args.starts_alone:
+        shutil.rmtree(work, ignore_errors=True)
+        return found
 
     # What the flushes alone cost, by one thread as the Archivist does them and by several.
     found["flushes alone"] = []
@@ -425,7 +430,7 @@ def measure(args, resources, events, gateway):
     if shutil.which("strace"):
         counts = work / "flushes.txt"
         settle()
-        start(args.archivist, work, root, state, args.port, gateway, ("strace", "-f", "-c", "-e", "trace=fsync,fdatasync", "-o", str(counts)))
+        start(next(iter(args.archivist.values())), work, root, state, args.port, gateway, ("strace", "-f", "-c", "-e", "trace=fsync,fdatasync", "-o", str(counts)))
         found["flushes counted"] = {
             line.split()[-1]: int(line.split()[3]) for line in counts.read_text().splitlines() if line.strip().endswith(("fsync", "fdatasync"))
         }
@@ -437,17 +442,17 @@ def measure(args, resources, events, gateway):
 def table(results):
     """The medians, as a Markdown table."""
     rows = [
-        "| Resources | Events | Files | Directories | MB | State | Healthy after, s | Flush, s | Rebuild, s | The rest, s |",
-        "|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|",
+        "| Resources | Events | Files | Directories | MB | State | Archivist | Healthy after, s | Flush, s | Rebuild, s | The rest, s |",
+        "|---:|---:|---:|---:|---:|---|---|---:|---:|---:|---:|",
     ]
     for log in results["logs"]:
-        for kind in dict.fromkeys(row["state"] for row in log["starts"]):
-            starts = [row for row in log["starts"] if row["state"] == kind]
+        for kind, name in dict.fromkeys((row["state"], row["archivist"]) for row in log["starts"]):
+            starts = [row for row in log["starts"] if (row["state"], row["archivist"]) == (kind, name)]
             middle = {key: statistics.median(row[key] for row in starts) for key in ("healthy", "flush", "rebuild")}
             rest = middle["healthy"] - middle["flush"] - middle["rebuild"]
             most = max(row["healthy"] for row in starts)
             rows.append(
-                f"| {log['resources']:,} | {log['events']:,} | {log['files']:,} | {log['directories']:,} | {log['megabytes']:,} | {kind} "
+                f"| {log['resources']:,} | {log['events']:,} | {log['files']:,} | {log['directories']:,} | {log['megabytes']:,} | {kind} | {name} "
                 f"| {middle['healthy']:.2f} (most {most:.2f}) | {middle['flush']:.2f} | {middle['rebuild']:.2f} | {rest:.2f} |"
             )
     return "\n".join(rows)
@@ -455,7 +460,8 @@ def table(results):
 
 def main():
     asked = argparse.ArgumentParser()
-    asked.add_argument("--archivist", required=True)
+    asked.add_argument("--archivist", action="append", required=True, metavar="NAME=PROGRAM")
+    asked.add_argument("--starts-alone", action="store_true")
     asked.add_argument("--work", type=Path, required=True)
     asked.add_argument("--out", type=Path, required=True)
     asked.add_argument("--log", action="append", required=True, metavar="RESOURCESxEVENTS")
@@ -464,6 +470,7 @@ def main():
     asked.add_argument("--threads", type=lambda counts: [int(count) for count in counts.split(",")], default=[1, 8, 32])
     asked.add_argument("--port", type=int, default=24103)
     args = asked.parse_args()
+    args.archivist = dict(named.split("=", 1) for named in args.archivist)
     args.work.mkdir(parents=True, exist_ok=True)
 
     gateway = stand_in()
