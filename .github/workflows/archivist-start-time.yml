@@ -12,9 +12,11 @@ permissions:
   contents: read
 
 env:
-  # main, and the start that flushes several files at once, which is based on it.
+  # main; images#231, which holds each line of the log to a schema as it is read; and
+  # annotations found by their ids, on top of it.
   MAIN: 55069cc0
-  AT_ONCE: e0855fc0
+  SCHEMA: a708ddae
+  BY_ID: 2209e9f7
 
 concurrency:
   group: archivist-start-time
@@ -47,7 +49,7 @@ jobs:
       - name: Build the Archivist
         env:
           SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
-        run: start-time/build.sh "$RUNNER_TEMP/built" "main=$MAIN" "8-at-once=$AT_ONCE:8" "32-at-once=$AT_ONCE"
+        run: start-time/build.sh "$RUNNER_TEMP/built" "main=$MAIN" "schema=$SCHEMA" "by-id=$BY_ID"
       - uses: actions/upload-artifact@v7
         with:
           name: archivist-for-start-time
@@ -63,16 +65,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: a slower disk
-            logs: --log 3000x5 --log 10000x5 --states settled,copied
-            runs: 2
-            ext4: slower
-          - name: an ordinary file system
-            logs: --log 10000x5 --log 50000x5 --states settled,copied
+          - name: 250,000 events
+            logs: --log 1000x250 --log 100x2500 --log 20x12500 --states settled
+            builds: main schema by-id
             runs: 3
-            ext4: ordinary
-          - name: the runner's disk
-            logs: --log 10000x5 --log 50000x5 --states settled,copied
+          - name: 50,000 events in each resource
+            logs: --log 5x50000 --states settled
+            builds: by-id
+            runs: 3
+          - name: many resources
+            logs: --log 10000x5 --log 50000x5 --states settled
+            builds: main schema by-id
             runs: 3
     steps:
       - uses: actions/checkout@v7.0.1
@@ -97,8 +100,8 @@ jobs:
         run: |
           command -v strace >/dev/null || sudo apt-get install --yes -qq strace
           chmod +x "$RUNNER_TEMP"/built/*
-          python3 start-time/measure.py --starts-alone --archivist "main=$RUNNER_TEMP/built/main" \
-            --archivist "8-at-once=$RUNNER_TEMP/built/8-at-once" --archivist "32-at-once=$RUNNER_TEMP/built/32-at-once" --work "$RUNNER_TEMP/start-time" \
+          for name in ${{ matrix.builds }}; do builds+=(--archivist "$name=$RUNNER_TEMP/built/$name"); done
+          python3 start-time/measure.py --starts-alone "${builds[@]}" --work "$RUNNER_TEMP/start-time" \
             --out "$RUNNER_TEMP/results.json" --runs ${{ matrix.runs }} ${{ matrix.logs }} | tee "$RUNNER_TEMP/said.txt"
           { echo "### ${{ matrix.name }}"; echo; grep '^|' "$RUNNER_TEMP/said.txt"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
