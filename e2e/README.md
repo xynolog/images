@@ -119,13 +119,12 @@ container's own IP changes on every restart.
 Under Apple `container` the stack publishes what a person opens on the Mac's
 loopback, which no container reaches, and what the containers dial on the
 **host bridge address**, `192.168.64.1`, which every container reaches and
-which is stable across restarts. The Browser and the gateway, which a person
-and a container both open, take a second port there, 10000 above their own:
-`:13000` and `:14000`.
+which is stable across restarts. The gateway, which a person and a container
+both open, takes a second port there, 10000 above its own: `:14000`.
 
 `e2e-localhost-bridge.mjs` joins the two. Run inside the container, it listens
 on the container's `localhost` and forwards each port to where a container
-reaches it: `:3000`→`:13000`, `:4000`→`:14000`, and `:8080` (Keycloak) and
+reaches it: `:4000`→`:14000`, and `:8080` (Keycloak) and
 `:24100` (the worker's health) as they are. The suite then uses
 `http://localhost:*` throughout, which gives Chromium the secure context PKCE
 needs, and the knowledge base it registers is the origin the launcher
