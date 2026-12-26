@@ -1,6 +1,6 @@
 # Rust
 
-The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The rest are this workspace's, and are built into the binaries of the services in [images/](../../README.md): what the services share, and what one service alone uses. Six crates that one service alone uses are still beside its binary: [archivist/record](../../archivist/record), [archivist/staging](../../archivist/staging), [librarian/answers](../../librarian/answers/README.md), [smelter/follow](../../smelter/follow), [weaver/follow](../../weaver/follow) and [worker/jobs](../../worker/jobs).
+The first three are the Rust SDK's crates, which live in the [SDK repository](https://github.com/xynolog/sdk/tree/main/rust); the services build against them from the SDK artifact bundle. The rest are this workspace's, and are built into the binaries of the services in [images/](../../README.md): what the services share, and what one service alone uses. Six crates that one service alone uses are beside its binary: [archivist/record](../../archivist/record), [archivist/staging](../../archivist/staging), [librarian/answers](../../librarian/answers/README.md), [smelter/follow](../../smelter/follow), [weaver/follow](../../weaver/follow) and [worker/jobs](../../worker/jobs).
 
 | Crate | Published | What it is |
 |---|---|---|
