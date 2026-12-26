@@ -405,9 +405,9 @@ impl Content {
     }
 
     pub async fn exists(&self, uri: &str) -> Result<bool, String> {
-        Ok(tokio::fs::try_exists(self.resolve(uri)?)
+        tokio::fs::try_exists(self.resolve(uri)?)
             .await
-            .unwrap_or(false))
+            .map_err(|e| format!("cannot look for {uri}: {e}"))
     }
 }
 

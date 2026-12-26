@@ -5,6 +5,8 @@
 
 mod fields;
 mod instrument;
+mod media_type;
+mod unread;
 
 use super::{Sent, added, recorded};
 use crate::archivist::{Archivist, locked, representations, text};
