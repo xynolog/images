@@ -229,6 +229,7 @@ pub fn apply(view: &mut Object, event: &Object) {
                 );
                 place(resource, "generator", payload.get("generator"));
                 place(resource, "originatedFrom", payload.get("originatedFrom"));
+                place(resource, "madeAs", payload.get("madeAs"));
                 place(resource, "instrument", event.get("instrument"));
             }
             YieldCloned::NAME => {
@@ -603,6 +604,18 @@ mod tests {
 
         let unsaid = build("res-1", &[created(json!({}))]).expect("a view");
         assert_eq!(unsaid["resource"].get("originatedFrom"), None);
+    }
+
+    /// A copy of what was made for a conversation is an ordinary resource.
+    #[test]
+    fn a_resource_made_for_a_conversation_says_what_as_and_no_other_does() {
+        let message = build("res-1", &[created(json!({ "madeAs": "message" }))]);
+        assert_eq!(message.expect("a view")["resource"]["madeAs"], "message");
+        let copied = event(1, YieldCloned::NAME, json!({ "name": "A copy" }));
+        for other in [created(json!({})), copied] {
+            let view = build("res-2", &[other]).expect("a view");
+            assert_eq!(view["resource"].get("madeAs"), None);
+        }
     }
 
     /// A job's end is in its resource's record, and changes nothing the
