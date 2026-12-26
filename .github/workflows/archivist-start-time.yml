@@ -1,0 +1,125 @@
+# How long the Archivist takes from its start until its health check answers,
+# on a made-up log, and how many uploads a second it takes with images#221 and
+# without it, on this runner's disk. A measurement: it runs on this
+# branch alone, holds nothing to a bound, and is not to be merged.
+name: The Archivist's start and uploads, measured
+
+on:
+  push:
+    branches: [2026-12-25-archivist_start_time]
+
+permissions:
+  contents: read
+
+env:
+  # main, and the head of images#221, which is based on it.
+  MAIN: 100c8b99
+  ONE_AT_A_TIME: bfc57fc1
+
+concurrency:
+  group: archivist-start-time
+  cancel-in-progress: true
+
+jobs:
+  sdk:
+    uses: xynolog/sdk/.github/workflows/upstream.yml@49d42c50e065cfc40adb474022e92c041e4aaa30
+    with:
+      languages: rust
+      release: false
+
+  build:
+    needs: sdk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+      - uses: ./.github/actions/sign-in-to-ghcr
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdk-artifacts
+          path: ${{ runner.temp }}/sdk-artifacts
+      - name: Build the Archivist
+        env:
+          SDK_ARTIFACTS: ${{ runner.temp }}/sdk-artifacts
+        run: start-time/build.sh "$RUNNER_TEMP/built" "main=$MAIN" "one-at-a-time=$ONE_AT_A_TIME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archivist-for-start-time
+          path: ${{ runner.temp }}/built
+          retention-days: 3
+
+  measure:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: up to 10,000 resources
+            logs: --log 100x5 --log 1000x5 --log 10000x5
+            runs: 5
+          - name: 30,000 resources
+            logs: --log 30000x5
+            runs: 3
+          - name: 100,000 resources
+            logs: --log 100000x5
+            runs: 3
+          - name: 250,000 events in few resources
+            logs: --log 1000x250 --log 100x2500 --log 20x12500
+            runs: 3
+          - name: a slower disk
+            logs: --log 1000x5 --log 10000x5 --states settled,copied
+            runs: 2
+            flush: 5
+          - name: uploads
+            uploads: 640
+          - name: uploads to a slower disk
+            uploads: 320
+            flush: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: archivist-for-start-time
+          path: ${{ runner.temp }}/built
+      - name: Make the disk slower
+        if: matrix.flush
+        run: start-time/slower-disk.sh "$RUNNER_TEMP/start-time" "${{ matrix.flush }}"
+      - name: What the machine and its disk are
+        run: |
+          mkdir -p "$RUNNER_TEMP/start-time"
+          uname -a; nproc; free -h
+          findmnt -T "$RUNNER_TEMP/start-time"
+          df -h -T "$RUNNER_TEMP/start-time"; df -i "$RUNNER_TEMP/start-time"
+          lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINTS,MODEL,VENDOR,ROTA,SCHED
+          grep -H . /sys/block/*/queue/write_cache /sys/block/*/queue/fua || true
+          sysctl vm.dirty_background_ratio vm.dirty_ratio vm.dirty_expire_centisecs vm.dirty_writeback_centisecs
+      - name: Measure the start
+        if: matrix.logs
+        run: |
+          command -v strace >/dev/null || sudo apt-get install --yes -qq strace
+          chmod +x "$RUNNER_TEMP"/built/*
+          python3 start-time/measure.py --archivist "$RUNNER_TEMP/built/main" --work "$RUNNER_TEMP/start-time" \
+            --out "$RUNNER_TEMP/results.json" --runs ${{ matrix.runs }} ${{ matrix.logs }} | tee "$RUNNER_TEMP/said.txt"
+          { echo "### ${{ matrix.name }}"; echo; grep '^|' "$RUNNER_TEMP/said.txt"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure uploads
+        if: matrix.uploads
+        run: |
+          chmod +x "$RUNNER_TEMP"/built/*
+          python3 start-time/uploads.py --archivist "main=$RUNNER_TEMP/built/main" --archivist "one-at-a-time=$RUNNER_TEMP/built/one-at-a-time" \
+            --work "$RUNNER_TEMP/start-time" --out "$RUNNER_TEMP/results.json" --uploads ${{ matrix.uploads }} | tee "$RUNNER_TEMP/said.txt"
+          { echo "### ${{ matrix.name }}"; echo; grep '^|' "$RUNNER_TEMP/said.txt"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: start-time ${{ strategy.job-index }}
+          path: ${{ runner.temp }}/results.json
+          if-no-files-found: ignore
