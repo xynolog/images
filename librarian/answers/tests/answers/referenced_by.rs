@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use xynolog::types::{
-    Annotation, GatherReferencedByRequest, GetReferencedByResponse, Motivation, ResourceDescriptor,
+    AnnotationReference, GatherReferencedByRequest, GetReferencedByResponse, IncomingReference,
+    Motivation, ResourceDescriptor,
 };
+use xynolog_graph::store::Reference;
 use xynolog_librarian_answers::referenced_by::answer;
 use xynolog_logging::testing::logging;
 
-use crate::doubles::{Around, ById, Graph, HeldRecord, described, id, reference};
+use crate::doubles::{Around, ById, Graph, HeldRecord, conversation_id, described, id, reference};
 use crate::gathering::link;
 use crate::table::wire;
 
@@ -19,12 +21,21 @@ const HAWK: &str = "res-hawk";
 const KEOKUK: &str = "res-keokuk";
 
 /// An annotation on `on` that links to the resource cited.
-fn cites(annotation: &str, on: &str) -> Annotation {
-    reference(annotation, on, json!({"body": [link(CITED)]}))
+fn cites(annotation: &str, on: &str) -> Reference {
+    Reference::Annotation(Box::new(reference(
+        annotation,
+        on,
+        json!({"body": [link(CITED)]}),
+    )))
+}
+
+/// A conversation the resource cited is a message of, or a text given in.
+fn conversation(id: &str) -> Reference {
+    Reference::Conversation(conversation_id(id))
 }
 
 /// As many of them, each on a resource of its own.
-fn each_in_turn(count: usize) -> Vec<Annotation> {
+fn each_in_turn(count: usize) -> Vec<Reference> {
     (0..count)
         .map(|number| cites(&format!("ann-{number:03}"), &format!("res-{number:03}")))
         .collect()
@@ -32,12 +43,15 @@ fn each_in_turn(count: usize) -> Vec<Annotation> {
 
 /// A graph that answers these as what refers to the resource cited. It holds
 /// two resources, and none of the others these are on.
-fn graph(referenced_by: Vec<Annotation>) -> Graph {
+fn graph(referenced_by: Vec<Reference>) -> Graph {
     let mut by_id: BTreeMap<_, _> = referenced_by
         .iter()
-        .map(|annotation| {
-            let on = xynolog::annotations::target_source(&annotation.target);
-            (on.clone(), ById::HoldsNone)
+        .filter_map(|reference| match reference {
+            Reference::Annotation(annotation) => {
+                let on = xynolog::annotations::target_source(&annotation.target);
+                Some((on.clone(), ById::HoldsNone))
+            }
+            Reference::Conversation(_) => None,
         })
         .collect();
     for (resource, name) in [(HAWK, "Black Hawk"), (KEOKUK, "Keokuk")] {
@@ -60,6 +74,18 @@ fn record(held: &[ResourceDescriptor]) -> HeldRecord {
     let cited = described(CITED, json!({}));
     let all = std::iter::once(&cited).chain(held);
     HeldRecord::of(all.map(|resource| (resource.clone(), 1)))
+}
+
+/// A record that holds the resource cited, and these conversations, each
+/// with what it is called.
+fn record_of_conversations(titles: &[(&str, &str)]) -> HeldRecord {
+    HeldRecord {
+        titles: titles
+            .iter()
+            .map(|(id, title)| (conversation_id(id), (*title).to_owned()))
+            .collect(),
+        ..record(&[])
+    }
 }
 
 fn request() -> GatherReferencedByRequest {
@@ -87,13 +113,29 @@ async fn answered(
 /// The ids a reply's page has, and the total, the offset and the limit it
 /// states.
 fn page_of(reply: &GetReferencedByResponse) -> (Vec<&str>, u64, u64, u64) {
-    let ids = reply.referenced_by.iter().map(|entry| entry.id.as_str());
+    let ids = reply.referenced_by.iter().map(|entry| match entry {
+        IncomingReference::AnnotationReference(annotation) => annotation.id.as_str(),
+        IncomingReference::ConversationReference(conversation) => {
+            conversation.conversation_id.as_str()
+        }
+    });
     (ids.collect(), reply.total, reply.offset, reply.limit)
 }
 
-/// The name each entry of a page states, in order.
-fn names_of(reply: &GetReferencedByResponse) -> Vec<Option<&str>> {
+/// The entries of a page that has annotations alone, in order.
+fn annotations_of(reply: &GetReferencedByResponse) -> Vec<&AnnotationReference> {
     let entries = reply.referenced_by.iter();
+    entries
+        .map(|entry| match entry {
+            IncomingReference::AnnotationReference(annotation) => annotation,
+            IncomingReference::ConversationReference(other) => panic!("{other:?} is one of them"),
+        })
+        .collect()
+}
+
+/// The name each entry of such a page states, in order.
+fn names_of(reply: &GetReferencedByResponse) -> Vec<Option<&str>> {
+    let entries = annotations_of(reply).into_iter();
     entries
         .map(|entry| entry.resource_name.as_deref())
         .collect()
@@ -111,7 +153,7 @@ async fn a_page_has_an_entry_for_each_annotation_in_the_graph_s_order_and_each_r
 
     let reply = answered(&request(), &graph, &record).await;
 
-    let entry = |id: &str, name: &str, on: &str| json!({"id": id, "resourceName": name, "target": {"source": on, "selector": {"exact": "some words"}}});
+    let entry = |id: &str, name: &str, on: &str| json!({"kind": "annotation", "id": id, "resourceName": name, "target": {"source": on, "selector": {"exact": "some words"}}});
     assert_eq!(
         wire(&reply),
         json!({
@@ -128,6 +170,70 @@ async fn a_page_has_an_entry_for_each_annotation_in_the_graph_s_order_and_each_r
     assert_eq!(graph.read.all(), [id(KEOKUK), id(HAWK)]);
     // The graph holds both, so the record is asked of nothing but the resource cited.
     assert_eq!(record.asked.all(), [id(CITED)]);
+    assert!(record.asked_titles.all().is_empty());
+}
+
+#[tokio::test]
+async fn a_conversation_is_an_entry_in_the_graph_s_order_and_a_page_s_are_asked_after_once() {
+    let graph = graph(vec![
+        conversation("c-3"),
+        cites("ann-1", HAWK),
+        conversation("c-2"),
+        conversation("c-1"),
+        cites("ann-2", HAWK),
+        conversation("c-0"),
+    ]);
+    let record = record_of_conversations(&[("c-3", "Waders"), ("c-1", "Gulls"), ("c-0", "Terns")]);
+
+    let reply = answered(&page(None, Some(5)), &graph, &record).await;
+
+    let annotation = |id: &str| json!({"kind": "annotation", "id": id, "resourceName": "Black Hawk", "target": {"source": HAWK, "selector": {"exact": "some words"}}});
+    assert_eq!(
+        wire(&reply),
+        json!({
+            "referencedBy": [
+                {"kind": "conversation", "conversationId": "c-3", "title": "Waders"},
+                annotation("ann-1"),
+                // The Archivist does not answer it, and no title is made up.
+                {"kind": "conversation", "conversationId": "c-2"},
+                {"kind": "conversation", "conversationId": "c-1", "title": "Gulls"},
+                annotation("ann-2"),
+            ],
+            "total": 6,
+            "offset": 0,
+            "limit": 5,
+        })
+    );
+    let of_the_page = ["c-3", "c-2", "c-1"].map(conversation_id).to_vec();
+    assert_eq!(record.asked_titles.all(), [of_the_page]);
+    assert_eq!(graph.read.all(), [id(HAWK)]);
+}
+
+#[tokio::test]
+async fn titles_that_cannot_be_read_are_left_out_of_each_entry_and_the_request_is_answered() {
+    logging();
+    let graph = graph(vec![
+        conversation("c-1"),
+        cites("ann-1", HAWK),
+        conversation("c-2"),
+    ]);
+    let record = HeldRecord {
+        titles_unread: true,
+        ..record_of_conversations(&[("c-1", "Gulls")])
+    };
+
+    let reply = answered(&request(), &graph, &record).await;
+
+    let entries = wire(&reply)["referencedBy"].clone();
+    assert_eq!(
+        entries[0],
+        json!({"kind": "conversation", "conversationId": "c-1"})
+    );
+    assert_eq!(entries[1]["resourceName"], "Black Hawk");
+    assert_eq!(
+        entries[2],
+        json!({"kind": "conversation", "conversationId": "c-2"})
+    );
 }
 
 #[tokio::test]
@@ -252,14 +358,13 @@ async fn the_words_are_the_quote_selector_s_and_the_empty_text_where_the_target_
     ];
     let referring = targets.into_iter().enumerate().map(|(number, target)| {
         let more = json!({"body": [link(CITED)], "target": target});
-        reference(&format!("ann-{number}"), HAWK, more)
+        Reference::Annotation(Box::new(reference(&format!("ann-{number}"), HAWK, more)))
     });
 
     let reply = answered(&request(), &graph(referring.collect()), &record(&[])).await;
 
-    let said: Vec<(&str, &str)> = reply
-        .referenced_by
-        .iter()
+    let said: Vec<(&str, &str)> = annotations_of(&reply)
+        .into_iter()
         .map(|entry| {
             let target = &entry.target;
             (target.source.as_str(), target.selector.exact.as_str())
@@ -299,8 +404,8 @@ async fn a_resource_nobody_holds_or_whose_name_is_empty_is_left_unnamed_and_is_s
     assert_eq!(
         wire(&reply)["referencedBy"],
         json!([
-            {"id": "ann-1", "target": {"source": HAWK, "selector": {"exact": "some words"}}},
-            {"id": "ann-2", "target": {"source": KEOKUK, "selector": {"exact": "some words"}}},
+            {"kind": "annotation", "id": "ann-1", "target": {"source": HAWK, "selector": {"exact": "some words"}}},
+            {"kind": "annotation", "id": "ann-2", "target": {"source": KEOKUK, "selector": {"exact": "some words"}}},
         ])
     );
 }

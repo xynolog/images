@@ -194,7 +194,10 @@ fn an_entity_type_whose_stated_frequency_is_nothing_counts_as_seen_once() {
 async fn a_candidate_carries_every_member_of_its_description_and_says_nothing_its_description_did_not()
  {
     // A description may have members the protocol does not name. Each is answered as it was read.
-    let rock = described(ROCK, json!({"ex:surveyed": {"by": "Lee", "year": 1837}}));
+    let rock = described(
+        ROCK,
+        json!({"madeAs": "message", "ex:surveyed": {"by": "Lee", "year": 1837}}),
+    );
     let mut world = world();
     world.graph.by_name = Some(Ok(ResourceListing {
         resources: vec![rock.clone()],

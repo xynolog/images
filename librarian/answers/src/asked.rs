@@ -15,7 +15,8 @@ use xynolog::types::{
     ResourceDescriptor, ResourceId,
 };
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
+    EntityTypeCount, GraphConnection, GraphError, GraphReader, Reference, ResourceListing,
+    ResourceQuery,
 };
 use xynolog_inference::client::{InferenceClient, InferenceResponse, Limits, StructuredResponse};
 use xynolog_inference::error::InferenceError;
@@ -129,7 +130,7 @@ impl<G: GraphReader> GraphReader for AskedGraph<G> {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
         self.noted(
             self.graph
                 .get_resource_referenced_by(resource_id, motivation),

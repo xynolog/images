@@ -19,7 +19,8 @@ use xynolog::protocol_data::{
 };
 use xynolog::types::{Annotation, KnowledgeGraph, Motivation, ResourceDescriptor, ResourceId};
 use xynolog_graph::store::{
-    EntityTypeCount, GraphConnection, GraphError, GraphReader, ResourceListing, ResourceQuery,
+    EntityTypeCount, GraphConnection, GraphError, GraphReader, Reference, ResourceListing,
+    ResourceQuery,
 };
 use xynolog_librarian_answers::knowledge_graph::{Unbuilt, build_knowledge_graph};
 use xynolog_librarian_answers::reads::Projection;
@@ -137,10 +138,13 @@ impl GraphReader for StatedGraph {
         &self,
         resource_id: &ResourceId,
         motivation: Option<Motivation>,
-    ) -> Result<Vec<Annotation>, GraphError> {
+    ) -> Result<Vec<Reference>, GraphError> {
         assert_eq!(motivation, None, "what refers to it is of every motivation");
         self.referring_asked.of(resource_id.clone()).await;
-        Ok(self.stated(resource_id)?.1.clone())
+        let referring = self.stated(resource_id)?.1.iter().cloned();
+        Ok(referring
+            .map(|annotation| Reference::Annotation(Box::new(annotation)))
+            .collect())
     }
 
     async fn get_resource_connections(

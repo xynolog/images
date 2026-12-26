@@ -4,7 +4,7 @@
 
 use serde_json::json;
 use xynolog::types::{Annotation, KnowledgeGraph, KnowledgeGraphNodesItem};
-use xynolog_graph::store::{GraphConnection, GraphDatabase};
+use xynolog_graph::store::{GraphConnection, GraphDatabase, Reference};
 use xynolog_graph_drivers::memory::MemoryGraphDatabase;
 use xynolog_librarian_answers::knowledge_graph::{RESOURCE_CEILING, build_knowledge_graph};
 
@@ -209,8 +209,13 @@ async fn built_reading(graph: &Graph, depth: u64) -> (KnowledgeGraph, Vec<String
 async fn the_view_of_a_citing_resource_there_is_no_room_for_is_not_read() {
     // The connections leave room for one node of the 500. A citation from a resource the graph has not is two.
     let near = numbered("near", 498);
-    let cites =
-        |annotation: &str, on: &str| reference(annotation, on, json!({"body": [link(MAIN)]}));
+    let cites = |annotation: &str, on: &str| {
+        Reference::Annotation(Box::new(reference(
+            annotation,
+            on,
+            json!({"body": [link(MAIN)]}),
+        )))
+    };
     let graph = around([(
         MAIN,
         Around {
@@ -239,7 +244,7 @@ async fn the_view_of_a_resource_the_ceiling_kept_out_is_not_read() {
     let beyond = "res-beyond".to_owned();
     let referenced_by = far.iter().chain([&beyond]).map(|source| {
         let body = json!({"body": [link(&near[0])]});
-        reference(&format!("ann-{source}"), source, body)
+        Reference::Annotation(Box::new(reference(&format!("ann-{source}"), source, body)))
     });
     let of_main = Around {
         connections: connected(&near),

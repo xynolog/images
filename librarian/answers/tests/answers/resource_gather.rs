@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use xynolog::types::SmeltSettledOutcome::{Indexed, Skipped};
+use xynolog_graph::store::Reference;
 use xynolog_librarian_answers::knowledge_graph::RESOURCE_CEILING;
 use xynolog_librarian_answers::prompts::{ReferenceSuggestions, ResourceSummary};
 use xynolog_librarian_answers::reads::{Projection, Unsignalled};
@@ -10,7 +11,9 @@ use xynolog_librarian_answers::replies::SUGGESTION_ELEMENT;
 use xynolog_logging::testing::logging;
 use xynolog_vectors::store::{Declined, ResourceStamp, SearchFilter, SearchOptions};
 
-use crate::doubles::{Call, IndexFailure, described, for_a_text, hit, id, reference};
+use crate::doubles::{
+    Call, IndexFailure, conversation_id, described, for_a_text, hit, id, reference,
+};
 use crate::gathering::{SETTLE, World, checksum, link, nodes, said, stored};
 
 const QUAY: &str = "res-quay";
@@ -514,12 +517,40 @@ async fn a_related_resource_whose_view_cannot_be_read_is_left_out_and_the_others
     assert_eq!(nodes(&said), [QUAY, FERRY, TIDES]);
 }
 
+/// A link to the quay, on a resource.
+fn cites(annotation: &str, on: &str) -> Reference {
+    Reference::Annotation(Box::new(reference(
+        annotation,
+        on,
+        json!({"body": [link(QUAY)]}),
+    )))
+}
+
+#[tokio::test]
+async fn a_gather_is_the_same_whether_or_not_a_conversation_refers_to_what_it_reaches() {
+    let gathered_with = async |conversations: &[&str]| {
+        let mut world = crossing();
+        world.around(QUAY).referenced_by = vec![cites("ann-tides", TIDES)];
+        for resource in [QUAY, FERRY, TIDES] {
+            let of_it = conversations.iter().map(|id| conversation_id(id));
+            world
+                .around(resource)
+                .referenced_by
+                .splice(0..0, of_it.map(Reference::Conversation));
+        }
+        let said = gathered(&world, json!({"depth": 3})).await;
+        assert!(world.record.asked_titles.all().is_empty());
+        said
+    };
+    let apart = gathered_with(&[]).await;
+    assert_eq!(gathered_with(&["c-1", "c-2"]).await, apart);
+    assert_eq!(nodes(&apart), [QUAY, FERRY, TIDES, "ann-tides"]);
+}
+
 #[tokio::test]
 async fn a_citing_resource_that_is_a_node_already_is_not_read_for_the_graph_again() {
     let mut world = crossing();
     world.record.unread = vec![id(TIDES)];
-    let cites =
-        |annotation: &str, on: &str| reference(annotation, on, json!({"body": [link(QUAY)]}));
     world.around(QUAY).referenced_by = vec![cites("ann-ferry", FERRY), cites("ann-tides", TIDES)];
 
     let said = gathered(&world, json!({"includeContent": false})).await;

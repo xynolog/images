@@ -264,6 +264,17 @@ fn said_by_each() -> Vec<(&'static str, Vec<Said>)> {
                 undescribed(),
             ],
         ),
+        (
+            "referenced_by::titles_that_cannot_be_read_are_left_out_of_each_entry_and_the_request_is_answered",
+            vec![
+                sought("all"),
+                (
+                    "conversations-untitled",
+                    &[("resourceId", "res-cited")],
+                    json!({"error": "the Archivist did not answer"}),
+                ),
+            ],
+        ),
     ]
 }
 

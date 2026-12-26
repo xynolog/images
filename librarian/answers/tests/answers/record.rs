@@ -11,11 +11,15 @@ use xynolog::testing::faulty_transport::FaultyTransport;
 use xynolog::testing::kit::FaultAction;
 use xynolog::timing::ClientTiming;
 use xynolog::transport::Transport;
-use xynolog::types::{Annotation, AnnotationId, UserId};
+use xynolog::types::{
+    Annotation, AnnotationId, BrowseConversationsRequest, ConversationId,
+    GatherReferencedByRequest, UserId,
+};
+use xynolog::{bounds_of, read_as};
 use xynolog_librarian_answers::reads::{Described, Profiles, Record};
 use xynolog_librarian_answers::record::{AWAITED, BusProfiles, BusRecord};
 
-use crate::doubles::{ADA, HeldProfiles, annotation_id, described, id, reference};
+use crate::doubles::{ADA, HeldProfiles, annotation_id, conversation_id, described, id, reference};
 use crate::table::wire;
 
 const ROCK: &str = "res-rock";
@@ -26,7 +30,8 @@ fn note() -> Annotation {
 }
 
 /// What the Archivist answers of the one resource it holds, of the one
-/// annotation on it, and of profiles, of which Ada alone has one.
+/// annotation on it, of the one conversation it holds, and of profiles, of
+/// which Ada alone has one.
 fn answered(operation: &str) -> Value {
     let resource = wire(&described(ROCK, json!({})));
     match operation {
@@ -34,6 +39,18 @@ fn answered(operation: &str) -> Value {
         "browse:annotation-requested" => {
             json!({"annotation": wire(&note()), "resource": resource, "resolvedResource": null})
         }
+        "browse:conversations-requested" => json!({
+            "conversations": [{
+                "conversationId": "c-1",
+                "title": "Waders",
+                "began": "2026-03-30T12:00:00.000Z",
+                "lastAddedTo": "2026-03-30T12:00:00.000Z",
+                "writers": [{"@type": "Person", "@id": ADA, "name": "Ada"}],
+            }],
+            "total": 1,
+            "offset": 0,
+            "limit": 100,
+        }),
         "browse:profiles-requested" => {
             json!({"profiles": wire(&HeldProfiles::of_ada().held)})
         }
@@ -159,6 +176,42 @@ async fn an_annotation_read_that_is_refused_otherwise_or_not_answered_is_unread(
 
     let (unanswered, _) = archivist(vec![FaultAction::DropReply], None);
     let read = unanswered.annotation(&id(ROCK), &on_the_rock()).await;
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[tokio::test]
+async fn what_conversations_are_called_is_asked_at_once_of_as_many_as_a_page_may_have() {
+    let (record, transport) = archivist(vec![], None);
+    let most = bounds_of::<GatherReferencedByRequest>("limit").and_then(|limit| limit.maximum);
+    let most = most.expect("Protocol bounds a page of what refers to a resource") as usize;
+    let page: Vec<ConversationId> = (1..=most)
+        .map(|number| conversation_id(&format!("c-{number}")))
+        .collect();
+
+    let titles = record.titles(&page).await;
+
+    let held = [(conversation_id("c-1"), "Waders".to_owned())];
+    assert_eq!(titles, Ok(held.into()));
+    let asked = asked(&transport);
+    let [(channel, request)] = asked.as_slice() else {
+        panic!("one question is asked: {asked:?}");
+    };
+    assert_eq!(channel, "browse:conversations-requested");
+    assert_eq!(request, &json!({"conversationIds": page, "limit": most}));
+    let asked: Result<BrowseConversationsRequest, String> = read_as(request.clone());
+    assert!(asked.is_ok(), "the gateway takes it: {asked:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn titles_the_archivist_refuses_or_does_not_answer_are_unread() {
+    let refusal = json!({"code": "peer-unavailable", "message": "nothing answers"});
+    let (refused, _) = archivist(vec![], Some(refusal));
+    let read = refused.titles(&[conversation_id("c-1")]).await;
+    let unread = read.expect_err("refused");
+    assert!(unread.0.contains("nothing answers"), "{unread}");
+
+    let (unanswered, _) = archivist(vec![FaultAction::DropReply], None);
+    let read = unanswered.titles(&[conversation_id("c-1")]).await;
     assert!(read.is_err(), "{read:?}");
 }
 
