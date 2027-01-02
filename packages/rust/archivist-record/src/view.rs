@@ -19,7 +19,7 @@ use xynolog::channels::{
     MarkRemoved, MarkUnarchived, YieldCloned, YieldCreated, YieldMoved, YieldRepresentationAdded,
     YieldRepresentationRemoved, YieldUpdated,
 };
-use xynolog::service_texts::archivist_layout_view_path;
+use xynolog::service_texts::archivist_derived_files_view_path;
 use xynolog::types::RepresentationRel;
 use xynolog_core::spec::spec;
 
@@ -687,7 +687,7 @@ impl Views {
         let id = ids::safe(resource_id)?;
         Ok(self
             .state_dir
-            .join(archivist_layout_view_path(&shard_path(id), id)))
+            .join(archivist_derived_files_view_path(&shard_path(id), id)))
     }
 
     /// A resource's view, or none: when there is no file, and when what is there

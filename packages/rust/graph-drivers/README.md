@@ -95,10 +95,10 @@ A vertex is found by its kind's key, never by the id the server gives it,
 and the codec's `id` is kept as `identifier`. Every write finds a vertex or
 makes it (`fold().coalesce(unfold(), addV(…))`), so it does the same thing
 twice. One that lost a race with another is sent again, as often as Neo4j's
-is: one whose lock JanusGraph could not take, and one its storage cancelled
-to break a deadlock. The statement that makes the indexes is not sent again
-after a deadlock, since it may have made them. Any other failure is the
-store's answer at once.
+is: one whose lock JanusGraph could not take, and one its storage cancelled,
+to break a deadlock or since it waited too long for a lock. The statement
+that makes the indexes is not sent again once cancelled, since it may have
+made them. Any other failure is the store's answer at once.
 
 When the store connects it holds the graph to its indexes, derived from
 Protocol's graph schema table (`gremlin/indexes.rs`): a unique composite
@@ -153,7 +153,7 @@ memory store answers them.
   which are derived from the table with each lookup decided by name, and
   the address.
 - `tests/janusgraph.rs` holds which statements the JanusGraph store sends
-  again, against a stand-in server that answers with a deadlock's
+  again, against a stand-in server that answers with each kind of
   cancellation as JanusGraph gave it.
 - `examples/janusgraph_live.rs` is the live leg (`make
   test-janusgraph-live`, CI's `janusgraph-live` job), against two

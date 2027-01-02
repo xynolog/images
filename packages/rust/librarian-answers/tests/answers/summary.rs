@@ -144,9 +144,9 @@ async fn a_record_that_cannot_be_read_fails_the_request() {
 #[tokio::test]
 async fn a_text_that_is_not_there_or_cannot_be_read_fails_and_no_model_is_asked() {
     let mut world = world(position());
-    let pdf = json!({"representations": [{"rel": "display", "mediaType": "application/pdf", "storageUri": "file://war"}]});
-    world.records(&stored(WAR, "Black Hawk War", pdf));
+    world.records(&stored_pdf(WAR, "Black Hawk War"));
     world.has_text(WAR, &[Text::NotYet]);
+    world.smelt.settled = Some(Ok(None));
     let refused = refusal(&world).await;
     assert!(
         refused.starts_with("Resource content not found"),

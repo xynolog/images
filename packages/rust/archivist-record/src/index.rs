@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::DirEntry;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use xynolog::service_texts::archivist_layout_storage_uri_index_path;
+use xynolog::service_texts::archivist_derived_files_storage_uri_path;
 use xynolog::types::ResourceId;
 
 pub struct UriIndex {
@@ -88,10 +88,11 @@ impl UriIndex {
 
     /// The entry of `place`, the one URI of a path.
     fn path(&self, place: &str) -> PathBuf {
-        self.state_dir.join(archivist_layout_storage_uri_index_path(
-            &shard_path(place),
-            &hashed(place),
-        ))
+        self.state_dir
+            .join(archivist_derived_files_storage_uri_path(
+                &shard_path(place),
+                &hashed(place),
+            ))
     }
 
     /// The resource that holds the file at `uri`, however it spells its place,

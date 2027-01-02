@@ -12,8 +12,8 @@ use xynolog::types::{ResourceDescriptor, ResourceId, SmeltSettledOutcome};
 use crate::reads::{SmeltWaits, Unsignalled};
 
 /// The checksum of a resource's bytes, where the Smelter decides something
-/// of them: its description states one, and a media type that has text, and
-/// does not say that it is archived.
+/// of them: it has a display, of a media type that has text, and is not
+/// archived.
 pub(crate) fn decided_checksum(resource: &ResourceDescriptor) -> Option<&str> {
     if resource.archived == Some(true) {
         return None;
@@ -23,10 +23,7 @@ pub(crate) fn decided_checksum(resource: &ResourceDescriptor) -> Option<&str> {
         TextSource::Decode | TextSource::Derived => true,
         TextSource::None => false,
     };
-    primary
-        .checksum
-        .as_deref()
-        .filter(|checksum| has_text && !checksum.is_empty())
+    has_text.then_some(primary.checksum.as_str())
 }
 
 /// How long one request may still wait for the Smelter. Every wait of the

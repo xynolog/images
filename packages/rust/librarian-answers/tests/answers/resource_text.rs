@@ -1,6 +1,6 @@
 //! A resource's text, read where its media type says the text is.
 
-use serde_json::{Value, json};
+use serde_json::json;
 use xynolog::types::ResourceDescriptor;
 use xynolog::types::SmeltSettledOutcome::{Indexed, Skipped};
 use xynolog_librarian_answers::progress::SmeltProgress;
@@ -16,8 +16,10 @@ const R1: &str = "res-1";
 
 /// A resource with stored bytes of one media type.
 fn stored_as(media_type: &str) -> ResourceDescriptor {
-    let stored =
-        json!({"rel": "display", "mediaType": media_type, "storageUri": "file://the-bytes"});
+    let stored = json!({
+        "rel": "display", "mediaType": media_type, "storageUri": "file://the-bytes",
+        "checksum": checksum(R1),
+    });
     described(R1, json!({"representations": [stored]}))
 }
 
@@ -127,14 +129,15 @@ async fn a_resource_that_can_have_no_text_or_whose_text_says_why_there_is_none_h
 #[tokio::test]
 async fn a_media_type_with_no_text_and_a_resource_with_no_stored_bytes_have_none_and_nothing_is_asked()
  {
-    let nowhere = json!({"representations": [{"rel": "display", "mediaType": "text/plain"}]});
-    let empty = json!({"representations": [{"rel": "display", "mediaType": "text/plain", "storageUri": ""}]});
+    let nowhere = json!({"rel": "display", "mediaType": "text/plain", "checksum": checksum(R1)});
+    let mut empty = nowhere.clone();
+    empty["storageUri"] = json!("");
     for resource in [
         stored_as("image/png"),
         stored_as("application/x-unlisted"),
         described(R1, json!({"representations": []})),
-        described(R1, nowhere),
-        described(R1, empty),
+        described(R1, json!({"representations": [nowhere]})),
+        described(R1, json!({"representations": [empty]})),
     ] {
         let (content, texts) = (served(b"bytes", "text/plain"), Texts::none());
         let read = read_at_once(&resource, &content, &texts).await;
@@ -149,8 +152,8 @@ async fn the_text_is_that_of_the_display_wherever_it_is_among_the_representation
     let resource = described(
         R1,
         json!({"representations": [
-            {"rel": "source", "mediaType": "application/pdf", "storageUri": "file://a-text.pdf"},
-            {"rel": "display", "mediaType": "text/plain", "storageUri": "file://a-text.txt"},
+            {"rel": "source", "mediaType": "application/pdf", "storageUri": "file://a-text.pdf", "checksum": "sum-of-a-source"},
+            {"rel": "display", "mediaType": "text/plain", "storageUri": "file://a-text.txt", "checksum": checksum(R1)},
         ]}),
     );
     let content = served(b"the text", "text/plain");
@@ -234,26 +237,15 @@ async fn a_wait_for_a_text_that_fails_in_any_way_but_running_out_leaves_the_text
 }
 
 #[tokio::test]
-async fn nothing_waits_for_the_text_of_an_archived_resource_or_of_one_whose_bytes_have_no_checksum()
-{
-    let of = |more: Value| {
-        let mut display =
-            json!({"rel": "display", "mediaType": "application/pdf", "storageUri": "file://it"});
-        for (member, value) in more.as_object().expect("more members are an object") {
-            display[member] = value.clone();
-        }
-        json!([display])
+async fn nothing_waits_for_the_text_of_an_archived_resource() {
+    let archived = ResourceDescriptor {
+        archived: Some(true),
+        ..stored_pdf(R1, "A treaty")
     };
-    for resource in [
-        json!({"archived": true, "representations": of(json!({"checksum": "sum"}))}),
-        json!({"representations": of(json!({}))}),
-        json!({"representations": of(json!({"checksum": ""}))}),
-    ] {
-        let texts = saying(&[Text::NotYet, extracted("Never read")]);
-        let read = read_at_once(&described(R1, resource), &Served::default(), &texts).await;
-        assert_eq!(read, Ok(None));
-        assert_eq!(texts.asked(), [id(R1)]);
-    }
+    let texts = saying(&[Text::NotYet, extracted("Never read")]);
+    let read = read_at_once(&archived, &Served::default(), &texts).await;
+    assert_eq!(read, Ok(None));
+    assert_eq!(texts.asked(), [id(R1)]);
 }
 
 #[tokio::test(start_paused = true)]

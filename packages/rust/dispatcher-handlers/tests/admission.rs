@@ -71,7 +71,7 @@ fn context() -> Value {
     json!({
         "focus": { "kind": "resource", "resource": {
             "@context": "https://schema.org", "@id": "res-focus", "name": "The source",
-            "representations": [{ "rel": "display", "mediaType": "text/plain" }],
+            "representations": [{ "rel": "display", "mediaType": "text/plain", "checksum": "ab12" }],
         } },
         "graph": { "nodes": [], "edges": [] },
         "metadata": {},

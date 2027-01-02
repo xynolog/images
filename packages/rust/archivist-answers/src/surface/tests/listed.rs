@@ -9,7 +9,7 @@ use xynolog::channels::{
     BrowseDirectoryRequested, BrowseResourcesRequested, Channel, MarkArchive, YieldCreated,
     YieldMoved,
 };
-use xynolog::service_texts::archivist_layout_storage_uri_index_path;
+use xynolog::service_texts::archivist_derived_files_storage_uri_path;
 use xynolog_archivist_record::Object;
 use xynolog_archivist_record::agents::a_text_made_by;
 use xynolog_archivist_record::shard::{hashed, shard_path};
@@ -163,7 +163,7 @@ fn a_directory_whose_file_has_a_damaged_index_entry_is_refused_by_the_entrys_pat
         kb.resource("file://a.png", PICTURE).await;
         std::fs::create_dir(kb.path("file://beside")).expect("a directory is made");
         let place = "file://a.png";
-        let entry = archivist_layout_storage_uri_index_path(&shard_path(place), &hashed(place));
+        let entry = archivist_derived_files_storage_uri_path(&shard_path(place), &hashed(place));
         let entry = kb.base.join("state").join(entry);
         let whole = std::fs::read(&entry).expect("the entry is read");
         std::fs::write(&entry, &whole[..whole.len() / 2]).expect("it is cut short");

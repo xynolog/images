@@ -258,7 +258,7 @@ impl<Model: InferenceClient> Generating<'_, Model> {
         let resource = described(client, pdf).await;
         let resource = resource.map_err(|failure| chain(&failure))?;
         let display = primary_representation(&resource);
-        if display.and_then(|display| display.checksum.as_deref()) != Some(made_of) {
+        if display.is_none_or(|display| display.checksum != made_of) {
             return Err("other-content".to_owned());
         }
         match there {

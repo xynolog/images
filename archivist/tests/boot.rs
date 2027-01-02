@@ -52,7 +52,7 @@ impl Kept {
         let project = format!(
             "project:\n  name: example-kb\ngit:\n  sync: false\nsite:\n  domain: {NAMED}\n  siteName: Example\n"
         );
-        std::fs::write(root.join(&LAYOUT.project_file), project)
+        std::fs::write(root.join(&LAYOUT.files.project_file.path), project)
             .expect("the project file is written");
         Kept { root, state }
     }
@@ -80,7 +80,7 @@ impl Kept {
             let entries = std::fs::read_dir(folder).expect("the folder is read");
             entries.map(|entry| entry.expect("an entry").file_name())
         };
-        let project_file = Path::new(&LAYOUT.project_file);
+        let project_file = Path::new(&LAYOUT.files.project_file.path);
         held(&self.root).eq([LAYOUT.folder.as_str()])
             && held(&self.root.join(&LAYOUT.folder)).eq(project_file.file_name())
             && held(&self.state).next().is_none()

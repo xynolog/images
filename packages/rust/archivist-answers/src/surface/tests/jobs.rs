@@ -18,7 +18,7 @@ use xynolog::channels::{
     YieldCreate,
 };
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_anchored_text_path, archivist_layout_event_file_name,
+    archivist_layout_event_file_name, archivist_layout_files_anchored_text_path,
     archivist_messages_http_representation_text_attempt_not_open as text_attempt_not_open,
     archivist_messages_http_representation_text_not_the_holder as text_not_the_holder,
     archivist_messages_refusals_attempt_not_open as attempt_not_open,
@@ -271,7 +271,7 @@ fn what_is_written_for_an_attempt_is_recorded_before_its_end_or_not_at_all() {
                     assert_eq!(was_taken, ended["made"] == makes, "{what}, {steps}");
                     assert_eq!(kb.lost(), [""; 0], "{what}, {steps}");
                     let shard = shard_path(&resource);
-                    let text = archivist_layout_chosen_files_anchored_text_path(
+                    let text = archivist_layout_files_anchored_text_path(
                         &shard,
                         &resource,
                         &checksum(PICTURE),

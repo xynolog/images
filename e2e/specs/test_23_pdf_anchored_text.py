@@ -39,7 +39,6 @@ async def test_the_text_is_a_file_of_the_resource_and_a_rectangle_quotes_it(clie
     described = await other_client.browse.resource(resource_id).fresh()
     display = primary_representation(described)
     assert display is not None
-    assert display.checksum is not None, "the display states its bytes"
     held = described.representations if isinstance(described.representations, list) else [described.representations]
     (text,) = [each for each in held if each.rel == "anchored-text"]
     assert text.media_type == "application/vnd.xynolog.anchored-text+json"

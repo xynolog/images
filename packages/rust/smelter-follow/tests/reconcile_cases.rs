@@ -61,16 +61,15 @@ fn described(
 }
 
 /// The display of a resource of this media type and checksum: none where it
-/// states no media type.
+/// states neither.
 fn display_of(id: &str, media_type: Option<&str>, checksum: Option<&str>) -> Vec<Value> {
     match (media_type, checksum) {
         (None, None) => Vec::new(),
-        (None, Some(_)) => {
-            panic!("{id} states a checksum and no media type: a checksum is a representation's")
-        }
-        (Some(media_type), None) => vec![json!({"rel": "display", "mediaType": media_type})],
         (Some(media_type), Some(checksum)) => {
             vec![json!({"rel": "display", "mediaType": media_type, "checksum": checksum})]
+        }
+        (None, Some(_)) | (Some(_), None) => {
+            panic!("{id} states a part of a display: a display has a media type and a checksum")
         }
     }
 }
@@ -278,7 +277,7 @@ fn table() -> Vec<Case> {
     let table =
         smelter_reconcile_cases(&protocol()).expect("the reconcile table is read as its type");
     assert!(
-        table.cases.len() >= 60,
+        table.cases.len() >= 55,
         "the reconcile table has fewer cases than it did: a gate that runs less passes on silence"
     );
     table.cases

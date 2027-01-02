@@ -480,7 +480,7 @@ fn a_caller_names_no_hidden_place() {
         "docs/..page.md",
         "docs/\u{feff}.pages/page.md",
         "docs/\u{200c}\u{202a}.page.md",
-        &LAYOUT.project_file,
+        &LAYOUT.files.project_file.path,
         ".git/config",
     ] {
         for uri in [format!("file://{path}"), format!("file:///./{path}")] {

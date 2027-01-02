@@ -66,7 +66,7 @@ fn display_s(rig: &Rig) -> String {
     let [display, ..] = &rig.content.representations(&source())[..] else {
         panic!("the resource is held")
     };
-    display.checksum.clone().expect("a checksum")
+    display.checksum.clone()
 }
 
 /// What a job says that added a text, or found that it had nothing to add.
@@ -142,7 +142,9 @@ async fn a_resource_that_is_not_what_its_job_was_asked_for_is_given_nothing() {
     let checksum = display_s(&rig);
     does_nothing(&rig, None, done("other-media-type", &checksum)).await;
     let rig = Rig::for_a_job();
-    rig.describe(&[json!({ "rel": "source", "mediaType": PDF_TYPE })]);
+    rig.describe(&[
+        json!({ "rel": "source", "mediaType": PDF_TYPE, "checksum": of_other_bytes() }),
+    ]);
     does_nothing(&rig, None, json!({ "anchoredText": "other-media-type" })).await;
 }
 
@@ -246,7 +248,7 @@ async fn a_pdf_is_read_in_the_language_the_record_states_of_its_display() {
         if let Some(tag) = stated {
             rig.describe(&[
                 described_in(tag, &display_s(&rig)),
-                json!({ "rel": "source", "mediaType": "text/plain", "language": "fr" }),
+                json!({ "rel": "source", "mediaType": "text/plain", "checksum": of_other_bytes(), "language": "fr" }),
             ]);
         }
         let readers = ScriptedTexts::of([a_text()]);
@@ -304,10 +306,6 @@ async fn bytes_the_record_does_not_have_are_given_no_text() {
     rig.describe(&[described(PDF_TYPE, &of_other_bytes())]);
     ends_unread(&rig, json!({ "anchoredText": "content-unrecorded" })).await;
     assert_eq!(rig.sent("browse:resource-requested").len(), 2);
-    // A record that has no checksum of it says no more.
-    let rig = Rig::of_pdf();
-    rig.describe(&[json!({ "rel": "display", "mediaType": PDF_TYPE })]);
-    ends_unread(&rig, json!({ "anchoredText": "content-unrecorded" })).await;
 }
 
 /// Holds that the job read the display's bytes, had them read for no text, and

@@ -3245,7 +3245,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xynolog"
-version = "0.8.5"
+version = "0.8.6-dev.20270102070838.g0ed3d71"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3565,7 +3565,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-http-transport"
-version = "0.8.5"
+version = "0.8.6-dev.20270102070838.g0ed3d71"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-protocol-data"
-version = "0.8.5"
+version = "0.8.6-dev.20270102070838.g0ed3d71"
 dependencies = [
  "serde",
  "serde_json",
@@ -3833,7 +3833,7 @@ dependencies = [
 
 [[package]]
 name = "xynolog-telemetry"
-version = "0.8.5"
+version = "0.8.6-dev.20270102070838.g0ed3d71"
 dependencies = [
  "opentelemetry",
  "xynolog",

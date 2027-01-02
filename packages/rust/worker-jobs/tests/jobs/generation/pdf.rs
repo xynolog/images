@@ -110,7 +110,7 @@ async fn a_pdf_is_given_the_text_read_of_its_own_bytes_in_its_language_whether_o
         let [pdf, _] = &rig.content.representations(&text.resource_id)[..] else {
             panic!("a PDF and its text")
         };
-        assert_eq!(Some(&text.request.content_checksum), pdf.checksum.as_ref());
+        assert_eq!(text.request.content_checksum, pdf.checksum);
         assert_eq!(text.request.replaces, None);
         assert_eq!(
             json!(text.request.instrument),

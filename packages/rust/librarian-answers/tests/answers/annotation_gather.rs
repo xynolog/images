@@ -14,7 +14,7 @@ use crate::doubles::{
     Embedding, IndexFailure, Text, annotation_id, described, extracted, for_a_text, hit, id,
     reference,
 };
-use crate::gathering::{SETTLE, World, link, nodes, said, stored, stored_pdf, tag};
+use crate::gathering::{SETTLE, World, checksum, link, nodes, said, stored, stored_pdf, tag};
 
 const MYTHS: &str = "res-myths";
 const OLYMPUS: &str = "res-olympus";
@@ -556,6 +556,7 @@ async fn the_language_of_a_context_is_the_one_the_resource_s_display_states() {
     let mut world = world(&[]);
     let german = json!({"representations": [{
         "rel": "display", "mediaType": "text/plain", "storageUri": "file://myths", "language": "de",
+        "checksum": checksum(MYTHS),
     }]});
     world.records(&stored(MYTHS, "Greek Myths", german));
     // An annotation with no entity type states that it has none.

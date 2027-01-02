@@ -62,7 +62,7 @@ async fn a_text_is_read_from_the_display_s_bytes_and_a_span_of_it_is_anchored_by
     ] {
         let rig = Rig::for_a_job();
         rig.text(media_type, "alpha beta gamma");
-        let display = json!({ "rel": "display", "mediaType": media_type });
+        let display = json!({ "rel": "display", "mediaType": media_type, "checksum": "ab12" });
         rig.describe(&[source.clone(), display]);
         let (ran, _) = read(&rig).await;
         ran.result();
@@ -313,7 +313,7 @@ async fn a_resource_that_was_a_pdf_and_is_not_by_the_time_its_text_is_asked_for_
     let rig = Rig::of("alpha beta");
     rig.describe_after(
         0,
-        &[json!({ "rel": "display", "mediaType": "application/pdf" })],
+        &[json!({ "rel": "display", "mediaType": "application/pdf", "checksum": "ab12" })],
     );
     fails_with_nothing_read(&rig, worker_messages_errors_display_changed).await;
     // It is read as what it has become.
@@ -367,15 +367,15 @@ async fn a_type_with_no_text_fails_the_job_as_unextractable_and_nothing_is_read(
     let of_a_mark_job = worker_messages_job_mark("highlighting");
     for (representations, named) in [
         (
-            json!([{ "rel": "display", "mediaType": "application/zip" }]),
+            json!([{ "rel": "display", "mediaType": "application/zip", "checksum": "ab12" }]),
             "application/zip",
         ),
         (
-            json!([{ "rel": "display", "mediaType": "image/png" }]),
+            json!([{ "rel": "display", "mediaType": "image/png", "checksum": "ab12" }]),
             "image/png",
         ),
         (
-            json!([{ "rel": "display", "mediaType": "application/x-obscure" }]),
+            json!([{ "rel": "display", "mediaType": "application/x-obscure", "checksum": "ab12" }]),
             "application/x-obscure",
         ),
         (json!([]), "unknown"),

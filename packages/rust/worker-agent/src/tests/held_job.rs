@@ -258,7 +258,7 @@ fn a_failure_the_dispatcher_refuses_is_said_in_the_log_after_the_job_s() {
 async fn a_failure_is_said_with_its_class() {
     logging();
     let rig = knowledge_base();
-    rig.describe(&[json!({ "rel": "display", "mediaType": "image/png" })]);
+    rig.describe(&[json!({ "rel": "display", "mediaType": "image/png", "checksum": "ab12" })]);
     rig.queue(marking(JOB, "commenting"));
     held(&rig, &Model::finding(&[])).await;
 

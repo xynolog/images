@@ -37,7 +37,7 @@ use xynolog::channels::{
     Channel, MarkArchive, MarkUnarchive, YieldCloneCreate, YieldClonePersist,
     YieldCloneTokenRequested, YieldCreate, YieldUpdate,
 };
-use xynolog::service_texts::archivist_layout_storage_uri_index_path;
+use xynolog::service_texts::archivist_derived_files_storage_uri_path;
 use xynolog_archivist_record::index::UriIndex;
 use xynolog_archivist_record::kb::Committed;
 use xynolog_archivist_record::names::Ways;
@@ -474,7 +474,7 @@ fn an_upload_takes_nothing_out_once_the_log_has_its_resource() {
     by_hand(async {
         let kb = Kb::new();
         let shown = "file://a.png";
-        let entry = archivist_layout_storage_uri_index_path(
+        let entry = archivist_derived_files_storage_uri_path(
             &shard_path(shown),
             &content::checksum(shown.as_bytes()),
         );

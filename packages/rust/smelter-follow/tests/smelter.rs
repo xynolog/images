@@ -150,7 +150,7 @@ fn by_name<T>(entries: Vec<(&str, T)>) -> BTreeMap<String, T> {
 fn display_added(updated: &Value) -> Value {
     let mut added = updated.clone();
     added["type"] = json!("yield:representation-added");
-    added["payload"] = json!({"representation": {"rel": "display", "mediaType": "text/markdown"}});
+    added["payload"] = json!({"representation": {"rel": "display", "mediaType": "text/markdown", "checksum": "ab12"}});
     added
 }
 
@@ -3278,7 +3278,8 @@ async fn an_event_whose_payload_is_not_its_events_is_refused_taken_as_nothing_an
     type Change = fn(&World) -> Value;
     let given_a_display: Change = |world| display_added(&world.put("res-1", LATER, MARKDOWN));
     // Whole but for its `rel`, which is none a representation has.
-    let of_no_role = json!({"representation": {"rel": "original", "mediaType": MARKDOWN}});
+    let of_no_role =
+        json!({"representation": {"rel": "original", "mediaType": MARKDOWN, "checksum": "ab12"}});
     let read_by_its_payload: [(Change, Value); 5] = [
         (given_a_display, json!({})),
         (given_a_display, of_no_role),

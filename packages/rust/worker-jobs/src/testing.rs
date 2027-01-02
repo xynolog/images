@@ -694,7 +694,7 @@ pub fn given_by_another(
     let [display, ..] = &content.representations(resource_id)[..] else {
         panic!("{resource_id} is held")
     };
-    let read_from = display.checksum.clone().expect("a display's checksum");
+    let read_from = display.checksum.clone();
     let file = serde_json::to_vec(&packed(outcome)).expect("a text is written");
     let request = PutAnchoredTextRequest {
         replaces,
@@ -705,7 +705,7 @@ pub fn given_by_another(
         .into_future();
     let added = adding.now_or_never().expect("nothing is waited for");
     let text = added.expect("the text is taken").representation;
-    text.checksum.expect("a text's checksum")
+    text.checksum
 }
 
 impl Rig {

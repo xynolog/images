@@ -421,11 +421,10 @@ pub fn encode_resource(resource: &ResourceDescriptor) -> Result<Map<String, Valu
         OneOrMoreAgents::Agent(agent) => OneOrMoreAgents::Agent(who(agent)),
         OneOrMoreAgents::List(agents) => OneOrMoreAgents::List(agents.iter().map(who).collect()),
     };
-    let checksum = representation
-        .checksum
-        .as_deref()
-        .filter(|checksum| !checksum.is_empty())
-        .ok_or_else(|| refused("representations.checksum"))?;
+    let checksum = representation.checksum.as_str();
+    if checksum.is_empty() {
+        return Err(refused("representations.checksum"));
+    }
     let mut properties = Map::new();
     properties.insert("id".to_owned(), Value::from(id));
     properties.insert("name".to_owned(), Value::from(resource.name.as_str()));

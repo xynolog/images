@@ -129,16 +129,16 @@ and `gather:*`, stay on the bus. An endpoint that is none of these does not belo
 `TestExactlyOneContainerMountsTheKB` in the launcher. `/kb` is the working tree (the document's
 `root`): the resources, and the event log, where the `streams` of
 [archivist/layout.ml](https://github.com/xynolog/protocol/blob/main/definitions/tables/archivist/layout.ml)
-place it: a log for each resource, in the resource's own directory beside its anchored texts, one for
-the vocabulary, one for each person or agent, and one for each conversation, in the conversation's own
-directory beside the files of its messages. The `chosenFiles` there are the places of the files the
-Archivist names itself: a message, a text given to a model, and an anchored text, whose name is the
-checksum of the content it was read from. An event file anywhere else in the knowledge base's folder,
-the `folder` there, stops the Archivist from starting, with a message that names the file. The views
-it derives from the log go to the state volume (the document's `stateHome`), at its top; the Librarian
-reads what it needs of them over the bus. No other container mounts the state volume either. [Where a
-knowledge base lives on disk](https://github.com/xynoros/docs/blob/main/architecture/FILESYSTEM.md)
-has the layout.
+place it: a log for each resource, in the resource's own directory beside its anchored texts, one
+for the vocabulary, one for each person or agent, and one for each conversation, in the
+conversation's own directory beside the files of its messages. Of the `files` there, the Archivist
+names three kinds itself: a `message`, a text given to a model (`givenText`), and an `anchoredText`,
+whose name is the checksum of the content it was read from. An event file anywhere else in the
+knowledge base's folder, the `folder` there, stops the Archivist from starting, with a message that
+names the file. The views it derives from the log go to the state volume (the document's
+`stateHome`), at its top; the Librarian reads what it needs of them over the bus. No other container
+mounts the state volume either. [Where a knowledge base lives on
+disk](https://github.com/xynoros/docs/blob/main/architecture/FILESYSTEM.md) has the layout.
 
 ## When it starts
 

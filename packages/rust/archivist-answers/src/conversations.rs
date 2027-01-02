@@ -19,7 +19,7 @@ use xynolog::channels::{
     YieldCreated, YieldTurnAdded,
 };
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_given_text_path, archivist_layout_chosen_files_message_path,
+    archivist_layout_files_given_text_path, archivist_layout_files_message_path,
     archivist_messages_refusals_answer_elsewhere, archivist_messages_refusals_id_taken,
     archivist_messages_refusals_not_a_given_text, archivist_messages_refusals_run_over,
     archivist_messages_refusals_shown_elsewhere,
@@ -634,11 +634,7 @@ pub async fn put_message(
         None => {
             let shard = shard_path(&conversation_id);
             let made = Made {
-                path: archivist_layout_chosen_files_message_path(
-                    &shard,
-                    &conversation_id,
-                    &resource_id,
-                ),
+                path: archivist_layout_files_message_path(&shard, &conversation_id, &resource_id),
                 resource_id: &resource_id,
                 name,
                 format,
@@ -726,7 +722,7 @@ pub async fn keep_given_text(
     let view = tokio::task::block_in_place(|| archivist.record().view(&resource_id))?;
     let Some(view) = view else {
         let made = Made {
-            path: archivist_layout_chosen_files_given_text_path(&checksum),
+            path: archivist_layout_files_given_text_path(&checksum),
             resource_id: &resource_id,
             name: name.to_owned(),
             format: ContentFormat(format.to_owned()),

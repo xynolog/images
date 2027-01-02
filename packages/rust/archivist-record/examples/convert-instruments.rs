@@ -539,7 +539,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, chown};
     use xynolog::channels::{MarkArchived, MarkBodyUpdated, PERSISTED_EVENT_TYPES};
-    use xynolog::service_texts::archivist_layout_streams_resource_path;
+    use xynolog::service_texts::archivist_layout_streams_resource_directory;
     use xynolog::types::{ResourceId, ResourceView};
     use xynolog_archivist_record::LAYOUT;
     use xynolog_archivist_record::record::Record;
@@ -740,7 +740,7 @@ mod tests {
 
     /// Where the shards of the resources' streams are in a knowledge base's folder.
     fn resources() -> PathBuf {
-        let shards = PathBuf::from(archivist_layout_streams_resource_path("", ""));
+        let shards = PathBuf::from(archivist_layout_streams_resource_directory("", ""));
         let within = shards.strip_prefix(&LAYOUT.folder);
         within
             .expect("they are in the folder")

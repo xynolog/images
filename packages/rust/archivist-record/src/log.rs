@@ -14,9 +14,10 @@ use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom, Write
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_given_text_path, archivist_layout_event_file_name,
-    archivist_layout_streams_conversation_path, archivist_layout_streams_principal_path,
-    archivist_layout_streams_resource_path, archivist_messages_logged_not_an_event_fields_what,
+    archivist_layout_event_file_name, archivist_layout_files_given_text_path,
+    archivist_layout_streams_conversation_directory, archivist_layout_streams_principal_directory,
+    archivist_layout_streams_resource_directory,
+    archivist_messages_logged_not_an_event_fields_what,
 };
 use xynolog::types::{ConversationId, PrincipalDid, ResourceId};
 use xynolog_core::spec::spec;
@@ -361,13 +362,15 @@ impl Log {
     /// the shard of its id, and a principal's by its DID's.
     pub fn stream_dir(&self, stream: &StreamName) -> PathBuf {
         self.root.join(match stream {
-            StreamName::Resource(id) => archivist_layout_streams_resource_path(&shard_path(id), id),
-            StreamName::Vocabulary => LAYOUT.streams.vocabulary.path.clone(),
+            StreamName::Resource(id) => {
+                archivist_layout_streams_resource_directory(&shard_path(id), id)
+            }
+            StreamName::Vocabulary => LAYOUT.streams.vocabulary.directory.clone(),
             StreamName::Principal(did) => {
-                archivist_layout_streams_principal_path(&shard_path(did), &hashed(did))
+                archivist_layout_streams_principal_directory(&shard_path(did), &hashed(did))
             }
             StreamName::Conversation(id) => {
-                archivist_layout_streams_conversation_path(&shard_path(id), id)
+                archivist_layout_streams_conversation_directory(&shard_path(id), id)
             }
         })
     }
@@ -379,20 +382,20 @@ impl Log {
     }
 
     fn resources(&self) -> PathBuf {
-        self.shards(archivist_layout_streams_resource_path("", ""))
+        self.shards(archivist_layout_streams_resource_directory("", ""))
     }
 
     fn principals(&self) -> PathBuf {
-        self.shards(archivist_layout_streams_principal_path("", ""))
+        self.shards(archivist_layout_streams_principal_directory("", ""))
     }
 
     fn conversations(&self) -> PathBuf {
-        self.shards(archivist_layout_streams_conversation_path("", ""))
+        self.shards(archivist_layout_streams_conversation_directory("", ""))
     }
 
     /// Where the texts given to models are, beside the conversations' shards.
     fn given_texts(&self) -> PathBuf {
-        self.shards(archivist_layout_chosen_files_given_text_path(""))
+        self.shards(archivist_layout_files_given_text_path(""))
     }
 
     /// The files of the stream in `dir`, by number.
@@ -878,9 +881,8 @@ mod tests {
     use xynolog::channels::{Channel, MarkArchived, PrincipalProfiled, YieldCreated};
     use xynolog::service_tables::archivist_messages;
     use xynolog::service_texts::{
-        archivist_layout_chosen_files_anchored_text_path,
-        archivist_layout_chosen_files_given_text_path, archivist_layout_event_file_name,
-        archivist_messages_logged_not_an_event_fields_what,
+        archivist_layout_event_file_name, archivist_layout_files_anchored_text_path,
+        archivist_layout_files_given_text_path, archivist_messages_logged_not_an_event_fields_what,
     };
     use xynolog::types::{ConversationId, PrincipalDid, ResourceId};
 
@@ -1753,12 +1755,12 @@ mod tests {
                 .expect("the directory is made");
             std::fs::write(path, "Hello").expect("the file is written");
         };
-        beside(root.join(archivist_layout_chosen_files_given_text_path("ab12")));
+        beside(root.join(archivist_layout_files_given_text_path("ab12")));
         beside(
             log.stream_dir(&conversation)
                 .join("167a862cf334a87ab0f9742e837dfef8"),
         );
-        beside(root.join(archivist_layout_chosen_files_anchored_text_path(
+        beside(root.join(archivist_layout_files_anchored_text_path(
             &shard_path("res-1"),
             "res-1",
             "ab12",

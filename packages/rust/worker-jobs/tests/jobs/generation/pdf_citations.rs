@@ -488,7 +488,10 @@ async fn logging_a_text_somebody_else_took_away_with_its_pdf() {
     logging();
     let rig = Rig::for_a_job();
     beaten_to_it(&rig, rendered().await);
-    rig.describe_after(0, &[json!({ "rel": "display", "mediaType": "text/plain" })]);
+    rig.describe_after(
+        0,
+        &[json!({ "rel": "display", "mediaType": "text/plain", "checksum": "ab12" })],
+    );
     let readers = ScriptedTexts::of([declined("no-text-layer")]);
     drops_what_it_cites(&rig, &citing(), &readers).await;
 }

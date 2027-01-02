@@ -12,7 +12,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use xynolog::channels::{Channel, YieldUpdate};
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_anchored_text_path,
+    archivist_layout_files_anchored_text_path,
     archivist_messages_http_representation_text_attempt_not_open as not_open,
     archivist_messages_http_representation_text_half_cited as half_cited,
     archivist_messages_http_representation_text_not_the_holder as not_the_holder,
@@ -114,8 +114,7 @@ async fn reading(kb: &Kb, resource: &str, job: &str) -> String {
 /// The place of the text of `content` that `resource` has.
 fn place(resource: &str, content: &[u8]) -> String {
     let shard = shard_path(resource);
-    let path =
-        archivist_layout_chosen_files_anchored_text_path(&shard, resource, &checksum(content));
+    let path = archivist_layout_files_anchored_text_path(&shard, resource, &checksum(content));
     format!("file://{path}")
 }
 

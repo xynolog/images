@@ -51,7 +51,7 @@ members = [
 # Every crate a member uses, by version, once: a member names the ones it uses
 # with `.workspace = true` and adds the features it needs.
 [workspace.dependencies]
-xynolog = "=0.8.5"
+xynolog = "=0.8.6-dev.20270102070838.g0ed3d71"
 xynolog-archivist-answers = { path = "archivist-answers" }
 xynolog-archivist-record = { path = "archivist-record" }
 xynolog-archivist-staging = { path = "archivist-staging" }
@@ -66,7 +66,7 @@ xynolog-gateway-signal = { path = "gateway-signal" }
 xynolog-graph = { path = "graph" }
 xynolog-graph-drivers = { path = "graph-drivers", default-features = false }
 xynolog-http-service = { path = "http-service" }
-xynolog-http-transport = "=0.8.5"
+xynolog-http-transport = "=0.8.6-dev.20270102070838.g0ed3d71"
 xynolog-inference = { path = "inference" }
 xynolog-inference-drivers = { path = "inference-drivers", default-features = false }
 xynolog-librarian-answers = { path = "librarian-answers" }
@@ -75,12 +75,12 @@ xynolog-observability = { path = "observability" }
 xynolog-pdf-text = { path = "pdf-text" }
 xynolog-pdfium-reader = { path = "pdfium-reader" }
 # The tests' reader of Protocol's printed tree: a dev-dependency alone.
-xynolog-protocol-data = "=0.8.5"
+xynolog-protocol-data = "=0.8.6-dev.20270102070838.g0ed3d71"
 xynolog-service = { path = "service" }
 xynolog-service-account = { path = "service-account" }
 xynolog-smelter-follow = { path = "smelter-follow" }
 xynolog-steward = { path = "steward" }
-xynolog-telemetry = "=0.8.5"
+xynolog-telemetry = "=0.8.6-dev.20270102070838.g0ed3d71"
 xynolog-tesseract = { path = "tesseract" }
 xynolog-text = { path = "text" }
 xynolog-typst = { path = "typst" }

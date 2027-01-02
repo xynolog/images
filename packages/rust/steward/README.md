@@ -11,7 +11,7 @@ nor a broker's client (`scripts/check-dependency-boundaries.sh`).
 
 | Module | What it holds |
 |---|---|
-| `rules` | Protocol's rules, read as they are written, and what a resource lacks by one. Nothing here goes by a rule's name |
+| `rules` | Protocol's rules and the words it defines, read as they are written, and what a resource lacks by a rule. It has code for the words that are facts, and goes by no rule's name and no defined word's |
 | `look` | What is to be done about a thing that is lacking, by how the rule's jobs for it stand |
 | `jobs` | The jobs the queue has, a little of each, and how much a rule asks for when its jobs keep failing |
 | `job_id` | The id of a job a rule asks for, derived from what it asks for |

@@ -211,12 +211,12 @@ impl<K: Kit> Inner<K> {
                 media_type,
                 text: Text::Derived(text),
                 ..
-            }) => Ok(match (checksum, text) {
-                (Some(checksum), Some(text)) => {
+            }) => Ok(match text {
+                Some(text) => {
                     self.anchored_text(resource, checksum, media_type, text)
                         .await
                 }
-                _ => Read::NoText,
+                None => Read::NoText,
             }),
             _ => self.decoded(resource).await,
         }

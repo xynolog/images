@@ -11,9 +11,10 @@
 //! A failure is answered with a status that is no success and a body that
 //! names the exception at the root of it. Two kinds say that the statement
 //! lost a race with another and was rolled back: a lock JanusGraph's storage
-//! could not take, and a deadlock its storage broke by cancelling this one.
-//! It is sent again (`race`): every statement does the same thing twice
-//! (`gremlin::statements`). After a deadlock that holds only for a statement
+//! could not take, and a transaction its storage cancelled, to break a
+//! deadlock or since it waited too long for a lock. It is sent again
+//! (`race`): every statement does the same thing twice
+//! (`gremlin::statements`). Once cancelled, that holds only for a statement
 //! the server commits: the one that makes the indexes may have made them by
 //! then, and is not sent again.
 
@@ -38,11 +39,15 @@ const GRAPHSON: HeaderValue = HeaderValue::from_static("application/vnd.gremlin-
 /// guards first.
 const LOCKING: &str = "org.janusgraph.diskstorage.locking.";
 
-/// The exception BerkeleyDB, the storage of a JanusGraph as shipped, throws
-/// in the transaction it cancels to break a deadlock. Where JanusGraph was
-/// checking a lock then, it throws one of `LOCKING`'s with this at its root,
-/// and the server names the root alone.
-const DEADLOCK: &str = "com.sleepycat.je.DeadlockException";
+/// The exceptions BerkeleyDB, the storage of a JanusGraph as shipped, throws
+/// in a transaction it cancels: one to break a deadlock, and one that has
+/// waited half a second for a lock. Where JanusGraph was checking a lock
+/// then, it throws one of `LOCKING`'s with one of these at its root, and the
+/// server names the root alone.
+const CANCELLED: [&str; 2] = [
+    "com.sleepycat.je.DeadlockException",
+    "com.sleepycat.je.LockTimeoutException",
+];
 
 /// A JanusGraph's Gremlin server, as a store and a reader ask it.
 pub(crate) struct Connection {
@@ -149,7 +154,7 @@ impl Connection {
 fn lost_a_race(statement: &Statement, failed: &Failed) -> bool {
     failed.exceptions.iter().any(|exception| {
         exception.starts_with(LOCKING)
-            || (exception == DEADLOCK && statement.committed_by_the_server())
+            || (CANCELLED.contains(&exception.as_str()) && statement.committed_by_the_server())
     })
 }
 
@@ -235,7 +240,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_not_taken_and_a_deadlock_broken_are_lost_races_and_nothing_else_is() {
+    fn a_lock_not_taken_and_a_transaction_cancelled_are_lost_races_and_nothing_else_is() {
         let lost = |exception: &str| {
             lost_a_race(
                 &reached(),
@@ -252,7 +257,8 @@ mod tests {
             "org.janusgraph.diskstorage.locking.TemporaryLockingException"
         ));
         assert!(lost("com.sleepycat.je.DeadlockException"));
-        assert!(!lost("com.sleepycat.je.LockTimeoutException"));
+        assert!(lost("com.sleepycat.je.LockTimeoutException"));
+        assert!(!lost("com.sleepycat.je.EnvironmentFailureException"));
         assert!(!lost("java.lang.IllegalStateException"));
         assert!(!lost(
             "org.apache.tinkerpop.gremlin.language.grammar.GremlinParserException"

@@ -611,7 +611,7 @@ mod tests {
                 "@context": "https://schema.org",
                 "@id": "res-1",
                 "name": "The source",
-                "representations": [{ "mediaType": "text/plain", "rel": "display" }],
+                "representations": [{ "mediaType": "text/plain", "rel": "display", "checksum": "ab12" }],
             },
         }));
         let params = json!({

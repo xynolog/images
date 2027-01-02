@@ -59,8 +59,8 @@ pub enum Text {
 /// What the catalog says of a resource whose media type has text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Embeddable {
-    /// The checksum of its display. `None` where the catalog states none.
-    pub checksum: Option<String>,
+    /// The checksum of its display.
+    pub checksum: String,
     /// The media type of its display, as the catalog states it.
     pub media_type: String,
     pub text: Text,
@@ -100,11 +100,9 @@ impl<'a> From<&'a Declined> for MadeFrom<'a> {
 impl Embeddable {
     /// Whether `made` is known to be of the text the resource has: of its
     /// bytes, read as its media type, and of its anchored text where its text
-    /// is one. A catalog that states no checksum does not say which bytes the
-    /// resource has, so nothing is known to be of them.
+    /// is one.
     pub fn is_of_its_text(&self, made: MadeFrom<'_>) -> bool {
-        self.checksum.is_some()
-            && made.checksum == self.checksum.as_deref()
+        made.checksum == Some(self.checksum.as_str())
             && made.media_type == Some(self.media_type.as_str())
             && match &self.text {
                 Text::Decoded => true,
@@ -224,11 +222,6 @@ pub fn plan_reconcile(
                 .declined
                 .get(resource)
                 .is_some_and(|declined| catalog.is_of_its_text(declined.into())),
-            // A catalog that states no checksum does not say whether the bytes changed: points read as the
-            // type it states are left alone.
-            (_, Some(points)) if catalog.checksum.is_none() => {
-                points.media_type.as_ref() != Some(&catalog.media_type)
-            }
             (_, Some(points)) => !catalog.is_of_its_text(points.into()),
         };
         if to_embed {

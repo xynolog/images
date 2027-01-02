@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use xynolog::anchored_text::unpack_anchored_text;
 use xynolog::media_types::derives_text_of;
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_anchored_text_path,
+    archivist_layout_files_anchored_text_path,
     archivist_messages_http_representation_text_not_derived,
     archivist_messages_http_representation_text_of_other_content,
     archivist_messages_http_representation_text_replaced,
@@ -171,7 +171,7 @@ pub async fn add(
         ));
     }
 
-    let path = archivist_layout_chosen_files_anchored_text_path(
+    let path = archivist_layout_files_anchored_text_path(
         &shard_path(resource_id),
         resource_id,
         &sent.content_checksum,
@@ -182,14 +182,13 @@ pub async fn add(
         .ready(&uri, &sent.bytes, &checksum)
         .await?;
     let representation = Representation {
-        checksum: Some(checksum),
         byte_size: Some(sent.bytes.len() as u64),
         rel: Some(RepresentationRel::AnchoredText),
         content_checksum: Some(sent.content_checksum),
         language: sent.language,
         storage_uri: Some(uri),
         conforms_to: Some(OneOrMoreUris::Text(SCHEMA.to_owned())),
-        ..Representation::new(MEDIA_TYPE.as_str())
+        ..Representation::new(MEDIA_TYPE.as_str(), checksum)
     };
     let payload = RepresentationAddedPayload {
         representation,

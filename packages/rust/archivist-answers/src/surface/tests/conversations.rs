@@ -22,7 +22,7 @@ use xynolog::channels::{
     YieldAddTurn, YieldUpdate,
 };
 use xynolog::service_texts::{
-    archivist_layout_chosen_files_given_text_path, archivist_layout_chosen_files_message_path,
+    archivist_layout_files_given_text_path, archivist_layout_files_message_path,
 };
 use xynolog::types::{ConversationId, GivenTextKind, RunId};
 use xynolog_archivist_record::shard::shard_path;
@@ -131,7 +131,7 @@ impl Kb {
 
     fn message_uri(&self, conversation: &str, resource: &str) -> String {
         let shard = shard_path(conversation);
-        let path = archivist_layout_chosen_files_message_path(&shard, conversation, resource);
+        let path = archivist_layout_files_message_path(&shard, conversation, resource);
         format!("file://{path}")
     }
 
@@ -181,7 +181,7 @@ fn a_file_made_for_a_conversation_is_named_and_kept_as_the_table_says() {
             let id = kb.given(case.made_as.as_str(), case.sent.as_bytes()).await;
             assert_eq!(id, case.resource_id, "{}", case.why);
             assert_eq!(checksum(case.kept.as_bytes()), case.content_checksum);
-            let path = archivist_layout_chosen_files_given_text_path(&case.content_checksum);
+            let path = archivist_layout_files_given_text_path(&case.content_checksum);
             let kept = std::fs::read(kb.path(&format!("file://{path}")));
             assert_eq!(
                 kept.expect("it is kept"),
@@ -384,7 +384,7 @@ async fn a_text_is_kept_once_however_it_is_spelled_and_as_one_kind() {
         .await;
     let uri = format!(
         "file://{}",
-        archivist_layout_chosen_files_given_text_path(&checksum(br#"[{"a":"x","b":1}]"#))
+        archivist_layout_files_given_text_path(&checksum(br#"[{"a":"x","b":1}]"#))
     );
     std::fs::write(kb.path(&uri), b"changed by hand").expect("it is changed");
     let again = kb

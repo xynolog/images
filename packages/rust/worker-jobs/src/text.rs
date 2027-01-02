@@ -198,7 +198,7 @@ struct GivingText<'a> {
 
 /// A display that is to be given a text, as the record has it.
 struct Wanted {
-    checksum: Option<String>,
+    checksum: String,
     /// The tag of the language it is in, which its images are read in.
     language: Option<String>,
     /// The text it has, which the new one is in place of.
@@ -235,11 +235,11 @@ impl GivingText<'_> {
     async fn given(&self, mut wanted: Wanted) -> Result<Ended<YieldJobResult>, WorkError> {
         let content = self.displayed().await?;
         let read = content.checksum.clone();
-        if wanted.checksum.as_ref() != Some(&read) {
+        if wanted.checksum != read {
             // It was given other content since, or its file was written to and the record has yet to say so.
             wanted = match self.looked().await? {
                 Looked::Nothing(became, _) => return Ok(ended_as(became, Some(read))),
-                Looked::Wanting(now) if now.checksum.as_ref() == Some(&read) => now,
+                Looked::Wanting(now) if now.checksum == read => now,
                 Looked::Wanting(_) => return Ok(ended_as(Became::ContentUnrecorded, None)),
             };
         }
@@ -304,21 +304,21 @@ impl GivingText<'_> {
     async fn looked(&self) -> Result<Looked, WorkError> {
         let resource = described(self.giving.client, self.giving.resource_id).await?;
         let display = primary_representation(&resource);
-        let checksum = display.and_then(|display| display.checksum.clone());
-        let language = display.and_then(|display| display.language.clone());
-        let is_wanted = |display: &Representation| {
+        let is_wanted = |display: &&Representation| {
             base_media_type(&display.media_type) == self.params.media_type.as_str()
         };
-        if !display.is_some_and(is_wanted) {
+        let Some(wanted) = display.filter(is_wanted) else {
+            let checksum = display.map(|display| display.checksum.clone());
             return Ok(Looked::Nothing(Became::OtherMediaType, checksum));
-        }
+        };
+        let checksum = wanted.checksum.clone();
         let text = anchored_text_checksum(&resource).ok().map(str::to_owned);
         Ok(if text.is_some() && text != self.params.replaces {
-            Looked::Nothing(Became::AlreadyThere, checksum)
+            Looked::Nothing(Became::AlreadyThere, Some(checksum))
         } else {
             Looked::Wanting(Wanted {
                 checksum,
-                language,
+                language: wanted.language.clone(),
                 text,
             })
         })
